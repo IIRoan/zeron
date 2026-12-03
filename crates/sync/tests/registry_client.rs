@@ -557,7 +557,7 @@ fn heredoc_session(chat: &str, at: i64) -> Session {
         last_turn_outcome: None,
         terminal_activity: None,
         running_subagents: 0,
-        running_background_tasks: 0,
+        running_background_tasks: 1,
         background_tasks: vec![zeron_proto::BackgroundTask {
             id: "bgsh".into(),
             command: heredoc.clone(),
