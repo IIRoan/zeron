@@ -1238,6 +1238,10 @@ pub async fn stamp_run(
             tracing::warn!(%error, "sandbox: couldn't hand over the git identity");
         }
     }
+    relay_run_tools(request, &spec)
+}
+
+fn relay_run_tools(request: &mut RunRequest, spec: &Spec) -> Result<(), String> {
     let mut records = Vec::new();
     for server in request.mcp.iter_mut().chain(request.extra_mcp.iter_mut()) {
         let socket = format!(
@@ -1253,7 +1257,12 @@ pub async fn stamp_run(
         ));
         server.command = GUARD.into();
         server.args = vec!["relay".into(), socket];
+        // Both HTTP-aware harnesses must use the socket relay in the container.
+        // Host credentials belong to the helper's record, not its client.
+        server.http = None;
+        server.env.clear();
     }
+    request.env.remove(zeron_proto::McpServer::RUN_FILE_ENV);
     request.env.insert(MCP_ENV.into(), mcp_records(&records));
     request.env.insert(
         SPEC_ENV.into(),
@@ -1689,6 +1698,38 @@ pub fn disable(root: &Path) -> Result<(), EngineError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn container_tool_clients_use_the_host_relay_without_host_credentials() {
+        let mut request: RunRequest = serde_json::from_value(serde_json::json!({
+            "prompt": "test", "cwd": "/project", "sandbox": "workspace-write"
+        })).unwrap();
+        request.mcp = Some(zeron_proto::McpServer {
+            name: "zeron".into(),
+            command: "/host/zeron".into(),
+            args: vec!["mcp-proxy".into()],
+            env: [("ZERON_MCP_TOKEN".into(), "test-token".into())].into(),
+            http: Some(zeron_proto::McpHttp {
+                url: "http://127.0.0.1:1234/mcp".into(),
+                headers: [("Authorization".into(), "Bearer test-token".into())].into(),
+            }),
+        });
+        request.extra_mcp = vec![request.mcp.clone().unwrap()];
+        request.env.insert(zeron_proto::McpServer::RUN_FILE_ENV.into(), "/host/private/run.json".into());
+        let spec = Spec { helper: "/host/helper".into(), container: "test".into(), run_dir: "/shared/run".into() };
+        relay_run_tools(&mut request, &spec).unwrap();
+        for server in request.mcp.iter().chain(request.extra_mcp.iter()) {
+            assert_eq!(server.command, GUARD);
+            assert_eq!(server.args[0], "relay");
+            assert!(server.args[1].starts_with("/shared/run/mcp-"));
+            assert!(server.http.is_none(), "container loopback must not bypass the host relay");
+            assert!(server.env.is_empty());
+        }
+        assert_ne!(request.mcp.as_ref().unwrap().args, request.extra_mcp[0].args);
+        assert!(!request.env.contains_key(zeron_proto::McpServer::RUN_FILE_ENV));
+        assert!(request.env[MCP_ENV].contains("ZERON_MCP_TOKEN=test-token"));
+        assert_eq!(serde_json::from_str::<Spec>(&request.env[SPEC_ENV]).unwrap(), spec);
+    }
 
     fn sandbox(dir: &Path) -> Sandbox {
         Sandbox {

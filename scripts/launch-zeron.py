@@ -98,7 +98,7 @@ desktop_keys = {'HOME', 'PATH', 'USER', 'LOGNAME', 'LANG', 'SHELL', 'TERM',
                 'XDG_SESSION_TYPE', 'XDG_SESSION_DESKTOP', 'XDG_SESSION_ID',
                 'XDG_ACTIVATION_TOKEN', 'DESKTOP_STARTUP_ID', 'GDK_BACKEND',
                 'VK_ICD_FILENAMES', 'DRI_PRIME', 'NIRI_SOCKET',
-                'ZERON_AUTO_UPDATE', 'RUST_MIN_STACK'}
+                'ZERON_AUTO_UPDATE', 'ZERON_DISABLE_ERROR_REPORTING', 'RUST_MIN_STACK'}
 env = {key: value for key, value in os.environ.items()
        if key in desktop_keys or key.startswith(('LC_', '__NV_', 'WGPU_'))}
 env['PATH'] = os.pathsep.join(dict.fromkeys(

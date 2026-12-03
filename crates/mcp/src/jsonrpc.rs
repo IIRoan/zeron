@@ -633,8 +633,8 @@ mod browser_tests {
     impl RpcService for ScreenshotEngine {
         async fn handle(&self, method: &str, _: Value) -> Result<RpcReply, RpcError> {
             match method {
-                methods::ENGINE_INFO => RpcReply::value(&json!({"deviceId":"device","workspaceScope":"local","capabilities":[zeron_proto::capabilities::BROWSER_CONTROL_V1]})),
-                methods::CONTROL_BROWSER => RpcReply::value(&json!({"mimeType":"image/png","data":"iVBORw0KGgo="})),
+                methods::ENGINE_INFO => RpcReply::value(&json!({"deviceId":"device","workspaceScope":"local","capabilities":[zeron_proto::capabilities::BROWSER_CONTROL_V1, zeron_proto::capabilities::WINDOWS_VM_V1]})),
+                methods::CONTROL_BROWSER | methods::CHAT_WINDOWS_VM => RpcReply::value(&json!({"mimeType":"image/png","data":"iVBORw0KGgo="})),
                 _ => Err(RpcError::UnknownMethod(method.into())),
             }
         }
@@ -651,7 +651,7 @@ mod browser_tests {
     }
 
     #[tokio::test]
-    async fn compact_bridge_preserves_browser_screenshot_content() {
+    async fn compact_bridge_preserves_browser_and_vm_screenshot_content() {
         let tools = Tools::new(Arc::new(crate::Zeron::with_client(
             zeron_rpc::memory_client(Arc::new(ScreenshotEngine)),
             crate::Origin {
@@ -660,19 +660,22 @@ mod browser_tests {
                 ..Default::default()
             },
         )));
-        let response = handle_request(
-            &tools,
-            json!(1),
-            "tools/call",
-            json!({"name": "zeron_call", "arguments": {
-                "tool": "browser_screenshot", "arguments": {"browserId": "host/1"}
-            }}),
-        ).await;
-        assert_eq!(response["result"]["content"][0]["type"], "image");
-        assert_eq!(response["result"]["content"][0]["mimeType"], "image/png");
-        assert_eq!(response["result"]["content"][0]["data"], "iVBORw0KGgo=");
-        assert_eq!(response["result"]["isError"], false);
-        assert!(response["result"].get("structuredContent").is_none());
+        for (tool, arguments) in [
+            ("browser_screenshot", json!({"browserId": "host/1"})),
+            ("vm_screenshot", json!({})),
+        ] {
+            let response = handle_request(
+                &tools,
+                json!(1),
+                "tools/call",
+                json!({"name": "zeron_call", "arguments": {"tool": tool, "arguments": arguments}}),
+            ).await;
+            assert_eq!(response["result"]["content"][0]["type"], "image");
+            assert_eq!(response["result"]["content"][0]["mimeType"], "image/png");
+            assert_eq!(response["result"]["content"][0]["data"], "iVBORw0KGgo=");
+            assert_eq!(response["result"]["isError"], false);
+            assert!(response["result"].get("structuredContent").is_none());
+        }
     }
 }
 

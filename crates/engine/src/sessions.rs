@@ -1832,7 +1832,10 @@ impl SessionsEngine {
         harness_id: HarnessId,
         access: zeron_proto::AccessMode,
     ) -> bool {
-        let wanted = self.inner.zeron_tools_mode_for_access(harness_id, access);
+        let wanted = self.last_request(chat_id).as_ref().map_or_else(
+            || self.inner.zeron_tools_mode_for_access(harness_id, access),
+            |request| self.inner.zeron_tools_mode_for_request_access(harness_id, access, request),
+        );
         lock(&self.inner.runs)
             .get(chat_id)
             .is_some_and(|h| h.tools_mode != wanted)
@@ -3310,7 +3313,25 @@ impl Inner {
         harness_id: HarnessId,
         request: &RunRequest,
     ) -> ZeronToolsMode {
-        self.zeron_tools_mode_for_access(harness_id, request.effective_access())
+        self.zeron_tools_mode_for_request_access(harness_id, request.effective_access(), request)
+    }
+
+    fn zeron_tools_mode_for_request_access(
+        &self,
+        harness_id: HarnessId,
+        access: zeron_proto::AccessMode,
+        request: &RunRequest,
+    ) -> ZeronToolsMode {
+        let mode = self.zeron_tools_mode_for_access(harness_id, access);
+        // The container reaches host tools through its existing stdio relay.
+        // The CLI's private run file and peer-authenticated socket stay on the host.
+        let container = request.env.contains_key(zeron_proto::sandbox::SPEC_ENV)
+            || !matches!(crate::sandbox::for_path(std::path::Path::new(&request.cwd)), Ok(None));
+        if container && mode != ZeronToolsMode::None {
+            ZeronToolsMode::CompactBridge
+        } else {
+            mode
+        }
     }
 
     pub(super) fn zeron_tools_mode_for_access(
@@ -3396,7 +3417,7 @@ impl Inner {
     ) -> ZeronToolsSetup {
         let access = request.effective_access();
         let cwd = Some(request.cwd.clone());
-        let mode = self.zeron_tools_mode_for_access(harness_id, access);
+        let mode = self.zeron_tools_mode(harness_id, request);
         let fallback_mcp = |compact_bridge: bool| {
             let allow_external_pool_calls =
                 Self::allows_external_pool_calls_for(
@@ -3707,7 +3728,7 @@ impl Inner {
         request: &RunRequest,
     ) -> [u8; 32] {
         let access = request.effective_access();
-        let mode = self.zeron_tools_mode_for_access(harness_id, access);
+        let mode = self.zeron_tools_mode(harness_id, request);
         let include = self.include_managed_external_mcp_for(mode, access);
         let mut out = self
             .plugins
@@ -5979,7 +6000,7 @@ async fn drive_run(
     };
     inner.refresh_mcp_servers_for_run().await;
     let expected_access = request.effective_access();
-    let expected_tools_mode = inner.zeron_tools_mode_for_access(harness_id, expected_access);
+    let expected_tools_mode = inner.zeron_tools_mode(harness_id, &request);
     let expected_extra_mcp_key = inner.expected_extra_mcp_key(harness_id, &request);
     let expected_instructions = inner.zeron_system_instructions(
         &chat_id,
@@ -9857,6 +9878,15 @@ mod tests {
                 false,
                 false,
             );
+            let mut container_req = full_req.clone();
+            container_req.env.insert(zeron_proto::sandbox::SPEC_ENV.into(), "{}".into());
+            for harness in [HarnessId::Codex, HarnessId::ClaudeCode] {
+                let setup = sessions.inner.build_zeron_tools("chat-1", harness, &container_req, false, false);
+                assert_eq!(setup.mode, ZeronToolsMode::CompactBridge);
+                assert!(setup.mcp.is_some(), "container agents need the host's MCP relay");
+                assert!(setup.run_file.is_none(), "private host files are not mounted into containers");
+                assert!(setup.system_instructions.as_deref().is_some_and(|s| s.contains("zeron_call")));
+            }
             #[cfg(unix)]
             {
                 assert_eq!(codex_full.mode, ZeronToolsMode::CliOnly);

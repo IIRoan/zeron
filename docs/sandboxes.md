@@ -126,6 +126,9 @@ snapshots, worktrees) never runs on this machine against what agents shape:
   `.git/hooks`. They're refused inside a submodule.
 - MCP servers reach agents in the container through the helper's relay
   (a unix socket in the run folder): Zeron's own tools work there.
+  Claude Code and Codex use the compact discovery/call bridge through that
+  relay. Host-only run files and HTTP credentials stay on the host; the
+  container's MCP client receives the relay command instead of a loopback URL.
 
 ## Worktrees
 
