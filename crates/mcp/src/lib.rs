@@ -16,10 +16,12 @@
 //! environment. Every send from such an agent is then attributed to its
 //! originating chat, and a chat can never message itself.
 
+pub mod cli;
 pub mod http;
 mod jsonrpc;
 mod browser;
 mod services;
+pub mod pool;
 pub mod proxy;
 mod tools;
 mod sandboxes;
@@ -29,10 +31,17 @@ mod worktrees;
 mod zeron;
 
 pub use http::{ExternalMcpProxy, ExternalProxyRequest, ExternalProxyResponse};
-pub use jsonrpc::serve_stdio;
-pub use tools::{ListedTool, ToolDef, Tools};
+pub use jsonrpc::{cli_instructions, serve_stdio};
+pub use pool::{
+    ExternalMcpPool, PoolFuture, PooledCallResult, PooledServerInfo, PooledToolSchema,
+    PooledToolSummary,
+};
+pub use tools::{
+    AuthenticatedToolDispatch, BlockingWaitObserver, ListedTool, ToolDef, ToolDispatchObserver,
+    Tools,
+};
 pub use transcript::{RenderOptions, RenderedMessage, render_entries};
-pub use zeron::{Origin, Zeron};
+pub use zeron::{Delegation, Origin, Zeron};
 
 /// How `zeron mcp` finds the engine and who it speaks for.
 #[derive(Debug, Clone)]

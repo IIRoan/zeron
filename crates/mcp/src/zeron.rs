@@ -39,7 +39,7 @@ const TRANSCRIPT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Which chat this server speaks for, when the engine injected it into a
 /// harness. Unset when a human runs `zeron mcp` from a terminal.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Origin {
     pub chat_id: Option<String>,
     pub device_id: Option<String>,
@@ -50,6 +50,85 @@ pub struct Origin {
     /// ends, so it may say it waits on that work
     /// ([`zeron_proto::McpServer::WAITS_ON_BACKGROUND_ENV`]).
     pub waits_on_background: bool,
+    /// How the host wants this agent to delegate
+    /// ([`zeron_proto::McpServer::ASYNC_DELEGATION_ENV`]).
+    pub delegation: Delegation,
+    /// When true, `tools/list` on the MCP endpoint exposes only the 2-tool
+    /// compact discovery/call bridge (`zeron_discover` + `zeron_call`, ~850 B
+    /// total instead of 58 tools / ~45 KB). Used for sandboxed harnesses whose
+    /// shell cannot reach loopback TCP directly (e.g. Codex under Seatbelt).
+    /// CLI callers sending `X-Zeron-Cli: 1` always receive the full tool list.
+    pub compact_bridge: bool,
+    /// Effective access mode of the originating run.
+    pub access: zeron_proto::AccessMode,
+    /// Trusted run working directory on this host (used to resolve relative
+    /// paths for `show_image` / `show_visual` and scope pooled stdio launches).
+    pub cwd: Option<String>,
+    /// Whether this grant may dispatch external MCP server tools through
+    /// Zeron's pooled bridge (`zeron_call(mcp)`, `mcp_call`, `/mcp/pool/call`).
+    ///
+    /// Fail-closed: `false` whenever Zeron's MCP server is pre-approved under
+    /// a restricted access policy (e.g. sandboxed Codex with
+    /// `access != FullAccess`), so external tools must instead run through
+    /// directly attached approval-aware MCP servers.
+    pub allow_external_pool_calls: bool,
+}
+
+impl Default for Origin {
+    fn default() -> Self {
+        Self {
+            chat_id: None,
+            device_id: None,
+            side_chats_only: false,
+            waits_on_background: false,
+            delegation: Delegation::Off,
+            compact_bridge: false,
+            access: zeron_proto::AccessMode::FullAccess,
+            cwd: None,
+            allow_external_pool_calls: true,
+        }
+    }
+}
+
+impl Origin {
+    /// Fail-closed check for whether this origin may invoke external MCP tools
+    /// through Zeron's pooled dispatch endpoints (`zeron_call(mcp)`,
+    /// `mcp_call`, `/mcp/pool/call`).
+    pub fn allows_external_pool_calls(&self) -> bool {
+        self.allow_external_pool_calls
+            && (!self.compact_bridge || self.access == zeron_proto::AccessMode::FullAccess)
+    }
+}
+
+/// How an agent works with others (Settings → General).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Delegation {
+    /// It waits for a child inside its turn, and messages any chat.
+    #[default]
+    Off,
+    /// It hands work to children in the background, works with them alone,
+    /// and is woken with their results.
+    Parent,
+    /// It is such a child: its final reply is its result.
+    Child,
+}
+
+impl Delegation {
+    pub fn env_value(self) -> Option<&'static str> {
+        match self {
+            Delegation::Off => None,
+            Delegation::Parent => Some("parent"),
+            Delegation::Child => Some("child"),
+        }
+    }
+
+    fn from_env_value(value: Option<&str>) -> Self {
+        match value {
+            Some("parent") => Delegation::Parent,
+            Some("child") => Delegation::Child,
+            _ => Delegation::Off,
+        }
+    }
 }
 
 impl Origin {
@@ -68,6 +147,15 @@ impl Origin {
             waits_on_background: read(zeron_proto::McpServer::WAITS_ON_BACKGROUND_ENV)
                 .as_deref()
                 == Some("1"),
+            delegation: Delegation::from_env_value(
+                read(zeron_proto::McpServer::ASYNC_DELEGATION_ENV).as_deref(),
+            ),
+            compact_bridge: false,
+            access: zeron_proto::AccessMode::FullAccess,
+            cwd: std::env::current_dir()
+                .ok()
+                .map(|p| p.to_string_lossy().into_owned()),
+            allow_external_pool_calls: read("ZERON_RESTRICT_EXTERNAL_POOL").as_deref() != Some("1"),
         }
     }
 }
@@ -711,9 +799,11 @@ impl Zeron {
                         last = Some(session);
                     }
                     SessionStatus::Idle => {
+                        // (Cut off by its engine's own stop, the turn goes on
+                        // once that starts again.)
                         if session
                             .last_turn_outcome
-                            .is_some_and(|o| o.status == zeron_proto::DoneStatus::Interrupted)
+                            .is_some_and(|o| o.status == zeron_proto::DoneStatus::Interrupted && !o.resumes)
                             && (!expect_turn
                                 || saw_working
                                 || advanced

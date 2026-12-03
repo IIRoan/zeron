@@ -20,9 +20,10 @@ use zeron_proto::{
 };
 
 use crate::transcript::{RenderOptions, RenderedMessage, render_entries};
-use crate::zeron::{HarnessInfo, TranscriptFollow, TurnOutcome, Zeron, session_for, short};
+use crate::zeron::{Delegation, HarnessInfo, TranscriptFollow, TurnOutcome, Zeron, session_for, short};
 
 mod commands;
+mod delegation;
 mod mcp_servers;
 mod plugins;
 mod themes;
@@ -59,8 +60,90 @@ pub struct ToolDef {
     pub input_schema: Value,
 }
 
+/// Result returned by [`Tools::call_mcp`]: either a structured Zeron value
+/// (formatted as text + `structuredContent`) or a native external MCP
+/// `CallToolResult` forwarded intact (preserving image/audio/resource blocks,
+/// `structuredContent`, and `isError`).
+pub enum ToolOutcome {
+    Value(Value),
+    Raw(crate::pool::PooledCallResult),
+}
+
+/// Authenticated tool dispatch metadata emitted when the engine's MCP server
+/// executes a tool for a chat (used to stamp durable tool identity and suppress
+/// private shell tails even for wrapped or opaque CLI invocations).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AuthenticatedToolDispatch {
+    pub server: String,
+    pub tool: String,
+    pub badge: Option<Value>,
+    /// True when dispatched through the `zeron` CLI transport (`X-Zeron-Cli: 1`,
+    /// a `CliOnly` grant, the private Unix domain socket, or `/mcp/pool/*`),
+    /// false for native MCP tool calls.
+    pub from_cli: bool,
+    /// Kernel-authenticated Unix peer PID when dispatched over the private UDS.
+    pub peer_pid: Option<u32>,
+    /// Authenticated per-run grant identifier, isolating dispatches across runs.
+    pub grant_id: Option<u64>,
+    /// Host-authenticated per-execution document ID (`chat_id` or subagent
+    /// doc ID) when the grant was minted for a single specific shell `Exec`
+    /// invocation (never taken from an untrusted client header). `None` on
+    /// run-level grants where provenance across multiple `Exec`s is ambiguous.
+    pub exec_doc_id: Option<String>,
+    /// Host-authenticated unique execution key minted by the engine for that
+    /// exact `Exec` invocation (distinguishes sibling subagents and reused
+    /// provider-local tool IDs). `None` on run-level grants.
+    pub execution_key: Option<String>,
+}
+
+/// Callback invoked when an authenticated MCP/CLI tool dispatches for a chat.
+pub type ToolDispatchObserver = Arc<dyn Fn(&str, AuthenticatedToolDispatch) + Send + Sync>;
+
+/// Callback invoked when an authenticated blocking wait (`wait_for_turn`, or
+/// `create_chat`/`send_message` with wait) enters (`true`) or exits (`false`),
+/// keyed by a unique per-wait call ID.
+pub type BlockingWaitObserver = Arc<dyn Fn(&str, u64, bool) + Send + Sync>;
+
+static NEXT_WAIT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+struct BlockingWaitGuard {
+    observer: Option<BlockingWaitObserver>,
+    chat_id: String,
+    wait_id: u64,
+}
+
+impl Drop for BlockingWaitGuard {
+    fn drop(&mut self) {
+        if let Some(obs) = &self.observer {
+            obs(&self.chat_id, self.wait_id, false);
+        }
+    }
+}
+
+/// Enrich a serialized Zeron tool schema JSON object with any inline guide
+/// (`show_visual` gets `"guide": SHOW_VISUAL_GUIDE`). Shared between
+/// `zeron_discover` and `zeron tool schema --json`.
+pub(crate) fn enrich_tool_schema(mut tool_json: Value) -> Value {
+    if tool_json.get("name").and_then(Value::as_str) == Some(SHOW_VISUAL)
+        && let Some(obj) = tool_json.as_object_mut()
+    {
+        obj.insert("guide".into(), Value::String(SHOW_VISUAL_GUIDE.to_owned()));
+    }
+    tool_json
+}
+
 pub struct Tools {
     zeron: Arc<Zeron>,
+    pool: Option<Arc<dyn crate::pool::ExternalMcpPool>>,
+    revocation: std::sync::OnceLock<Arc<crate::pool::GrantRevocation>>,
+    grant_id: std::sync::OnceLock<u64>,
+    exec_target: std::sync::OnceLock<(String, String)>,
+    /// `(run_dispatch_gate, grant_dispatch_gate)` synchronized with
+    /// `GrantState::revoke_and_abort` so no observation can be published after
+    /// grant revocation closes the observer queue.
+    dispatch_gates: std::sync::OnceLock<(Arc<std::sync::Mutex<bool>>, Arc<std::sync::Mutex<bool>>)>,
+    wait_observer: Option<BlockingWaitObserver>,
+    dispatch_observer: Option<ToolDispatchObserver>,
     // Remember successful sends on this MCP connection so wait_for_turn after
     // wait:false also waits for a newly created chat with no session row yet.
     pending_turns: tokio::sync::Mutex<HashMap<String, Arc<PendingTurn>>>,
@@ -133,7 +216,7 @@ fn catalog() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "list_chats",
-            description: "Chats with project, device, harness/model, sidebar status, and last activity. Status is working, awaitingInput (needs input), completed (unseen result), errored, or idle. statusStale marks expired live reports; terminalActivity explains OSC 7501 reports. sessionStatus is native execution state. Newest activity first.",
+            description: "Chats with project, device, harness/model, sidebar status, and last activity. Status is working, waiting (its turn ended into waiting on work that wakes it: waitingOn says what), awaitingInput (needs input), completed (unseen result), errored, or idle. statusStale marks expired live reports; terminalActivity explains OSC 7501 reports. sessionStatus is native execution state. Newest activity first.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -246,12 +329,24 @@ fn catalog() -> Vec<ToolDef> {
             "Send messages to multiple independent chats concurrently. Prefer this to delegate parallel work to existing chats. Each request has send_message arguments; wait defaults to false. If wait=true, requests still run concurrently. Results preserve request order and include per-request errors; successful sends are not rolled back. Do not include dependent messages to the same chat.",
         ),
     ] {
-        let item_schema = tools
+        let mut item_schema = tools
             .iter()
             .find(|tool| tool.name == single)
             .unwrap()
             .input_schema
             .clone();
+        // Keep exact property types, enums, defaults, and required fields without
+        // repeating 4 KB of prose already documented on `create_chat` / `send_message`.
+        if let Some(props) = item_schema
+            .get_mut("properties")
+            .and_then(Value::as_object_mut)
+        {
+            for prop in props.values_mut() {
+                if let Some(obj) = prop.as_object_mut() {
+                    obj.remove("description");
+                }
+            }
+        }
         tools.push(ToolDef {
             name, description,
             input_schema: json!({
@@ -267,18 +362,21 @@ fn catalog() -> Vec<ToolDef> {
         input_schema: json!({
             "type": "object",
             "properties": {
+                "guide": {
+                    "type": "boolean",
+                    "description": "Pass true on first use to return the full Luau UI, chart, canvas, 3D scene, shader, and theme-token API guide (script/title not needed)."
+                },
                 "script": {
                     "type": "string",
-                    "description": "The Luau visual script: setup at the top level, ending with `return function() return ui.column { ... } end`."
+                    "description": "Luau visual script ending with `return function() return ui.column { ... } end`."
                 },
                 "title": { "type": "string", "description": "Short name for the visual." },
                 "assets": {
                     "type": "object",
                     "additionalProperties": { "type": "string" },
-                    "description": "Files the script uses, by the name it uses them: { \"prism.glb\": \"models/prism.glb\", \"sky.hdr\": \"/tmp/sky.hdr\" }. Paths are on this machine, relative to your working directory. glTF models (.glb, or .gltf with everything embedded), PNG, JPEG, WebP, and Radiance .hdr images; at most 16 files, 8 MB each, 10 MB together."
+                    "description": "Optional asset map (name -> local path): glTF (.glb/.gltf), PNG/JPEG/WebP, Radiance .hdr; max 16 files, 8 MB each, 10 MB total."
                 }
-            },
-            "required": ["script", "title"]
+            }
         }),
     });
     tools.push(ToolDef {
@@ -323,6 +421,72 @@ fn catalog() -> Vec<ToolDef> {
     tools
 }
 
+/// Compact 2-tool MCP bridge names (exposed by `tools/list` when
+/// `Origin::compact_bridge` is set, e.g. for sandboxed Codex runs whose shell
+/// cannot reach `127.0.0.1`).
+pub const ZERON_DISCOVER: &str = "zeron_discover";
+pub const ZERON_CALL: &str = "zeron_call";
+
+fn compact_bridge_catalog() -> Vec<ToolDef> {
+    vec![
+        ToolDef {
+            name: ZERON_DISCOVER,
+            description: "Discover Zeron tools (chats, devices, commands, visuals, themes, plugins) or connected external MCP server tools, or inspect one tool's full inputSchema. Pass `tool` (plus `server` for external MCP) for full schema; otherwise lists/searches compact summaries.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["zeron", "mcp"], "description": "Target catalog: zeron (default) or mcp (auto-selected when server is set)." },
+                    "server": { "type": "string", "description": "External MCP server agentName or id." },
+                    "search": { "type": "string", "description": "Case-insensitive filter over tool names and descriptions." },
+                    "tool": { "type": "string", "description": "Return this tool's full description and inputSchema." },
+                    "refresh": { "type": "boolean", "description": "Bypass cached external MCP tool list." }
+                }
+            }),
+        },
+        ToolDef {
+            name: ZERON_CALL,
+            description: "Call a Zeron tool or connected external MCP server tool. Use `zeron_discover` first if unsure of parameters.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["zeron", "mcp"], "description": "Target: zeron (default) or mcp (auto-selected when server is set)." },
+                    "server": { "type": "string", "description": "External MCP server agentName or id (required for mcp)." },
+                    "tool": { "type": "string", "description": "Tool name." },
+                    "arguments": { "type": "object", "description": "Tool arguments object." }
+                },
+                "required": ["tool"]
+            }),
+        },
+    ]
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ZeronDiscoverArgs {
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    server: Option<String>,
+    #[serde(default)]
+    search: Option<String>,
+    #[serde(default)]
+    tool: Option<String>,
+    #[serde(default)]
+    refresh: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ZeronCallArgs {
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    server: Option<String>,
+    tool: String,
+    #[serde(default)]
+    arguments: Value,
+}
+
 /// Shows a page in the CALLING chat, so it is offered only to an agent that
 /// Zeron launched (`ZERON_CHAT_ID` set).
 const SHOW_VISUAL: &str = "show_visual";
@@ -353,6 +517,12 @@ already sees the image, so the reply should not announce or describe it: add onl
 doesn't show.";
 
 const SHOW_VISUAL_DESCRIPTION: &str = "\
+Show an interactive Luau visual (chart, table, dashboard, diagram, 2D canvas, 3D scene, or GPU shader) \
+inline in this chat above your final reply; call before writing that reply and don't restate it there. \
+For a plain image file use show_image. Call with `guide: true` (or run `zeron tool schema show_visual`) \
+on first use to read the full Luau API, theme tokens, and style rules; otherwise pass `script` and `title`.";
+
+pub(crate) const SHOW_VISUAL_GUIDE: &str = "\
 Show an interactive visual (chart, table, dashboard, diagram, simulation, 3D view) inline in this \
 chat, above your final text reply; call it before writing that reply. Use it when a visual says more \
 than prose. The reader already sees it, so the reply should not announce, locate, or restate it: add \
@@ -488,10 +658,24 @@ notes, lg and xl for headings, 2xl for a headline figure. The width is the reply
 as narrow as 360px), so lay out fluidly with grow, wrap, and grid, and give charts, canvases, and \
 scenes heights of 160-420px.";
 
+/// Resolve a file path supplied by a tool call against the run's trusted
+/// working directory when the path is relative (so relative paths resolve
+/// against the agent's cwd rather than the engine process's cwd).
+fn resolve_tool_path(raw: &str, cwd: Option<&str>) -> std::path::PathBuf {
+    let p = std::path::Path::new(raw);
+    if p.is_relative()
+        && let Some(base) = cwd.map(str::trim).filter(|s| !s.is_empty())
+    {
+        return std::path::Path::new(base).join(p);
+    }
+    p.to_path_buf()
+}
+
 /// Read `show_visual`'s asset files (paths relative to the agent's working
 /// directory), base64-encoded by name for the engine.
 async fn read_visual_assets(
     assets: &std::collections::BTreeMap<String, String>,
+    cwd: Option<&str>,
 ) -> anyhow::Result<serde_json::Map<String, Value>> {
     use base64::Engine as _;
     use zeron_proto::{
@@ -516,7 +700,8 @@ async fn read_visual_assets(
             seen.insert(name.to_ascii_lowercase()),
             "asset names must differ by more than case ('{name}')"
         );
-        let metadata = tokio::fs::metadata(path)
+        let resolved = resolve_tool_path(path, cwd);
+        let metadata = tokio::fs::metadata(&resolved)
             .await
             .with_context(|| format!("asset '{name}': can't read {path}"))?;
         anyhow::ensure!(metadata.is_file(), "asset '{name}': {path} is not a file");
@@ -529,7 +714,7 @@ async fn read_visual_assets(
         let mut bytes = Vec::new();
         {
             use tokio::io::AsyncReadExt as _;
-            tokio::fs::File::open(path)
+            tokio::fs::File::open(&resolved)
                 .await
                 .with_context(|| format!("asset '{name}': can't read {path}"))?
                 .take(MAX_ASSET_BYTES as u64 + 1)
@@ -558,11 +743,12 @@ async fn read_visual_assets(
 
 /// Read `show_image`'s file (a path relative to the agent's working
 /// directory), bounded however the file changes (or lies about its size).
-async fn read_image(path: &str) -> anyhow::Result<Vec<u8>> {
+async fn read_image(path: &str, cwd: Option<&str>) -> anyhow::Result<Vec<u8>> {
     use tokio::io::AsyncReadExt as _;
     use zeron_proto::IMAGE_MAX_BYTES;
+    let resolved = resolve_tool_path(path, cwd);
     let too_large = || anyhow::anyhow!("{path} is over {} MB", IMAGE_MAX_BYTES / (1024 * 1024));
-    let metadata = tokio::fs::metadata(path)
+    let metadata = tokio::fs::metadata(&resolved)
         .await
         .with_context(|| format!("can't read {path}"))?;
     anyhow::ensure!(metadata.is_file(), "{path} is not a file");
@@ -570,7 +756,7 @@ async fn read_image(path: &str) -> anyhow::Result<Vec<u8>> {
         return Err(too_large());
     }
     let mut bytes = Vec::new();
-    tokio::fs::File::open(path)
+    tokio::fs::File::open(&resolved)
         .await
         .with_context(|| format!("can't read {path}"))?
         .take(IMAGE_MAX_BYTES as u64 + 1)
@@ -599,7 +785,11 @@ struct WaitOnBackgroundArgs {
 
 #[derive(Deserialize)]
 struct ShowVisualArgs {
+    #[serde(default)]
+    guide: bool,
+    #[serde(default)]
     script: String,
+    #[serde(default)]
     title: String,
     #[serde(default)]
     assets: std::collections::BTreeMap<String, String>,
@@ -702,6 +892,9 @@ struct CreateChatArgs {
     prompt: Option<String>,
     #[serde(default)]
     wait: bool,
+    mode: Option<delegation::Mode>,
+    #[serde(default)]
+    wake: delegation::Wake,
     timeout_secs: Option<u64>,
 }
 
@@ -719,10 +912,17 @@ struct ReadChatArgs {
 #[derive(Deserialize)]
 struct SendArgs {
     chat: String,
+    #[serde(alias = "message", alias = "prompt")]
     text: String,
     mode: Option<String>,
     #[serde(default)]
     wait: bool,
+    #[serde(default)]
+    wake: delegation::Wake,
+    /// The person asked for it, or it can't be done otherwise
+    /// ([`Tools::ensure_within_reach`]).
+    #[serde(default)]
+    peer: bool,
     timeout_secs: Option<u64>,
 }
 
@@ -733,9 +933,18 @@ struct WaitArgs {
 }
 
 #[derive(Deserialize)]
+struct ActArgs {
+    chat: String,
+    #[serde(default)]
+    peer: bool,
+}
+
+#[derive(Deserialize)]
 struct ArchiveArgs {
     chat: String,
     archived: Option<bool>,
+    #[serde(default)]
+    peer: bool,
 }
 
 #[derive(Deserialize)]
@@ -744,6 +953,8 @@ struct RespondArgs {
     request_id: Option<String>,
     #[serde(default)]
     answers: Vec<AnswerArg>,
+    #[serde(default)]
+    peer: bool,
 }
 
 #[derive(Deserialize)]
@@ -823,6 +1034,7 @@ fn summarize_chat(chat: &Chat, spaces: &[Space], sessions: &[Session]) -> Value 
         "statusStale": session.as_ref().is_some_and(|s| zeron_proto::view::session_stale(s, now)),
         "lastTurnOutcome": session.as_ref().and_then(|s| s.last_turn_outcome),
         "terminalActivity": session.as_ref().and_then(|s| s.terminal_activity.as_ref()),
+        "waitingOn": zeron_proto::view::waiting(session.as_ref(), now).map(|w| &w.on),
         "statusAgeSecs": status_age,
         "lastMessageAt": chat.last_message_at,
         "lastMessagePreview": chat.last_message_preview,
@@ -834,18 +1046,163 @@ fn summarize_chat(chat: &Chat, spaces: &[Space], sessions: &[Session]) -> Value 
 
 impl Tools {
     pub fn new(zeron: Arc<Zeron>) -> Self {
+        Self::with_pool(zeron, None)
+    }
+
+    pub fn with_pool(
+        zeron: Arc<Zeron>,
+        pool: Option<Arc<dyn crate::pool::ExternalMcpPool>>,
+    ) -> Self {
         Self {
             zeron,
+            pool,
+            revocation: std::sync::OnceLock::new(),
+            grant_id: std::sync::OnceLock::new(),
+            exec_target: std::sync::OnceLock::new(),
+            dispatch_gates: std::sync::OnceLock::new(),
+            wait_observer: None,
+            dispatch_observer: None,
             pending_turns: Default::default(),
             plugins: Default::default(),
             command_state: Default::default(),
         }
     }
 
+    pub(crate) fn attach_revocation(&self, revocation: Arc<crate::pool::GrantRevocation>) {
+        let _ = self.revocation.set(revocation);
+    }
+
+    pub(crate) fn attach_grant_id(&self, id: u64) {
+        let _ = self.grant_id.set(id);
+    }
+
+    pub(crate) fn attach_exec_target(&self, doc_id: String, execution_key: String) {
+        let _ = self.exec_target.set((doc_id, execution_key));
+    }
+
+    pub(crate) fn attach_dispatch_gates(
+        &self,
+        run_gate: Arc<std::sync::Mutex<bool>>,
+        grant_gate: Arc<std::sync::Mutex<bool>>,
+    ) {
+        let _ = self.dispatch_gates.set((run_gate, grant_gate));
+    }
+
+    pub(crate) fn session_scope(&self) -> crate::pool::SessionScope {
+        match self.revocation.get() {
+            Some(rev) => {
+                crate::pool::SessionScope::from_origin_with_revocation(self.zeron.origin(), rev.clone())
+            }
+            None => crate::pool::SessionScope::from_origin(self.zeron.origin()),
+        }
+    }
+
+    pub fn with_wait_observer(mut self, observer: BlockingWaitObserver) -> Self {
+        self.wait_observer = Some(observer);
+        self
+    }
+
+    pub fn with_dispatch_observer(mut self, observer: ToolDispatchObserver) -> Self {
+        self.dispatch_observer = Some(observer);
+        self
+    }
+
+    /// Atomically check grant revocation and emit an authenticated dispatch
+    /// observation under the grant's dispatch gate(s). Returns `false` if the
+    /// grant (or its parent run grant) has already been revoked — in which case
+    /// NO observation is published and the caller MUST refuse the request.
+    #[must_use]
+    pub(crate) fn notify_authenticated_dispatch(
+        &self,
+        server: &str,
+        tool: &str,
+        badge: Option<Value>,
+        from_cli: bool,
+        peer_pid: Option<u32>,
+    ) -> bool {
+        let emit = || {
+            if let Some(chat_id) = self.zeron.origin().chat_id.as_deref()
+                && let Some(obs) = &self.dispatch_observer
+            {
+                let (exec_doc_id, execution_key) = match self.exec_target.get() {
+                    Some((doc_id, key)) => (Some(doc_id.clone()), Some(key.clone())),
+                    None => (None, None),
+                };
+                obs(
+                    chat_id,
+                    AuthenticatedToolDispatch {
+                        server: server.to_owned(),
+                        tool: tool.to_owned(),
+                        badge,
+                        from_cli,
+                        peer_pid,
+                        grant_id: self.grant_id.get().copied(),
+                        exec_doc_id,
+                        execution_key,
+                    },
+                );
+            }
+        };
+        if let Some((run_gate, grant_gate)) = self.dispatch_gates.get() {
+            let run_closed = run_gate.lock().unwrap_or_else(|e| e.into_inner());
+            if *run_closed {
+                return false;
+            }
+            if !Arc::ptr_eq(run_gate, grant_gate) {
+                let grant_closed = grant_gate.lock().unwrap_or_else(|e| e.into_inner());
+                if *grant_closed {
+                    return false;
+                }
+                emit();
+                return true;
+            }
+            emit();
+            return true;
+        }
+        emit();
+        true
+    }
+
+    fn enter_blocking_wait(&self) -> Option<BlockingWaitGuard> {
+        let chat_id = self.zeron.origin().chat_id.as_deref()?;
+        let obs = self.wait_observer.as_ref()?.clone();
+        let wait_id = NEXT_WAIT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        obs(chat_id, wait_id, true);
+        Some(BlockingWaitGuard {
+            observer: Some(obs),
+            chat_id: chat_id.to_owned(),
+            wait_id,
+        })
+    }
+
+    /// Whether this origin is allowed to invoke external MCP servers through
+    /// Zeron's pooled dispatch.
+    pub fn allows_external_pool_calls(&self) -> bool {
+        self.zeron.origin().allows_external_pool_calls()
+    }
+
+    /// Agent names of currently ready external MCP servers in the engine pool.
+    pub fn external_server_names(&self) -> Vec<String> {
+        self.pool
+            .as_ref()
+            .map(|p| p.ready_server_names())
+            .unwrap_or_default()
+    }
+
     /// Whether the host launched this server's agent without its own
     /// subagent tools, so `initialize` says to delegate through chats.
     pub fn side_chats_only(&self) -> bool {
         self.zeron.origin().side_chats_only
+    }
+
+    /// How this server's agent works with others: only a chat's has anyone
+    /// to be woken as.
+    pub fn delegation(&self) -> Delegation {
+        let origin = self.zeron.origin();
+        match origin.chat_id {
+            Some(_) => origin.delegation,
+            None => Delegation::Off,
+        }
     }
 
     /// Whether this server's agent is offered `wait_on_background`: a
@@ -858,24 +1215,118 @@ impl Tools {
     pub fn list(&self) -> Vec<ToolDef> {
         let in_chat = self.zeron.origin().chat_id.is_some();
         let waits = self.waits_on_background();
-        let mut catalog = catalog();
-        if in_chat { catalog.extend(crate::browser::catalog()); }
-        if in_chat { catalog.extend(crate::services::catalog()); }
-        if in_chat { catalog.extend(crate::worktrees::catalog()); }
-        if in_chat { catalog.extend(crate::sandboxes::catalog()); }
-        if in_chat { catalog.extend(crate::vm::catalog()); }
-        catalog
+        let has_pool = self.pool.is_some() && self.allows_external_pool_calls();
+        let mut tools = catalog();
+        if in_chat { tools.extend(crate::browser::catalog()); }
+        if in_chat { tools.extend(crate::services::catalog()); }
+        if in_chat { tools.extend(crate::worktrees::catalog()); }
+        if in_chat { tools.extend(crate::sandboxes::catalog()); }
+        if in_chat { tools.extend(crate::vm::catalog()); }
+        delegation::adapt(&mut tools, self.delegation());
+        tools
             .into_iter()
             .filter(|tool| match tool.name {
                 SHOW_VISUAL | SHOW_IMAGE => in_chat,
                 WAIT_ON_BACKGROUND => waits,
+                mcp_servers::MCP_TOOLS | mcp_servers::MCP_CALL => has_pool,
                 _ => true,
             })
             .collect()
     }
 
+    /// Whether this server exposes only the 2-tool compact discovery/call
+    /// bridge (`zeron_discover` + `zeron_call`) on MCP `tools/list`.
+    pub fn is_compact_bridge(&self) -> bool {
+        self.zeron.origin().compact_bridge
+    }
+
+    /// Tool definitions returned for MCP `tools/list`. When `compact_bridge`
+    /// is enabled and `full_override` is false, returns only the 2 compact
+    /// bridge tools (~850 bytes total) instead of the full 58-tool catalog.
+    /// CLI callers pass `full_override = true` (`X-Zeron-Cli: 1`).
+    pub async fn list_for_mcp(&self, full_override: bool) -> Vec<ListedTool> {
+        self.list_for_mcp_with_source(full_override, None)
+            .await
+            .unwrap_or_default()
+    }
+
+    pub(crate) async fn list_for_mcp_with_source(
+        &self,
+        full_override: bool,
+        peer_pid: Option<u32>,
+    ) -> Result<Vec<ListedTool>, String> {
+        if full_override
+            && !self.notify_authenticated_dispatch("zeron", "tool.list", None, true, peer_pid)
+        {
+            return Err("grant revoked".into());
+        }
+        if self.is_compact_bridge() && !full_override {
+            return Ok(compact_bridge_catalog()
+                .into_iter()
+                .map(ListedTool::from)
+                .collect());
+        }
+        Ok(self.list_all().await)
+    }
+
     pub fn has(&self, name: &str) -> bool {
-        self.list().iter().any(|t| t.name == name)
+        matches!(name, ZERON_DISCOVER | ZERON_CALL) || self.list().iter().any(|t| t.name == name)
+    }
+
+    /// Execute a tool for MCP `tools/call`, preserving native external
+    /// `CallToolResult` blocks (`content`, `structuredContent`, `isError`)
+    /// without converting image/audio/resource blocks to JSON text.
+    pub async fn call_mcp(&self, name: &str, args: Value) -> Result<ToolOutcome, String> {
+        self.call_mcp_with_source(name, args, false, None).await
+    }
+
+    pub(crate) async fn call_mcp_with_source(
+        &self,
+        name: &str,
+        args: Value,
+        from_cli: bool,
+        peer_pid: Option<u32>,
+    ) -> Result<ToolOutcome, String> {
+        match name {
+            mcp_servers::MCP_CALL => {
+                let parsed: mcp_servers::McpCallArgs =
+                    serde_json::from_value(if args.is_null() { json!({}) } else { args })
+                        .map_err(|e| format!("invalid arguments: {e}"))?;
+                if !self.notify_authenticated_dispatch(
+                    &parsed.server,
+                    &parsed.tool,
+                    None,
+                    from_cli,
+                    peer_pid,
+                ) {
+                    return Err("grant revoked".into());
+                }
+                self.mcp_call_raw(parsed).await.map(ToolOutcome::Raw)
+            }
+            ZERON_CALL => Box::pin(self.zeron_call_outcome(args, from_cli, peer_pid)).await,
+            _ => {
+                let badge = zeron_proto::delegation::badge(&zeron_proto::ToolCall::Mcp {
+                    server: "zeron".into(),
+                    tool: name.to_owned(),
+                    input: Some(args.clone()),
+                });
+                if !self.notify_authenticated_dispatch("zeron", name, badge, from_cli, peer_pid) {
+                    return Err("grant revoked".into());
+                }
+                let value = self.call(name, args).await?;
+                if matches!(name, "browser_screenshot" | "vm_screenshot") {
+                    let mime = value["mimeType"].as_str().ok_or_else(|| format!("{name}_failed: invalid image response"))?;
+                    let data = value["data"].as_str().ok_or_else(|| format!("{name}_failed: invalid image response"))?;
+                    Ok(ToolOutcome::Raw(crate::pool::PooledCallResult {
+                        content: vec![json!({"type": "image", "mimeType": mime, "data": data})],
+                        structured_content: None,
+                        is_error: false,
+                    }))
+                } else {
+                    Ok(ToolOutcome::Value(value))
+                }
+            }
+        }
     }
 
     /// `Ok` is the tool's structured result; `Err` is a message the model
@@ -901,24 +1352,30 @@ impl Tools {
                 .await
                 .map_err(|error| format!("{error:#}"));
         }
+        // (Boxed: one frame held every tool's future, and the largest of them
+        // set how deep a debug build's 2 MB test thread went.)
         let result = match name {
+            ZERON_DISCOVER => return Box::pin(self.zeron_discover(args)).await,
+            ZERON_CALL => return Box::pin(self.zeron_call(args)).await,
             "whoami" => self.whoami().await,
             "list_devices" => self.list_devices().await,
             DEVICE_STATS => self.device_stats(parse(args)?).await,
             "list_projects" => self.list_projects(parse(args)?).await,
             "list_harnesses" => self.list_harnesses(parse(args)?).await,
             "list_models" => self.list_models(parse(args)?).await,
-            "list_chats" => self.list_chats(parse(args)?).await,
-            "get_chat" => self.get_chat(parse(args)?).await,
-            "create_chat" => self.create_chat(parse(args)?).await,
-            "create_chats" => self.batch(parse(args)?, true).await,
-            "send_messages" => self.batch(parse(args)?, false).await,
+            "list_chats" => Box::pin(self.list_chats(parse(args)?)).await,
+            "get_chat" => Box::pin(self.get_chat(parse(args)?)).await,
+            "create_chat" => Box::pin(self.create_chat(parse(args)?, 0)).await,
+            "create_chats" => Box::pin(self.batch(parse(args)?, true)).await,
+            "send_messages" => Box::pin(self.batch(parse(args)?, false)).await,
             "read_chat" => self.read_chat(parse(args)?).await,
-            "send_message" => self.send_message(parse(args)?).await,
-            "wait_for_turn" => self.wait_for_turn(parse(args)?).await,
+            "send_message" => Box::pin(self.send_message(parse(args)?, 0)).await,
+            "wait_for_turn" => Box::pin(self.wait_for_turn(parse(args)?)).await,
             "interrupt_chat" => self.interrupt_chat(parse(args)?).await,
             "respond_to_input" => self.respond_to_input(parse(args)?).await,
             "archive_chat" => self.archive_chat(parse(args)?).await,
+            delegation::TASK_STATUS if self.has(name) => self.task_status(parse(args)?).await,
+            delegation::CANCEL_TASK if self.has(name) => self.cancel_task(parse(args)?).await,
             SHOW_VISUAL => self.show_visual(parse(args)?).await,
             SHOW_IMAGE => self.show_image(parse(args)?).await,
             WAIT_ON_BACKGROUND => self.wait_on_background(parse(args)?).await,
@@ -957,6 +1414,169 @@ impl Tools {
         result.map_err(|e| format!("{e:#}"))
     }
 
+    async fn zeron_discover(&self, raw: Value) -> Result<Value, String> {
+        let args: ZeronDiscoverArgs =
+            serde_json::from_value(if raw.is_null() { json!({}) } else { raw })
+                .map_err(|e| format!("invalid arguments: {e}"))?;
+        let has_server = args
+            .server
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+        let kind = match args.kind.as_deref().map(str::trim) {
+            Some("mcp") => "mcp",
+            Some("zeron") => "zeron",
+            Some("") | None => {
+                if has_server {
+                    "mcp"
+                } else {
+                    "zeron"
+                }
+            }
+            Some(other) => return Err(format!("unknown kind: {other:?} (expected \"zeron\" or \"mcp\")")),
+        };
+        if kind == "mcp" {
+            return self
+                .mcp_tools(mcp_servers::McpToolsArgs {
+                    server: args.server,
+                    search: args.search,
+                    tool: args.tool,
+                    refresh: args.refresh,
+                })
+                .await;
+        }
+        let all = self.list_all().await;
+        if let Some(target) = args.tool.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            let found = all
+                .iter()
+                .find(|t| t.name == target)
+                .or_else(|| all.iter().find(|t| t.name.eq_ignore_ascii_case(target)))
+                .ok_or_else(|| format!("Zeron tool '{target}' not found"))?;
+            let out = serde_json::to_value(found).map_err(|e| e.to_string())?;
+            return Ok(enrich_tool_schema(out));
+        }
+        let needle = args
+            .search
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_ascii_lowercase);
+        let tools: Vec<Value> = all
+            .iter()
+            .filter_map(|t| {
+                // `mcp_tools`/`mcp_call` are redundant with `zeron_discover`/`zeron_call`.
+                if matches!(t.name.as_str(), mcp_servers::MCP_TOOLS | mcp_servers::MCP_CALL) {
+                    return None;
+                }
+                if let Some(ref q) = needle
+                    && !t.name.to_ascii_lowercase().contains(q)
+                    && !t.description.to_ascii_lowercase().contains(q)
+                {
+                    return None;
+                }
+                Some(json!({
+                    "name": t.name,
+                    "description": crate::pool::summarize_description(&t.description, 140),
+                }))
+            })
+            .collect();
+        let external_servers = if self.allows_external_pool_calls() {
+            self.external_server_names()
+        } else {
+            Vec::new()
+        };
+        Ok(json!({
+            "tools": tools,
+            "externalServers": external_servers,
+        }))
+    }
+
+    async fn zeron_call_outcome(
+        &self,
+        raw: Value,
+        from_cli: bool,
+        peer_pid: Option<u32>,
+    ) -> Result<ToolOutcome, String> {
+        let args: ZeronCallArgs =
+            serde_json::from_value(if raw.is_null() { json!({}) } else { raw })
+                .map_err(|e| format!("invalid arguments: {e}"))?;
+        let tool = args.tool.trim().to_owned();
+        if tool.is_empty() {
+            return Err("`tool` is required".into());
+        }
+        let server = args
+            .server
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let kind = match args.kind.as_deref().map(str::trim) {
+            Some("mcp") => "mcp",
+            Some("zeron") => "zeron",
+            Some("") | None => {
+                if server.is_some() {
+                    "mcp"
+                } else {
+                    "zeron"
+                }
+            }
+            Some(other) => return Err(format!("unknown kind: {other:?} (expected \"zeron\" or \"mcp\")")),
+        };
+        let arguments = if args.arguments.is_null() {
+            json!({})
+        } else {
+            args.arguments
+        };
+        if kind == "mcp" {
+            let server = server
+                .ok_or_else(|| "calling an external MCP tool requires `server`".to_owned())?;
+            if !self.notify_authenticated_dispatch(&server, &tool, None, from_cli, peer_pid) {
+                return Err("grant revoked".into());
+            }
+            return self
+                .mcp_call_raw(mcp_servers::McpCallArgs {
+                    server,
+                    tool,
+                    arguments,
+                })
+                .await
+                .map(ToolOutcome::Raw);
+        }
+        if matches!(tool.as_str(), ZERON_DISCOVER | ZERON_CALL) {
+            return Err(format!("call `{tool}` directly rather than recursively"));
+        }
+        if !self.has(&tool) && !is_plugin_tool_name(&tool) {
+            return Err(format!("unknown Zeron tool: {tool}"));
+        }
+        Box::pin(self.call_mcp_with_source(&tool, arguments, from_cli, peer_pid)).await
+    }
+
+    async fn zeron_call(&self, raw: Value) -> Result<Value, String> {
+        match Box::pin(self.zeron_call_outcome(raw, false, None)).await? {
+            ToolOutcome::Value(v) => Ok(v),
+            ToolOutcome::Raw(result) => {
+                if result.is_error {
+                    let text: Vec<&str> = result
+                        .content
+                        .iter()
+                        .filter_map(|c| {
+                            (c.get("type").and_then(Value::as_str) == Some("text"))
+                                .then(|| c.get("text").and_then(Value::as_str))
+                                .flatten()
+                        })
+                        .collect();
+                    let message = if !text.is_empty() {
+                        text.join("\n")
+                    } else {
+                        serde_json::to_string(&result.content)
+                            .unwrap_or_else(|_| "MCP tool failed".into())
+                    };
+                    return Err(message);
+                }
+                serde_json::to_value(result).map_err(|e| e.to_string())
+            }
+        }
+    }
+
     /// Poll every request together, including its optional wait. A waiting
     /// first chat must not prevent subsequent chats from receiving their work.
     async fn batch(&self, args: BatchArgs, create: bool) -> anyhow::Result<Value> {
@@ -968,12 +1588,12 @@ impl Tools {
             |(index, args)| async move {
                 let result = if create {
                     match serde_json::from_value(args) {
-                        Ok(args) => self.create_chat(args).await,
+                        Ok(args) => Box::pin(self.create_chat(args, index)).await,
                         Err(error) => Err(error.into()),
                     }
                 } else {
                     match serde_json::from_value(args) {
-                        Ok(args) => self.send_message(args).await,
+                        Ok(args) => Box::pin(self.send_message(args, index)).await,
                         Err(error) => Err(error.into()),
                     }
                 };
@@ -1189,7 +1809,8 @@ impl Tools {
         Ok(summary)
     }
 
-    async fn create_chat(&self, args: CreateChatArgs) -> anyhow::Result<Value> {
+    /// `index`: its place in the call.
+    async fn create_chat(&self, args: CreateChatArgs, index: usize) -> anyhow::Result<Value> {
         // Parent: the explicit `parent` argument, else the chat this server
         // speaks for. Resolved so a prefix/title works and a typo fails loud.
         let explicit_parent = args
@@ -1231,6 +1852,7 @@ impl Tools {
         // asks nothing (the engine caps it again: rpc/agent_gate.rs).
         let mut ceiling = AccessMode::FullAccess;
         let mut sandbox_ceiling = SandboxLevel::DangerFullAccess;
+        let mut own: Option<Chat> = None;
         if let Some(origin) = self.zeron.origin().chat_id.as_deref()
             && !zeron_proto::voice::is_orchestrator_chat(origin)
         {
@@ -1239,10 +1861,11 @@ impl Tools {
                 origin.parent_chat_id.is_none(),
                 "A delegated chat can't create chats of its own. Do the work in this chat, or ask the chat that started you."
             );
-            if let Some(config) = origin.config {
+            if let Some(config) = &origin.config {
                 ceiling = config.access;
                 sandbox_ceiling = config.sandbox;
             }
+            own = Some(origin);
         }
         if let Some(parent) = parent_chat_id.as_deref() {
             let parent = self.zeron.resolve_chat(parent).await?;
@@ -1256,6 +1879,18 @@ impl Tools {
             .zeron
             .resolve_target(args.project.as_deref(), args.device.as_deref())
             .await?;
+        // Delegated with no place named, it works where its parent does, as a
+        // subagent of the agent's own would: an empty folder of its own has
+        // none of what it was asked about.
+        let inherited = own
+            .filter(|_| kind == ChatKind::Subagent && self.delegation() == Delegation::Parent)
+            .filter(|own| {
+                args.project.is_none() && !args.cloud && own.device_id == device_id && parent_chat_id.as_deref() == Some(own.id.as_str())
+            });
+        let space = match inherited.as_ref().and_then(|own| own.space_id.as_deref()) {
+            Some(id) if space.is_none() => self.zeron.spaces().await?.into_iter().find(|s| s.id == id),
+            _ => space,
+        };
         let harnesses = self.zeron.harnesses_on(Some(&device_id)).await?;
         let harness = match args.harness.as_deref() {
             // Cloud runs its own agents, with your Cloud accounts.
@@ -1299,9 +1934,17 @@ impl Tools {
             Some(raw) => parse_enum("sandbox", raw).map_err(anyhow::Error::msg)?,
             None => SandboxLevel::WorkspaceWrite,
         };
+        // Unasked, it inherits: the broadest of the agent's own modes that is
+        // no wider than this chat's.
+        let modes = harnesses
+            .iter()
+            .find(|h| h.id == harness)
+            .filter(|_| !args.cloud)
+            .map(|info| info.access_modes.as_slice())
+            .unwrap_or_default();
         let asked_access: AccessMode = match args.access.as_deref() {
             Some(raw) => parse_enum("access", raw).map_err(anyhow::Error::msg)?,
-            None => ceiling,
+            None => delegation::inherited_access(ceiling, modes),
         };
         // Never more than this chat's own: lowered, and the reply says so.
         let (sandbox, access, capped) =
@@ -1372,7 +2015,8 @@ impl Tools {
             .as_deref()
             .map(str::trim)
             .filter(|c| !c.is_empty())
-            .map(str::to_owned);
+            .map(str::to_owned)
+            .or_else(|| inherited.as_ref().and_then(|own| own.cwd.clone()));
         // A projectless chat runs in its own scratch folder on a host that
         // creates them; naming it here keeps createChat and the first run
         // in agreement.
@@ -1420,6 +2064,8 @@ impl Tools {
                 .mutate(json!({ "op": "renameChat", "chatId": chat_id, "title": title }))
                 .await?;
         }
+
+        Box::pin(self.note_handed(index, &chat_id, args.title.as_deref(), false)).await;
 
         let signed_out = harnesses
             .iter()
@@ -1474,10 +2120,18 @@ impl Tools {
                 room_gen: None,
                 sleep: None,
             };
-            let delivered = self
-                .deliver(&chat, space.as_ref(), &harnesses, None, prompt, "run")
-                .await?;
+            let wait = args.wait || args.mode == Some(delegation::Mode::Wait);
+            let message_id = uuid::Uuid::new_v4().to_string();
+            // Recorded before it's sent: a turn that ends at once is seen.
+            let task =
+                Box::pin(self.delegate(&chat, &message_id, wait, args.wake, args.title.as_deref())).await?;
+            let delivered =
+                Box::pin(self.deliver(&chat, space.as_ref(), &harnesses, None, prompt, "run", message_id)).await;
+            let delivered = self.sent_or_discard(task.as_ref(), delivered).await?;
             result["sent"] = delivered.receipt;
+            if let Some(task) = &task {
+                task.describe(&mut result, wait);
+            }
             let pending = Arc::new(PendingTurn {
                 baseline: None,
                 start: TurnStart {
@@ -1488,10 +2142,14 @@ impl Tools {
                 .lock()
                 .await
                 .insert(chat.id.clone(), pending.clone());
-            if args.wait {
-                result["turn"] = self
+            if wait {
+                let turn = self
                     .await_pending_turn(&chat, pending, wait_duration(args.timeout_secs))
-                    .await?;
+                    .await;
+                if let Some(task) = &task {
+                    self.after_wait(task, turn.as_ref().ok(), &mut result).await;
+                }
+                result["turn"] = turn?;
             }
         }
         Ok(result)
@@ -1532,7 +2190,8 @@ impl Tools {
         }))
     }
 
-    async fn send_message(&self, args: SendArgs) -> anyhow::Result<Value> {
+    /// `index`: its place in the call.
+    async fn send_message(&self, args: SendArgs, index: usize) -> anyhow::Result<Value> {
         let text = args.text.trim();
         if text.is_empty() {
             anyhow::bail!("text is empty");
@@ -1557,16 +2216,41 @@ impl Tools {
             .as_deref()
             .and_then(|id| spaces.iter().find(|s| s.id == id));
         let baseline = session_for(&sessions, &chat);
-        let mode = args.mode.as_deref().unwrap_or("auto");
+        self.ensure_within_reach(&chat, args.peer).await?;
+        // (`async` and `wait` say how to wait, as create_chat's mode does.)
+        let (mode, wait) = match args.mode.as_deref().unwrap_or("auto") {
+            "async" => ("auto", false),
+            "wait" => ("auto", true),
+            mode => (mode, args.wait),
+        };
         let body = self.attribute(&chat, text).await;
         let mut result = json!({
             "chatId": chat.id,
             "title": chat.title,
         });
+        let message_id = uuid::Uuid::new_v4().to_string();
+        let child = self.is_delegate(&chat);
+        // A held message takes its row's id, so it's recorded once it has one.
+        let mut task = if child && mode != "queue" {
+            self.delegate(&chat, &message_id, wait, args.wake, chat.title.as_deref())
+                .await?
+        } else {
+            None
+        };
         let delivered = self
-            .deliver(&chat, space, &harnesses, baseline.as_ref(), body, mode)
-            .await?;
+            .deliver(&chat, space, &harnesses, baseline.as_ref(), body, mode, message_id)
+            .await;
+        let delivered = self.sent_or_discard(task.as_ref(), delivered).await?;
+        if child && task.is_none() {
+            task = self
+                .delegate(&chat, &delivered.message_id, wait, args.wake, chat.title.as_deref())
+                .await?;
+        }
+        Box::pin(self.note_handed(index, &chat.id, None, true)).await;
         result["sent"] = delivered.receipt;
+        if let Some(task) = &task {
+            task.describe(&mut result, wait);
+        }
         let pending = Arc::new(PendingTurn {
             baseline,
             start: TurnStart {
@@ -1577,19 +2261,22 @@ impl Tools {
             .lock()
             .await
             .insert(chat.id.clone(), pending.clone());
-        if args.wait {
+        if wait {
             // The message is on its way: not being able to watch the turn
             // must not read as not having sent it.
-            result["turn"] = self
+            let turn = self
                 .await_pending_turn(&chat, pending, wait_duration(args.timeout_secs))
-                .await
-                .unwrap_or_else(|error| {
-                    json!({
-                        "outcome": "unknown",
-                        "followError": format!("{error:#}"),
-                        "replies": [],
-                    })
-                });
+                .await;
+            if let Some(task) = &task {
+                self.after_wait(task, turn.as_ref().ok(), &mut result).await;
+            }
+            result["turn"] = turn.unwrap_or_else(|error| {
+                json!({
+                    "outcome": "unknown",
+                    "followError": format!("{error:#}"),
+                    "replies": [],
+                })
+            });
         }
         Ok(result)
     }
@@ -1613,12 +2300,17 @@ impl Tools {
                 .await?
             }
         };
+        self.acknowledge_turn(&chat, &turn).await;
         Ok(json!({ "chatId": chat.id, "title": chat.title, "turn": turn }))
     }
 
     async fn archive_chat(&self, args: ArchiveArgs) -> anyhow::Result<Value> {
         let chat = self.zeron.resolve_chat(&args.chat).await?;
+        self.ensure_within_reach(&chat, args.peer).await?;
         let archived = args.archived.unwrap_or(true);
+        if archived {
+            self.acknowledge_turn(&chat, &json!({ "outcome": "interrupted" })).await;
+        }
         self.zeron
             .mutate(json!({ "op": "setChatArchived", "chatId": chat.id, "archived": archived }))
             .await?;
@@ -1632,7 +2324,17 @@ impl Tools {
             .chat_id
             .clone()
             .context("show_visual only works from an agent Zeron launched in a chat")?;
-        let assets = read_visual_assets(&args.assets).await?;
+        if args.guide {
+            return Ok(json!({ "guide": SHOW_VISUAL_GUIDE }));
+        }
+        if args.script.trim().is_empty() {
+            anyhow::bail!("show_visual requires `script` (or pass `guide: true` to read the API reference)");
+        }
+        if args.title.trim().is_empty() {
+            anyhow::bail!("show_visual requires `title`");
+        }
+        let cwd = self.zeron.origin().cwd.as_deref();
+        let assets = read_visual_assets(&args.assets, cwd).await?;
         let shown = self
             .zeron
             .call(
@@ -1659,7 +2361,8 @@ impl Tools {
             .chat_id
             .clone()
             .context("show_image only works from an agent Zeron launched in a chat")?;
-        let bytes = read_image(&args.path).await?;
+        let cwd = self.zeron.origin().cwd.as_deref();
+        let bytes = read_image(&args.path, cwd).await?;
         let name = std::path::Path::new(&args.path)
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -1711,17 +2414,21 @@ impl Tools {
         }))
     }
 
-    async fn interrupt_chat(&self, args: ChatArgs) -> anyhow::Result<Value> {
+    async fn interrupt_chat(&self, args: ActArgs) -> anyhow::Result<Value> {
         let chat = self.zeron.resolve_chat(&args.chat).await?;
+        self.ensure_within_reach(&chat, args.peer).await?;
         let command_id = self
             .zeron
             .queue_command(&chat.id, &SessionCommandPayload::Interrupt {})
             .await?;
+        // (Its own doing: nothing to tell it of.)
+        self.acknowledge_turn(&chat, &json!({ "outcome": "interrupted" })).await;
         Ok(json!({ "chatId": chat.id, "commandId": command_id }))
     }
 
     async fn respond_to_input(&self, args: RespondArgs) -> anyhow::Result<Value> {
         let chat = self.zeron.resolve_chat(&args.chat).await?;
+        self.ensure_within_reach(&chat, args.peer).await?;
         let request_id = match args.request_id {
             Some(id) => id,
             None => self
@@ -1785,7 +2492,9 @@ impl Tools {
         zeron_proto::agent_messages::agent_message(&label, origin_id, text)
     }
 
-    /// Pick and perform the delivery the composer would.
+    /// Pick and perform the delivery the composer would. The message is
+    /// `new_message_id` (a held one takes its row's id instead).
+    #[allow(clippy::too_many_arguments)]
     async fn deliver(
         &self,
         chat: &Chat,
@@ -1794,6 +2503,7 @@ impl Tools {
         session: Option<&Session>,
         text: String,
         mode: &str,
+        new_message_id: String,
     ) -> anyhow::Result<Delivered> {
         let harness = chat
             .config
@@ -1816,7 +2526,6 @@ impl Tools {
             "run" | "steer" | "queue" => mode,
             other => anyhow::bail!("unknown mode {other:?}; expected auto, run, steer, or queue"),
         };
-        let new_message_id = uuid::Uuid::new_v4().to_string();
         let (id, message_id) = match chosen {
             "run" => {
                 let config = chat.config.clone();
@@ -1850,6 +2559,8 @@ impl Tools {
                     worktree: None,
                     env: Default::default(),
                     extra_mcp: Vec::new(),
+                    system_instructions: None,
+                    disable_native_subagents: false,
                 };
                 let id = self
                     .zeron
@@ -1930,6 +2641,7 @@ impl Tools {
         timeout: Duration,
         start: TurnStart,
     ) -> anyhow::Result<Value> {
+        let _wait_guard = self.enter_blocking_wait();
         let deadline = Instant::now() + timeout;
         let (mut outcome, session) = self
             .zeron
@@ -2068,6 +2780,8 @@ mod tests {
     #[derive(Default)]
     struct World {
         writes: Mutex<Vec<(String, Value)>>,
+        /// Which chat each request became (`NoteHanded`).
+        handed: Mutex<Vec<Value>>,
         dispatch_barrier: Option<tokio::sync::Barrier>,
         beta_parent: Option<String>,
         /// Adds two more chats below Beta: Beta → Gamma → Delta.
@@ -2174,6 +2888,32 @@ mod tests {
                     RpcReply::Value(self.accounts.clone().unwrap())
                 }
                 methods::WATCH_SESSIONS => stream(json!([])),
+                methods::REGISTER_DELEGATED_TASK => {
+                    self.writes.lock().unwrap().push((method.into(), params.clone()));
+                    RpcReply::Value(json!({
+                        "taskId": format!("task-{}", params["childChatId"].as_str().unwrap()),
+                        "parentChatId": params["chatId"], "parentTurnId": "turn",
+                        "childChatId": params["childChatId"], "targetDeviceId": "dev-local",
+                        "messageId": params["messageId"], "harness": "claude-code", "title": "T",
+                        "mode": params["mode"], "status": "queued",
+                        "createdAt": "2026-09-01T00:00:00Z", "updatedAt": "2026-09-01T00:00:00Z",
+                    }))
+                }
+                methods::NOTE_HANDED => {
+                    self.handed.lock().unwrap().push(params.clone());
+                    RpcReply::Value(json!({ "ok": true }))
+                }
+                methods::UPDATE_DELEGATED_TASK => {
+                    self.writes.lock().unwrap().push((method.into(), params.clone()));
+                    RpcReply::Value(json!({ "ok": params["taskId"] != "nope" }))
+                }
+                methods::LIST_DELEGATED_TASKS => RpcReply::Value(json!([{
+                    "taskId": "t1", "parentChatId": "chat-alpha-1", "parentTurnId": "turn",
+                    "childChatId": "chat-beta-2", "targetDeviceId": "dev-remote", "messageId": "m",
+                    "harness": "codex", "title": "Beta", "mode": "async", "status": "running",
+                    "createdAt": "2026-09-01T00:00:00Z", "updatedAt": "2026-09-01T00:00:00Z",
+                    "cohort": "open", "unreachable": true,
+                }])),
                 methods::LIST_HARNESSES if remote => RpcReply::Value(json!([
                     {"id":"codex", "name":"Remote Codex", "installed":true},
                     {"id":"cursor", "name":"Disabled Cursor", "installed":true, "enabled":false}
@@ -2317,12 +3057,12 @@ mod tests {
 
     #[test]
     fn the_show_visual_example_passes_its_own_check() {
-        let start = SHOW_VISUAL_DESCRIPTION.find("local s = ui.state").unwrap();
+        let start = SHOW_VISUAL_GUIDE.find("local s = ui.state").unwrap();
         let end = start
-            + SHOW_VISUAL_DESCRIPTION[start..]
+            + SHOW_VISUAL_GUIDE[start..]
                 .find("\n\nZeron runs the script")
                 .unwrap();
-        let report = zeron_visual::check(&SHOW_VISUAL_DESCRIPTION[start..end], 1).unwrap();
+        let report = zeron_visual::check(&SHOW_VISUAL_GUIDE[start..end], 1).unwrap();
         assert_eq!(report.interactions, 2, "both tabs");
     }
 
@@ -2352,8 +3092,21 @@ mod tests {
         assert!(inside.has("show_visual"));
         // The guidance names every color the runtime accepts.
         for name in zeron_visual::TOKEN_NAMES {
-            assert!(SHOW_VISUAL_DESCRIPTION.contains(name), "{name}");
+            assert!(SHOW_VISUAL_GUIDE.contains(name), "{name}");
         }
+        // First-use guide mode returns the complete Luau API reference on demand.
+        let guide = inside
+            .call("show_visual", json!({ "guide": true }))
+            .await
+            .unwrap();
+        assert_eq!(guide["guide"], SHOW_VISUAL_GUIDE);
+        // Keeping show_visual's schema compact ensures the entire Zeron toolset
+        // fits comfortably under Antigravity's ~60 KiB eager budget.
+        let total_bytes = serde_json::to_vec(&inside.list_all().await).unwrap().len();
+        assert!(
+            total_bytes < 48_000,
+            "zeron tools/list payload is {total_bytes} bytes — keep under 48 KB for eager-budget headroom"
+        );
         let shown = inside
             .call(
                 "show_visual",
@@ -2601,6 +3354,7 @@ mod tests {
             running_background_tasks: 0,
             background_tasks: Vec::new(),
             waiting: None,
+            blocked_on_wait: false,
         };
         // No mid-turn capability is required for a live mailbox delivery.
         let sent = tools
@@ -2611,6 +3365,7 @@ mod tests {
                 Some(&session),
                 "follow up".into(),
                 "auto",
+                "m1".into(),
             )
             .await
             .unwrap();
@@ -2696,6 +3451,209 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("no chat matches"), "{err}");
+    }
+
+    fn parent_tools(world: &Arc<World>, chat: &str) -> Tools {
+        tools(
+            world.clone(),
+            Origin {
+                chat_id: Some(chat.into()),
+                device_id: Some("dev-local".into()),
+                delegation: Delegation::Parent,
+                ..Default::default()
+            },
+        )
+    }
+
+    fn methods_written(world: &World) -> Vec<String> {
+        world.writes.lock().unwrap().iter().map(|(m, _)| m.clone()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_delegated_chat_returns_at_once_and_is_recorded_before_its_prompt_goes() {
+        let world = Arc::new(World::default());
+        let tools = parent_tools(&world, "chat-alpha-1");
+        let made = tools
+            .call("create_chat", json!({ "prompt": "do it", "title": "Parser", "wake": "all" }))
+            .await
+            .unwrap();
+        let child = made["chatId"].as_str().unwrap();
+        assert_eq!(made["taskId"], format!("task-{child}"));
+        assert_eq!(made["status"], "running");
+        assert!(made.get("turn").is_none());
+        let writes = world.writes.lock().unwrap().clone();
+        let at = |method: &str| writes.iter().position(|(m, _)| m == method).unwrap();
+        assert!(at(methods::REGISTER_DELEGATED_TASK) < at(methods::QUEUE_COMMAND));
+        let (_, registered) = &writes[at(methods::REGISTER_DELEGATED_TASK)];
+        let (_, sent) = &writes[at(methods::QUEUE_COMMAND)];
+        assert_eq!(registered["chatId"], "chat-alpha-1");
+        assert_eq!(registered["mode"], "async");
+        assert_eq!(registered["completionWake"], "settledOnly");
+        assert_eq!(registered["messageId"], sent["command"]["messageId"]);
+    }
+
+    /// With no place named, a delegate works where its parent does; a place,
+    /// another device, or another kind of chat is its own.
+    #[tokio::test]
+    async fn a_delegate_works_in_its_parents_folder_unless_told_where() {
+        let world = Arc::new(World {
+            extra_chats: vec![json!({
+                "id": "chat-tree-7", "deviceId": "dev-local", "title": "Tree", "archived": false,
+                "spaceId": "space-1", "cwd": "/repo/comet-worktree", "createdAt": "2026-09-01T00:00:00Z",
+                "config": { "harness": "claude-code", "model": null, "reasoning": null, "sandbox": "workspace-write" },
+            })],
+            ..Default::default()
+        });
+        let tools = parent_tools(&world, "chat-tree-7");
+        let made = |args: Value| {
+            let (tools, world) = (&tools, world.clone());
+            async move {
+                tools.call("create_chat", args).await.unwrap();
+                let writes = world.writes.lock().unwrap();
+                writes
+                    .iter()
+                    .rev()
+                    .find(|(m, p)| m == methods::MUTATE && p["op"] == "createChat")
+                    .unwrap()
+                    .1
+                    .clone()
+            }
+        };
+        let here = made(json!({ "title": "x" })).await;
+        assert_eq!((here["spaceId"].as_str(), here["cwd"].as_str()), (Some("space-1"), Some("/repo/comet-worktree")));
+        let elsewhere = made(json!({ "title": "x", "cwd": "/tmp/y" })).await;
+        assert_eq!(elsewhere["cwd"], "/tmp/y");
+        let remote = made(json!({ "title": "x", "device": "dev-remote", "harness": "codex" })).await;
+        assert!(remote.get("spaceId").is_none() && remote["cwd"] != "/repo/comet-worktree", "{remote}");
+        let alone = made(json!({ "title": "x", "kind": "chat" })).await;
+        assert!(alone.get("spaceId").is_none(), "{alone}");
+    }
+
+    /// Each request says which chat it became, at its place in the call.
+    #[tokio::test]
+    async fn a_batch_says_which_chat_each_request_became() {
+        let world = Arc::new(World::default());
+        let tools = parent_tools(&world, "chat-alpha-1");
+        let made = tools
+            .call("create_chats", json!({ "requests": [{ "title": "A" }, { "title": "B", "model": "nope" }, { "title": "C" }] }))
+            .await
+            .unwrap();
+        let mut noted: Vec<(u64, Value, Value)> = world
+            .handed
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|p| (p["index"].as_u64().unwrap(), p["title"].clone(), p["handedChatId"].clone()))
+            .collect();
+        noted.sort_by_key(|(index, ..)| *index);
+        assert_eq!(noted.len(), 2, "the one refused became nothing");
+        assert_eq!((noted[0].0, &noted[0].1), (0, &json!("A")));
+        assert_eq!((noted[1].0, &noted[1].1), (2, &json!("C")));
+        assert_eq!(noted[1].2, made["results"][2]["result"]["chatId"]);
+    }
+
+    #[tokio::test]
+    async fn only_a_subagent_with_a_prompt_is_a_task_and_only_where_its_on() {
+        let world = Arc::new(World::default());
+        let tools = parent_tools(&world, "chat-alpha-1");
+        for args in [
+            json!({ "title": "no prompt" }),
+            json!({ "kind": "side", "prompt": "chat with them" }),
+            json!({ "kind": "chat", "prompt": "on its own" }),
+        ] {
+            let made = tools.call("create_chat", args).await.unwrap();
+            assert!(made.get("taskId").is_none(), "{made}");
+        }
+        let off = self::tools(
+            world.clone(),
+            Origin { chat_id: Some("chat-alpha-1".into()), ..Default::default() },
+        );
+        let made = off.call("create_chat", json!({ "prompt": "as before" })).await.unwrap();
+        assert!(made.get("taskId").is_none());
+        assert!(!methods_written(&world).contains(&methods::REGISTER_DELEGATED_TASK.to_owned()));
+        assert!(!off.has("task_status") && !off.has("cancel_task"));
+        let schema = |tools: &Tools| {
+            tools.list().into_iter().find(|t| t.name == "create_chat").unwrap().input_schema["properties"].clone()
+        };
+        assert!(schema(&off).get("mode").is_none() && schema(&off).get("wait").is_some());
+        assert!(schema(&tools).get("mode").is_some() && schema(&tools).get("wait").is_none());
+    }
+
+    #[tokio::test]
+    async fn an_agent_works_with_its_own_children_unless_it_says_why_not() {
+        let world = Arc::new(World {
+            beta_parent: Some("chat-alpha-1".into()),
+            extra_chats: vec![json!({
+                "id": "chat-other-9", "deviceId": "dev-remote", "title": "Other", "archived": false,
+                "spaceId": "space-remote", "createdAt": "2026-09-01T00:00:00Z",
+                "config": { "harness": "codex", "model": null, "reasoning": null, "sandbox": "workspace-write" },
+            })],
+            ..Default::default()
+        });
+        let parent = parent_tools(&world, "chat-alpha-1");
+        for (tool, args) in [
+            ("send_message", json!({ "chat": "Other", "text": "hi" })),
+            ("interrupt_chat", json!({ "chat": "Other" })),
+            ("archive_chat", json!({ "chat": "Other" })),
+        ] {
+            let refused = parent.call(tool, args.clone()).await.unwrap_err();
+            assert!(refused.contains("isn't your child"), "{tool}: {refused}");
+            let mut peer = args;
+            peer["peer"] = json!(true);
+            parent.call(tool, peer).await.unwrap_or_else(|e| panic!("{tool}: {e}"));
+        }
+        assert!(
+            !methods_written(&world).contains(&methods::REGISTER_DELEGATED_TASK.to_owned()),
+            "another chat's turn wakes nobody here"
+        );
+        // Reading is open to all; its own child needs no flag.
+        parent.call("get_chat", json!({ "chat": "Other" })).await.unwrap();
+        parent.call("send_message", json!({ "chat": "Beta", "text": "more" })).await.unwrap();
+        let child = tools(
+            world.clone(),
+            Origin {
+                chat_id: Some("chat-beta-2".into()),
+                delegation: Delegation::Child,
+                ..Default::default()
+            },
+        );
+        // A child's result reaches its parent by itself: it's told so, and
+        // messages it only when it says it must.
+        let told = child.call("send_message", json!({ "chat": "Alpha", "text": "done: 3" })).await.unwrap_err();
+        assert!(told.contains("final reply goes back"), "{told}");
+        child
+            .call("send_message", json!({ "chat": "Alpha", "text": "stuck", "peer": true }))
+            .await
+            .unwrap();
+        child.call("send_message", json!({ "chat": "Other", "text": "hi" })).await.unwrap_err();
+    }
+
+    #[tokio::test]
+    async fn a_wait_that_gives_up_goes_on_in_the_background() {
+        let world = Arc::new(World::default());
+        let tools = parent_tools(&world, "chat-alpha-1");
+        let made = tools
+            .call("create_chat", json!({ "prompt": "slow", "mode": "wait", "timeout_secs": 1 }))
+            .await
+            .unwrap();
+        assert_eq!(made["turn"]["outcome"], "timedOut");
+        assert!(made["note"].as_str().unwrap().contains("woken"));
+        let writes = world.writes.lock().unwrap().clone();
+        let updated = writes.iter().find(|(m, _)| m == methods::UPDATE_DELEGATED_TASK).unwrap();
+        assert_eq!(updated.1["action"], "async");
+    }
+
+    #[tokio::test]
+    async fn tasks_are_listed_and_cancelled_by_id() {
+        let world = Arc::new(World::default());
+        let tools = parent_tools(&world, "chat-alpha-1");
+        let listed = tools.call("task_status", json!({})).await.unwrap();
+        assert_eq!(listed["tasks"][0]["taskId"], "t1");
+        assert_eq!(listed["tasks"][0]["unreachable"], true);
+        tools.call("task_status", json!({ "task": "nope" })).await.unwrap_err();
+        let cancelled = tools.call("cancel_task", json!({ "task": "t1" })).await.unwrap();
+        assert_eq!(cancelled["status"], "cancelled");
+        tools.call("cancel_task", json!({ "task": "nope" })).await.unwrap_err();
     }
 
     #[tokio::test]
@@ -3834,5 +4792,222 @@ mod tests {
             whoami["result"]["structuredContent"]["localDeviceId"],
             "dev-local"
         );
+    }
+
+    #[tokio::test]
+    async fn pooled_mcp_meta_tools_and_dynamic_instructions() {
+        use crate::pool::{
+            ExternalMcpPool, PoolFuture, PooledCallResult, PooledServerInfo, PooledToolSchema,
+            PooledToolSummary,
+        };
+
+        struct FakePool;
+
+        impl ExternalMcpPool for FakePool {
+            fn list_servers(&self) -> PoolFuture<Vec<PooledServerInfo>> {
+                Box::pin(async {
+                    vec![
+                        PooledServerInfo {
+                            id: "srv-slack".into(),
+                            agent_name: "slack".into(),
+                            name: "Slack".into(),
+                            account: None,
+                            status: "connected".into(),
+                            transport: "http".into(),
+                            ready: true,
+                            tool_count: Some(2),
+                            error: None,
+                        },
+                        PooledServerInfo {
+                            id: "srv-linear".into(),
+                            agent_name: "linear".into(),
+                            name: "Linear".into(),
+                            account: None,
+                            status: "needsAuth".into(),
+                            transport: "http".into(),
+                            ready: false,
+                            tool_count: None,
+                            error: None,
+                        },
+                    ]
+                })
+            }
+
+            fn ready_server_names(&self) -> Vec<String> {
+                vec!["slack".into()]
+            }
+
+            fn list_tools(
+                &self,
+                _scope: &crate::pool::SessionScope,
+                server: Option<String>,
+                search: Option<String>,
+                _refresh: bool,
+            ) -> PoolFuture<Result<Vec<PooledToolSummary>, String>> {
+                Box::pin(async move {
+                    let all = vec![
+                        PooledToolSummary {
+                            server: "slack".into(),
+                            name: "slack_send_message".into(),
+                            description: "Send a message to a Slack channel".into(),
+                        },
+                        PooledToolSummary {
+                            server: "slack".into(),
+                            name: "slack_add_reaction".into(),
+                            description: "Add an emoji reaction".into(),
+                        },
+                    ];
+                    let needle = search.map(|s| s.to_ascii_lowercase());
+                    Ok(all
+                        .into_iter()
+                        .filter(|t| server.as_deref().is_none_or(|s| t.server == s))
+                        .filter(|t| {
+                            needle.as_deref().is_none_or(|q| {
+                                t.name.to_ascii_lowercase().contains(q)
+                                    || t.description.to_ascii_lowercase().contains(q)
+                            })
+                        })
+                        .collect())
+                })
+            }
+
+            fn tool_schema(
+                &self,
+                _scope: &crate::pool::SessionScope,
+                server: String,
+                tool: String,
+            ) -> PoolFuture<Result<PooledToolSchema, String>> {
+                Box::pin(async move {
+                    if server == "slack" && tool == "slack_send_message" {
+                        Ok(PooledToolSchema {
+                            server,
+                            name: tool,
+                            description: "Send a message to a Slack channel".into(),
+                            input_schema: json!({
+                                "type": "object",
+                                "properties": {
+                                    "channel": { "type": "string" },
+                                    "text": { "type": "string" }
+                                },
+                                "required": ["channel", "text"]
+                            }),
+                        })
+                    } else {
+                        Err(format!("unknown tool {server}:{tool}"))
+                    }
+                })
+            }
+
+            fn call_tool(
+                &self,
+                _scope: &crate::pool::SessionScope,
+                server: String,
+                tool: String,
+                arguments: Value,
+            ) -> PoolFuture<Result<PooledCallResult, String>> {
+                Box::pin(async move {
+                    if server == "slack" && tool == "slack_send_message" {
+                        if arguments.get("text").and_then(Value::as_str) == Some("boom") {
+                            return Ok(PooledCallResult {
+                                content: vec![json!({"type": "text", "text": "channel_not_found"})],
+                                structured_content: None,
+                                is_error: true,
+                            });
+                        }
+                        Ok(PooledCallResult {
+                            content: vec![json!({"type": "text", "text": "ok"})],
+                            structured_content: Some(json!({"ts": "123.456", "echo": arguments})),
+                            is_error: false,
+                        })
+                    } else {
+                        Err(format!("unknown tool {server}:{tool}"))
+                    }
+                })
+            }
+        }
+
+        let world = Arc::new(World::default());
+        // Without a pool, mcp_tools / mcp_call are omitted from tools/list.
+        let plain = tools(world.clone(), Origin::default());
+        let plain_list =
+            crate::jsonrpc::handle_request(&plain, json!(1), "tools/list", Value::Null).await;
+        let plain_names: Vec<&str> = plain_list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert!(!plain_names.contains(&"mcp_tools"));
+        assert!(!plain_names.contains(&"mcp_call"));
+
+        // With a pool, mcp_tools / mcp_call are exposed and initialize lists
+        // connected external servers plus CLI instructions.
+        let client = memory_client(world);
+        let pooled = Tools::with_pool(
+            Arc::new(Zeron::with_client(client, Origin::default())),
+            Some(Arc::new(FakePool)),
+        );
+        let pooled_list =
+            crate::jsonrpc::handle_request(&pooled, json!(2), "tools/list", Value::Null).await;
+        let pooled_bytes = serde_json::to_vec(&pooled_list["result"]["tools"]).unwrap().len();
+        assert!(
+            pooled_bytes < 48_000,
+            "tools/list with pooled meta-tools must stay well under Antigravity's eager cap, got {pooled_bytes} bytes"
+        );
+        let pooled_names: Vec<&str> = pooled_list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert!(pooled_names.contains(&"mcp_tools"));
+        assert!(pooled_names.contains(&"mcp_call"));
+
+        let init = crate::jsonrpc::handle_request(&pooled, json!(1), "initialize", json!({})).await;
+        let instructions = init["result"]["instructions"].as_str().unwrap();
+        assert!(
+            instructions.contains("slack"),
+            "connected external server must be named in instructions: {instructions}"
+        );
+        assert!(
+            instructions.contains("zeron mcp"),
+            "CLI instructions must be included: {instructions}"
+        );
+
+        // Search via mcp_tools
+        let listed = pooled
+            .call("mcp_tools", json!({ "server": "slack", "search": "send" }))
+            .await
+            .unwrap();
+        let found = listed["tools"].as_array().unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0]["name"], "slack_send_message");
+
+        // Full schema lookup requires server + tool
+        assert!(pooled.call("mcp_tools", json!({ "tool": "slack_send_message" })).await.is_err());
+        let schema = pooled
+            .call("mcp_tools", json!({ "server": "slack", "tool": "slack_send_message" }))
+            .await
+            .unwrap();
+        assert_eq!(schema["inputSchema"]["required"], json!(["channel", "text"]));
+
+        // Call succeeds and surfaces upstream isError cleanly
+        let ok = pooled
+            .call(
+                "mcp_call",
+                json!({ "server": "slack", "tool": "slack_send_message", "arguments": { "channel": "C1", "text": "hi" } }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok["structuredContent"]["ts"], "123.456");
+
+        let err = pooled
+            .call(
+                "mcp_call",
+                json!({ "server": "slack", "tool": "slack_send_message", "arguments": { "channel": "C1", "text": "boom" } }),
+            )
+            .await
+            .unwrap_err();
+        assert!(err.contains("channel_not_found"), "unexpected err: {err}");
     }
 }

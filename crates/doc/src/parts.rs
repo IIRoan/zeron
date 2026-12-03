@@ -326,6 +326,22 @@ pub enum MessagePart {
         /// its verdict (approved, denied, timed out) with its risk and why.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         review: Option<ToolReview>,
+        /// The chats a Zeron `create_chat(s)` or `send_message(s)` started or
+        /// sent to: one per request, in order, empty where one failed (or
+        /// isn't there yet).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        chats: Vec<String>,
+        /// True when authenticated engine-side CLI dispatch metadata or CLI
+        /// command recognition marked this tool execution private so its raw
+        /// arguments, shell output tail, exit code, and sidecar payload stay
+        /// suppressed across live folding, history replay, and doc rebuild.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        privacy_suppressed: bool,
+        /// Host-minted unique execution key binding this transcript tool part
+        /// to its exact journal exchange and persisted output-release decision.
+        /// Prevents cross-subagent or cross-run provider-local `id` collisions.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        execution_key: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     Input {
@@ -518,13 +534,35 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
             }
         }
         AgentEvent::ToolCall { id, call } => {
-            if let Some(existing) = out.iter_mut().find_map(|p| match p {
+            let is_zeron_cli = matches!(
+                call,
+                ToolCall::Exec { command }
+                    if zeron_proto::delegation::contains_zeron_cli_invocation(command)
+            );
+            // Update an open (unresolved) part in place for live adapter
+            // refreshes, and always update the singleton live plan chip in
+            // place. If an earlier part with the same provider-local `id` has
+            // already resolved, push a NEW part so reused IDs within one
+            // segment never overwrite a completed execution or share its key.
+            if let Some((existing, suppressed)) = out.iter_mut().rev().find_map(|p| match p {
                 MessagePart::Tool {
-                    id: pid, call: c, ..
-                } if pid == id => Some(c),
+                    id: pid,
+                    call: c,
+                    resolved,
+                    privacy_suppressed,
+                    ..
+                } if pid == id && (!*resolved || id == zeron_proto::LIVE_PLAN_TOOL_ID) => {
+                    Some((c, privacy_suppressed))
+                }
                 _ => None,
             }) {
-                *existing = call.clone();
+                // Once authenticated CLI privacy suppression has stamped or
+                // redacted this execution, a later harness refresh must not
+                // restore raw opaque command arguments.
+                if !*suppressed {
+                    *existing = call.clone();
+                    *suppressed = is_zeron_cli;
+                }
             } else {
                 out.push(MessagePart::Tool {
                     id: id.clone(),
@@ -545,22 +583,49 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
                     output_truncated: false,
                     output_lines: None,
                     review: None,
+                    chats: Vec::new(),
+                    privacy_suppressed: is_zeron_cli,
+                    execution_key: None,
                 });
+            }
+        }
+        AgentEvent::Handed {
+            index,
+            chat_id,
+            title,
+            message,
+        } => {
+            use zeron_proto::delegation::{DelegatingKind, delegating};
+            // The latest call it can be: still missing that request's chat,
+            // and (created) asking for that title.
+            for p in out.iter_mut().rev() {
+                let MessagePart::Tool { call, chats, .. } = p else { continue };
+                let Some((kind, requests)) = delegating(call) else { continue };
+                let Some(request) = requests.get(*index) else { continue };
+                let fits = (kind == DelegatingKind::Message) == *message
+                    && (*message
+                        || request.title.is_none()
+                        // (A kept title is cut short: `delegation::badge`.)
+                        || title.as_deref().is_some_and(|t| t.starts_with(request.title.as_deref().unwrap_or_default())))
+                    && chats.get(*index).is_none_or(String::is_empty);
+                if fits {
+                    if chats.len() < requests.len() {
+                        chats.resize(requests.len(), String::new());
+                    }
+                    chats[*index] = chat_id.clone();
+                    break;
+                }
             }
         }
         AgentEvent::ToolReviewed { id, review } => {
             // (A review names a call already shown; one for a call that
             // isn't, a network check with no call, has nowhere to go.)
-            for p in out.iter_mut() {
-                if let MessagePart::Tool {
-                    id: pid,
-                    review: slot,
-                    ..
-                } = p
-                    && pid == id
-                {
-                    *slot = Some(review.clone());
-                }
+            if let Some(MessagePart::Tool { review: slot, .. }) = out
+                .iter_mut()
+                .rev()
+                .find(|p| matches!(p, MessagePart::Tool { id: pid, .. } if pid == id))
+            {
+                *slot = Some(review.clone());
             }
         }
         AgentEvent::ToolResult {
@@ -572,9 +637,28 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
             exit_code,
             ..
         } => {
-            for p in out.iter_mut() {
-                if let MessagePart::Tool {
-                    id: pid,
+            // Route to the newest unresolved part matching `id` (or fall back
+            // to the newest matching part on a duplicate result update) so
+            // reusing a completed provider-local ID never overwrites the
+            // earlier finished execution.
+            let target_idx = out
+                .iter()
+                .rposition(|p| {
+                    matches!(
+                        p,
+                        MessagePart::Tool {
+                            id: pid,
+                            resolved: false,
+                            ..
+                        } if pid == id
+                    )
+                })
+                .or_else(|| {
+                    out.iter()
+                        .rposition(|p| matches!(p, MessagePart::Tool { id: pid, .. } if pid == id))
+                });
+            if let Some(idx) = target_idx
+                && let MessagePart::Tool {
                     call,
                     is_error: e,
                     resolved,
@@ -586,10 +670,21 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
                     exit_code: exit_slot,
                     output_truncated,
                     output_lines,
+                    chats,
+                    privacy_suppressed,
                     ..
-                } = p
-                    && pid == id
-                {
+                } = &mut out[idx]
+            {
+                    // Which chats it started or sent to is all of a Zeron
+                    // call's result the doc keeps: what a viewer opens. (Said
+                    // as it went, [`AgentEvent::Handed`]; from the result
+                    // where a run's Zeron server was older.)
+                    if chats.is_empty()
+                        && let Some(output) = output.as_deref()
+                        && zeron_proto::delegation::delegating(call).is_some()
+                    {
+                        *chats = zeron_proto::delegation::result_chats(output);
+                    }
                     *e = *is_error;
                     *resolved = true;
                     // Tool OUTPUTS never enter the doc (2026-08-10 product
@@ -611,13 +706,22 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
                     // output stays in the host's run journal, never synced;
                     // a reader who expands it asks the host for it
                     // (`ReadToolOutput`, redacted the same way).
+                    let is_zeron_cli = matches!(
+                        call,
+                        ToolCall::Exec { command }
+                            if zeron_proto::delegation::contains_zeron_cli_invocation(command)
+                    );
+                    let suppress = *privacy_suppressed || is_zeron_cli;
+                    if suppress {
+                        *privacy_suppressed = true;
+                    }
                     let tail = match (&*call, output.as_deref()) {
-                        (ToolCall::Exec { command }, Some(output)) => {
+                        (ToolCall::Exec { command }, Some(output)) if !suppress => {
                             command_output_tail(command, output)
                         }
                         _ => None,
                     };
-                    *exit_slot = if matches!(call, ToolCall::Exec { .. }) {
+                    *exit_slot = if matches!(call, ToolCall::Exec { .. }) && !suppress {
                         *exit_code
                     } else {
                         None
@@ -643,7 +747,6 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
                     if !preview_paths.is_empty() {
                         *stored = preview_paths.clone();
                     }
-                }
             }
         }
         AgentEvent::InputRequested {
@@ -823,12 +926,72 @@ pub fn sidecar_payload(event: &AgentEvent) -> Option<SidecarPayload> {
 /// Render-only privacy policy — strip heavy/sensitive tool inputs before a call enters the doc.
 ///
 /// Keeps: command / path / pattern / url / query / todo items / server+tool names,
-/// and a subagent spawn's model/type (see [`spawn_badge`] — a couple of short
-/// identifiers the chip names the child by).
+/// a subagent spawn's model/type (see [`spawn_badge`] — a couple of short
+/// identifiers the chip names the child by), and whom a Zeron call delegates
+/// to (see [`zeron_proto::delegation::badge`]: titles, agents and recipients,
+/// never a prompt or a message).
 /// Drops: WriteFile content, EditFile old/new strings, WebFetch prompt, Mcp/Unknown input.
 /// Full inputs remain only in the host's local run journal. Idempotent.
 pub fn sanitize_tool_call(call: &ToolCall) -> ToolCall {
+    // Normalize the 2-tool compact bridge (`zeron_call`) to its canonical
+    // `(server, tool)` so the sanitized chip retains identity across repeated
+    // folds/sanitizations and only ever keeps allowed delegation badge fields.
+    if let Some((server, tool, _)) = zeron_proto::delegation::unwrap_compact_bridge(call) {
+        let input = if server == "zeron" {
+            zeron_proto::delegation::badge(call)
+        } else {
+            None
+        };
+        return ToolCall::Mcp {
+            server,
+            tool,
+            input,
+        };
+    }
+
     match call {
+        ToolCall::Exec { command } => match zeron_proto::delegation::parse_zeron_cli_command(command)
+        {
+            Some(zeron_proto::delegation::ZeronCliCommand::Direct(inv)) => match inv {
+                zeron_proto::delegation::ZeronCliInvocation::ToolCall { tool, .. } => {
+                    ToolCall::Mcp {
+                        server: "zeron".into(),
+                        tool,
+                        input: zeron_proto::delegation::badge(call),
+                    }
+                }
+                zeron_proto::delegation::ZeronCliInvocation::ToolOther { subcommand } => {
+                    ToolCall::Mcp {
+                        server: "zeron".into(),
+                        tool: format!("tool.{subcommand}"),
+                        input: None,
+                    }
+                }
+                zeron_proto::delegation::ZeronCliInvocation::McpCall { server, tool } => {
+                    ToolCall::Mcp {
+                        server,
+                        tool,
+                        input: None,
+                    }
+                }
+                zeron_proto::delegation::ZeronCliInvocation::McpOther { subcommand } => {
+                    ToolCall::Mcp {
+                        server: "mcp".into(),
+                        tool: subcommand,
+                        input: None,
+                    }
+                }
+                zeron_proto::delegation::ZeronCliInvocation::Ambiguous => ToolCall::Exec {
+                    command: "zeron [redacted]".into(),
+                },
+            },
+            Some(zeron_proto::delegation::ZeronCliCommand::Embedded(invs)) => ToolCall::Exec {
+                command: zeron_proto::delegation::redact_zeron_cli_command(&invs),
+            },
+            None => ToolCall::Exec {
+                command: command.clone(),
+            },
+        },
         ToolCall::WriteFile { path, .. } => ToolCall::WriteFile {
             path: path.clone(),
             content: None,
@@ -845,17 +1008,17 @@ pub fn sanitize_tool_call(call: &ToolCall) -> ToolCall {
         ToolCall::Mcp { server, tool, .. } => ToolCall::Mcp {
             server: server.clone(),
             tool: tool.clone(),
-            input: spawn_badge(call),
+            input: spawn_badge(call).or_else(|| zeron_proto::delegation::badge(call)),
         },
         ToolCall::Unknown { name, .. } => ToolCall::Unknown {
             name: name.clone(),
-            input: spawn_badge(call),
+            input: spawn_badge(call).or_else(|| zeron_proto::delegation::badge(call)),
         },
         other => other.clone(),
     }
 }
 
-/// The only slice of a tool input allowed into the doc: a subagent spawn's
+/// The slice of a harness's own spawn allowed into the doc: its
 /// [`SUBAGENT_INPUT_KEEP`] keys, so the chip can say WHICH model the child
 /// runs on (`Agent · haiku`) without the reader opening the subagent tab.
 ///
@@ -1258,6 +1421,81 @@ mod tests {
     }
 
     #[test]
+    fn reusing_completed_tool_id_within_segment_creates_distinct_part() {
+        let mut parts = Vec::new();
+        fold_event_into_parts(
+            &mut parts,
+            &AgentEvent::ToolCall {
+                id: "t1".into(),
+                call: ToolCall::Exec {
+                    command: "echo first".into(),
+                },
+            },
+        );
+        if let MessagePart::Tool { execution_key, .. } = &mut parts[0] {
+            *execution_key = Some("exec-key-1".into());
+        }
+        fold_event_into_parts(
+            &mut parts,
+            &AgentEvent::ToolResult {
+                id: "t1".into(),
+                is_error: false,
+                output: Some("OUT_ONE".into()),
+                diff: None,
+                preview_paths: Vec::new(),
+                image_payloads: Vec::new(),
+                exit_code: Some(0),
+            },
+        );
+        // Reusing completed ID "t1" in the same segment MUST push a second part
+        // without overwriting the first part or reusing its execution_key.
+        fold_event_into_parts(
+            &mut parts,
+            &AgentEvent::ToolCall {
+                id: "t1".into(),
+                call: ToolCall::Exec {
+                    command: "echo second".into(),
+                },
+            },
+        );
+        assert_eq!(parts.len(), 2);
+        if let MessagePart::Tool { execution_key, .. } = &mut parts[1] {
+            assert!(execution_key.is_none());
+            *execution_key = Some("exec-key-2".into());
+        }
+        fold_event_into_parts(
+            &mut parts,
+            &AgentEvent::ToolResult {
+                id: "t1".into(),
+                is_error: false,
+                output: Some("OUT_TWO".into()),
+                diff: None,
+                preview_paths: Vec::new(),
+                image_payloads: Vec::new(),
+                exit_code: Some(0),
+            },
+        );
+        assert!(matches!(
+            &parts[0],
+            MessagePart::Tool {
+                call: ToolCall::Exec { command },
+                output: Some(out),
+                execution_key: Some(k),
+                ..
+            } if command == "echo first" && out.contains("OUT_ONE") && k == "exec-key-1"
+        ));
+        assert!(matches!(
+            &parts[1],
+            MessagePart::Tool {
+                call: ToolCall::Exec { command },
+                output: Some(out),
+                execution_key: Some(k),
+                ..
+            } if command == "echo second" && out.contains("OUT_TWO") && k == "exec-key-2"
+        ));
+    }
+
+    #[test]
     fn tool_result_preview_paths_stick_and_an_empty_result_does_not_wipe_them() {
         let mut parts = Vec::new();
         fold_event_into_parts(
@@ -1416,6 +1654,9 @@ mod tests {
                 output_truncated: false,
                 output_lines: None,
                 review: None,
+                chats: Vec::new(),
+                privacy_suppressed: false,
+                execution_key: None,
             },
         ];
         let chunks = split_parts(&parts);
@@ -1995,5 +2236,262 @@ mod tests {
         .unwrap();
         assert_eq!(payload.part_id, "t");
         assert_eq!(payload.output.as_deref(), Some("full output"));
+    }
+
+    /// A Zeron call that starts chats keeps whom it starts and which chats
+    /// they are, and nothing it told them.
+    #[test]
+    fn a_delegating_call_keeps_who_and_never_what() {
+        let call = ToolCall::Mcp {
+            server: "zeron".into(),
+            tool: "create_chats".into(),
+            input: Some(serde_json::json!({ "requests": [
+                { "title": "Audit", "harness": "codex", "prompt": "the secret plan", "cwd": "/home/me" },
+                { "prompt": "only words" },
+            ] })),
+        };
+        let kept = sanitize_tool_call(&call);
+        assert_eq!(sanitize_tool_call(&kept), kept, "idempotent");
+        let json = serde_json::to_string(&kept).unwrap();
+        assert!(json.contains("Audit") && json.contains("codex"), "{json}");
+        assert!(!json.contains("secret") && !json.contains("only words") && !json.contains("/home/me"), "{json}");
+        let sent = sanitize_tool_call(&ToolCall::Mcp {
+            server: "zeron".into(),
+            tool: "send_message".into(),
+            input: Some(serde_json::json!({ "chat": "Audit", "text": "the secret plan" })),
+        });
+        let json = serde_json::to_string(&sent).unwrap();
+        assert!(json.contains("Audit") && !json.contains("secret"), "{json}");
+
+        let mut parts = Vec::new();
+        fold_event_into_parts(&mut parts, &AgentEvent::ToolCall { id: "t".into(), call });
+        fold_event_into_parts(
+            &mut parts,
+            &AgentEvent::ToolResult {
+                id: "t".into(),
+                is_error: false,
+                output: Some(
+                    serde_json::json!({ "results": [
+                        { "index": 0, "isError": false, "result": { "chatId": "c1", "taskId": "x" } },
+                        { "index": 1, "isError": true, "error": "no" },
+                    ] })
+                    .to_string(),
+                ),
+                diff: None,
+                preview_paths: Vec::new(),
+                image_payloads: Vec::new(),
+                exit_code: None,
+            },
+        );
+        let MessagePart::Tool { chats, output, .. } = &parts[0] else { panic!("{parts:?}") };
+        assert_eq!(chats, &["c1", ""]);
+        assert!(output.is_none());
+    }
+
+    /// Zeron's server says which chat each request became, in any order,
+    /// before the call returns.
+    #[test]
+    fn handed_chats_land_on_their_requests() {
+        let call = |tool: &str, input| ToolCall::Mcp {
+            server: "zeron".into(),
+            tool: tool.into(),
+            input: Some(input),
+        };
+        let mut parts = Vec::new();
+        for (id, call) in [
+            ("one", call("create_chat", serde_json::json!({ "title": "Lone", "prompt": "p" }))),
+            ("two", call("create_chats", serde_json::json!({ "requests": [{ "title": "A" }, { "title": "B" }] }))),
+            ("say", call("send_message", serde_json::json!({ "chat": "A", "text": "t" }))),
+        ] {
+            fold_event_into_parts(&mut parts, &AgentEvent::ToolCall { id: id.into(), call });
+        }
+        for (index, chat, title) in [(1, "cb", "B"), (0, "ca", "A"), (0, "cl", "Lone")] {
+            fold_event_into_parts(
+                &mut parts,
+                &AgentEvent::Handed { index, chat_id: chat.into(), title: Some(title.into()), message: false },
+            );
+        }
+        fold_event_into_parts(
+            &mut parts,
+            &AgentEvent::Handed { index: 0, chat_id: "ca".into(), title: None, message: true },
+        );
+        let chats: Vec<_> = parts
+            .iter()
+            .map(|p| match p {
+                MessagePart::Tool { chats, .. } => chats.clone(),
+                _ => panic!("{p:?}"),
+            })
+            .collect();
+        assert_eq!(chats, [vec!["cl".to_owned()], vec!["ca".to_owned(), "cb".to_owned()], vec!["ca".to_owned()]]);
+    }
+
+    #[test]
+    fn cli_and_compact_bridge_calls_strip_private_args_and_outputs_idempotently() {
+        // 1. CLI delegation call with inline private prompt -> normalized to Mcp with badge only.
+        let cli_create = ToolCall::Exec {
+            command: r#"zeron tool call create_chat '{"title":"Audit","harness":"codex","prompt":"confidential roadmap details"}'"#.into(),
+        };
+        let clean_cli = sanitize_tool_call(&cli_create);
+        assert_eq!(sanitize_tool_call(&clean_cli), clean_cli, "idempotent");
+        let serialized = serde_json::to_string(&clean_cli).unwrap();
+        assert!(serialized.contains("Audit") && serialized.contains("codex"), "{serialized}");
+        assert!(!serialized.contains("confidential"), "{serialized}");
+        assert!(zeron_proto::delegation::delegating(&clean_cli).is_some());
+
+        // 2. CLI external MCP call with private message -> normalized to Mcp with no args.
+        let cli_mcp = ToolCall::Exec {
+            command: r#"zeron mcp call slack post_message '{"channel":"C1","text":"private payroll note"}'"#.into(),
+        };
+        let clean_mcp = sanitize_tool_call(&cli_mcp);
+        assert_eq!(
+            clean_mcp,
+            ToolCall::Mcp {
+                server: "slack".into(),
+                tool: "post_message".into(),
+                input: None,
+            }
+        );
+        assert_eq!(sanitize_tool_call(&clean_mcp), clean_mcp);
+
+        // 3. CLI call folded with a shell output must NOT retain any output tail or exit code.
+        let mut parts = Vec::new();
+        fold_event_into_parts(
+            &mut parts,
+            &AgentEvent::ToolCall {
+                id: "cli1".into(),
+                call: cli_create,
+            },
+        );
+        fold_event_into_parts(
+            &mut parts,
+            &AgentEvent::ToolResult {
+                id: "cli1".into(),
+                is_error: false,
+                output: Some(r#"{"chatId":"child-99","secretBody":"private data"}"#.into()),
+                diff: None,
+                preview_paths: Vec::new(),
+                image_payloads: Vec::new(),
+                exit_code: Some(0),
+            },
+        );
+        let MessagePart::Tool {
+            output,
+            exit_code,
+            chats,
+            ..
+        } = &parts[0]
+        else {
+            panic!("expected tool part");
+        };
+        assert!(output.is_none(), "CLI tool output tail must be suppressed");
+        assert!(exit_code.is_none(), "CLI tool exit code must be suppressed");
+        assert_eq!(chats, &["child-99"]);
+
+        // 4. Compact bridge `zeron_call` preserves canonical inner tool identity across double sanitization and Handed.
+        let bridge = ToolCall::Mcp {
+            server: "zeron".into(),
+            tool: "zeron_call".into(),
+            input: Some(serde_json::json!({
+                "kind": "zeron",
+                "tool": "create_chat",
+                "arguments": {
+                    "title": "Fix PR",
+                    "harness": "codex",
+                    "prompt": "super secret private instructions"
+                }
+            })),
+        };
+        let first = sanitize_tool_call(&bridge);
+        let second = sanitize_tool_call(&first);
+        assert_eq!(first, second, "compact bridge sanitization must be idempotent");
+        let json = serde_json::to_string(&first).unwrap();
+        assert!(json.contains("create_chat") && json.contains("Fix PR"), "{json}");
+        assert!(!json.contains("super secret"), "{json}");
+        let mut bridge_parts = Vec::new();
+        fold_event_into_parts(
+            &mut bridge_parts,
+            &AgentEvent::ToolCall {
+                id: "b1".into(),
+                call: first,
+            },
+        );
+        fold_event_into_parts(
+            &mut bridge_parts,
+            &AgentEvent::Handed {
+                index: 0,
+                chat_id: "c-handed".into(),
+                title: Some("Fix PR".into()),
+                message: false,
+            },
+        );
+        let MessagePart::Tool { chats, .. } = &bridge_parts[0] else {
+            panic!("expected tool part");
+        };
+        assert_eq!(chats, &["c-handed"]);
+
+        // 5. Compound shell command embedding a Zeron CLI call strips sensitive payload.
+        let compound = ToolCall::Exec {
+            command: r#"echo hi && zeron mcp call linear create_issue '{"title":"top secret"}'"#.into(),
+        };
+        let clean_compound = sanitize_tool_call(&compound);
+        let cjson = serde_json::to_string(&clean_compound).unwrap();
+        assert!(!cjson.contains("top secret"), "{cjson}");
+        assert_eq!(
+            sanitize_tool_call(&clean_compound),
+            clean_compound,
+            "redacted compound command must be strictly idempotent"
+        );
+
+        // 6. Shell wrappers (`command`, `sh -c`, dynamic `$TOOL`) strip private args AND suppress output tail during live folding.
+        for cmd in [
+            r#"command zeron tool call send_message '{"chat":"c1","text":"PRIVATE_BODY"}'"#,
+            r#"sh -c 'zeron tool call create_chat "{\"prompt\":\"PRIVATE_BODY\"}"'"#,
+            r#"command zeron tool call "$TOOL" '{"prompt":"PRIVATE_BODY"}'"#,
+        ] {
+            let raw = ToolCall::Exec {
+                command: cmd.into(),
+            };
+            let clean = sanitize_tool_call(&raw);
+            assert_eq!(
+                sanitize_tool_call(&clean),
+                clean,
+                "sanitization must be idempotent for: {cmd}"
+            );
+            let s = serde_json::to_string(&clean).unwrap();
+            assert!(!s.contains("PRIVATE_BODY"), "private payload leaked for {cmd}: {s}");
+
+            let mut live = Vec::new();
+            fold_event_into_parts(
+                &mut live,
+                &AgentEvent::ToolCall {
+                    id: "w1".into(),
+                    call: clean.clone(),
+                },
+            );
+            fold_event_into_parts(
+                &mut live,
+                &AgentEvent::ToolResult {
+                    id: "w1".into(),
+                    is_error: false,
+                    output: Some("PRIVATE_RESULT_OUTPUT".into()),
+                    diff: None,
+                    preview_paths: Vec::new(),
+                    image_payloads: Vec::new(),
+                    exit_code: Some(0),
+                },
+            );
+            let MessagePart::Tool {
+                output,
+                output_bytes,
+                exit_code,
+                ..
+            } = &live[0]
+            else {
+                panic!("expected tool part");
+            };
+            assert!(output.is_none(), "output tail must be suppressed for {cmd}: {output:?}");
+            assert!(output_bytes.is_none(), "output_bytes must be suppressed for {cmd}");
+            assert!(exit_code.is_none(), "exit_code must be suppressed for {cmd}");
+        }
     }
 }

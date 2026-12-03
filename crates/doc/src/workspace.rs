@@ -854,6 +854,8 @@ pub(crate) struct RawSession {
     /// peer's) costs the wait, not the row.
     #[serde(default, deserialize_with = "lenient_waiting")]
     waiting: Option<zeron_proto::SessionWaiting>,
+    #[serde(default)]
+    blocked_on_wait: bool,
 }
 
 fn lenient_waiting<'de, D>(deserializer: D) -> Result<Option<zeron_proto::SessionWaiting>, D::Error>
@@ -879,6 +881,7 @@ impl From<RawSession> for Session {
             running_background_tasks: raw.running_background_tasks,
             background_tasks: raw.background_tasks,
             waiting: raw.waiting,
+            blocked_on_wait: raw.blocked_on_wait,
         }
     }
 }
@@ -999,6 +1002,7 @@ mod tests {
             running_background_tasks: 0,
             background_tasks: Vec::new(),
             waiting: None,
+            blocked_on_wait: false,
         }
     }
 

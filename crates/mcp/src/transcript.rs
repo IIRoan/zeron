@@ -289,6 +289,9 @@ mod tests {
                         output_truncated: false,
                         output_lines: None,
                         review: None,
+                        chats: Vec::new(),
+                        privacy_suppressed: false,
+                        execution_key: None,
                     },
                     MessagePart::Text {
                         id: "t2".into(),

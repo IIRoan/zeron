@@ -65,6 +65,11 @@ pub mod capabilities {
     /// peer link, as they always did.
     pub const ATTACHMENT_STORE_V1: &str = "attachment-store-v1";
 
+    /// This device's agents delegate in the background (Settings → General).
+    /// A device set up later follows the account's others by it; advertised
+    /// only while it's on, so not in [`CURRENT`].
+    pub const ASYNC_DELEGATION_V1: &str = "async-delegation-v1";
+
     pub const CURRENT: &[&str] = &[
         BROWSER_CONTROL_V1,
         COMPOSER_REFERENCES_V1,

@@ -163,6 +163,8 @@ fn run_request(prompt: &str) -> RunRequest {
         resume: None,
         env: Default::default(),
         extra_mcp: Vec::new(),
+        system_instructions: None,
+        disable_native_subagents: false,
     }
 }
 
@@ -782,6 +784,7 @@ async fn legacy_workspace_doc_migrates_instantly_on_first_boot() {
                 started_at: Some(now),
                 updated_at: now,
                 waiting: None,
+                blocked_on_wait: false,
             })
             .unwrap();
         store

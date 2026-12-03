@@ -30,6 +30,7 @@
 local ds = require("@ds")
 local material = require("@ds/material")
 local auth = require("@account/auth")
+local activity = require("@app/screens/shell/activity")
 local sessions = require("@account/sessions")
 local route = require("@app/screens/shell/route")
 local boundary = require("@app/screens/shell/boundary")
@@ -694,16 +695,39 @@ return function(): Node
 								local c = chat()
 								return if c then c.title else ""
 							end,
-							project = function(): string?
-								local c = chat()
-								return if c then c.project else nil
-							end,
 							device = function(): string?
 								return (device())
 							end,
 							here = function(): boolean
 								local _, here = device()
 								return here
+							end,
+							waiting = function(): string?
+								local c = chat()
+								if not c or c.status ~= "waiting" then
+									return nil
+								end
+								local names: { [string]: string } = {}
+								for _, d in sessions.devices:get() do
+									names[d.id] = d.name
+								end
+								return activity.waiting_on(c, names)
+							end,
+							project = function(): string?
+								local c = chat()
+								if not c or not c.project then
+									return nil
+								end
+								for _, p in sessions.projects:get() do
+									if p.id == c.project then
+										return p.name
+									end
+								end
+								return nil
+							end,
+							branch = function(): string?
+								local c = chat()
+								return if c then c.branch else nil
 							end,
 						},
 					},
