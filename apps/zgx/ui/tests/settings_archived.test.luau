@@ -227,7 +227,7 @@ end
 
 test("thousands archived: only the rows the page shows are built, to the very last", function()
 	local app = thousands()
-	expect(app:has(`{PAGE} >> "2037 sessions, hidden from the sidebar until restored."`)).to_be(true)
+	expect(app:has(`{PAGE} >> "2,037 sessions, hidden from the sidebar until restored."`)).to_be(true)
 	local most = 0
 	local y = 2000
 	while y < 130000 do
