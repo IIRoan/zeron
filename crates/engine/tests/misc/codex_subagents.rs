@@ -268,6 +268,8 @@ async fn check_quiet_children(scenario: &str) {
         resume: None,
         code_mode: false,
         zeron_mcp_only: false,
+        system_instructions: None,
+        disable_native_subagents: false,
     };
     for (turn, prompt, expected) in [
         (1, None, 3),

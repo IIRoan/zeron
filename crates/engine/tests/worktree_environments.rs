@@ -1695,6 +1695,8 @@ async fn agent_dispatch_prepares_only_worktrees_zeron_created() {
                         worktree: None,
                         code_mode: false,
                         zeron_mcp_only: false,
+                        system_instructions: None,
+                        disable_native_subagents: false,
                     },
                     message_id: format!("{chat}-message"),
                 },
