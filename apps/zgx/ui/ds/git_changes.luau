@@ -622,6 +622,7 @@ local List = ui.component(function(props: ListProps): Node
 					return if r then r.key .. `:paint{git.paint_version:get()}` else `none:{i}`
 				end,
 				row = function(key: string): Node
+					key = string.match(key, "^(.*):paint%d+$") or key
 					local node = build(key)
 					local r = row_of[key]
 					if r and (r.kind == "line" or r.kind == "pair" or r.kind == "hunk") then

@@ -17,7 +17,7 @@ fn zeron_in(dir: &Path) -> PathBuf {
 }
 
 #[test]
-fn every_subcommand_s_help_is_the_shared_command_line_s() {
+fn subcommand_help_matches_the_shared_cli_and_fork_update_policy() {
     let dir = scratch("help");
     let zeron = zeron_in(&dir);
     let version = env!("ZERON_APP_VERSION");
@@ -28,6 +28,18 @@ fn every_subcommand_s_help_is_the_shared_command_line_s() {
             .env("ZERON_DATA_DIR", &dir)
             .output()
             .unwrap();
+        // The fork's installer owns updates; its shared release updater stays unavailable.
+        if cfg!(all(target_os = "linux", feature = "beta"))
+            && path.first().is_some_and(|command| command == "update")
+        {
+            assert!(!out.status.success(), "{path:?}: {out:?}");
+            assert!(out.stdout.is_empty(), "{path:?}: {out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("fork's installer"),
+                "{path:?}: {out:?}"
+            );
+            continue;
+        }
         assert!(out.status.success(), "{path:?}: {out:?}");
         assert_eq!(
             String::from_utf8_lossy(&out.stdout).trim_end(),

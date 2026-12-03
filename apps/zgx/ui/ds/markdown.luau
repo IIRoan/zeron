@@ -1743,6 +1743,11 @@ return function(props: Props): Node
 			min_w = 0,
 			visible_margin = OVERSCAN,
 			on_visible = function(visible: boolean)
+				-- A restored row can report hidden before its first placement.
+				if seen == nil and not visible and near:peek() then
+					seen = false
+					return
+				end
 				seen = visible
 				judge()
 			end,
