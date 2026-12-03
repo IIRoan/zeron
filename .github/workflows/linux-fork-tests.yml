@@ -49,6 +49,8 @@ jobs:
         with:
           rust-cache: core
           save-rust-cache: 'true'
+          apt-packages: libasound2-dev libfontconfig1-dev libfreetype-dev pkg-config cmake
+          apt-cache: core-voice-cmake
       - name: Harness, engine, sync, update, doc and preview tests
         run: scripts/ci/test-core.sh
       - name: Fork worktree, service and terminal regressions

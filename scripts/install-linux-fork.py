@@ -134,6 +134,7 @@ def main():
             (temporary / 'licenses/fonts').mkdir(parents=True)
             for licence in [*(ROOT / 'assets/fonts/licenses').iterdir(), *(ROOT / 'apps/zgx/fonts').glob('*-OFL.txt')]:
                 shutil.copy2(licence, temporary / 'licenses/fonts' / licence.name)
+            shutil.copy2(ROOT / 'crates/voice/NOTICE.md', temporary / 'licenses/speech-models.txt')
             shutil.copy2(ROOT / 'dist/zeron.png', temporary / 'zeron.png')
             for name in CARRIED:
                 if previous and (previous / name).is_file():
