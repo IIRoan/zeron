@@ -14,18 +14,24 @@ local DIFF = {
 }
 
 local lines = git.parse(DIFF)
-local hl = git.highlight(lines, "src/lanes.rs")
-local said: { string } = {}
-if hl then
-	for _, r in (hl :: any)[2] do
-		if r.text == "fn" then
-			table.insert(said, `fn={r.color}`)
+
+local function colours(): string
+	-- The fallback fills its cache between frames, as a large diff does.
+	git.paint_version:get()
+	local hl = git.highlight(lines, "src/lanes.rs")
+	local said: { string } = {}
+	if hl then
+		for _, r in (hl :: any)[2] or {} do
+			if r.text == "fn" then
+				table.insert(said, `fn={r.color}`)
+			end
 		end
+		table.insert(said, `hunk={if (hl :: any)[1] == nil then "none" else "some"}`)
+		table.insert(said, `same={tostring(git.highlight(lines, "src/lanes.rs") == hl)}`)
 	end
-	table.insert(said, `hunk={if (hl :: any)[1] == nil then "none" else "some"}`)
-	table.insert(said, `same={tostring(git.highlight(lines, "src/lanes.rs") == hl)}`)
+	table.insert(said, `unknown={tostring(git.highlight(git.parse(DIFF), "notes.unknownext") == nil)}`)
+	return table.concat(said, " ")
 end
-table.insert(said, `unknown={tostring(git.highlight(git.parse(DIFF), "notes.unknownext") == nil)}`)
 
 local paired: { string } = {}
 for _, p in git.pairs(lines) do
@@ -42,8 +48,13 @@ return ui.column {
 	id = "root",
 	w = 600,
 	gap = 8,
-	ui.text { table.concat(said, " "), id = "hl" },
+	ui.text { colours, id = "hl" },
 	ui.text { table.concat(paired, " "), id = "pairs" },
 	git.hunk_row(lines[1]),
-	git.DiffLine { line = lines[2], runs = if hl then (hl :: any)[2] else nil },
+	ui.presence(function(): string
+		return tostring(git.paint_version:get())
+	end, function(): Node
+		local hl = git.highlight(lines, "src/lanes.rs")
+		return git.DiffLine { line = lines[2], runs = if hl then (hl :: any)[2] else nil }
+	end),
 }
