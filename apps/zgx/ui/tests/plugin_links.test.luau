@@ -6,6 +6,7 @@ local function open(settings: any): any
 	local app = mount("shell_fixture.luau")
 	app:resize(1400, 800)
 	app:frames(30)
+	app:set_state("settings_open_links", "zeron")
 	app:set_state("plugins.settings", settings)
 	app:click('#shell-sidebar >> role:button "Fix the build"')
 	app:frames(30)
