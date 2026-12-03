@@ -257,6 +257,26 @@ async fn settle(rig: &Rig, prompts: usize) {
     .await;
 }
 
+async fn wait_for_stop(rig: &Rig) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !(rig.ledger.kills.load(Ordering::SeqCst) == 1
+        && status(&rig.core) == Some(SessionStatus::Idle))
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "stop did not settle: kills={}, spawns={}, status={:?}, turn_in_flight={}, steerable={}, queue={:?}, prompts={:?}",
+            rig.ledger.kills.load(Ordering::SeqCst),
+            rig.ledger.spawns.load(Ordering::SeqCst),
+            status(&rig.core),
+            rig.core.sessions.turn_in_flight(CHAT),
+            rig.core.sessions.live_run_steerable(CHAT),
+            queued(rig),
+            rig.ledger.prompts.lock().unwrap(),
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 #[tokio::test]
 async fn sends_with_images_or_respelled_options_join_the_live_runtime() {
     let rig = rig();
@@ -524,7 +544,7 @@ async fn a_send_held_for_the_turn_end_runs_as_sent_without_a_ping() {
 }
 
 #[tokio::test]
-async fn stop_cancels_sends_held_for_the_stopped_turn() {
+async fn stop_preserves_a_held_send_until_it_is_explicitly_sent() {
     let rig = rig_full(false, true);
     rig.core
         .sessions
@@ -555,24 +575,13 @@ async fn stop_cancels_sends_held_for_the_stopped_turn() {
         .doc_host
         .queue_command(CHAT, SessionCommandPayload::Interrupt {})
         .unwrap();
-    wait_for(
-        || {
-            rig.ledger.kills.load(Ordering::SeqCst) == 1
-                && status(&rig.core) == Some(SessionStatus::Idle)
-                && queued(&rig).is_empty()
-        },
-        "the stop to cancel the held send",
-    )
-    .await;
+    wait_for_stop(&rig).await;
+    assert_eq!(queued(&rig), ["held before the stop"]);
+    assert_eq!(rig.ledger.prompts.lock().unwrap().len(), 1);
     rig.core
         .doc_host
-        .queue_command(
-            CHAT,
-            SessionCommandPayload::Run {
-                request: request("after the stop"),
-                message_id: "m-after".into(),
-            },
-        )
+        .send_queued_now(CHAT, "m-held")
+        .await
         .unwrap();
     wait_for(
         || {
@@ -581,22 +590,18 @@ async fn stop_cancels_sends_held_for_the_stopped_turn() {
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|(p, _)| p == "after the stop")
+                .any(|(p, _)| p == "held before the stop")
         },
-        "the next message to run",
+        "the explicitly sent message to run",
     )
     .await;
     settle(&rig, 2).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(
-        !rig.ledger
-            .prompts
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(p, _)| p.contains("held before the stop")),
-        "a send held for the stopped turn ran after the Stop"
+    assert_eq!(
+        *rig.ledger.prompts.lock().unwrap(),
+        [("wait: first".to_owned(), 0), ("held before the stop".to_owned(), 0)]
     );
+    assert!(queued(&rig).is_empty());
+    assert_eq!(rig.ledger.spawns.load(Ordering::SeqCst), 2);
     rig.core.sessions.shutdown().await;
 }
 
@@ -879,14 +884,7 @@ async fn a_steer_sent_before_stop_is_cancelled_with_it() {
         .doc_host
         .queue_command(CHAT, SessionCommandPayload::Interrupt {})
         .unwrap();
-    wait_for(
-        || {
-            rig.ledger.kills.load(Ordering::SeqCst) == 1
-                && status(&rig.core) == Some(SessionStatus::Idle)
-        },
-        "the stop to settle",
-    )
-    .await;
+    wait_for_stop(&rig).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(
         rig.ledger.spawns.load(Ordering::SeqCst),

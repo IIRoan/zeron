@@ -3648,10 +3648,17 @@ impl DocHost {
         }
         let id = new_id();
         let now = now_ms();
-        let based_on = handle.doc.read_entries_shared()?.last().map(|m| CommandBasedOn {
-            turn_id: Some(m.id.clone()),
-            frontier: None,
-        });
+        // A fresh local Stop follows command order. A preceding Send can
+        // replace the transcript tail before it drains; that must not make
+        // the Stop stale. Relayed commands retain their explicit turn scope.
+        let based_on = if matches!(&payload, SessionCommandPayload::Interrupt {}) {
+            None
+        } else {
+            handle.doc.read_entries_shared()?.last().map(|m| CommandBasedOn {
+                turn_id: Some(m.id.clone()),
+                frontier: None,
+            })
+        };
         let is_message = matches!(
             payload,
             SessionCommandPayload::Run { .. } | SessionCommandPayload::Steer { .. }
