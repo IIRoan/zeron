@@ -53,11 +53,16 @@ jobs:
           apt-cache: core-voice-cmake
       - name: Harness, engine, sync, update, doc and preview tests
         run: scripts/ci/test-core.sh --test registry_client
-      - name: Fork worktree, service and terminal regressions
+      - name: Fork mobile, worktree, service and terminal regressions
         run: >-
           cargo nextest run --config-file scripts/ci/nextest.toml --locked --no-fail-fast
           -p zeron-engine --test local_first --test project_terminals
           --test terminal_shell_path --test worktree_environments --test worktree_on_run
+          --test direct_mobile --test runtime_survival
+      - name: Mobile client regressions
+        run: >-
+          cargo nextest run --config-file scripts/ci/nextest.toml --locked --no-fail-fast
+          -p zeron-client --lib
       - name: Syntax highlighting and theme regressions
         run: >-
           cargo nextest run --config-file scripts/ci/nextest.toml --locked --no-fail-fast
