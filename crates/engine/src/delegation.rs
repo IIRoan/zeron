@@ -1001,6 +1001,7 @@ mod tests {
             started_at: None,
             updated_at: Utc::now(),
             running_subagents: 0,
+            running_background_tasks: 0,
             background_tasks: Vec::new(),
             waiting: None,
             blocked_on_wait: false,

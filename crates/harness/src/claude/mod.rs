@@ -2459,7 +2459,7 @@ mod tests {
             system_instructions: Some("use zeron tool".into()),
             disable_native_subagents: true,
         };
-        let cmd = ClaudeHarness::build_command(std::path::Path::new("claude"), &cli_req, false);
+        let cmd = ClaudeHarness::build_command(std::path::Path::new("claude"), &cli_req, false, None);
         let args: Vec<String> = cmd
             .as_std()
             .get_args()

@@ -595,6 +595,7 @@ fn remote_row(chat: &str, completed: Option<&str>, status: SessionStatus) -> Ses
         started_at: None,
         updated_at: now,
         running_subagents: 0,
+        running_background_tasks: 0,
         background_tasks: Vec::new(),
         waiting: None,
         blocked_on_wait: false,
