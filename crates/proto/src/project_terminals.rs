@@ -152,3 +152,14 @@ pub struct ProjectServiceStartup {
     pub service_id: String,
     pub message: String,
 }
+
+/// One active run, across a project's checkouts. Commands and environment
+/// variables stay private; the terminal id identifies the exact run to stop.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveProjectService {
+    pub name: String,
+    pub checkout_path: String,
+    pub shared: bool,
+    pub run: ProjectTerminalRun,
+}

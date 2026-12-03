@@ -1,5 +1,19 @@
 # Project terminals
 
+In the Linux Workbench, **Services → Running services** shows active services
+across all projects and checkouts, with per-service and per-checkout Stop
+controls. Shared databases appear once in their own group. The standalone
+**Running services** page also works without an open chat. Reading this list
+never activates a checkout; stopping a run cannot stop a replacement started
+since the list was read.
+
+On Linux, ordinary shells with no attached viewer and no foreground or
+background jobs are closed after a two-minute grace period, checked once a
+minute. Reattaching resets the grace period. Managed services remain running.
+Finished terminal replay buffers yield their slots when new terminals need
+capacity. Visiting a chat with an empty terminal dock no longer opens a shell
+automatically; use **New terminal** or explicitly open the dock with **Ctrl+J**.
+
 Use the bottom terminal toolbar to open **Services** or **Terminals**. Both tabs stay available while the panel is hidden; **Ctrl+J** hides or opens the last selected category. Terminals share this bottom panel in conversations, file editors, and diffs. Open the **projects dropdown** and click the settings button on a project row to configure its services. The project settings button is hidden when the dropdown is closed. Choose **… → Edit services…** in the Services toolbar to edit the current project directly. The same menu also offers **Worktree settings…** for the active checkout’s environment and service policy. The project and Actions menus also offer **Project services…**. An unconfigured project starts with blank Backend, Frontend, and Cloudflared entries. Select a service in the dialog's list, enter its command and **Run in folder** path, then select **Save**. Blank commands are omitted. Saving settings does not start services or change your active project.
 
 Each service has a stable name, a command, a directory relative to the selected agent's checkout, and an optional **Restart on failure** setting. For example:
@@ -15,6 +29,8 @@ For shared infrastructure such as databases, open **Project settings → Project
 In an app service’s editor, **Start after** selects its startup requirements. Starting that service starts only the selected requirements and their dependencies; databases must pass their ready checks before worktree setup and the app begin. New app services have no requirements until selected. Existing entries keep their previous shared-database requirements until you change them. Missing service ids and dependency cycles are rejected. A direct database Start checks only that database and its requirements.
 
 The Services list shows **Starting…**, **Preparing worktree…**, or **Waiting for <service>** while startup is in progress. **Stop** remains available during startup, including a request queued behind another operation. It cancels the pending ready check or setup before stopping the selected service; already-running dependencies are kept unless you stop them explicitly. Stopping a database also cancels worktree preparation waiting for its ready check. A startup failure is shown on the waiting app and keeps the error available.
+
+Returning to an already selected, prepared checkout reuses its service state. Sending another message also reuses the prepared environment while its shared prerequisites remain ready; it does not rerun their checks or wait behind setup in another checkout. A stopped prerequisite, changed setup configuration or a real checkout handoff still uses the normal startup path. Chats in the same checkout share status, and a pending activation keeps known Ready services visible. Preparation messages describe only the sending chat's checkout and current message.
 
 The toolbar combines **Start/Stop** for the selected service with an attached **…** menu. That menu offers **Restart** for the selected service, **Start all services**, **Restart all services** (**Restart app services** when databases are configured), **Stop all services** (or **Stop app services** and **Stop all, including databases**), **Edit app services…**, and **Project settings…**. Hover a control to see the service it acts on. Starting an already running service reuses its process. Each service has its own terminal output and input. Hiding the panel leaves services running. Switching between agents in the same project moves running services to the selected agent's checkout: the old service sessions stop and release their ports before replacements start. Stopped services stay stopped; two agents in the same checkout reuse the processes. A session using the main checkout runs services from the project's main folder. The new-chat page does not activate services or show terminals. Background status polls do not move services; the foreground window's agent selection and focus determine the active checkout. Status keeps refreshing while an action or a worktree switch is in progress. **Services** are shared by the project; **Terminals** are regular per-chat terminals with their own tabs and a new-terminal button. Switching categories preserves running services, shells, and their output. Project actions also open in Terminals.
 

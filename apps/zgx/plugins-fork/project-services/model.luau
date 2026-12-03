@@ -2,6 +2,7 @@
 return function(zeron: any)
     local M = {}
     local models: {[string]: any} = {}
+    local scopes: {[string]: any} = {}
     -- Where Project settings opens (a linked checkout's path) when Services
     -- asks from its own checkout; worktrees.luau takes it once.
     M.landing = ui.state("services.settings_checkout", "")
@@ -28,11 +29,24 @@ return function(zeron: any)
         if models[context.key] then return models[context.key] end
         local key = context.key
         local location=context.checkoutPath or context.scope.cwd
-        local m: any = { context = context, snapshot = ui.state(`services.{key}.snapshot`, nil :: any),
+        local scope_key = `{context.scope.device}:{context.project}:{location}`
+        local scope = scopes[scope_key]
+        if not scope then
+            scope = {snapshot = ui.state(`services.{scope_key}.snapshot`, nil :: any),
+                activating = ui.state(`services.{scope_key}.activating`, false),
+                loading = false, epoch = 0, again = nil, serial = 0, operations = {}, cancelled = {}, poll_errors = {}}
+            scopes[scope_key] = scope
+        end
+        local m: any = { context = context, snapshot = scope.snapshot, activating = scope.activating,
             selected = ui.state(`services.{context.scope.device}:{context.project}:{location}.selected`, ""),
             pending = ui.state(`services.{context.scope.device}:{context.project}:{location}.pending`, {} :: {[string]: any}),
             error = ui.state(`services.{key}.error`, ""), editor = ui.state(`services.{key}.editor`, false),
-            saving = ui.state(`services.{context.scope.device}:{context.project}:{location}.saving`, false), loading = false, epoch = 0, refresh_again = false }
+            saving = ui.state(`services.{context.scope.device}:{context.project}:{location}.saving`, false) }
+        -- Older versions saved activation as a boolean in the bulk-action
+        -- slot. It is not a pending start/stop and must not survive upgrade.
+        if m.pending:peek()["*"] == true then
+            local pending = table.clone(m.pending:peek()); pending["*"] = nil; m.pending:set(pending)
+        end
         models[key] = m
         function m.call(method: string, params: any?): any
             local scoped=table.clone(params or {})
@@ -41,11 +55,12 @@ return function(zeron: any)
         end
         function m.busy(id: string?): boolean
             local pending = m.pending:get()
-            if m.saving:get() or pending["*"] then return true end
+            if m.saving:get() or m.activating:get() or pending["*"] then return true end
             if id then return pending[id] ~= nil end
             return next(pending) ~= nil
         end
         local function accept(snapshot: any)
+            for _, clear in scope.poll_errors do clear() end
             m.snapshot:set(snapshot)
             local chosen = m.selected:peek()
             local found = false
@@ -55,66 +70,118 @@ return function(zeron: any)
         -- (A poll's own error goes with the next good poll; an action's stays,
         -- as the old app's poll_error.)
         local polled = ""
+        scope.poll_errors[key] = function()
+            if polled ~= "" and m.error:peek() == polled then m.error:set("") end
+            polled = ""
+        end
         function m.refresh()
-            if m.loading then m.refresh_again = true; return end
-            m.loading = true
-            local epoch = m.epoch
+            if scope.loading then
+                if scope.request_epoch ~= scope.epoch then scope.again = m end
+                return
+            end
+            scope.loading = true
+            local epoch = scope.epoch
+            scope.request_epoch = epoch
+            local function next_poll()
+                local next = scope.again
+                scope.again = nil
+                if next then next.refresh() elseif epoch ~= scope.epoch then m.refresh() end
+            end
             m.call("GetProjectTerminals"):after(function(snapshot: any)
-                m.loading = false
-                if polled ~= "" and m.error:peek() == polled then m.error:set("") end
-                polled = ""
-                if epoch == m.epoch then accept(snapshot) end
-                if m.refresh_again or epoch ~= m.epoch then m.refresh_again = false; m.refresh() end
+                scope.loading = false
+                if epoch == scope.epoch then accept(snapshot) end
+                next_poll()
             end, function(err: any)
-                m.loading = false
-                if epoch == m.epoch then polled = M.message(err); m.error:set(polled) end
+                scope.loading = false
+                if epoch == scope.epoch then polled = M.message(err); m.error:set(polled) end
+                next_poll()
             end)
+        end
+        function m.activate(done: (any?) -> ())
+            scope.epoch += 1
+            m.activating:set(true)
+            m.error:set("")
+            -- Read current runs immediately; activation must not hide their status.
+            m.refresh()
+            m.call("ControlProjectTerminals", {action = "activate"}):after(function(snapshot: any)
+                scope.epoch += 1
+                accept(snapshot)
+                m.activating:set(false)
+                done(nil)
+            end, function(err: any)
+                scope.epoch += 1
+                m.activating:set(false)
+                m.error:set(M.message(err))
+                m.refresh()
+                done(err)
+            end)
+        end
+        function m.service_busy(id: string): boolean
+            local pending = m.pending:get()
+            local run = M.run(m.snapshot:get(), id)
+            if pending[id] or pending["*"] or (run and (run.status == "restarting" or run.readiness == "checking")) then return true end
+            if M.known_up(run) and (m.activating:get() or run.readiness == "ready") then return false end
+            return M.startup(m.snapshot:get(), id) ~= nil
+        end
+        function m.service_label(id: string): string
+            local run = M.run(m.snapshot:get(), id)
+            local pending = m.pending:get()
+            if not pending[id] and not pending["*"] and M.known_up(run)
+                and (m.activating:get() or run.readiness == "ready") then return M.label(run) end
+            local said = M.startup(m.snapshot:get(), id)
+            if said then return said end
+            if (pending[id] or pending["*"]) and not (run and (run.status == "restarting" or run.readiness == "checking")) then return "Working…" end
+            return M.label(run)
         end
         -- A service's own start still under way can be stopped (the engine
         -- cancels it), as the old app's can_stop_service.
         function m.can_stop(id: string): boolean
             local pending = m.pending:get()
-            return not m.saving:get() and not pending["*"] and (pending[id] == "start" or pending[id] == "restart")
+            return not m.saving:get() and not m.activating:get() and not pending["*"] and (pending[id] == "start" or pending[id] == "restart")
         end
-        local cancelled: {[string]: boolean} = {}
         function m.control(action: string, id: string?)
             local which = id or "*"
             local stopping_start = action == "stop" and id ~= nil and m.can_stop(id)
             if m.busy(id) and not stopping_start then return end
-            if stopping_start then cancelled[which] = true end
+            if stopping_start and scope.operations[which] then scope.cancelled[scope.operations[which]] = true end
+            scope.serial += 1
+            local serial = scope.serial
+            scope.operations[which] = serial
             local pending = table.clone(m.pending:peek()); pending[which] = action; m.pending:set(pending)
-            m.epoch += 1
-            local epoch = m.epoch
+            scope.epoch += 1
+            local epoch = scope.epoch
             m.error:set("")
             local function settled()
                 -- A poll started before this completion must not overwrite
                 -- the state of a service that has just finished starting.
-                m.epoch += 1
-                local next_pending = table.clone(m.pending:peek()); next_pending[which] = nil; m.pending:set(next_pending)
-                m.refresh()
+                if scope.operations[which] == serial then
+                    scope.epoch += 1
+                    local next_pending = table.clone(m.pending:peek()); next_pending[which] = nil; m.pending:set(next_pending)
+                    m.refresh()
+                end
+                scope.cancelled[serial] = nil
             end
             m.call("ControlProjectTerminals", {action = action, serviceId = id or ui.null}):after(function(snapshot: any)
-                if epoch == m.epoch then accept(snapshot) end
-                if action ~= "stop" then cancelled[which] = nil end
+                if epoch == scope.epoch then accept(snapshot) end
                 settled()
             end, function(err: any)
                 -- (A start that was stopped says it was cancelled: no error.)
-                if action ~= "stop" and cancelled[which] then cancelled[which] = nil else m.error:set(M.message(err)) end
+                if not scope.cancelled[serial] and scope.operations[which] == serial then m.error:set(M.message(err)) end
                 settled()
             end)
         end
         function m.save(services: any, done: () -> ())
             if m.busy(nil) then return end
-            m.saving:set(true); m.epoch += 1; m.error:set("")
+            m.saving:set(true); scope.epoch += 1; m.error:set("")
             m.call("SaveProjectTerminals", {config = {services = services}}):after(function(snapshot: any)
-                m.epoch += 1; accept(snapshot); m.saving:set(false); done()
+                scope.epoch += 1; accept(snapshot); m.saving:set(false); done()
             end, function(err: any) m.saving:set(false); m.error:set(M.message(err)) end)
         end
         function m.inherit(done: () -> ())
             if m.busy(nil) then return end
-            m.saving:set(true); m.epoch += 1
+            m.saving:set(true); scope.epoch += 1
             m.call("SaveProjectTerminals", {useProjectServices = true}):after(function(snapshot: any)
-                m.epoch += 1; accept(snapshot); m.saving:set(false); done()
+                scope.epoch += 1; accept(snapshot); m.saving:set(false); done()
             end, function(err: any) m.saving:set(false); m.error:set(M.message(err)) end)
         end
         return m
@@ -134,11 +201,15 @@ return function(zeron: any)
     function M.active(run: any?): boolean
         return run ~= nil and (run.status == "running" or run.status == "restarting")
     end
+    function M.known_up(run: any?): boolean
+        return run ~= nil and run.readiness ~= "checking" and run.readiness ~= "notReady"
+            and (run.status == "running" or (run.status == "exited" and run.exitCode == 0 and run.readiness == "ready"))
+    end
     function M.label(run: any?): string
         if not run then return "Stopped" end
         if run.readiness == "checking" then return "Checking readiness" end
         if run.readiness == "notReady" then return "Not ready" end
-        if run.readiness == "ready" and M.active(run) then return "Ready" end
+        if run.readiness == "ready" and M.known_up(run) then return "Ready" end
         local words = {running="Running",restarting="Restarting",stopped="Stopped",exited="Exited",failed="Failed",interrupted="Interrupted"}
         return (words :: any)[run.status] or run.status
     end

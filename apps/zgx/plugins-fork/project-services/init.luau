@@ -1,9 +1,17 @@
 --!strict
 local zeron = require("./fork_sdk")(require("./zeron")("project-services"), "project-services")
 local Model = require("./model")(zeron)
-local View = require("./view")(zeron, Model)
+local Running = require("./running")(zeron, Model)
+local View = require("./view")(zeron, Model, Running)
 local PanelHome = require("@ds/panel_home")
 local Setup = require("./editor")(zeron,Model).Setup
+
+zeron.page {id="running-services",title="Running services",icon="widget",build=function(): Node
+    return ui.scroll {w_full=true,h_full=true,
+        ui.column {w_full=true,p="$space.4",max_w=900,gap="$space.3",
+            ui.text {"Running services",text_size="$font.size.lg",weight="$font.weight.semibold"},
+            Running {}}}
+end}
 
 -- Foreground chat selection owns the checkout handoff. Polling and opening
 -- settings never activates an environment; shells can stay selected below.
@@ -19,14 +27,11 @@ local function handoff()
     if last==scope then return end
     last=scope;handing_off=true
     local m=Model.get(context)
-    local pending=table.clone(m.pending:peek());pending["*"]=true;m.pending:set(pending);m.epoch+=1
-    local function settled(error: any?)
-        handing_off=false;m.epoch+=1
-        local next=table.clone(m.pending:peek());next["*"]=nil;m.pending:set(next)
-        if error then m.error:set(Model.message(error)) end
-        m.refresh();handoff()
+    local function settled(_error: any?)
+        handing_off=false
+        handoff()
     end
-    zeron.workbench("ControlProjectTerminals",context,{action="activate"}):after(function() settled() end,settled)
+    m.activate(settled)
 end
 ui.effect(function()
     local route=zeron.read("route");local window=zeron.window()

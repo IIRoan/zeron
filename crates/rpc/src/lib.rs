@@ -309,6 +309,8 @@ pub mod methods {
     pub const DELETE_PROJECT_ACTION: &str = "DeleteProjectAction";
     pub const RUN_PROJECT_ACTION: &str = "RunProjectAction";
     pub const GET_PROJECT_TERMINALS: &str = "GetProjectTerminals";
+    pub const LIST_ACTIVE_PROJECT_SERVICES: &str = "ListActiveProjectServices";
+    pub const STOP_ACTIVE_PROJECT_SERVICE: &str = "StopActiveProjectService";
     pub const SAVE_PROJECT_TERMINALS: &str = "SaveProjectTerminals";
     pub const CONTROL_PROJECT_TERMINALS: &str = "ControlProjectTerminals";
     /// Agent surface: configured services in the calling chat's checkout only.

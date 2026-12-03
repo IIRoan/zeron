@@ -5,10 +5,9 @@
 //!   bounded 1MB window (resumable via `afterSeq`) then tails live output — sent
 //!   as soon as it is read, paced at [`TERMINAL_OUTPUT_BATCH_MS`] only while it
 //!   streams; data rides base64 (PTY bytes ≠ UTF-8).
-//! - Live shells survive subscriber detach — a detached session is the user's
-//!   running process, kept until its tab is explicitly closed or the engine exits.
-//!   Only EXITED sessions expire (30min TTL on their inert replay buffers), and
-//!   [`MAX_TERMINALS`] bounds leakage from renderers that lost their tab state.
+//! - Commands survive subscriber detach. On Linux, detached idle shells expire
+//!   after a grace period; managed services and shells with jobs are preserved.
+//!   Exited replay buffers expire after 30min and yield capacity to new sessions.
 //! - Ownership: M5 is single-user local — every IPC/relay caller is the device
 //!   owner, so the per-user owner re-checks from zeron's Router land with real
 //!   multi-account auth in M6.
@@ -30,6 +29,7 @@ use tokio::sync::{mpsc, watch};
 use zeron_doc::TERMINAL_OUTPUT_BATCH_MS;
 use zeron_proto::{TerminalActivity, TerminalEvent, TerminalSession, TerminalStatus};
 
+mod cleanup;
 pub mod link;
 mod program_status;
 mod replies;
@@ -57,6 +57,9 @@ struct LiveTerminal {
     /// The shell's process id: something else in the PTY's foreground is a
     /// program running ([`Terminals::status`]).
     shell_pid: Option<u32>,
+    /// Only reclaim the original shell, never a program it replaced itself with.
+    #[cfg(target_os = "linux")]
+    shell_executable: Option<std::path::PathBuf>,
     master: Option<Box<dyn portable_pty::MasterPty + Send>>,
     writer: Option<Box<dyn Write + Send>>,
     killer: Box<dyn portable_pty::ChildKiller + Send + Sync>,
@@ -73,6 +76,7 @@ struct LiveTerminal {
     replay_bytes: usize,
     seq: u64,
     last_active_at: std::time::Instant,
+    detached_at: Option<std::time::Instant>,
     exited: bool,
     /// Program-detection replies in the current window (rate-limited: see
     /// `pump_output`).
@@ -433,7 +437,7 @@ impl Terminals {
                 chats: Mutex::new(VecDeque::new()),
             }),
         };
-        tokio::spawn(reaper_task(Arc::downgrade(&terminals.inner)));
+        tokio::spawn(cleanup::reaper_task(Arc::downgrade(&terminals.inner)));
         terminals
     }
 
@@ -602,10 +606,21 @@ impl Terminals {
         service: bool,
         host: bool,
     ) -> Result<TerminalSession, EngineError> {
-        if lock(&self.inner.sessions).len() >= MAX_TERMINALS {
-            return Err(EngineError::Other(format!(
-                "Too many open terminals (maximum {MAX_TERMINALS})"
-            )));
+        let reclaimed = {
+            let mut sessions = lock(&self.inner.sessions);
+            let previous = sessions.len();
+            if sessions.len() >= MAX_TERMINALS {
+                sessions.retain(|_, session| !lock(session).exited);
+            }
+            if sessions.len() >= MAX_TERMINALS {
+                return Err(EngineError::Other(format!(
+                    "Too many open terminals (maximum {MAX_TERMINALS})"
+                )));
+            }
+            sessions.len() != previous
+        };
+        if reclaimed {
+            self.inner.publish_activity();
         }
         if !std::fs::metadata(cwd).map(|m| m.is_dir()).unwrap_or(false) {
             return Err(EngineError::Other(
@@ -755,6 +770,11 @@ impl Terminals {
             #[cfg(all(test, windows))]
             process_id: child.process_id().expect("ConPTY child has a process id"),
             shell_pid: child.process_id(),
+            #[cfg(target_os = "linux")]
+            shell_executable: sandbox
+                .is_none()
+                .then(|| std::fs::canonicalize(&shell).ok())
+                .flatten(),
             master: Some(master),
             writer: Some(writer),
             killer,
@@ -771,6 +791,7 @@ impl Terminals {
             replay_bytes: 0,
             seq: 0,
             last_active_at: std::time::Instant::now(),
+            detached_at: Some(std::time::Instant::now()),
             exited: false,
             support_replies: 0,
             support_window: std::time::Instant::now(),
@@ -869,6 +890,7 @@ impl Terminals {
         let session = self.session(terminal_id)?;
         let mut session = lock(&session);
         session.last_active_at = std::time::Instant::now();
+        session.detached_at = None;
         let (tx, rx) = mpsc::unbounded_channel();
         let after = after_seq.unwrap_or(0);
         for event in &session.replay {
@@ -906,6 +928,7 @@ impl Terminals {
             return Err(EngineError::Other("Terminal has exited".into()));
         }
         session.last_active_at = std::time::Instant::now();
+        session.detached_at = None;
         let writer = session
             .writer
             .as_mut()
@@ -970,7 +993,10 @@ impl Terminals {
         let session = self.session(terminal_id)?;
         let live = lock(&session);
         if live.exited {
-            return Ok(TerminalStatus { busy: false, exited: true });
+            return Ok(TerminalStatus {
+                busy: false,
+                exited: true,
+            });
         }
         #[cfg(unix)]
         let busy = match (
@@ -982,7 +1008,10 @@ impl Terminals {
         };
         #[cfg(not(unix))]
         let busy = false;
-        Ok(TerminalStatus { busy, exited: false })
+        Ok(TerminalStatus {
+            busy,
+            exited: false,
+        })
     }
 
     /// Kill the shell (if still running) and drop the session + replay buffer.
@@ -1268,43 +1297,6 @@ async fn pump_output(
         if let Some(terminals) = terminals.upgrade() {
             terminals.publish_activity();
         }
-    }
-}
-
-/// Live shells never expire on idleness — a detached session is the user's running
-/// process. Only EXITED sessions are swept after [`EXITED_TTL`]: they're inert
-/// replay buffers held so a returning viewer can show the tail + exit status.
-async fn reaper_task(inner: Weak<TerminalsInner>) {
-    let Some(mut opened) = inner.upgrade().map(|inner| inner.opened_tx.subscribe()) else {
-        return;
-    };
-    // On the beat grid (`zeron_sync::wake`): it wakes with the sockets' pings.
-    let mut tick = zeron_sync::wake::beat_interval(REAPER_INTERVAL);
-    loop {
-        // With no terminal, open or exited, there is nothing to sweep and
-        // nothing to report: sleep until one opens.
-        opened.borrow_and_update();
-        let Some(none) = inner
-            .upgrade()
-            .map(|inner| lock(&inner.sessions).is_empty())
-        else {
-            break;
-        };
-        if none {
-            if opened.changed().await.is_err() {
-                break;
-            }
-            continue;
-        }
-        tick.tick().await;
-        let Some(inner) = inner.upgrade() else { break };
-        let mut sessions = lock(&inner.sessions);
-        sessions.retain(|_, session| {
-            let session = lock(session);
-            !(session.exited && session.last_active_at.elapsed() > EXITED_TTL)
-        });
-        drop(sessions);
-        inner.publish_activity();
     }
 }
 

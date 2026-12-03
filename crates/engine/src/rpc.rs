@@ -2950,6 +2950,8 @@ fn forwardable(method: &str) -> bool {
             | methods::DELETE_PROJECT_ACTION
             | methods::RUN_PROJECT_ACTION
             | methods::GET_PROJECT_TERMINALS
+            | methods::LIST_ACTIVE_PROJECT_SERVICES
+            | methods::STOP_ACTIVE_PROJECT_SERVICE
             | methods::SAVE_PROJECT_TERMINALS
             | methods::CONTROL_PROJECT_TERMINALS
             | methods::GET_WORKTREE_SETTINGS
@@ -6382,6 +6384,23 @@ impl RpcService for EngineRpc {
             methods::CHAT_WINDOWS_VM => self.chat_windows_vm(params).await,
             methods::GET_CHAT_WORKTREE_SETTINGS | methods::EDIT_CHAT_WORKTREE_SETTINGS => {
                 self.chat_worktree_settings(method, params).await
+            }
+            methods::LIST_ACTIVE_PROJECT_SERVICES | methods::STOP_ACTIVE_PROJECT_SERVICE => {
+                let p: ProjectTerminalsParams = parse_params(params.clone())?;
+                let space = self.local_project_action_space(&p.space_id)?;
+                let profiles = self.project_actions.project_terminals.clone();
+                let terminal = params.get("terminalId").and_then(serde_json::Value::as_str).map(str::to_owned);
+                let stop = method == methods::STOP_ACTIVE_PROJECT_SERVICE;
+                let rows = tokio::task::spawn_blocking(move || {
+                    let root = std::path::Path::new(&space.path);
+                    if stop {
+                        let terminal = terminal.ok_or_else(|| crate::EngineError::Other("Choose a service run to stop".into()))?;
+                        profiles.stop_active_run(&space.id, root, &terminal)?;
+                    }
+                    profiles.active_runs(&space.id, root)
+                }).await.map_err(|e| RpcError::Failed(e.to_string()))?
+                    .map_err(|e| RpcError::Failed(e.to_string()))?;
+                RpcReply::value(&rows)
             }
             methods::GET_PROJECT_TERMINALS
             | methods::SAVE_PROJECT_TERMINALS

@@ -324,6 +324,103 @@ async fn cancelling_startup_readiness_stops_its_check_and_blocks_setup() {
 }
 
 #[tokio::test]
+async fn sending_again_reuses_prepared_worktree_but_recovers_stopped_infrastructure() {
+    let f = Fixture::new();
+    let (services, terminals) = startup_service(
+        &f,
+        "touch database.ready; exec sleep 60",
+        "printf x >> database.checks; test -f database.ready",
+        10,
+    );
+    f.store.remember(&f.root, &f.a, "zeron/test", "zeron/").unwrap();
+    f.store.prepare_managed(&f.root, &f.a).await.unwrap();
+    let checks = std::fs::read(f.root.join("database.checks")).unwrap();
+    let log = f.store.log(&f.root, &f.a).unwrap();
+    for _ in 0..3 {
+        f.store.prepare_managed(&f.root, &f.a).await.unwrap();
+        assert_eq!(f.phase(&f.a), WorktreeSetupPhase::Ready);
+    }
+    assert_eq!(std::fs::read(f.root.join("database.checks")).unwrap(), checks);
+    assert_eq!(f.store.log(&f.root, &f.a).unwrap(), log);
+    services.control_checkout(&terminals, &f.store, "project", &f.root, &f.a,
+        Some("databases"), "stop").await.unwrap();
+    std::fs::remove_file(f.root.join("database.ready")).unwrap();
+    f.store.prepare_managed(&f.root, &f.a).await.unwrap();
+    assert!(std::fs::read(f.root.join("database.checks")).unwrap().len() > checks.len());
+    assert_eq!(std::fs::read_to_string(f.a.join("prepared")).unwrap(), "setup");
+    services.shutdown();
+}
+
+#[tokio::test]
+async fn a_ready_chat_does_not_wait_for_another_worktrees_setup() {
+    let f = Fixture::new();
+    let (services, _) = startup_service(&f, "exec sleep 60", "true", 10);
+    for (path, branch) in [(&f.a, "zeron/a"), (&f.b, "zeron/b")] {
+        f.store.remember(&f.root, path, branch, "zeron/").unwrap();
+    }
+    f.store.prepare_managed(&f.root, &f.a).await.unwrap();
+    let mut settings = f.store.defaults(&f.root).unwrap();
+    settings.setup_command = r#"touch "$ZERON_PROJECT_ROOT/other.started"; while ! test -f "$ZERON_PROJECT_ROOT/other.release"; do sleep .02; done"#.into();
+    f.store.save(&f.root, Some(&f.b), Some(settings)).unwrap();
+    let store = f.store.clone();
+    let (root, checkout) = (f.root.clone(), f.b.clone());
+    let preparing = tokio::spawn(async move { store.prepare_managed(&root, &checkout).await });
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !f.root.join("other.started").exists() {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let ready = tokio::time::timeout(Duration::from_secs(2), f.store.prepare_managed(&f.root, &f.a)).await;
+    std::fs::write(f.root.join("other.release"), "continue").unwrap();
+    preparing.await.unwrap().unwrap();
+    services.shutdown();
+    ready.expect("the ready chat joined another checkout's setup queue").unwrap();
+    assert_eq!(f.phase(&f.a), WorktreeSetupPhase::Ready);
+}
+
+#[tokio::test]
+async fn returning_to_the_selected_checkout_reuses_ready_services() {
+    let f = Fixture::new();
+    let (services, terminals) = startup_service(
+        &f,
+        "touch database.ready; exec sleep 60",
+        "printf x >> database.checks; test -f database.ready",
+        10,
+    );
+    for checkout in [&f.a, &f.b] {
+        services.control_checkout(&terminals, &f.store, "project", &f.root, checkout,
+            None, "activate").await.unwrap();
+        let checks = std::fs::read(f.root.join("database.checks")).unwrap();
+        services.control_checkout(&terminals, &f.store, "project", &f.root, checkout,
+            None, "activate").await.unwrap();
+        assert_eq!(std::fs::read(f.root.join("database.checks")).unwrap(), checks);
+        assert_eq!(f.phase(checkout), WorktreeSetupPhase::Ready);
+    }
+    let before = std::fs::read(f.root.join("database.checks")).unwrap().len();
+    let mut settings = f.store.defaults(&f.root).unwrap();
+    settings.variables.insert("CHANGED".into(), "yes".into());
+    f.store.save(&f.root, None, Some(settings)).unwrap();
+    services.control_checkout(&terminals, &f.store, "project", &f.root, &f.b,
+        None, "activate").await.unwrap();
+    assert!(std::fs::read(f.root.join("database.checks")).unwrap().len() > before);
+    services.shutdown();
+}
+
+#[tokio::test]
+async fn changing_a_database_check_invalidates_prepared_dispatch_readiness() {
+    let f = Fixture::new();
+    let (services, _) = startup_service(&f, "exec sleep 60", "true", 1);
+    f.store.remember(&f.root, &f.a, "zeron/test", "zeron/").unwrap();
+    f.store.prepare_managed(&f.root, &f.a).await.unwrap();
+    let mut config = services.snapshot("project", &f.root).unwrap().config;
+    config.services[0].setup_prerequisite.as_mut().unwrap().command = "false".into();
+    services.save("project", &f.root, config).unwrap();
+    assert!(f.store.prepare_managed(&f.root, &f.a).await.is_err());
+    assert_eq!(f.phase(&f.a), WorktreeSetupPhase::Failed);
+    services.shutdown();
+}
+
+#[tokio::test]
 async fn prepared_worktree_restarts_stopped_infrastructure_without_rerunning_setup() {
     let f = Fixture::new();
     let (services, terminals) = startup_service(

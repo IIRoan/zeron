@@ -617,7 +617,47 @@ impl WorktreeSettingsStore {
         if self.owned_branch(root, checkout)?.is_none() {
             return Ok(());
         }
-        self.prepare(root, checkout, false).await
+        // Another chat may be preparing a different checkout under the project
+        // lock. An already-ready checkout does not need to join that queue.
+        if self.ready_for_dispatch(root, checkout)? {
+            return Ok(());
+        }
+        let key = canonical(root)?;
+        let operation = self.operation(&key);
+        let _guard = operation.lock().await;
+        if self.ready_for_dispatch(root, checkout)? {
+            return Ok(());
+        }
+        self.capture_active(root)?;
+        self.prepare_locked(root, checkout, false, None, None).await
+    }
+
+    fn ready_for_dispatch(&self, root: &Path, checkout: &Path) -> Result<bool, EngineError> {
+        self.ensure_running()?;
+        let cwd = canonical(checkout)?;
+        if self.inner.removing.lock().unwrap_or_else(|e| e.into_inner()).contains(&cwd) {
+            return Ok(false);
+        }
+        let project_services = self
+            .inner
+            .project_services
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        // Sending another prompt does not prepare an unchanged checkout again.
+        // A stopped/failed prerequisite still takes the normal startup path.
+        Ok(self.is_prepared(root, checkout)?
+            && project_services
+                .as_ref()
+                .map(|(services, _)| services.setup_services_ready(root, None))
+                .transpose()?
+                .unwrap_or(true))
+    }
+
+    pub(crate) fn is_active(&self, root: &Path, checkout: &Path) -> Result<bool, EngineError> {
+        let key = canonical(root)?;
+        let cwd = canonical(checkout)?;
+        Ok(self.active(&key)? == cwd)
     }
 
     pub fn is_prepared(&self, root: &Path, checkout: &Path) -> Result<bool, EngineError> {

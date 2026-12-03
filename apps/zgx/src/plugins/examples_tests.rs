@@ -284,12 +284,16 @@ fn shell_hearing(items: Vec<Item>) -> (TestApp, Heard) {
 
 /// `shell_hearing`, GitHub played by `world`.
 pub(super) fn shell_with(items: Vec<Item>, github: World) -> (TestApp, Heard) {
+    shell_with_limits(items, github, zgx_script::Limits::default())
+}
+
+pub(super) fn shell_with_limits(items: Vec<Item>, github: World, limits: zgx_script::Limits) -> (TestApp, Heard) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/shell_fixture.luau");
     let heard: Heard = Heard::default();
     let log = heard.clone();
     let app = TestApp::new(move |runtime| {
         let heard = log.clone();
-        let host = super::lend_design_system(ScriptHost::new(runtime, path.clone()), &path);
+        let host = super::lend_design_system(ScriptHost::new(runtime, path.clone()).limits(limits), &path);
         host.shared("zgx.window.size", zgx_script::window_size_value(1200., 800.));
         offline(&host);
         {

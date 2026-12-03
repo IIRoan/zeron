@@ -17,6 +17,7 @@ use zeron_proto::{
 use crate::{EngineError, Terminals};
 
 mod startup;
+mod active;
 pub(crate) use startup::dependencies;
 
 const MAX_SERVICES: usize = 12;
@@ -228,6 +229,14 @@ impl ProjectTerminals {
                 config: ProjectTerminalConfig::default(),
                 runs: Vec::new(),
             });
+            for run in &mut project.runs {
+                if let Some(service) = config.services.iter().find(|s| s.id == run.service_id)
+                    && service.is_database()
+                    && project.config.services.iter().find(|s| s.id == service.id) != Some(service)
+                {
+                    run.readiness = None;
+                }
+            }
             project.config = config;
             project.runs.retain(|run| {
                 project
@@ -472,28 +481,63 @@ impl ProjectTerminals {
     }
 
     fn stop(&self, space: &str, service: &str) -> Result<(), EngineError> {
+        self.stop_matching(space, service, None, None)
+    }
+
+    fn stop_matching(
+        &self,
+        space: &str,
+        service: &str,
+        expected_terminal: Option<&str>,
+        startup: Option<(&str, &Path)>,
+    ) -> Result<(), EngineError> {
         let key: (String, String) = (space.into(), service.into());
         // Cancelling under the lock keeps the supervisor from restarting the
         // process. The wait happens without it, so other services can still
         // start, exit and stop during the grace period.
         let run = {
             let mut live = self.inner.live.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(expected) = expected_terminal {
+                let current = live.get(&key).map(|run| run.terminal_id.clone()).or_else(|| {
+                    let projects = self.inner.projects.lock().unwrap_or_else(|e| e.into_inner());
+                    projects.get(space)?.runs.iter().find(|run| run.service_id == service)?
+                        .terminal.as_ref().map(|terminal| terminal.id.clone())
+                });
+                if current.as_deref() != Some(expected) {
+                    return Err(EngineError::Other(
+                        "This service run changed; refresh and try again".into(),
+                    ));
+                }
+            }
             let run = live.remove(&key);
             if let Some(run) = &run {
                 run.token.cancel();
             }
             run
         };
-        if let Some(run) = run
-            && let Err(error) = run.terminals.close_service_and_wait(&run.terminal_id)
-        {
+        let stopped = (|| -> Result<(), EngineError> {
+            // Cancel dependent starts only after selecting the exact run, and
+            // before waiting for its process to release ports.
+            if let Some((project, checkout)) = startup
+                && checkout.is_dir()
+            {
+                self.cancel_startup(project, checkout, Some(service), false)?;
+            }
+            if let Some(run) = &run {
+                run.terminals.close_service_and_wait(&run.terminal_id)?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = stopped {
             // Keep the process registered so Stop can retry.
-            self.inner
-                .live
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .entry(key)
-                .or_insert(run);
+            if let Some(run) = run {
+                self.inner
+                    .live
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .entry(key)
+                    .or_insert(run);
+            }
             return Err(error);
         }
         let mut projects = self
@@ -994,6 +1038,26 @@ impl ProjectTerminals {
 
     /// Infrastructure belongs to the project's main folder, outside checkout
     /// handoffs. Status polling never calls this method.
+    pub(crate) fn setup_services_ready(
+        &self,
+        root: &Path,
+        selected: Option<&HashSet<String>>,
+    ) -> Result<bool, EngineError> {
+        let root = canonical_root(root)?;
+        let projects = self.inner.projects.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(projects.values().filter(|p| p.root == root && p.parent.is_none()).all(|project| {
+            project.config.services.iter()
+                .filter(|s| s.is_database() && selected.is_none_or(|ids| ids.contains(&s.id)))
+                .all(|service| project.runs.iter().any(|run| {
+                    run.service_id == service.id
+                        && run.readiness == Some(Readiness::Ready)
+                        && (run.status == Status::Running
+                            || (run.status == Status::Exited && run.exit_code == Some(0)))
+                }))
+        }))
+    }
+
+    /// Start/check prerequisites for real setup and explicit service actions.
     pub(crate) async fn ensure_setup_services_for(
         &self,
         terminals: &Terminals,
@@ -1335,7 +1399,30 @@ impl ProjectTerminals {
         };
         let mut roots = resolve_roots()?;
         // A missing or circular requirement is refused before queueing.
-        startup::order(&config, &roots)?;
+        let initial_order = startup::order(&config, &roots)?;
+        if action == "activate"
+            && environments.is_active(root, checkout)?
+            && environments.is_prepared(root, checkout)?
+            && let Ok(_guard) = operation.try_lock()
+        {
+            let key = Self::group_key(space, checkout)?;
+            let shared: HashSet<_> = config.services.iter()
+                .filter(|s| s.is_database()).map(|s| s.id.clone()).collect();
+            let no_handoff = self.handed_over(space, &key, &settings, false).iter()
+                .all(|(_, runs)| runs.iter().all(|id| shared.contains(id)));
+            let configured = {
+                let projects = self.inner.projects.lock().unwrap_or_else(|e| e.into_inner());
+                projects.get(&key).is_some_and(|p| {
+                    p.config.services.iter().eq(config.services.iter().filter(|s| !s.is_database()))
+                        && p.environment == settings.variables.clone().into_iter().collect::<HashMap<_, _>>()
+                })
+            };
+            if no_handoff && configured
+                && self.setup_services_ready(root, Some(&initial_order.into_iter().collect()))?
+            {
+                return self.checkout_snapshot(space, root, checkout, &settings);
+            }
+        }
         let token = CancellationToken::new();
         let startup = if stopping {
             None

@@ -8,8 +8,10 @@ local Dropdown = require("@ds/dropdown")
 local ContextMenu = require("./ui/context_menu")
 local TextField = require("@ds/text_field")
 local fm = require("./fork_motion")
+local Dialog = require("@ds/dialog")
 
-return function(zeron: any, Model: any)
+return function(zeron: any, Model: any, Running: any?)
+    Running = Running or require("./running")(zeron,Model)
     local Editor = require("./editor")(zeron,Model).Editor
     local Pane = ui.component(function(p: any): Node
         local m = Model.get(p.context)
@@ -22,6 +24,7 @@ return function(zeron: any, Model: any)
         -- The actions menu, opened by its button as upstream's ⋯ menus are
         -- (the menu's `open`): under it, its first item lit for the keys.
         local actions_open=ui.use_state(false)
+        local running_open=ui.use_state(false)
         ui.after(0,function() m.refresh() end)
         ui.every(2000,function() if (box.width or 0)>0 and (box.height or 0)>0 then m.refresh() end end)
         local function selected_service(): any?
@@ -58,16 +61,13 @@ return function(zeron: any, Model: any)
         local function ink(id: string): string
             local run=Model.run(m.snapshot:get(),id)
             if run and (run.status=="failed" or run.readiness=="notReady") then return "$danger" end
-            if m.pending:get()[id] or m.pending:get()["*"] or Model.startup(m.snapshot:get(),id) or (run and (run.status=="restarting" or run.readiness=="checking")) then return "$warning" end
-            return if Model.active(run) then "$success" else "$text.tertiary"
+            if m.service_busy(id) then return "$warning" end
+            return if Model.known_up(run) then "$success" else "$text.tertiary"
         end
         -- The engine's words while it has any (what a start waits for, a
         -- readiness check, a retry); "Working…" only while it has none yet.
         local function state_label(id: string): string
-            local said=Model.startup(m.snapshot:get(),id);if said then return said end
-            local run=Model.run(m.snapshot:get(),id)
-            if (m.pending:get()[id] or m.pending:get()["*"]) and not (run and (run.status=="restarting" or run.readiness=="checking")) then return "Working…" end
-            return Model.label(run)
+            return m.service_label(id)
         end
         -- Running, or on its way (Stop ends a start too).
         local function going(id: string, snapshot: any?): boolean
@@ -76,8 +76,7 @@ return function(zeron: any, Model: any)
         local function dot(id: string): Node
             return ui.div {w=10,h=10,shrink=0,items="center",justify="center",aria_hidden=true,
                 ui.presence(function()
-                    local run=Model.run(m.snapshot:get(),id)
-                    return if m.pending:get()[id] or m.pending:get()["*"] or Model.startup(m.snapshot:get(),id) or (run and (run.status=="restarting" or run.readiness=="checking")) then "busy" else "idle"
+                    return if m.service_busy(id) then "busy" else "idle"
                 end,function(kind: string): Node
                     if kind=="busy" then return Status.Spinner {size=10,ink="$warning"} end
                     return ui.div {w=7,h=7,rounded="$radius.full",bg=function() return ink(id) end}
@@ -201,7 +200,8 @@ return function(zeron: any, Model: any)
                     local active=0;for _,run in snapshot.runs do if Model.active(run) then active+=1 end end
                     return `{active}/{#snapshot.config.services} running`
                 end,text_size="$font.size.xs",color="$text.secondary"}),
-                Button {"Edit services",tone="ghost",size="xs",on_click=function() edit("services") end},
+                ui.show(function() return (box.width or 0)>=400 end,Button {"Edit services",tone="ghost",size="xs",on_click=function() edit("services") end}),
+                Button {"Running services",tone="ghost",size="xs",on_click=function() running_open:set(true) end},
                 ContextMenu {open=actions_open,label="Service actions",items=function() return {
                     {label="Start all",icon="action-play",disabled=m.busy(nil),on_select=function() m.control("start",nil) end},
                     {label="Stop app services",icon="stop",disabled=m.busy(nil),on_select=function() m.control("stop-worktree",nil) end},
@@ -229,6 +229,7 @@ return function(zeron: any, Model: any)
                     ui.show(function() local s=m.snapshot:get();return s~=nil and #s.config.services>0 end,service_list(kind=="wide")),output()}
             end,{w_full=true,grow=1,min_h=0}),
             Editor {model=m,kind=function() return editor_kind:get() end},
+            Dialog.Sheet {open=running_open,size=640,title="Running services",Running {open=running_open}},
         }
     end)
     return ui.component(function(p: any): Node

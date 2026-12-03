@@ -253,7 +253,7 @@ return function(): Node
 	end
 	runs["shell.toggle_files_tab"] = panel_call("toggle_files")
 	runs["shell.toggle_terminal"] = function()
-        fork_layout.terminal:set(not fork_layout.terminal:peek())
+        fork_layout.toggle_terminal()
     end
 	-- ⌘/: the composer's model picker (a focused code editor keeps ⌘/ for
 	-- its comments: it takes the key first).

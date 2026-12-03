@@ -5,17 +5,11 @@ local Terminal=require("@app/screens/panel/terminal")
 local fm=require("../ui/fork_motion")
 return ui.component(function(p: any): Node
     local asking=ui.use_state(false);local pending: any=nil
-    local initialized={}
     local function key(): string local c=route.session:get();return `dock:{if c then c.id else ""}` end
     local function active(): any local s=state.of(key());return if s.active then state.find(key(),s.active) else nil end
     local function add() state.open(key(),"terminal") end
-    ui.effect(function()
-        local c=route.session:get();local k=key();local tabs=state.of(k).tabs
-        if c and not initialized[k] and p.expanded:get() then
-            initialized[k]=true
-            if #tabs==0 then ui.after(0,function() if #state.of(k).tabs==0 then state.open(k,"terminal") end end) end
-        end
-    end)
+    -- Switching chats with the dock open must not create unused shells.
+    -- Its empty state offers New terminal; only an explicit action opens one.
     local function close()
         local tab=active();if not tab then return end
         local k=key()
