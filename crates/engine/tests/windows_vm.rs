@@ -38,6 +38,7 @@ fn tools(core: &EngineCore, chat: &str) -> Tools {
             device_id: Some(core.device_id.clone()),
             side_chats_only: false,
             waits_on_background: false,
+            ..Default::default()
         },
     )))
 }
