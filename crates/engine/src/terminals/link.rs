@@ -200,8 +200,9 @@ mod tests {
         let mut xs = 0usize;
         let mut tail = String::new();
         let mut last_seq = 0;
+        let mut finished = false;
         tokio::time::timeout(Duration::from_secs(60), async {
-            while !tail.contains("FLOOD-DONE") {
+            while !finished {
                 match link
                     .events
                     .recv()
@@ -214,6 +215,7 @@ mod tests {
                         let bytes = BASE64.decode(data).unwrap();
                         xs += bytes.iter().filter(|b| **b == b'x').count();
                         tail.push_str(&String::from_utf8_lossy(&bytes));
+                        finished = tail.contains("FLOOD-DONE");
                         if tail.len() > 256 {
                             let start = tail.floor_char_boundary(tail.len() - 256);
                             tail.drain(..start);
@@ -224,7 +226,9 @@ mod tests {
             }
         })
         .await
-        .expect("flood finished in time");
+        .unwrap_or_else(|error| {
+            panic!("flood finished in time: {error}; received {xs} x's through seq {last_seq}; tail {tail:?}")
+        });
         assert!(xs >= 3_000_000, "lost output: {xs} x's");
         let mut acked = 0;
         while let Ok(seq) = link.acks.try_recv() {
