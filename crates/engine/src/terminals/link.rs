@@ -215,7 +215,8 @@ mod tests {
                         xs += bytes.iter().filter(|b| **b == b'x').count();
                         tail.push_str(&String::from_utf8_lossy(&bytes));
                         if tail.len() > 256 {
-                            tail.drain(..tail.len() - 256);
+                            let start = tail.floor_char_boundary(tail.len() - 256);
+                            tail.drain(..start);
                         }
                     }
                     TerminalEvent::Exit { .. } => panic!("shell exited"),

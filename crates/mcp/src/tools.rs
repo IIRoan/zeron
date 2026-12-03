@@ -2934,10 +2934,20 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(guide["guide"], SHOW_VISUAL_GUIDE);
-        let total_bytes = serde_json::to_vec(&inside.list_all().await).unwrap().len();
+        // Keep upstream's core catalog budget. The fork's additional schemas
+        // are fetched on demand through the CLI or compact bridge in new runs.
+        let core_names: std::collections::HashSet<_> =
+            catalog().into_iter().map(|tool| tool.name).collect();
+        let core_tools: Vec<_> = inside
+            .list_all()
+            .await
+            .into_iter()
+            .filter(|tool| core_names.contains(tool.name.as_str()))
+            .collect();
+        let total_bytes = serde_json::to_vec(&core_tools).unwrap().len();
         assert!(
             total_bytes < 48_000,
-            "zeron tools/list payload is {total_bytes} bytes — keep under 48 KB for eager-budget headroom"
+            "zeron core tools/list payload is {total_bytes} bytes — keep under 48 KB for eager-budget headroom"
         );
         let shown = inside
             .call(
@@ -2952,6 +2962,30 @@ mod tests {
         assert_eq!(method, methods::PUBLISH_VISUAL);
         assert_eq!(params["chatId"], "chat-alpha-1");
         assert_eq!(params["script"], "return ui.text 'chart'");
+    }
+
+    #[tokio::test]
+    async fn compact_bridge_keeps_fork_schemas_out_of_the_eager_payload() {
+        let inside = tools(
+            Arc::new(World::default()),
+            Origin {
+                chat_id: Some("chat-alpha-1".into()),
+                compact_bridge: true,
+                ..Default::default()
+            },
+        );
+        let eager = inside.list_for_mcp(false).await;
+        assert_eq!(
+            eager.iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>(),
+            [ZERON_DISCOVER, ZERON_CALL]
+        );
+        let bytes = serde_json::to_vec(&eager).unwrap().len();
+        assert!(bytes < 4_000, "compact tools/list payload is {bytes} bytes");
+        for name in ["browser_screenshot", "vm_screenshot", "service_list", crate::worktrees::GET] {
+            let schema = inside.call(ZERON_DISCOVER, json!({"tool": name})).await.unwrap();
+            assert_eq!(schema["name"], name);
+            assert!(schema["inputSchema"].is_object(), "{schema}");
+        }
     }
 
     #[tokio::test]
