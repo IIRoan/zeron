@@ -3323,11 +3323,14 @@ impl Inner {
         request: &RunRequest,
     ) -> ZeronToolsMode {
         let mode = self.zeron_tools_mode_for_access(harness_id, access);
+        if mode != ZeronToolsMode::CliOnly {
+            return mode;
+        }
         // The container reaches host tools through its existing stdio relay.
         // The CLI's private run file and peer-authenticated socket stay on the host.
         let container = request.env.contains_key(zeron_proto::sandbox::SPEC_ENV)
             || !matches!(crate::sandbox::for_path(std::path::Path::new(&request.cwd)), Ok(None));
-        if container && mode != ZeronToolsMode::None {
+        if container {
             ZeronToolsMode::CompactBridge
         } else {
             mode
