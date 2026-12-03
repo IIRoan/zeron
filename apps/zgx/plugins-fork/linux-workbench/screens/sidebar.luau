@@ -14,10 +14,6 @@ local ds = table.clone(require("@ds"))
 ds.Sidebar = require("../ui/sidebar")
 local sessions = require("@account/sessions")
 local project_calls = require("@account/projects")
--- The project editor (screens/shell/project_editor, its emoji picker and
--- the emoji's data): loaded as it's first opened, not with the window, and
--- its dialog placed from then on (`project_editor_used`, kept across a
--- reload, so a dialog open then is there again).
 local project_editor_used = ui.state("shell_project_editor_used", false)
 local function project_editor(): any
 	return require("@app/screens/shell/project_editor")
@@ -37,22 +33,13 @@ local activity = require("@app/screens/shell/activity")
 
 export type Props = {
 	collapsed: State<boolean>,
-	-- The most it may take, and whether a change follows at once (the
-	-- window's fit: screens/shell/fit).
 	limit: (() -> number)?,
 	direct: (() -> boolean)?,
 	island: boolean?,
-	-- Room left at its top for the title bar laid over it.
 	top: number?,
-	-- Whether the sidebar stands as a card with the window's 5-point gap
-	-- before it (v3's default; v2's sidebar runs flush to the window edge).
 	card: boolean?,
 }
 
--- What the sidebar and its rail share: the view options (Zeron's Organize,
--- Sort and Show), its width, where sessions are put, and the session open.
--- Kept across launches, but the session open (the route's) and the places
--- (the engine's).
 local shared = {
 	compact = Prefs.persist("shell_sidebar_compact", true),
 	-- (One list, "Sessions", as Zeron's; by project is a view option.)
@@ -83,17 +70,13 @@ local shared = {
 		-- unseen: on, so folding a group away never hides what needs you.
 		keep_active = Prefs.persist("shell_sidebar_keep_active", true),
 	},
-	-- The groups showing all their sessions ("Show N more"): until the app
-	-- quits (a reload keeps them).
 	expanded = ui.state("shell_sidebar_expanded", {} :: { [string]: boolean }),
 	-- The project the list is narrowed to (nil: all of them), while the
 	-- filter shows.
 	project = Prefs.persist("shell_sidebar_project", nil :: string?),
 	places = ui.state("shell_places", { pinned = {}, sections = {} } :: sessions.Places),
 	selected = ui.state("shell_selected", nil :: string?),
-	-- The sessions picked out together (⇧-clicked), by id.
 	marked = ui.state("shell_sidebar_marked", {} :: { [string]: boolean }),
-	-- Its view, kept here so a sidebar made again comes back as it was.
 	offset = ui.state("shell_sidebar_offset", 0),
 	folded = Prefs.persist("shell_sidebar_folded", {} :: { [string]: boolean }),
 }
@@ -148,7 +131,6 @@ local function same(a: any, b: any): boolean
 	return true
 end
 
--- The places, as the sidebar edits them (no fold of the engine's).
 local function plain(p: sessions.Places): sessions.Places
 	local sections = {}
 	for _, s in p.sections do
@@ -157,23 +139,12 @@ local function plain(p: sessions.Places): sessions.Places
 	return { pinned = table.clone(p.pinned), sections = sections }
 end
 
--- The engine's places reach the sidebar; the sidebar's edits reach the
--- engine (the host sends only what differs from what it has, in order).
--- Made with the module, once for the window (the script owns them, not
--- whichever sidebar or rail came first).
---
--- An edit made here stands until the engine says it back: its places as
--- they were (a session's state moving republishes them), or half way
--- there (the host's changes land one by one), never undo it, or a dropped
--- row would jump back and forward again. What the engine says otherwise
--- wins once it has had time to answer (another device's edit).
 local heard: sessions.Places? = nil
 local sent: sessions.Places? = nil
 local sent_at = 0
 local ANSWER_MS = 5000
 ui.effect(function()
 	local theirs = plain(sessions.places:get())
-	-- (Their places as they were: nothing to take.)
 	if heard and same(theirs, heard) then
 		return
 	end
@@ -191,11 +162,6 @@ ui.effect(function()
 		shared.places:set(theirs)
 	end
 end)
--- (Sent once the sessions are there, whether or not the engine has
--- heard its places yet: what goes is only what differs from what it
--- said, so nothing it hasn't said is ever taken out.)
--- (Nothing sent that the engine said already, or that went last: an echo
--- coming back, or the scripts reloading, sends nothing.)
 local last_placed: sessions.Places? = nil
 ui.effect(function()
 	local mine = plain(shared.places:get())
@@ -208,8 +174,6 @@ ui.effect(function()
 	sent, sent_at, last_placed = mine, ui.now(), mine
 	sessions.place(mine)
 end)
--- Your sections' folds are the engine's, on every device: what it says
--- folds them here, and folding one here tells it.
 ui.effect(function()
 	local sections = sessions.places:get().sections
 	local mine = shared.folded:peek()
@@ -234,11 +198,6 @@ ui.effect(function()
 		end
 	end
 end)
--- The session chosen is the route's: a choice moves the route, and the
--- route (back, forward, a new chat) moves the choice.
--- (Only a choice moves it: as the sidebar is made, after a reload say,
--- the session kept chosen is the route's already, or settings is open
--- over it, and nothing should move.)
 local made = false
 ui.effect(function()
 	local id = shared.selected:get()
@@ -251,26 +210,21 @@ ui.effect(function()
 	end
 end)
 ui.effect(function()
-	-- (The chat route's: settings over the window leaves it chosen.)
 	local s = route.chat:get().session
 	if shared.selected:peek() ~= s then
 		shared.selected:set(s)
 	end
 end)
 
--- Going anywhere (a key, the palette, a new chat) lets go of the sessions
--- picked out, as a plain click in the list does.
 local settled = false
 ui.effect(function()
 	route.current:get()
-	-- (As it's made, a reload say, nothing has gone anywhere.)
 	if settled and next(shared.marked:peek()) ~= nil then
 		shared.marked:set({})
 	end
 	settled = true
 end)
 
--- Device names, by id; this Mac's.
 local function devices(): ({ [string]: string }, string?)
 	local names: { [string]: string } = {}
 	local here: string? = nil
@@ -284,9 +238,6 @@ local function devices(): ({ [string]: string }, string?)
 	return names, here
 end
 
--- A device's id by the name its group shows (ds.Sidebar groups by name):
--- the project's own device where it's named so, else the first of yours
--- named so, else one of Cloud's; nil for none (Unknown device).
 local function device_named(name: string, project: string?): string?
 	local now = sessions.now:peek()
 	local own: string? = nil
@@ -310,30 +261,9 @@ local function device_named(name: string, project: string?): string?
 	return first or cloud
 end
 
--- The sessions as the sidebar groups them: under each project (in the
--- engine's order, empty ones too: a new chat starts in one), those in none
--- under Chats.
---
--- A project is empty when every session it has had is archived: none
--- listed, one or more on the Archived shelf. The sidebar folds those into
--- one row at the projects' end. One with no sessions at all (just added)
--- isn't: it's where a new chat is about to start, listed with the rest, until
--- Show → Empty projects is off, which hides it too (it's still in the project
--- selector). Counted on all of them,
--- not what a filter shows, so narrowing never moves a project in or out
--- (the status filter hides every group with none anyway); the project the
--- project filter is narrowed to is never folded away. Archived sessions
--- stay on the Archived shelf, as everyone's do, so Show → Archived changes
--- nothing here.
 local NO_PROJECT = "none"
--- What an agent asks of you, by chat (the chat page's, `chat.asks`): it
--- says which of "input" a session waiting on you is, an approval or a
--- question.
 local asks = ui.shared("chat.asks", {} :: { [string]: string })
 local ASKED: { [string]: string } = { approval = "approval", question = "input" }
--- A chat whose subagent asks to be allowed something: that's the person's to
--- give, and the subagent's own chat isn't listed, so its parent says so. So
--- does one at rest for a question (at work, it answers what it can itself).
 local function asked_under(c: sessions.Chat, asked: { [string]: string }): string?
 	if next(asked) == nil then
 		return nil
@@ -352,13 +282,6 @@ local function asked_under(c: sessions.Chat, asked: { [string]: string }): strin
 	return found
 end
 
--- Which sessions show, as a plugin allowed to change how the sidebar shows
--- asks (`sidebar.filter`, the plugin system's to grant): nil, all of them;
--- or `{ statuses = { "working", … } }`, those in these states ("idle", in
--- none). Written by a plugin, so read with care: what isn't that shape is
--- nil, and a word it doesn't know counts for nothing. Who's narrowing it is
--- the host's word (`sidebar.filter_by`: the name of the plugin allowed to,
--- src/plugins), never the plugin's own `by`, which could claim to be Zeron.
 local KNOWN = { working = true, waiting = true, input = true, approval = true, failed = true, done = true, woke = true, idle = true }
 local filter = ui.shared("sidebar.filter", nil :: any)
 local filter_by = ui.shared("sidebar.filter_by", nil :: any)
@@ -383,13 +306,10 @@ local narrow = ui.computed(function(): Narrow?
 	local by = if type(named) == "string" and named ~= "" then string.sub(named, 1, 40) else locale.s("shell.sidebar.filter.a_plugin")
 	return { statuses = statuses, words = words, by = by }
 end)
--- How the notice names each state (shell.sidebar.filter.state.<word>).
 local function say(word: string): string
 	return locale.s(`shell.sidebar.filter.state.{word}`)
 end
 
--- The project the list is narrowed to (the filter showing, and the
--- project still there), else nil.
 local function only_project(): string?
 	if not shared.details.project_filter:get() then
 		return nil
@@ -405,16 +325,12 @@ local function only_project(): string?
 	end
 	return nil
 end
--- (The filter put away: it shows everything again, as Zeron's clears it.)
 ui.effect(function()
 	if not shared.details.project_filter:get() and shared.project:peek() ~= nil then
 		shared.project:set(nil)
 	end
 end)
 
--- Each session's row as last made: kept while it says the same, so the
--- row (ds/sidebar follows its session's own table) stays asleep as others
--- change.
 local made_rows: { [string]: { [string]: any } } = {}
 local function kept(row: { [string]: any }): { [string]: any }
 	local was = made_rows[row.id]
@@ -442,9 +358,6 @@ local function kept(row: { [string]: any }): { [string]: any }
 	return row
 end
 
--- `p` and the other checkouts of its repository, on any device, the oldest first
--- (its name and picture stand for them all, the same on every device). A project
--- with no repository is its own.
 local function checkouts_of(p: any, all: { any }): { any }
 	local out: { any } = {}
 	for _, q in all do
@@ -464,8 +377,6 @@ end
 local function oldest_checkout(p: any, all: { any }): any
 	return checkouts_of(p, all)[1]
 end
--- Where a new chat in project `id`'s repository starts: its clone on this device,
--- else `id`.
 local function checkout_here(id: string?): string?
 	local now = sessions.now:peek()
 	for _, p in now.projects do
@@ -480,7 +391,6 @@ local function checkout_here(id: string?): string?
 	return id
 end
 
--- peeked, not tracked: read from a shortcut or a click, never a computed
 route.narrowed_project(function(): string?
 	if not shared.details.project_filter:peek() then
 		return nil
@@ -494,10 +404,6 @@ route.narrowed_project(function(): string?
 	return nil
 end)
 
--- The projects' groups, with no sessions yet: one for each repository,
--- whichever device its clones are on (it stands where the first of them
--- does, and reads as the oldest of them), then the chats in none; and each
--- project's group, by their ids.
 type Groups = { list: { ds.SidebarProject }, of: { [string]: string } }
 local groups = ui.computed(function(): Groups
 	local all = sessions.now:get().projects
@@ -516,8 +422,6 @@ local groups = ui.computed(function(): Groups
 	return out
 end)
 
--- The Archived shelf's sessions (the most recently moved first), as the
--- list's rows read them.
 local shelf = ui.computed(function(): { any }
 	local names = devices()
 	local of = groups:get().of
@@ -561,8 +465,6 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 		by[id] = made[group]
 	end
 	local loose = made[NO_PROJECT]
-	-- (Which have sessions listed, and which archived ones.)
-	-- (By group: a repository isn't empty while any clone of it has a session.)
 	local just_group = if just then by[just] else nil
 	local listed: { [any]: boolean } = {}
 	for _, c in now.chats do
@@ -581,7 +483,6 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			end
 		end
 	end
-	-- (And which have never had one: gone with the empty ones when those are off.)
 	for _, group in out do
 		if not listed[group] and not archived[group] and group ~= just_group then
 			group.unused = true
@@ -592,12 +493,7 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			continue
 		end
 		local group = (c.project and by[c.project]) or loose
-		-- (Waiting on you beats working: an approval, then a question.)
 		local status = ASKED[asked[c.id] or ""] or asked_under(c, asked) or c.status
-		-- (The Activity view's: woken from sleep and not looked at since, the
-		-- alarm, unless it's asking for you or under way. Which shelf it's
-		-- on, and its place; asleep, its corner says when it wakes. Off, none
-		-- of it.)
 		local act = activity.on:get()
 		if act and c.woke and (status == nil or status == "done") then
 			status = "woke"
@@ -618,15 +514,12 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			agent = c.agent :: any,
 			device = names[c.device] or locale.s("shell.sidebar.unknown_device"),
 			branch = c.branch,
-			-- (Its side chats working count as its subagents do, as its
-			-- lanes' badge counts them: screens/chat/lanes.)
 			subagents = (c.running_subagents or 0) + (c.working_side_chats or 0),
 		}) :: any)
 	end
 	if #loose.sessions > 0 then
 		table.insert(out, loose)
 	end
-	-- Narrowed: the groups left with none fold away.
 	if only then
 		local kept: { ds.SidebarProject } = {}
 		for _, g in out do
@@ -639,8 +532,6 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 	return out
 end)
 
--- The project filter (Zeron's, its view options' "Project filter"): all
--- projects, or one, searched for, the list narrowed to it.
 local ALL = "::all"
 local function project_filter(): Node
 	local chosen = ui.computed(function(): string
@@ -696,7 +587,6 @@ local function project_filter(): Node
 				search = function(): string
 					return locale.s("shell.sidebar.project_filter.search")
 				end,
-				-- (Zeron's, pinned under the projects.)
 				actions = {
 					{
 						label = ui.t("shell.sidebar.project_filter.new_project") :: any,
@@ -743,8 +633,6 @@ local function project_filter(): Node
 	)
 end
 
--- What the filter shows, said once at the list's top, and the way back to
--- all of it: "Focus is showing working sessions only · Show all".
 local function filter_notice(): Node
 	local function says(): string
 		local only = narrow:get()
@@ -774,8 +662,6 @@ local function filter_notice(): Node
 			px = "$space.2",
 			gap = "$space.2",
 			items = "start",
-			-- (Said whole, over two lines if it needs them: it's why the
-			-- list is short.)
 			ui.text { says, grow = 1, min_w = 0, wrap = true, text_size = "$font.size.xs", color = "$text.tertiary" },
 			ds.Link {
 				ui.t("shell.sidebar.filter.show_all") :: any,
@@ -789,17 +675,12 @@ local function filter_notice(): Node
 	)
 end
 
--- You, at the foot: your name, else your email; signed out, the
--- workspace's ("Local", as Zeron's: kept on this device); nothing until the
--- engine has said which.
 type User = { id: string?, name: string }
 local function user(): User
 	local u = auth.user:get()
 	if u then
 		local name = if u.first_name then (u.first_name :: string):match("^%s*(.-)%s*$") else nil
-		-- (No first name: the email, unless addresses are hidden on screen.)
 		local fallback = if PrivateText.hidden:get() then locale.s("shell.sidebar.you") else u.email
-		-- (Your photo: Settings → Profile's, kept from the last time it was heard.)
 		local settings_store: any = boundary.load("@app/screens/settings/store")
 		local avatar = if settings_store then settings_store.photo_file(settings_store.photo()) else ""
 		return { id = u.id, name = if name and name ~= "" then name else fallback, avatar = if avatar ~= "" then avatar else nil }
@@ -810,16 +691,7 @@ local function user(): User
 	return { name = locale.s("shell.sidebar.local") }
 end
 
--- What stands over you at the foot: the engine's update notice (C's
--- screens/engine/update: nothing unless this app's engine is out of date
--- and busy, or someone else's is; mounted always, as an idle engine of
--- ours is restarted from it), then Star on GitHub. (The list's gap between
--- them only while the notice says something: an empty one is no height and
--- takes no gap.)
 local star: () -> Node
--- What the connection line says (production's connection pill: no
--- surface, a faint caption; the amber dot when offline or a change wasn't
--- saved, the working ring while reconnecting). Healthy: nothing.
 local CONNECTION: { [string]: string } = {
 	unsaved = "shell.sidebar.connection.unsaved",
 	offline = "shell.sidebar.connection.offline",
@@ -838,10 +710,6 @@ local function connection_line(): Node
 			id = "connection-line",
 			w_full = true,
 			shrink = 0,
-			-- (Its dot on the foot's left edge: Star on GitHub's glyph's, the
-			-- filter's and the empty list's words'. Its words on Star on
-			-- GitHub's: the dot or the ring in a slot as wide as the star,
-			-- as far from them.)
 			px = "$space.2",
 			pb = "$space.2",
 			gap = "$zeron.space.tight",
@@ -899,9 +767,6 @@ local function foot_notes(): Node
 	}
 end
 
--- "Star on GitHub", over you at the foot, until it's put away (its × or
--- following it), and then never again on this Mac: Zeron's, to where its
--- landing page links.
 local REPO = "https://github.com/zeronsh/comet"
 local starred = Prefs.persist("shell_star_banner_dismissed", false)
 function star(): Node
@@ -912,18 +777,14 @@ function star(): Node
 		function(): boolean
 			return not starred:get()
 		end,
-		-- A chip of the accent, a row's corner: its × as far from the chip's
-		-- edge at the end as from its top and foot, concentric.
 		ui.row {
 			id = "star-banner",
 			role = "link",
 			label = ui.t("shell.sidebar.star"),
 			w_full = true,
-			-- As tall as a row (you, under it).
 			h = ui.raw(30, "a sidebar row's height (ds/sidebar's SLOT)"),
 			shrink = 0,
 			pl = "$space.2",
-			-- (Its × as far in from the end as from the top: (30 − 22) / 2.)
 			pr = "$space.1",
 			gap = "$zeron.space.tight",
 			items = "center",
@@ -936,7 +797,6 @@ function star(): Node
 				ui.invoke("open_url", REPO)
 				away()
 			end,
-			-- A link's menu (ds/links): Open, as the click; Copy link.
 			context_menu = require("@ds/links").outside_menu(function(): string
 				return REPO
 			end, function()
@@ -953,22 +813,14 @@ function star(): Node
 	)
 end
 
--- Renaming a session: which, and the name being typed.
 local renaming = ui.state("shell_renaming", nil :: string?)
 local rename_open = ui.state("shell_rename_open", false)
--- The session renamed in its row (Zeron's inline rename), while it is.
 local renaming_row = ui.state("shell_renaming_row", nil :: string?)
--- The sessions asked about deleting (one, or those picked out), and their
--- dialog.
 local deleting = ui.state("shell_deleting_ids", {} :: { string })
 local delete_open = ui.state("shell_delete_open", false)
--- How many are asked about (kept as its dialog goes, its words still).
 local delete_of = ui.state("shell_delete_of", 1)
--- What the delete takes with it (their subagents and side chats, and those'
--- in turn), as the host counted them when it was asked.
 local delete_subagents = ui.state("shell_delete_subagents", 0)
 local delete_sides = ui.state("shell_delete_sides", 0)
--- Sleep → Custom…: the chats, the moment chosen, and whether it's asking.
 local sleep_custom = ui.state("shell_sleep_custom_ids", {} :: { string })
 local sleep_custom_at = ui.state("shell_sleep_custom_at", nil :: number?)
 local sleep_custom_open = ui.state("shell_sleep_custom_open", false)
@@ -981,7 +833,6 @@ local function chat(id: string): sessions.Chat?
 			return c
 		end
 	end
-	-- A side chat (the panel's lists and tabs take this menu too).
 	for _, list in (now :: any).children or {} do
 		for _, c in list do
 			if c.id == id then
@@ -992,8 +843,6 @@ local function chat(id: string): sessions.Chat?
 	return nil
 end
 
--- Whether `id` is a side chat (under another): the sidebar lists none, so
--- pinning it or putting it in a section doesn't apply.
 local function is_side(id: string): boolean
 	for _, c in sessions.now:peek().chats do
 		if c.id == id then
@@ -1003,11 +852,8 @@ local function is_side(id: string): boolean
 	return chat(id) ~= nil
 end
 
--- Where sessions are put by hand: pinned, a section, or back in their
--- group (nil). One already there keeps its place; the rest follow in order.
 local function put(ids: { string }, where: string?)
 	local p = plain(shared.places:peek())
-	-- `list` as it is after, `here` where they're put.
 	local function after(list: { string }, here: boolean): { string }
 		local out: { string } = {}
 		for _, id in list do
@@ -1028,7 +874,6 @@ local function put(ids: { string }, where: string?)
 	end
 	shared.places:set(p)
 end
--- Whether all of them are in `list`.
 local function all_in(ids: { string }, list: { string }): boolean
 	for _, id in ids do
 		if not table.find(list, id) then
@@ -1038,13 +883,8 @@ local function all_in(ids: { string }, list: { string }): boolean
 	return true
 end
 
--- What else asks for these (the shell's keys, the palette).
 local M = {}
 
--- You and settings at a sidebar's foot (this one's, and the settings
--- window's: screens/shell/settings): you open your profile, chosen while
--- it's open; settings' own button is a toggle, on while a page of theirs
--- other than your profile is open, a click again leaving them.
 M.user = user
 M.account = {
 	on_user = function()
@@ -1069,23 +909,14 @@ M.account = {
 }
 
 
--- The view options, kept across launches (how it's grouped, sorted, …).
 M.options = shared
--- The sidebar's view, whole, for other lists of sessions to draw as it
--- draws them (the panel home's side chats and subagents, screens/panel/
--- home, through ds/session_row): `{ compact, organize, sort, details }`,
--- `details` every one of its Show options by name (`ds.SidebarDetails`'s,
--- as ds/sidebar reads them). Made from the options themselves, so one the
--- sidebar gains reaches them with no change here.
 local sidebar_view = ui.shared("sidebar.view", {} :: { [string]: any })
--- (Organize kept as one choice before, "project": its levels from now.)
 ui.effect(function()
 	local v = shared.organize:get()
 	if type(v) ~= "table" then
 		shared.organize:set(ds_session_row.levels(v))
 	end
 end)
--- (`same`: the places' field-by-field comparison, above.)
 ui.effect(function()
 	local details: { [string]: any } = {}
 	for name, st in shared.details :: any do
@@ -1101,32 +932,18 @@ ui.effect(function()
 		sidebar_view:set(v)
 	end
 end)
--- The sessions the list shows, in its order (those folded away, and those
--- past a group's "Show N more", left out): ⌘1–9 go to its first nine.
 M.order = ui.state("shell_sidebar_order", {} :: { string })
--- ⌘ held alone: those nine wear their keys (Zeron's jump hints): shown at
--- once, as Zeron's are, kept through the ⌘1–9 they offer, and only while
--- this window is the one typed in and no palette has the keys. Any other
--- key pressed meanwhile is a shortcut (⌘C), not a look at them: they go
--- until the modifiers held change again (`M.key_pressed`, from the shell's
--- root and its commands).
--- ⌘ is the key `cmd+1` is pressed with: Command on macOS, Ctrl elsewhere
--- (zgx's `cmd`), where Super (`meta`) is just another modifier.
 local held = ui.modifiers
 local mac = string.find(ui.shortcut_text("cmd"), "⌘", 1, true) ~= nil
 local primary = if mac then held.meta else held.control
 local other = if mac then held.control else held.meta
 local pressed = ui.state("shell_jump_hints_pressed", false)
 ui.effect(function()
-	-- (Every change of what's held starts afresh, as the shipping app's.)
 	local _ = { held.meta:get(), held.shift:get(), held.control:get(), held.alt:get() }
 	if pressed:peek() then
 		pressed:set(false)
 	end
 end)
--- A key went down (the shell root's `on_key`; a shell command run, its menu
--- key equivalent never reaching `on_key`): the hints go, unless it's the
--- ⌘1–9 they offer (`digit`).
 function M.key_pressed(digit: boolean?)
 	if primary:peek() and not digit and not pressed:peek() then
 		pressed:set(true)
@@ -1149,11 +966,8 @@ ui.effect(function()
 		M.jump_hints:set(true)
 	end
 end)
--- The session card showing (a row rested on: its id and the row's box in
--- the window), drawn over the window by the shell; nil, none.
 export type Card = { id: string, x: number, y: number, w: number, h: number }
 M.card = ui.state("shell_session_card", nil :: Card?)
--- (The window's fit narrows it from what it would be: this.)
 fit.sidebar_width(function(): number
 	return shared.width:get()
 end)
@@ -1183,7 +997,6 @@ local function copy(text: string?, what: string)
 		ds.toast.show { title = locale.s("shell.sidebar.copied", { what = what }), tone = "success" }
 	end
 end
--- A string as a URL's part (as production's `encode_component`).
 local function encoded(v: string): string
 	return (string.gsub(v, "[^%w%-_%.~]", function(c: string): string
 		return string.format("%%%02X", string.byte(c))
@@ -1195,7 +1008,6 @@ M.pin = function(id: string)
 	put({ id }, if pinned then nil else "pinned")
 end
 
--- Move to's sections, for `ids`.
 local function sections_menu(ids: { string }): { any }
 	local into: { any } = { { heading = locale.s("shell.sidebar.menu.sections") } }
 	for _, s in shared.places:peek().sections do
@@ -1206,7 +1018,6 @@ local function sections_menu(ids: { string }): { any }
 			checked = function(): boolean
 				return here
 			end,
-			-- (Chosen where they are: back to their project.)
 			on_select = function()
 				put(ids, if here then nil else s.id)
 			end,
@@ -1226,8 +1037,6 @@ local function sections_menu(ids: { string }): { any }
 	})
 	return into
 end
--- What Copy offers a session: its folder, its harness's link and id where it
--- has them (a Codex thread's), and its own id.
 local function copies_menu(c: sessions.Chat): { any }
 	local copies: { any } = {
 		{
@@ -1277,8 +1086,6 @@ local function copies_menu(c: sessions.Chat): { any }
 	})
 	return copies
 end
--- The Activity view's Sleep (its times, each saying when, and one of your
--- own), or, all of them asleep, Wake.
 local function sleep_entry(chats: { sessions.Chat }): any
 	local ids: { string } = {}
 	local awake = false
@@ -1312,8 +1119,6 @@ local function sleep_entry(chats: { sessions.Chat }): any
 	table.insert(times, {
 		label = locale.s("shell.activity.sleep.custom"),
 		on_select = function()
-			-- (It opens on tomorrow at 9: a time already chosen,
-			-- moved from there.)
 			local d = os.date("*t") :: any
 			sleep_custom:set(ids)
 			sleep_custom_at:set(activity.local_time({ year = d.year, month = d.month, day = d.day + 1, hour = 9, min = 0, sec = 0 }))
@@ -1322,10 +1127,6 @@ local function sleep_entry(chats: { sessions.Chat }): any
 	})
 	return { label = locale.s("shell.activity.sleep.title"), icon = "moon", submenu = times }
 end
--- Waiting on background work it said it waits on: the person can say
--- otherwise (a dev server marked by mistake). Its background agents aren't
--- its say, so there's nothing to take back there. (Of several: those that
--- are; false, none.)
 local function stop_waiting_entry(chats: { sessions.Chat }): any
 	local waiting: { string } = {}
 	for _, c in chats do
@@ -1353,7 +1154,6 @@ local function stop_waiting_entry(chats: { sessions.Chat }): any
 		end,
 	}
 end
--- Waiting on its subagents: Stop ends them, and it.
 local function stop_delegated_entry(chats: { sessions.Chat }): any
 	local waiting: { string } = {}
 	for _, c in chats do
@@ -1381,8 +1181,6 @@ local function stop_delegated_entry(chats: { sessions.Chat }): any
 		end,
 	}
 end
--- Deleting asks once more (Zeron's "Delete session?"), once it knows what
--- goes with them, to say so.
 local function ask_delete(ids: { string })
 	local subagents, sides, left = 0, 0, #ids
 	local function heard(with: any)
@@ -1404,13 +1202,6 @@ local function ask_delete(ids: { string })
 	end
 end
 
--- A session's menu, as the gallery's (Zeron's sidebar chat menu): rename,
--- pin, copy, move into one of your sections, archive (kept: Settings →
--- Archived lists it), delete (for good, asked once more); then plugins'
--- items, under their names (screens/plugins/menus: the app's registry of
--- them, read as the menu opens).
--- Of several (`wanted`, picked out together), without what is one session's
--- own: rename, copy, plugins' items, and the keys, which act on the one open.
 local function menu_of(wanted: { string }): { any }?
 	local ids: { string } = {}
 	local chats: { sessions.Chat } = {}
@@ -1427,7 +1218,6 @@ local function menu_of(wanted: { string }): { any }?
 		return nil
 	end
 	local one = if #ids == 1 then chats[1] else nil
-	-- (A side chat's: without what doesn't apply to it.)
 	local side = one ~= nil and is_side(one.id)
 	local pinned = all_in(ids, shared.places:peek().pinned)
 	local all: { any } = {
@@ -1460,7 +1250,6 @@ local function menu_of(wanted: { string }): { any }?
 			icon = "copy",
 			submenu = copies_menu(one),
 		},
-		-- (Activity lists no sections: nothing to move into.)
 		not side and not activity.on:peek() and {
 			label = locale.s("shell.sidebar.menu.move_to"),
 			icon = "folder-with-files",
@@ -1471,7 +1260,6 @@ local function menu_of(wanted: { string }): { any }?
 		stop_delegated_entry(chats),
 		{ separator = true },
 		{
-			-- (No key: ⌘⌫ is a text field's, deleting to the line's start.)
 			label = locale.s("common.archive"),
 			icon = "archive-minimalistic",
 			disabled = if busy == 0
@@ -1499,8 +1287,6 @@ local function menu_of(wanted: { string }): { any }?
 			table.insert(entries, e)
 		end
 	end
-	-- (The registry is the plugin system's: without it, the app's alone. An
-	-- item is told one session.)
 	local menus: { extend: ((entries: { any }, kind: string, context: { [string]: any }) -> { any })? }? =
 		boundary.load("@app/screens/plugins/menus")
 	local extend = menus and menus.extend
@@ -1513,17 +1299,10 @@ local function menu(id: string): { any }?
 	return menu_of({ id })
 end
 
--- The same menu, for a session shown elsewhere (the panel's side chat rows
--- and tabs): a side chat's without Pin and Move to.
 M.session_menu = menu
 
--- The rename dialog, one for the window.
--- A project edited (its name and its icon: screens/shell/project_editor),
--- or removed with its sessions ("Remove project?"), from its header's
--- right click.
 local project_acting = ui.state("shell_project_acting", nil :: string?)
 local project_remove_open = ui.state("shell_project_remove_open", false)
--- Of a repository on several devices, the checkouts to remove, by id.
 local project_remove_chosen = ui.state("shell_project_remove_chosen", {} :: { [string]: boolean })
 local function project_of(id: string?): sessions.Project?
 	for _, p in sessions.projects:get() do
@@ -1554,7 +1333,6 @@ local function project_menu(id: string): { any }?
 			icon = "trash-bin-minimalistic",
 			danger = true,
 			on_select = function()
-				-- (Of a repository on several devices: this device's, to begin with.)
 				local now = sessions.now:peek()
 				local chosen: { [string]: boolean } = {}
 				for _, q in checkouts_of(p, now.projects) do
@@ -1570,7 +1348,6 @@ local function project_menu(id: string): { any }?
 	}
 end
 local function project_dialogs(): Node
-	-- The checkouts of the project being removed (one, for most).
 	local function acting_checkouts(): { any }
 		local p = project_of(project_acting:get())
 		return if p then checkouts_of(p, sessions.projects:get()) else {}
@@ -1592,7 +1369,6 @@ local function project_dialogs(): Node
 		end
 		return n
 	end
-	-- (Its sessions as Zeron counts them: those in it, not archived.)
 	local function removing(): string
 		local id = project_acting:get()
 		local p = project_of(id)
@@ -1612,7 +1388,6 @@ local function project_dialogs(): Node
 		return locale.s("shell.sidebar.project.removing", { name = name, n = n, device = device })
 	end
 	return ui.column {
-		-- Its name and its icon (Edit project…), once first opened.
 		ui.presence(function(): string?
 			return if project_editor_used:get() then "editor" else nil
 		end, function(): Node
@@ -1631,7 +1406,6 @@ local function project_dialogs(): Node
 					if not id then
 						return
 					end
-					-- The one project, or the checkouts ticked.
 					local going: { string } = { id }
 					local list = acting_checkouts()
 					if #list > 1 then
@@ -1643,7 +1417,6 @@ local function project_dialogs(): Node
 						end
 					end
 					for _, gone in going do
-						-- (Showing it, or one of its sessions: a new chat instead.)
 						local shown = route.session:peek()
 						if route.chat:peek().project == gone or (shown and shown.project == gone) then
 							route.new_chat()
@@ -1698,8 +1471,6 @@ local function project_dialogs(): Node
 	}
 end
 
--- Deleting sessions, asked once more (Zeron's "Delete session?"): for
--- good, so its red Delete waits on Cancel.
 local function title_of(c: sessions.Chat?): string
 	return if c and c.title ~= "" then (string.gsub(c.title, "%s+", " ")) else locale.s("shell.sidebar.session.new_session")
 end
@@ -1734,7 +1505,6 @@ local function delete_dialog(): Node
 				local ids = deleting:peek()
 				deleting:set({})
 				for _, id in ids do
-					-- (Its title now: refused, the window has already left it.)
 					local title = title_of(chat(id))
 					if route.current:peek().session == id then
 						route.new_chat()
@@ -1749,17 +1519,14 @@ local function delete_dialog(): Node
 				end
 			end,
 		},
-		-- (As its own body line, but following the session.)
 		ui.text { says, w_full = true, wrap = true, text_size = "$font.size.md", line_height = 20, color = "$text.secondary" },
 	}
 end
 
--- Sleep until a time of your own: a day and a time from a minute ahead.
 local function sleep_dialog(): Node
 	return ds.Dialog {
 		open = sleep_custom_open,
 		title = ui.t("shell.activity.sleep.custom_title") :: any,
-		-- Under it, the moment chosen, in words: what Sleep will do.
 		body = function(): string
 			local at = sleep_custom_at:get()
 			if not at then
@@ -1774,7 +1541,6 @@ local function sleep_dialog(): Node
 		size = "sm",
 		confirm = {
 			label = ui.t("shell.activity.sleep.title") :: any,
-			-- (A time that has passed, or none chosen, puts nothing to sleep.)
 			on_click = function()
 				local ids, at = sleep_custom:peek(), sleep_custom_at:peek()
 				sleep_custom:set({})
@@ -1786,7 +1552,6 @@ local function sleep_dialog(): Node
 				end
 			end,
 		},
-		-- (Built as it opens: its month of days is nothing to keep.)
 		build = function(): Node
 			return ds.DatePicker {
 				id = "sleep-custom",
@@ -1822,7 +1587,6 @@ local function rename_dialog(): Node
 end
 
 M.Sidebar = ui.component(function(props: Props): Node
-	-- (Made again, a reload: no row is rested on yet.)
 	if not props.island then
 		M.card:set(nil)
 	end
@@ -1838,8 +1602,6 @@ M.Sidebar = ui.component(function(props: Props): Node
 		default_width = fit.SIDEBAR_DEFAULT,
 		shown = if card then view.sidebar_shown else nil,
 		before = if card then 5 else nil,
-		-- (Its edge double-clicked: the chat and the panel split again, as
-		-- Zeron's `reset_panel_widths`.)
 		on_reset = function()
 			view.seam_reset:set(view.seam_reset:peek() + 1)
 		end,
@@ -1859,7 +1621,6 @@ M.Sidebar = ui.component(function(props: Props): Node
 		user = user,
 		top = props.top,
 		card = card,
-		-- (A device's "+", inside a project's group: on that device too.)
 		on_new = function(project: string?, device: string?)
 			route.new_chat(if device then project else checkout_here(project), if device then device_named(device, project) else nil)
 		end,
@@ -1902,7 +1663,6 @@ M.Sidebar = ui.component(function(props: Props): Node
 			then nil
 			else ui.column { w_full = true, gap = "$zeron.list.gap", project_filter(), filter_notice() },
 		tip = if props.island then nil else foot_notes(),
-		-- (The rail has no list to scroll, and its own folds.)
 		offset = if props.island then nil else shared.offset,
 		folded = if props.island then nil else shared.folded,
 		expanded = if props.island then nil else shared.expanded,
@@ -1931,10 +1691,6 @@ M.Sidebar = ui.component(function(props: Props): Node
 		h_full = true,
 		shrink = 0,
 		relative = true,
-		-- (The window's gap before its card: there as long as the card is,
-		-- going only with its last 5 points, so the card's left edge stands
-		-- still as it folds and comes back. It once closed on the sidebar's
-		-- clock, the whole card sliding 5 points.)
 		pl = if card
 			then function(): number
 				local shown = view.sidebar_shown:get()
@@ -1943,7 +1699,6 @@ M.Sidebar = ui.component(function(props: Props): Node
 			else nil,
 	}
 	if card then
-		-- (That gap's top moves the window, as the bar beside it does.)
 		table.insert(holder, ui.div { absolute = true, left = 0, top = 0, w = ui.raw(5, "the window's gap"), h = ui.raw(42, "the top bar"), window_drag = true })
 	end
 	table.insert(holder, bar)
@@ -1954,19 +1709,12 @@ M.Sidebar = ui.component(function(props: Props): Node
 	return ui.div(holder)
 end)
 
--- A project's name and icon edited (Edit project…), from its header's menu
--- or Settings → Projects: the window's one editor, `start` and `also` as its
--- `open`'s.
 function M.edit_project(id: string, start: { [string]: any }?, also: { string }?)
 	project_editor().open(id, start, also)
 	project_editor_used:set(true)
 end
 
--- `Sidebar { … }` builds it; `sidebar.pin(id)`, `sidebar.archive(id)` and
--- `sidebar.rename(id)` act on a session as its menu does.
 function M.rename(id: string)
-	-- In its row, where the list shows it (as Zeron's); else (folded away,
-	-- filtered out) the dialog.
 	if table.find(M.order:peek(), id) then
 		renaming_row:set(id)
 		return
@@ -1978,8 +1726,6 @@ function M.rename(id: string)
 		rename_open:set(true)
 	end
 end
--- Its width, kept: the settings window's list shares it (screens/shell/
--- settings), so the two sidebars are one width, dragged in either.
 M.width = shared.width
 
 return setmetatable(M, {

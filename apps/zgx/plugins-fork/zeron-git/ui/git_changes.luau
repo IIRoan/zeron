@@ -1,33 +1,3 @@
--- The changed files of a commit or a pull request as one list, drawn for
--- the worst case: a thousand files, a diff of thousands of lines. Zeron's
--- own Changes panel is a single virtualized list at line granularity
--- (changes.rs: every file header, hunk header and line a row of its own;
--- a folded file keeps no body rows), and this does the same with
--- `ui.list`, so a thousand files cost what the visible slice costs. The
--- list stands in a card of its own with what there is as the card's head
--- (the count, the lines, a commit's stage-all box) and the filter under
--- it; in the list, the folders as headers that fold, each file a row; at a
--- pane's width a file opens its diff in place under its row (one scroll
--- surface: the list never pushes anything else away), and at the window's
--- width a file is chosen for the diff beside the list. The card's
--- scrollbar is the app's rail, over the rows while they scroll and gone
--- otherwise.
---
--- `Changes.panel { files, filter, lead, extra, narrow, folded, open,
--- chosen, on_choose, box, lines, foot, after, on_comment, reveal, offset,
--- on_frame }` is the card; `Changes.list { … }` the list alone (`bare`: a
--- file's lines alone, no folders or file rows: a long diff beside the
--- list, drawn a slice at a time). A file's lines are `lines(f)`'s
--- (`git.parse` reads them from a unified diff), asked as it opens.
---
--- Files that move (a work tree's, asked again as it changes): `files` a
--- function of the list, read as the rows are, and each file's `rev` (its
--- content's id: a blob's) in its rows' keys, so a file whose content moved
--- is drawn again and the rest stay as they stood (open, folded, chosen and
--- the scroll are by path, and stay). `menu(f)`, a file row's context menu
--- (a secondary click, the Menu key); `trail(f)`, a control at its end that
--- shows under the pointer (Discard).
-
 local Badge = require("@ds/badge")
 local FadeText = require("@ds/fade_text")
 local SearchField = require("@ds/search_field")
@@ -40,25 +10,16 @@ local locale = require("@ds/locale")
 
 local M = {}
 
--- Row heights, fixed where the list can know them: the card's head, a
--- folder, a file, a hunk's header, a line, a file's foot; a block (a
--- thread, a comment being written) measures itself and the list takes
--- its word.
 M.HEAD, M.GROUP, M.FILE, M.HUNK, M.LINE, M.FOOT = 40, 36, 30, git.HUNK_H, git.LINE_H, 36
--- A file's row: 30 points, as the sidebar's; under the pointer the design
--- system's list row (ds/list_row), washed edge to edge in the card.
 local BLOCK_GUESS = 140
 
 export type File = { path: string, dir: string, name: string, status: string, add: number, del: number, rev: string?, title: string? }
 
--- A file of a change as the list keeps it: its folder and its own name
--- beside its path.
 function M.file(path: string, status: string, add: number, del: number): File
 	local dir, name = string.match(path, "^(.*)/([^/]+)$")
 	return { path = path, dir = dir or "", name = name or path, status = status, add = add, del = del }
 end
 
--- What the files add up to: how many, in how many folders, and the lines.
 function M.totals(files: { File }): { files: number, folders: number, add: number, del: number }
 	local dirs: { [string]: boolean } = {}
 	local folders, add, del = 0, 0, 0
@@ -73,75 +34,37 @@ function M.totals(files: { File }): { files: number, folders: number, add: numbe
 	return { files = #files, folders = folders, add = add, del = del }
 end
 
--- A count in words: 1,000 reads; 1000 doesn't.
 function M.count(n: number): string
 	local s = tostring(n)
 	return (string.gsub(string.reverse(s), "(%d%d%d)", "%1,"):reverse():gsub("^,", ""))
 end
 
--- The rows the list shows, flattened from the folders, the filter, what is
--- folded and what is open: each with its key, its kind and its height.
--- (A row holds only what a state can: no builder; a block row names its
--- line and its place, and the builder is asked for again as it is built.)
--- (A line's, a hunk's, a block's or a foot's row says which file by its
--- `path` and which line by its `index`: what it shows is read from the
--- list's own Lua, never held in the rows, which are state.)
 export type Row = { key: string, kind: string, h: number, file: File?, dir: string?, index: number?, lkey: string?, label: string?, path: string?, split: boolean? }
 
 export type ListProps = {
-	-- The files, or a function of them (read as the rows are: files that
-	-- move, followed in place).
 	files: { File } | () -> { File },
-	-- True at a pane's width: a file opens its diff in place.
 	narrow: boolean?,
-	-- A file's lines alone (every file's, as open): no folders, no rows
-	-- for the files themselves. The diff beside a list.
 	bare: boolean?,
-	-- Line numbers: one column (the new line's, or the old one's for a
-	-- line taken out) or two. One when narrow, unless said.
 	columns: number?,
 	filter: State<string>?,
-	-- Folders folded, by path; files open in place, by path.
 	folded: State<{ [string]: boolean }>?,
 	open: State<{ [string]: boolean }>?,
-	-- At the window's width, the file chosen for the diff beside the list.
 	chosen: State<string>?,
 	on_choose: ((f: File) -> ())?,
-	-- A staging box before each file (a commit), by its path.
 	box: ((f: File) -> Node?)?,
-	-- An open file's lines (read as the rows are: a state it reads moves
-	-- them), and what stands under them, a row of its own (a link out, a
-	-- long diff cut short).
 	lines: ((f: File) -> { git.Line }?)?,
 	foot: ((f: File) -> Node?)?,
-	-- Whether a file has a foot now (read as the rows are: a state it reads
-	-- brings it and takes it away); always, without it.
 	foot_when: ((f: File) -> boolean)?,
-	-- What stands under a line of an open diff (threads, a comment being
-	-- written), and a comment asked for on a line.
 	after: ((path: string, key: string) -> { git.Block }?)?,
-	-- A comment asked for on a line: its key, the line; with `ranges`, a
-	-- range dragged from a line's + over others gives its lines too (first
-	-- to last; the key and line are the last's, where its box opens).
 	on_comment: ((path: string, key: string, line: git.Line, range: { git.Line }?) -> ())?,
 	ranges: boolean?,
-	-- A line's mark (read as it's drawn: a state it reads moves it): nil,
-	-- "on" (a comment rests on it) or "lit" (its chip pointed at).
 	marks: ((path: string, key: string) -> string?)?,
 	reveal: any?,
-	-- Where the list's scroll stands, and its own ref.
 	offset: State<number>?,
 	ref: any?,
-	-- Told the list's frame (the element the rows scroll in), for what
-	-- brings itself into view inside it.
 	on_frame: ((el: any) -> ())?,
-	-- Its id, and its rail's ("changes-list", "changes-rail"): two lists on
-	-- a page need their own.
 	id: string?,
-	-- A file row's class (for what finds them: "github-file").
 	row_class: string?,
-	-- A file row's context menu (asked as it opens), and a control at its
-	-- end that shows under the pointer.
 	menu: ((f: File) -> { ContextMenu.Entry }?)?,
 	trail: ((f: File) -> Node?)?,
 	-- Side by side: the person's choice (`git.prefs`) unless said. Long
@@ -149,19 +72,14 @@ export type ListProps = {
 	split: State<boolean>?,
 }
 
--- What `files` holds now.
 local function files_of(files: { File } | () -> { File }): { File }
 	return if type(files) == "function" then files() else files
 end
 
--- A file's part of its rows' keys: its path, and its content's id when it
--- has one (a file whose content moved is drawn anew).
 local function fkey(f: File): string
 	return if f.rev then `{f.path}@{f.rev}` else f.path
 end
 
--- A file row with a control at its end (`trail`) that shows while the
--- pointer is on the row: the list's quiet rows, an action at hand.
 local Trailed = ui.component(function(props: { row: Node, trail: Node }): Node
 	local over = ui.use_state(false)
 	return ui.row {
@@ -182,12 +100,6 @@ local Trailed = ui.component(function(props: { row: Node, trail: Node }): Node
 	}
 end)
 
--- The folder's name as a row: its path (the repository's root, "/"), how
--- many files it holds, a chevron that turns as it folds. A quiet header,
--- as the sidebar's sections are: small words a step down, no fill of its
--- own (a filled band read heavier than anything else in the panel);
--- under the pointer its words firm up (the file rows' wash would read as
--- one of them).
 local GroupRow = ui.component(function(props: { dir: string, n: number, folded: State<{ [string]: boolean }> }): Node
 	local dir, n, folded = props.dir, props.n, props.folded
 	local over = ui.use_state(false)
@@ -232,9 +144,6 @@ local function group_row(dir: string, n: number, folded: State<{ [string]: boole
 	return GroupRow { dir = dir, n = n, folded = folded }
 end
 
--- The list: its rows, virtualized, and the app's rail over them. (A
--- component, for the state of its own it keeps: how tall it is, and the
--- heights its blocks report.)
 local List = ui.component(function(props: ListProps): Node
 	local filter = props.filter or ui.use_state("")
 	local folded = props.folded or ui.use_state({} :: { [string]: boolean })
@@ -243,8 +152,6 @@ local List = ui.component(function(props: ListProps): Node
 	local bare = props.bare == true
 	local one_column = if props.columns then props.columns == 1 else narrow
 	local offset = props.offset or ui.use_state(0)
-	-- A range being dragged out from a line's + (`ranges`): its file and
-	-- the indexes (into the file's lines) it runs between, lit as it grows.
 	local span = ui.use_state(nil :: { path: string, from: number, to: number }?)
 	local drag_tag = `{props.id or "changes-list"}:range`
 	local split = props.split or git.prefs.split
@@ -298,14 +205,9 @@ local List = ui.component(function(props: ListProps): Node
 		end
 	end)
 	local id = props.id or "changes-list"
-	-- The room between a row's wash and the card's edge over the first
-	-- row and under the last: the list's gap, as between the washes, so
-	-- with the wash's own inset the room is the sides' (README rule 6).
 	local gap = (ui.theme.get("zeron.list.gap") :: number?) or 2
-	-- Blocks measure themselves; the list takes the height it last saw.
 	local measured: { [string]: number } = {}
 	local remeasure = ui.use_state(0)
-	-- How tall the list is, for its rail.
 	local seen = ui.use_state(0)
 	-- What the rows show, kept here in Lua as the rows are worked out: each
 	-- open file's lines (and side by side, their pairs), each file by its
@@ -322,19 +224,16 @@ local List = ui.component(function(props: ListProps): Node
 		local opened = if open then open:get() else {}
 		local out: { Row } = {}
 		file_lines, file_pairs, files_by, row_of = {}, {}, {}, {}
-		-- The files that pass the filter, in their folders' order.
 		local shown: { File } = {}
 		for _, f in files_of(props.files) do
 			if bare or q == "" or string.find(string.lower(f.path), q, 1, true) then
 				table.insert(shown, f)
 			end
 		end
-		-- How many each folder holds, for its header.
 		local counts: { [string]: number } = {}
 		for _, f in shown do
 			counts[f.dir] = (counts[f.dir] or 0) + 1
 		end
-		-- Folders in the order they first appear; files under their own.
 		local order: { string } = {}
 		local by_dir: { [string]: { File } } = {}
 		for _, f in shown do
@@ -354,7 +253,6 @@ local List = ui.component(function(props: ListProps): Node
 			end
 			for _, f in by_dir[dir] do
 				files_by[f.path] = f
-				-- Under its folder's header, a file goes by its own name.
 				if not bare then
 					table.insert(out, { key = `f:{fkey(f)}`, kind = "file", h = M.FILE, file = f, label = if grouped then f.name else (f.title or f.path) })
 				end
@@ -362,7 +260,6 @@ local List = ui.component(function(props: ListProps): Node
 					local lines = if props.lines then props.lines(f) or {} else {}
 					file_lines[f.path] = lines
 					if bare then
-						-- (Room over the first hunk, as the diff card keeps.)
 						table.insert(out, { key = `t:{fkey(f)}`, kind = "pad", h = ui.theme.get("space.1") :: number })
 					end
 					-- What stands under a line (its threads), after it.
@@ -371,8 +268,6 @@ local List = ui.component(function(props: ListProps): Node
 						local after = props.after
 						local blocks = if after then after(f.path, lkey) else nil
 						for n, b in blocks or {} do
-							-- (Keyed by kind too: a thread that takes a closed
-							-- composer's place is a new row, not the old one kept.)
 							local key = `b:{fkey(f)}:{lkey}:{n}:{b.kind}`
 							table.insert(out, { key = key, kind = "block", h = BLOCK_GUESS, path = f.path, index = n, lkey = lkey })
 						end
@@ -411,8 +306,6 @@ local List = ui.component(function(props: ListProps): Node
 				end
 			end
 		end
-		-- A file row first or last gets the gap's room to the card's edge;
-		-- a folder's strip or a diff's lines run to it.
 		if #out > 0 and out[1].kind == "file" then
 			table.insert(out, 1, { key = "pad:top", kind = "pad", h = gap })
 		end
@@ -440,9 +333,6 @@ local List = ui.component(function(props: ListProps): Node
 		end
 		return sum
 	end)
-	-- A file open in place: its row sticks to the top while its lines
-	-- scroll under it, the next file's row pushing it up (zgx's sticky
-	-- rows; production's sticky file headers).
 	local sticky = ui.computed(function(): { number }
 		local out: { number } = {}
 		if bare or not narrow or not open then
@@ -493,9 +383,6 @@ local List = ui.component(function(props: ListProps): Node
 				}
 			end
 			if narrow then
-				-- The row opens its diff under it; a chevron says so, turning
-				-- in a slot of its own at the row's end. The same row as the
-				-- window's, hover wash and all, never chosen.
 				local is_open = function(): boolean
 					return (open and open:get()[f.path]) == true
 				end
@@ -530,8 +417,6 @@ local List = ui.component(function(props: ListProps): Node
 				end
 			end, props.row_class)))
 		elseif r.kind == "hunk" then
-			-- (Cut at the card's edge where it runs long, as the lines are,
-			-- not faded: the diff card keeps no edge fades.)
 			local line = if r.split then (file_pairs[r.path :: string] or {})[r.index or 0].hunk else (file_lines[r.path :: string] or {})[r.index or 0]
 			if not line then
 				return ui.div { h = M.HUNK }
@@ -545,9 +430,6 @@ local List = ui.component(function(props: ListProps): Node
 			if not f or (r.kind == "pair" and not pair) or (r.kind == "line" and not own) then
 				return ui.div { h = M.LINE }
 			end
-			-- (Its colours, worked out for the whole file as its first line
-			-- is drawn: the lines are the list's own Lua, one table a file,
-			-- so the highlighter's cache keeps them.)
 			local hl = git.highlight(lines, f.path)
 			-- The line a comment goes on (a pair's: its right, else its
 			-- left), and where it stands in the file's lines.
@@ -566,8 +448,6 @@ local List = ui.component(function(props: ListProps): Node
 				end
 				return if props.marks and target then props.marks(f.path, git.line_key(target)) else nil
 			end
-			-- A range: dragged from this line's +, over this file's lines;
-			-- dropped, the comment is asked for over all of them.
 			local slot_extra: { [string]: any }? = nil
 			local row_extra: { [string]: any }? = nil
 			if props.ranges and props.on_comment and target and at then
@@ -577,7 +457,6 @@ local List = ui.component(function(props: ListProps): Node
 						span:set({ path = f.path, from = from, to = from })
 						return { tag = drag_tag, path = f.path, at = from }
 					end,
-					-- (Nothing follows the pointer: the lines light instead.)
 					drag_preview = function(): Node
 						return ui.div { w = 1, h = 1 }
 					end,
@@ -664,8 +543,6 @@ local List = ui.component(function(props: ListProps): Node
 				if props.foot then props.foot(f) else nil,
 			}
 		end
-		-- A block: its builder asked for again, built with the diff's gutter
-		-- as its inset, measuring itself for the list.
 		local path = r.path :: string
 		local blocks = if props.after then props.after(path, r.lkey :: string) else nil
 		local b = if blocks then blocks[r.index or 1] else nil
@@ -759,10 +636,6 @@ function M.list(props: ListProps): Node
 	return List(props)
 end
 
--- The card: its head says what there is (with `lead` before it: a
--- commit's stage-all box; `extra` after it), the filter under the head,
--- the list under that. The head is as tall as a diff card's, so beside
--- one the two cards' first rows share a line.
 export type Panel = ListProps & {
 	filter: State<string>,
 	lead: Node?,
@@ -770,7 +643,6 @@ export type Panel = ListProps & {
 }
 
 function M.panel(props: Panel): Node
-	-- (What the files add up to, followed as they move.)
 	local totals = ui.computed(function(): { files: number, folders: number, add: number, del: number }
 		return M.totals(files_of(props.files))
 	end)
@@ -779,7 +651,6 @@ function M.panel(props: Panel): Node
 		local args = { count = M.count(t.files), n = t.files, folders = tostring(t.folders) }
 		return if t.folders > 1 then locale.s("ds.git_changes.files_in_folders", args) else locale.s("ds.git_changes.files", args)
 	end
-	-- Filtering, the head counts what matches instead.
 	local function what(): string
 		local q = string.lower(props.filter:get())
 		if q == "" then
@@ -798,7 +669,6 @@ function M.panel(props: Panel): Node
 		h = M.HEAD,
 		shrink = 0,
 		pl = "$space.3",
-		-- (Its trailing controls end where every card head's do.)
 		pr = git.HEAD_END,
 		gap = "$space.2",
 		items = "center",
@@ -815,7 +685,6 @@ function M.panel(props: Panel): Node
 			weight = "$font.weight.medium",
 			color = "$text.secondary",
 		},
-		-- (Drawn again only as the lines move.)
 		ui.presence(function(): string
 			local t = totals:get()
 			return `{t.add}/{t.del}`
@@ -835,9 +704,6 @@ function M.panel(props: Panel): Node
 	local function rule(): Node
 		return ui.div { h = 1, w_full = true, shrink = 0, bg = "$zeron.settings.rule", aria_hidden = true }
 	end
-	-- The filter: a quiet field, a row of the card, its words on the head's
-	-- column; inset evenly, with the corner that inset gives it inside the
-	-- card (for its focus ring).
 	local filter = ui.div {
 		w_full = true,
 		shrink = 0,

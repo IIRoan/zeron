@@ -1,8 +1,3 @@
-//! Syntax-highlighting contracts shared by Zeron's desktop surfaces.
-//!
-//! This crate intentionally has no UI, RPC, or engine dependencies. Public
-//! ranges are byte offsets relative to one UTF-8 source line.
-
 use std::{collections::BTreeSet, ops::Range, path::Path, sync::atomic::AtomicUsize};
 
 use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter};
@@ -98,7 +93,6 @@ pub enum HighlightKind {
 }
 
 impl HighlightKind {
-    /// Stable precedence used to resolve overlapping parser captures.
     pub const fn precedence(self) -> u8 {
         match self {
             Self::Invalid => 100,
@@ -175,7 +169,6 @@ pub enum HighlightError {
 }
 
 impl HighlightedDocument {
-    /// Validate, split, and normalize absolute source spans into line-relative spans.
     pub fn from_absolute_spans(
         language: LanguageId,
         source: &str,
@@ -254,8 +247,6 @@ fn normalize_line(spans: Vec<HighlightSpan>) -> Vec<HighlightSpan> {
         .collect::<Vec<_>>();
     edges.sort_unstable_by_key(|(offset, _)| *offset);
 
-    // The span index is the tie-breaker so equal-precedence overlaps retain
-    // the old `Iterator::max_by_key` behavior (the later span wins).
     let mut active = BTreeSet::new();
     let mut normalized: Vec<HighlightSpan> = Vec::new();
     let mut cursor = 0;
@@ -309,18 +300,15 @@ fn line_starts(source: &str) -> Vec<usize> {
     starts
 }
 
-/// Whether this build contains a parser and compatible highlight queries.
 pub const fn supports_language(language: LanguageId) -> bool {
     let _ = language;
     true
 }
 
-/// Highlight a complete document with the default resource limits.
 pub fn highlight(request: HighlightRequest<'_>) -> Result<HighlightedDocument, HighlightError> {
     highlight_with_limits(request, HighlightLimits::default(), None)
 }
 
-/// Highlight a complete document with explicit limits and cooperative cancellation.
 pub fn highlight_with_limits(
     request: HighlightRequest<'_>,
     limits: HighlightLimits,
@@ -487,11 +475,6 @@ fn injected_languages(parent: LanguageId) -> Vec<LanguageId> {
     }
 }
 
-/// Compiled queries contain no document/theme state and are immutable after
-/// capture configuration. Keep one per used grammar instead of recompiling
-/// for every fence or eagerly compiling all 28 Markdown injection targets.
-/// Each grammar has its own cell: concurrent requests compile it only once,
-/// while unrelated languages never wait on a global compilation lock.
 fn cached_configuration(
     language: LanguageId,
 ) -> Result<&'static HighlightConfiguration, HighlightError> {
@@ -532,8 +515,6 @@ fn cached_markdown_inline_configuration() -> Result<&'static HighlightConfigurat
 }
 
 fn rust_configuration() -> Result<HighlightConfiguration, HighlightError> {
-    // The upstream Rust query groups numbers and booleans as
-    // `constant.builtin`. Zeron preserves those structural roles separately.
     let highlights = tree_sitter_rust::HIGHLIGHTS_QUERY
         .replace(
             "(boolean_literal) @constant.builtin",
@@ -557,21 +538,10 @@ fn rust_configuration() -> Result<HighlightConfiguration, HighlightError> {
     .map_err(|error| HighlightError::Parser(error.to_string()))
 }
 
-/// The upstream Luau query is written for Neovim, and several of its patterns
-/// misfire under tree-sitter-highlight. Each rewrite names the exact upstream
-/// text, so a grammar bump that changes it fails the Luau tests instead of
-/// silently highlighting differently.
 const LUAU_QUERY_REWRITES: &[(&str, &str)] = &[
-    // `#lua-match?` takes Lua patterns and the Rust runtime doesn't evaluate
-    // it: every identifier would match the type and constant patterns. The
-    // patterns are regexes already, but for Lua's `%s` class.
     ("#lua-match?", "#match?"),
     (r#""^[-][-](%s?)@""#, r#""^[-][-](\\s?)@""#),
-    // A second capture Zeron doesn't map takes the comment's highlight.
     ("(comment) @comment @spell", "(comment) @comment"),
-    // `type` is a supertype whose subtypes include `identifier`, so this
-    // matches every identifier. A bare type name sits after an annotation's
-    // `:`, a cast's `::` or an alias's `=`, or inside a composite type.
     (
         "(type\n  (identifier) @type)",
         "(parameter \":\" . (identifier) @type)\n\
@@ -584,13 +554,10 @@ const LUAU_QUERY_REWRITES: &[(&str, &str)] = &[
          ([(generic_type) (generic_type_list) (union_type) (intersection_type) (optional_type)\n\
            (variadic_type) (tuple_type) (field_type) (function_type)] (identifier) @type)",
     ),
-    // Only a name before a `:` is a table type's key; the rest are types.
     (
         "(object_type\n  (identifier) @variable.member)",
         "(object_type (identifier) @variable.member . \":\")",
     ),
-    // The grammar doesn't parse named parameters in function types, so
-    // every identifier there is a type, not a parameter.
     ("(function_type\n  (identifier) @variable.parameter)", ""),
 ];
 
@@ -602,9 +569,6 @@ fn luau_highlights() -> String {
 }
 
 fn markdown_configuration() -> Result<HighlightConfiguration, HighlightError> {
-    // tree-sitter-highlight excludes child ranges from injections by default.
-    // The Markdown block grammar's `inline` node owns anonymous children that
-    // cover its source, so the upstream query otherwise injects an empty range.
     let injections = tree_sitter_md::INJECTION_QUERY_BLOCK.replace(
         "((inline) @injection.content\n  (#set! injection.language \"markdown_inline\"))",
         "((inline) @injection.content\n  (#set! injection.language \"markdown_inline\")\n  (#set! injection.include-children))",
@@ -843,8 +807,6 @@ fn configuration(language: LanguageId) -> Result<HighlightConfiguration, Highlig
             "",
             tree_sitter_lua::LOCALS_QUERY,
         ),
-        // Its locals query names definitions `local.definition.var` and the
-        // like, which tree-sitter-highlight doesn't resolve: no locals.
         Luau => make_configuration(
             tree_sitter_luau::LANGUAGE.into(),
             "luau",
@@ -876,8 +838,6 @@ fn configuration(language: LanguageId) -> Result<HighlightConfiguration, Highlig
     }
 }
 
-// Ordered from generic to specific. `HighlightConfiguration::configure`
-// resolves dotted captures to the best recognized name in this table.
 const CAPTURE_NAMES: &[&str] = &[
     "keyword.storage",
     "comment",
@@ -1289,7 +1249,6 @@ print(typeof(label), self)"#;
                 "missing {text:?} as {expected:?}: {fragments:?}"
             );
         }
-        // Upstream, every identifier matched the type patterns.
         for text in ["total", "i", "label", "item", "value", "a"] {
             assert!(
                 !fragments.contains(&(text, HighlightKind::Type)),
