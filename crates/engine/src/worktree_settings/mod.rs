@@ -632,6 +632,23 @@ impl WorktreeSettingsStore {
         self.prepare_locked(root, checkout, false, None, None).await
     }
 
+    /// Continuing chats do not queue behind infrastructure recovery or another
+    /// checkout's setup. The first dispatch still uses prepare_managed.
+    pub(crate) async fn recover_managed(&self, root: &Path, checkout: &Path) -> Result<(), EngineError> {
+        if self.owned_branch(root, checkout)?.is_none() || self.ready_for_dispatch(root, checkout)? {
+            return Ok(());
+        }
+        let operation = self.operation(&canonical(root)?);
+        let Ok(_guard) = operation.try_lock() else {
+            return Ok(());
+        };
+        if self.ready_for_dispatch(root, checkout)? {
+            return Ok(());
+        }
+        self.capture_active(root)?;
+        self.prepare_locked(root, checkout, false, None, None).await
+    }
+
     fn ready_for_dispatch(&self, root: &Path, checkout: &Path) -> Result<bool, EngineError> {
         self.ensure_running()?;
         let cwd = canonical(checkout)?;

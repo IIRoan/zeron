@@ -117,8 +117,12 @@ async fn a_window_calls_its_service_here() {
     let answered = ask(&f.plugins, "hello", json!({ "name": "Ada" })).await;
     assert_eq!(answered, json!({ "ok": true, "value": { "hi": "Ada", "from": "dev-1", "device": "dev-1" } }));
     let status = call(&f.plugins, methods::PLUGIN_STATUS, json!({ "id": "svc" })).await;
-    assert_eq!(status["service"]["running"], true, "{status}");
+    // Validation may release a timerless VM once it is idle. Its methods
+    // remain described, and another call must still work after that release.
+    assert!(status["service"]["starts"].as_u64().unwrap() >= 1, "{status}");
     assert_eq!(status["service"]["methods"]["hello"], true, "{status}");
+    let again = ask(&f.plugins, "hello", json!({ "name": "Grace" })).await;
+    assert_eq!(again, json!({ "ok": true, "value": { "hi": "Grace", "from": "dev-1", "device": "dev-1" } }));
 }
 
 #[tokio::test]

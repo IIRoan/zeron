@@ -156,6 +156,93 @@ async fn worktree_location_supports_native_path_aliases() {
     check_worktree_setup_and_reuse(false, false).await;
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn existing_chat_dispatches_while_project_services_recover() {
+    check_followup_service_recovery(false).await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_initial_services_do_not_delay_every_followup() {
+    check_followup_service_recovery(true).await;
+}
+
+#[cfg(unix)]
+async fn check_followup_service_recovery(initial_failure: bool) {
+    use zeron_proto::{ProjectServiceReadiness, ProjectTerminalConfig, ProjectTerminalService, WorktreeDependencyMode};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-b", "main"]);
+    git(&root, &["config", "user.email", "t@example.com"]);
+    git(&root, &["config", "user.name", "Test"]);
+    std::fs::write(root.join("README.md"), "hello\n").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-m", "init"]);
+    let cwds = Arc::new(Mutex::new(Vec::new()));
+    let registry = HarnessRegistry::new();
+    registry.register(Arc::new(RecordingHarness { cwds: cwds.clone() }));
+    let core = EngineCore::assemble(&tmp.path().join("data"), Arc::new(registry), HarnessId::Mock, None).unwrap();
+    let space = "followup-services";
+    core.workspace.create_space(space, &core.device_id, &root.to_string_lossy(), None, false).unwrap();
+    core.workspace.create_chat(CHAT, Some(space), None, None, None).unwrap();
+    zeron_rpc::memory_client(core.rpc_service()).call(
+        zeron_rpc::methods::SET_WORKTREE_LOCATION_SETTINGS,
+        serde_json::json!({"useCustomDirectory":true,"customDirectory":tmp.path().join("worktrees")}),
+    ).await.unwrap();
+    let worktree = core.repos.create_worktree(&root, "main").await.unwrap();
+    core.workspace.set_chat_cwd(CHAT, &worktree.path).unwrap();
+    let environments = core.repos.worktree_settings();
+    let mut settings = environments.defaults(&root).unwrap();
+    settings.dependencies = WorktreeDependencyMode::Skip;
+    settings.setup_command = "printf setup >> prepared".into();
+    environments.save(&root, None, Some(settings)).unwrap();
+    let services = &core.project_actions.project_terminals;
+    services.save(space, &root, ProjectTerminalConfig { services: vec![ProjectTerminalService {
+        id: "database".into(), name: "Local test environment".into(), directory: ".".into(),
+        command: "if test -f service.fail; then exit 7; fi; exec sleep 60".into(),
+        restart_on_failure: false, depends_on: None,
+        setup_prerequisite: Some(ProjectServiceReadiness {
+            command: "touch check.started; test -f service.ready".into(), timeout_seconds: 30,
+        }),
+    }] }).unwrap();
+    if initial_failure {
+        std::fs::write(root.join("service.fail"), "fail").unwrap();
+    }
+    let send = |id: &str| {
+        let mut payload = run_payload(id, &worktree.path, None);
+        if let SessionCommandPayload::Run { request, .. } = &mut payload {
+            request.worktree = None;
+        }
+        core.doc_host.queue_command(CHAT, payload).unwrap();
+    };
+    send("first");
+    if !initial_failure {
+        wait_for(|| root.join("check.started").exists(), "initial readiness check").await;
+        assert!(cwds.lock().unwrap().is_empty(), "a new worktree still waits for its initial setup");
+        std::fs::write(root.join("service.ready"), "ready").unwrap();
+    }
+    wait_for(|| complete_assistant_count(&core) == 1, "first turn, including failed setup").await;
+    services.control_checkout(&core.terminals, &environments, space, &root,
+        std::path::Path::new(&worktree.path), Some("database"), "stop").await.unwrap();
+    for name in ["service.ready", "service.fail", "check.started"] {
+        let _ = std::fs::remove_file(root.join(name));
+    }
+    send("followup");
+    tokio::time::timeout(Duration::from_secs(2), wait_for(
+        || complete_assistant_count(&core) == 2, "followup without waiting for services",
+    )).await.expect("continuing chat waited for the unavailable test environment");
+    wait_for(|| root.join("check.started").exists(), "background recovery check").await;
+    assert!(!root.join("service.ready").exists(), "the readiness gate is still closed");
+    send("another-followup");
+    tokio::time::timeout(Duration::from_secs(2), wait_for(
+        || complete_assistant_count(&core) == 3, "another followup while recovery is running",
+    )).await.expect("continuing chat joined the background setup queue");
+    std::fs::write(root.join("service.ready"), "ready").unwrap();
+    core.shutdown().await;
+}
+
 async fn check_worktree_setup_and_reuse(use_project_symlink: bool, test_setup: bool) {
     let tmp = tempfile::tempdir().unwrap();
     let tmp_path = tmp.path().canonicalize().unwrap();

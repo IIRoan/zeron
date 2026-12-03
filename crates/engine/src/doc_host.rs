@@ -6246,13 +6246,27 @@ impl DocHost {
             && let Some(root) =
                 crate::workspace_host::linked_worktree_root(std::path::Path::new(&request.cwd))
         {
-            repos
-                .worktree_settings()
-                .prepare_managed(
-                    std::path::Path::new(&root),
-                    std::path::Path::new(&request.cwd),
-                )
-                .await?;
+            let same_cwd = |previous: &str| {
+                previous == request.cwd
+                    || same_file::is_same_file(previous, &request.cwd).unwrap_or(false)
+            };
+            let continuing = sessions.last_request(chat_id).is_some_and(|last| same_cwd(&last.cwd))
+                || self.workspace().and_then(|ws| ws.chat_harness_session(chat_id)).is_some_and(|session| {
+                    !session.session_id.is_empty() && session.cwd.as_deref().is_some_and(same_cwd)
+                });
+            let environments = repos.worktree_settings().clone();
+            if continuing {
+                let cwd = request.cwd.clone();
+                let chat_id = chat_id.to_owned();
+                self.spawn_worker(async move {
+                    if let Err(error) = environments.recover_managed(Path::new(&root), Path::new(&cwd)).await {
+                        tracing::warn!(%error, %chat_id, %cwd, "project service recovery needs attention");
+                    }
+                });
+            } else if let Err(error) = environments.prepare_managed(Path::new(&root), Path::new(&request.cwd)).await {
+                tracing::warn!(%error, %chat_id, cwd = %request.cwd,
+                    "worktree environment needs attention; starting the agent anyway");
+            }
         }
         // Stamped on a task of its own: the drain resolves the command as
         // soon as the run is dispatched, never behind the `git` processes.
