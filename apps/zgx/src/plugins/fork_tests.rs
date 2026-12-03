@@ -88,6 +88,40 @@ fn the_workbench_runs_its_screens_with_a_chat_open() {
     assert!(app.find("fork-activity").is_some(), "{}", app.tree());
 }
 
+#[test]
+fn chat_usage_keeps_project_identity_and_shows_delegation_details() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    let calls: Calls = Calls::default();
+    let kept = calls.clone();
+    app.host.async_action("chat.usage", move |asked: zgx_script::Value| {
+        kept.borrow_mut().push(("chat.usage".into(), super::value_json(&asked)));
+        async move {
+            Ok(super::json_value(&json!({
+                "cpu": 1., "memory": 1000, "read": 0, "written": 0,
+                "processes": 1, "threads": 1, "cores": 4, "groups": [], "top": []
+            })))
+        }
+    });
+    assert!(app.host.run_command("delegate"));
+    app.frames(30);
+    app.hover("#shell-sidebar >> role:button \"Write the docs\"");
+    assert!(
+        app.wait_until(|_| !calls.borrow().is_empty()),
+        "{} {:?}",
+        app.tree(),
+        app.error()
+    );
+    assert!(
+        calls.borrow().iter().all(|(_, params)| params["project"] == "atlas"),
+        "usage needs the stable project id: {:?}",
+        calls.borrow()
+    );
+    assert!(shows(&mut app, "Atlas · docs"), "{}", app.tree());
+    assert!(shows(&mut app, "Check the code samples"), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
 /// The fork's plugins that use the SDK carry upstream's own unchanged
 /// (plugins-sdk/zeron.luau stays upstream's) and the fork's addition beside
 /// it (plugins-fork/fork_sdk.luau), byte for byte. Linux Workbench replaces

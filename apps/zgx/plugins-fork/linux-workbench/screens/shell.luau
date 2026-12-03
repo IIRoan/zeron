@@ -544,6 +544,10 @@ return function(): Node
 						-- (Linux fork) The usage card, for ds.SessionCard.
 						require("./chat_usage") {
 							id = id,
+							project = function(): string?
+								local c = chat()
+								return if c then c.project else nil
+							end,
 							title = function(): string
 								local c = chat()
 								return if c then c.title else ""
@@ -566,7 +570,7 @@ return function(): Node
 								end
 								return activity.waiting_on(c, names)
 							end,
-							project = function(): string?
+							project_name = function(): string?
 								local c = chat()
 								if not c or not c.project then
 									return nil

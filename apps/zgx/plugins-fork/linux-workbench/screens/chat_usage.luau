@@ -153,7 +153,18 @@ local function slots(n: number, at: (number) -> Amount?, name: (number) -> strin
 	return rows
 end
 
-return function(props: { id: string, title: () -> string, project: () -> string?, device: () -> string?, here: () -> boolean }): Node
+type Props = {
+	id: string,
+	title: () -> string,
+	project: () -> string?,
+	project_name: (() -> string?)?,
+	device: () -> string?,
+	here: () -> boolean,
+	waiting: (() -> string?)?,
+	branch: (() -> string?)?,
+}
+
+return function(props: Props): Node
 	local usage = ui.use_state(nil :: Usage?)
 	local failed = ui.use_state(false)
 	local gone = false
@@ -232,6 +243,14 @@ return function(props: { id: string, title: () -> string, project: () -> string?
 	local function live(): boolean
 		return props.here() and not failed:get()
 	end
+	local function waiting(): string
+		return if props.waiting then props.waiting() or "" else ""
+	end
+	local function location(): string
+		local project = if props.project_name then props.project_name() else nil
+		local branch = if props.branch then props.branch() else nil
+		return if project and branch then `{project} · {branch}` else project or branch or ""
+	end
 
 	return ds.Glass {
 		kind = "menu",
@@ -241,6 +260,12 @@ return function(props: { id: string, title: () -> string, project: () -> string?
 		gap = "$space.2",
 		pointer_events = "none",
 		text(props.title, "$font.size.md", "$text.primary", { w_full = true, wrap = true, lines = 2, weight = "$font.weight.medium", tabular = false }),
+		ui.show(function(): boolean
+			return waiting() ~= ""
+		end, text(waiting, "$font.size.xs", "$text.secondary", { w_full = true, wrap = true, tabular = false })),
+		ui.show(function(): boolean
+			return location() ~= ""
+		end, text(location, "$font.size.xs", "$text.secondary", { w_full = true, truncate = true, tabular = false })),
 		ui.show(function(): boolean
 			return note() ~= ""
 		end, text(note, "$font.size.xs", "$text.secondary", { w_full = true, wrap = true })),
