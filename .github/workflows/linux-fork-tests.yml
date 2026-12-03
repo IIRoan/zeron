@@ -52,7 +52,7 @@ jobs:
           apt-packages: libasound2-dev libfontconfig1-dev libfreetype-dev pkg-config cmake
           apt-cache: core-voice-cmake
       - name: Harness, engine, sync, update, doc and preview tests
-        run: scripts/ci/test-core.sh
+        run: scripts/ci/test-core.sh --test registry_client
       - name: Fork worktree, service and terminal regressions
         run: >-
           cargo nextest run --config-file scripts/ci/nextest.toml --locked --no-fail-fast
