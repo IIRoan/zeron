@@ -19555,9 +19555,6 @@ public func pairInstance(endpoint: String, key: String, name: String)async throw
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
-/**
- * `code`/`state` (or the provider error) of a `zeron://callback?…` URL.
- */
 public func parseAuthCallback(url: String) -> AuthCallback?  {
     return try!  FfiConverterOptionTypeAuthCallback.lift(try! rustCall() {
         uniffiCallStatus in
