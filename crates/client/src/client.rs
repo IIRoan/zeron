@@ -737,7 +737,8 @@ impl Client {
                     } else {
                         format!("{user_id}@{org_id}")
                     }),
-                    Credentials::Demo(_) => None,
+                    // A direct-pairing token authenticates only to its paired instance.
+                    Credentials::Direct { .. } | Credentials::Demo(_) => None,
                 };
                 crate::crash::maybe_spawn_startup_upload(
                     inner.config.data_dir.clone(),
