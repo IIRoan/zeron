@@ -5,6 +5,16 @@ local ds=require("@ds")
 local route=require("@app/screens/shell/route")
 local M={terminal=Prefs.persist("fork.terminal_dock",false),height=Prefs.persist("fork.terminal_height",280),open=ui.state("fork.terminal_open",0)}
 local plugins=ui.shared("plugins",{list={}} :: any)
+-- Opening the dock is an explicit request for a shell. Merely visiting
+-- another chat while it is open must not start one there.
+function M.toggle_terminal()
+    if M.terminal:peek() then M.terminal:set(false);return end
+    local chat=route.session:peek();if not chat then return end
+    local state=require("@app/screens/panel/state")
+    local key=`dock:{chat.id}`
+    if #state.of(key).tabs==0 then state.open(key,"terminal") end
+    M.terminal:set(true)
+end
 function M.enabled(id: string): boolean
     for _,plugin in plugins:get().list or {} do if plugin.id==id then return plugin.status=="on" end end
     return false
@@ -51,7 +61,7 @@ function M.Activity(): Node
         end},
         ui.show(function() return M.enabled("project-services") end,ds.IconButton {icon="widget",label="Project services",on_click=function()
             local session=route.session:peek()
-            if not session then route.plugin_page("project-services","services");return end
+            if not session then route.plugin_page("project-services","running-services");return end
             panel().open_plugin_tab(session,{plugin="project-services",kind="services",title="Services",data={session=session.id,project=session.project}})
         end}),
         -- The project's environment (the Linux fork's Sandbox and Windows VM
@@ -64,7 +74,7 @@ function M.Activity(): Node
             local session=route.session:peek();if not session then return end
             panel().open_plugin_tab(session,{plugin="windows-vm",kind="windows-vm",title="Windows VM",data={session=session.id,project=session.project}})
         end}),
-        ds.IconButton {icon="terminal",label="Shell terminal",disabled=function() return route.session:get()==nil end,tooltip="Shell terminal · open a chat to use its checkout",on_click=function() M.terminal:set(not M.terminal:peek()) end},
+        ds.IconButton {icon="terminal",label="Shell terminal",disabled=function() return route.session:get()==nil end,tooltip="Shell terminal · open a chat to use its checkout",on_click=M.toggle_terminal},
     }
 end
 function M.Dock(props: any): Node

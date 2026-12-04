@@ -30,6 +30,7 @@ pub struct Request {
 fn kind(method: &str) -> Result<Kind, String> {
     Ok(match method {
         "GetProjectTerminals" | "SaveProjectTerminals" | "ControlProjectTerminals"
+        | "ListActiveProjectServices" | "StopActiveProjectService"
         | "GetWorktreeSettings" | "SaveWorktreeSettings" | "GetWorktreeSetupLog"
         | "PrepareWorktree" | "CancelWorktreeSetup" | "DeleteWorktree" => Kind::Services,
         "ProjectServiceTerminal" => Kind::ServiceTerminal,
@@ -212,8 +213,17 @@ mod tests {
     }
     #[test]
     fn git_grant_cannot_control_services_or_call_admin_methods() {
-        for method in ["ControlProjectTerminals","SignOut","ReadWorkspaceFile","Mutate","PluginAllow"] {
+        for method in ["ControlProjectTerminals","ListActiveProjectServices","StopActiveProjectService","SignOut","ReadWorkspaceFile","Mutate","PluginAllow"] {
             assert!(prepare(&item("git"),&records(),&json!({"method":method,"session":"c"})).is_err(),"{method}");
+        }
+    }
+    #[test]
+    fn running_services_are_routed_to_the_listed_project_without_changing_checkouts() {
+        for method in ["ListActiveProjectServices", "StopActiveProjectService"] {
+            let r=prepare(&item("sh"),&records(),&json!({"method":method,"project":"p",
+                "params":{"spaceId":"other","targetDeviceId":"other","terminalId":"run-1"}})).unwrap();
+            assert_eq!(r.params["spaceId"],"p");assert_eq!(r.params["targetDeviceId"],"remote");
+            assert_eq!(r.params["terminalId"],"run-1");assert!(r.params.get("chatId").is_none());
         }
     }
     #[test]

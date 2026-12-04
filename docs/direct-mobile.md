@@ -125,6 +125,11 @@ its existing renderer and persistent SQLite outbox. Registry writes reach the
 host before commands for new chats. Updates are acknowledged only after the host
 persists them; replay uses the existing CRDT and processed-command ledger.
 
+Transcript downloads use a separate authenticated connection from presence
+checks and outgoing messages. A large history download on a slow mobile link
+must not mark the laptop offline or hold up a send. This fix requires an updated
+iPhone app; pairing and the gateway protocol stay the same.
+
 The regression suite uses a real engine, WebSocket gateway, mobile Rust client
 and mock harness. Run:
 

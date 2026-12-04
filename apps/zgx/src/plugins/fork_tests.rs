@@ -8,7 +8,16 @@ use serde_json::json;
 use zgx_script::{ScriptHost, testing::TestApp};
 
 use super::Item;
-use super::examples_tests::{World, shell_with};
+use super::examples_tests::{World, Heard, shell_with_limits};
+
+fn shell_with(items: Vec<Item>, world: World) -> (TestApp, Heard) {
+    // The Linux app allows two seconds to load its full shell
+    // (main.rs::script_host_at). Keep these full-shell fixtures aligned;
+    // handler time budgets remain unchanged.
+    let mut limits=zgx_script::Limits::default();
+    limits.load=limits.load.max(std::time::Duration::from_secs(2));
+    shell_with_limits(items, world, limits)
+}
 
 const FORK_PLUGINS: &[&str] = &["project-services", "zeron-git", "project-sandbox", "windows-vm", "linux-workbench"];
 
@@ -77,6 +86,40 @@ fn the_workbench_runs_its_screens_with_a_chat_open() {
     assert!(problems.is_empty(), "{problems:?}");
     // The fork's layout: its activity rail is there.
     assert!(app.find("fork-activity").is_some(), "{}", app.tree());
+}
+
+#[test]
+fn chat_usage_keeps_project_identity_and_shows_delegation_details() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    let calls: Calls = Calls::default();
+    let kept = calls.clone();
+    app.host.async_action("chat.usage", move |asked: zgx_script::Value| {
+        kept.borrow_mut().push(("chat.usage".into(), super::value_json(&asked)));
+        async move {
+            Ok(super::json_value(&json!({
+                "cpu": 1., "memory": 1000, "read": 0, "written": 0,
+                "processes": 1, "threads": 1, "cores": 4, "groups": [], "top": []
+            })))
+        }
+    });
+    assert!(app.host.run_command("delegate"));
+    app.frames(30);
+    app.hover("#shell-sidebar >> role:button \"Write the docs\"");
+    assert!(
+        app.wait_until(|_| !calls.borrow().is_empty()),
+        "{} {:?}",
+        app.tree(),
+        app.error()
+    );
+    assert!(
+        calls.borrow().iter().all(|(_, params)| params["project"] == "atlas"),
+        "usage needs the stable project id: {:?}",
+        calls.borrow()
+    );
+    assert!(shows(&mut app, "Atlas · docs"), "{}", app.tree());
+    assert!(shows(&mut app, "Check the code samples"), "{}", app.tree());
+    assert_eq!(app.error(), None);
 }
 
 /// The fork's plugins that use the SDK carry upstream's own unchanged
@@ -214,6 +257,7 @@ fn mount(
         format!(
             r#"
 local fake = {{
+	projects = function() return {{p1={{name="Atlas",device="d1"}}}} end,
 	context_of = function(kind, id)
 		if kind == "project" then
 			return {{ id = id, name = "Atlas", path = "/work/atlas", device = "d1" }}
@@ -232,6 +276,8 @@ if "{view}" == "settings" then
 elseif "{view}" == "setup" then
 	local Setup = require("./editor")(zeron, Model).Setup
 	shown = ui.scroll {{ w_full = true, h_full = true, Setup {{ model = Model.get(Model.context(nil, "p1")) }} }}
+elseif "{view}" == "running" then
+	shown = ui.scroll {{ w_full = true, h_full = true, require("./running")(zeron, Model) {{}} }}
 else
 	shown = require("./view")(zeron, Model) {{ project = "p1" }}
 end
@@ -273,6 +319,50 @@ fn rand_suffix() -> u64 {
 
 fn shows(app: &mut TestApp, words: &str) -> bool {
     app.texts().iter().any(|t| t.contains(words))
+}
+
+#[test]
+fn running_services_show_checkouts_and_stop_only_the_selected_run() {
+    let inventory=std::rc::Rc::new(std::cell::RefCell::new(json!([
+        {"name":"Backend","checkoutPath":"/work/atlas/first","shared":false,
+            "run":{"serviceId":"api","status":"running","terminal":{"id":"api-first"}}},
+        {"name":"Backend","checkoutPath":"/work/atlas/second","shared":false,
+            "run":{"serviceId":"api","status":"running","terminal":{"id":"api-second"}}},
+        {"name":"Postgres","checkoutPath":"/work/atlas","shared":true,
+            "run":{"serviceId":"db","status":"running","readiness":"ready","terminal":{"id":"db"}}}
+    ])));
+    let rows=inventory.clone();
+    let files=["fork_sdk.luau","fork_motion.luau","model.luau","running_model.luau","running.luau"];
+    let (mut app,calls)=mount("project-services",&files,"running",move |method,params| {
+        if method=="StopActiveProjectService" {
+            rows.borrow_mut().as_array_mut().unwrap().retain(|r| r["run"]["terminal"]["id"]!=params["terminalId"]);
+        }
+        rows.borrow().clone()
+    });
+    assert!(app.wait_until(|a| shows(a,"3 running")),"{} {:?}",app.tree(),app.error());
+    assert!(shows(&mut app,"Shared databases"));
+    assert!(shows(&mut app,"/work/atlas/first") && shows(&mut app,"/work/atlas/second"));
+    app.frames(30);
+    inventory.borrow_mut()[2]["run"]["readiness"]=json!("checking");
+    app.click("role:button \"Refresh\"");
+    assert!(app.wait_until(|a| shows(a,"Checking readiness")),"a retained row must update its live readiness: {}",app.tree());
+    inventory.borrow_mut()[2]["run"]["readiness"]=json!("ready");
+    app.click("role:button \"Refresh\"");
+    assert!(app.wait_until(|a| shows(a,"Ready")),"{}",app.tree());
+    app.click("role:button \"Stop Backend in first\"");
+    assert!(app.wait_until(|a| shows(a,"2 running")),"{}",app.tree());
+    assert_eq!(inventory.borrow().as_array().unwrap().len(),2);
+    let stops:Vec<_>=calls.borrow().iter().filter(|(m,_)| m=="StopActiveProjectService").map(|(_,p)| p.clone()).collect();
+    assert_eq!(stops,vec![json!({"terminalId":"api-first"})]);
+    assert!(!calls.borrow().iter().any(|(m,_)| m=="ControlProjectTerminals"),"inventory must not activate a checkout");
+    app.click("role:button \"Stop all\"");
+    app.frames(30);
+    assert!(shows(&mut app,"Stop all running services?"));
+    assert_eq!(inventory.borrow().as_array().unwrap().len(),2,"bulk stop waits for confirmation");
+    app.click("role:button \"Cancel\"");
+    app.frames(30);
+    assert_eq!(inventory.borrow().as_array().unwrap().len(),2);
+    assert_eq!(app.error(),None);
 }
 
 const SANDBOX_FILES: &[&str] = &["fork_sdk.luau", "fork_motion.luau", "model.luau", "settings.luau", "view.luau"];

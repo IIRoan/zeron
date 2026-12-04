@@ -6,17 +6,17 @@ commits, including their signatures, so the revisions referenced by
 `apps/zgx/Cargo.toml` are recoverable from this repository.
 
 The bundle contains 6 commits after upstream's pin
-`7a8d5a4298c6c4ca7b47f922a18ddab563158c9a`. Its tip is
-`0df642cd954865b21de75c3145dbb482ff85b28f`: the existing collection and
+`95e8d09ea1d50ac2e2a59e2384d5360168998659`. Its tip is
+`559d6e6b581ca41ccb8408b36e96b65282099465`: the existing collection and
 conversion-cache fixes plus the Wayland empty-frame pacing fix and its
 native regression probe. The source is ZGX; its MIT license is included in this directory.
 
 To recover the fork into a local clone of https://github.com/zeronsh/zgx:
 
 ```sh
-git -C /var/home/roan/Documents/zgx fetch https://github.com/zeronsh/zgx 7a8d5a4298c6c4ca7b47f922a18ddab563158c9a
+git -C /var/home/roan/Documents/zgx fetch https://github.com/zeronsh/zgx 95e8d09ea1d50ac2e2a59e2384d5360168998659
 git -C /var/home/roan/Documents/zgx bundle verify /absolute/path/to/zeron/patches/zgx/zeron-fork.bundle
-git -C /var/home/roan/Documents/zgx fetch /absolute/path/to/zeron/patches/zgx/zeron-fork.bundle refs/heads/fix/zeron-wayland-empty-frames
+git -C /var/home/roan/Documents/zgx fetch /absolute/path/to/zeron/patches/zgx/zeron-fork.bundle refs/heads/zeron/upstream-20261203
 ```
 
 Fetching imports the pinned commit without changing the local checkout or

@@ -1,19 +1,3 @@
-//! Workspace search index: one `fff-search` file picker per working folder
-//! (repo, worktree or plain folder), shared by `SearchFiles` (`@`),
-//! `SearchWorkspaceFiles` (file tree) and `SearchWorkspaceContent` (cmd+K).
-//!
-//! An index is created by the first warm or search of its root, scans in the
-//! background and keeps itself current with its own watcher. Memory stays
-//! bounded: an index idle for [`IDLE_EVICT`] is dropped, at most [`MAX_LIVE`]
-//! are alive at once (least recently used goes first), and the content cache
-//! of each one is capped at [`CACHE_BUDGET_BYTES`]. Indexes hold paths only:
-//! content search greps the indexed files without a bigram prefilter. The UI
-//! warms the focused chat's index once, so its first search finds it built.
-//!
-//! The host's home folder is the exception: fff would read every file under
-//! it, cloud-only ones included, so home gets a names-only walk instead
-//! ([`crate::home_index`]) and no content search.
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -33,29 +17,15 @@ mod content_walk;
 
 /// An index nobody searched or warmed for this long is dropped.
 pub const IDLE_EVICT: Duration = Duration::from_secs(15 * 60);
-/// Live indexes at once; creating one more evicts the least recently used.
-/// Each runs its own file watcher, so the cap also bounds inotify use.
 pub const MAX_LIVE: usize = 7;
-/// Per-index cap on cached file contents (fff defaults to up to 512 MB).
 pub const CACHE_BUDGET_BYTES: u64 = 16 * 1024 * 1024;
-/// A search waits this long for the initial scan before answering from
-/// whatever is indexed so far (flagged `indexing`).
 pub const SCAN_WAIT: Duration = Duration::from_millis(300);
-/// The first-scan wait for name searches whose answer can't report that the
-/// index is still building (`SearchFiles`, `SearchWorkspaceFiles`): long
-/// enough for most checkouts, well inside the 6 s RPC timeout.
 pub const NAME_SCAN_WAIT: Duration = Duration::from_millis(2000);
-/// Interactive content searches return partial results past this budget.
 pub const CONTENT_TIME_BUDGET: Duration = Duration::from_secs(2);
 const REAPER_INTERVAL: Duration = Duration::from_secs(60);
-/// A home index older than this is rebuilt in the background on next use
-/// (it has no watcher); searches keep answering from the old one meanwhile.
 const HOME_REFRESH: Duration = Duration::from_secs(60);
-/// Ceiling for logging a finished scan; a scan still running then is not logged.
 const SCAN_LOG_WAIT: Duration = Duration::from_secs(10 * 60);
 
-/// Name queries follow the engine host's path syntax. fff indexes `/` paths,
-/// while a backslash is a literal filename character on POSIX hosts.
 pub(crate) fn normalize_name_query(query: &str) -> Cow<'_, str> {
     #[cfg(windows)]
     if query.contains('\\') {
@@ -72,7 +42,6 @@ pub enum WorkspaceSearchError {
     InvalidQuery(String),
 }
 
-/// Whether a root's index has finished its initial scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IndexState {
     Building,
@@ -88,7 +57,6 @@ pub enum NameKinds {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NameMatch {
-    /// Root-relative, `/`-separated.
     pub path: String,
     pub is_dir: bool,
     pub score: i64,
@@ -97,28 +65,21 @@ pub struct NameMatch {
 #[derive(Debug, Clone, Default)]
 pub struct NameSearch {
     pub matches: Vec<NameMatch>,
-    /// The initial scan had not finished; results may be incomplete.
     pub indexing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContentMatch {
-    /// Root-relative, `/`-separated.
     pub path: String,
-    /// 1-based.
     pub line: u64,
-    /// 0-based byte column of the first match in the original line.
     pub column: u64,
-    /// The matched line, leading whitespace trimmed and capped at 512 bytes.
     pub preview: String,
-    /// Byte ranges of the matches within `preview`.
     pub ranges: Vec<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct ContentSearch {
     pub matches: Vec<ContentMatch>,
-    /// More matches exist past `limit`, or the time budget ran out.
     pub truncated: bool,
     pub indexing: bool,
 }
@@ -132,17 +93,12 @@ pub struct WorkspaceSearch {
 
 struct Inner {
     entries: Mutex<HashMap<PathBuf, Entry>>,
-    /// The host's home, canonical; never indexed by fff.
     home: Option<PathBuf>,
     home_index: Mutex<HomeEntry>,
     home_built: Condvar,
     clock: Clock,
-    /// Whether indexes run a file watcher; off only for eviction tests, which
-    /// need many indexes but no updates (each watcher is an inotify instance).
     watch: bool,
     reaper_started: std::sync::Once,
-    /// Wakes a reaper parked with nothing to evict: set as something is
-    /// used (and so held), and as this goes.
     reaper_wake: Arc<(Mutex<bool>, Condvar)>,
 }
 
@@ -157,18 +113,13 @@ impl Drop for Inner {
 struct Entry {
     picker: SharedFilePicker,
     last_used: Instant,
-    /// A chat warmed it: it serves a conversation, not only a transient
-    /// caller such as the new-project folder picker.
     warmed: bool,
 }
 
-/// The home folder's names-only index, with [`Entry`]'s lifecycle.
 #[derive(Default)]
 struct HomeEntry {
     index: Option<Arc<HomeIndex>>,
-    /// A walk is running; `cancel` stops it when the index is dropped.
     building: Option<Arc<crate::home_index::WalkCancel>>,
-    /// The running walk reads the protected folders too.
     building_protected: bool,
     last_used: Option<Instant>,
     warmed: bool,
@@ -203,11 +154,8 @@ impl WorkspaceSearch {
         }
     }
 
-    /// Start (or keep alive) the index for a chat's `root`.
     pub fn warm(&self, root: &Path) -> Result<IndexState, WorkspaceSearchError> {
         if self.is_home(root) {
-            // (Warming asks for no protected folder: opening a chat in home
-            // asks nobody for access; a search there does.)
             return Ok(match self.home_index(root, true, Duration::ZERO, false) {
                 Some(_) => IndexState::Ready,
                 None => IndexState::Building,
@@ -221,8 +169,6 @@ impl WorkspaceSearch {
         })
     }
 
-    /// Fuzzy file (and directory) names. An empty query lists files by
-    /// recency (git and modification time), or no directories at all.
     pub fn search_names(
         &self,
         root: &Path,
@@ -233,9 +179,6 @@ impl WorkspaceSearch {
         self.search_names_within(root, query, limit, kinds, SCAN_WAIT)
     }
 
-    /// [`Self::search_names`], waiting up to `wait` for a first scan. Callers
-    /// whose wire answer cannot say "still indexing" (`@`, the file tree)
-    /// wait longer so a fresh index isn't served half-built.
     pub fn search_names_within(
         &self,
         root: &Path,
@@ -245,9 +188,6 @@ impl WorkspaceSearch {
         wait: Duration,
     ) -> Result<NameSearch, WorkspaceSearchError> {
         if self.is_home(root) {
-            // Someone searching: the protected folders are read for it
-            // (`HomeIndex::build_for`); an index without them answers
-            // meanwhile, flagged as still indexing.
             let protected = !query.trim().is_empty();
             let index = self.home_index(root, false, wait, protected);
             return Ok(NameSearch {
@@ -272,7 +212,6 @@ impl WorkspaceSearch {
         }
         let guard = picker.read().map_err(unavailable)?;
         let Some(fff) = guard.as_ref() else {
-            // Released under us (capacity eviction): not a final empty answer.
             return Ok(NameSearch {
                 matches: Vec::new(),
                 indexing: true,
@@ -335,8 +274,6 @@ impl WorkspaceSearch {
         Ok(NameSearch { matches, indexing })
     }
 
-    /// Plain-text content search with smart case. Binary and oversized files
-    /// are skipped; at most `per_file` matches come from any one file.
     pub fn search_content(
         &self,
         root: &Path,
@@ -375,7 +312,6 @@ impl WorkspaceSearch {
         cancel: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<ContentSearch, WorkspaceSearchError> {
         if self.is_home(root) {
-            // Home's index holds names only (see the module docs).
             return Ok(ContentSearch::default());
         }
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
@@ -423,7 +359,6 @@ impl WorkspaceSearch {
         }
         let guard = picker.read().map_err(unavailable)?;
         let Some(fff) = guard.as_ref() else {
-            // Released under us (capacity eviction): not a final empty answer.
             return Ok(ContentSearch {
                 indexing: true,
                 ..Default::default()
@@ -506,8 +441,6 @@ impl WorkspaceSearch {
         })
     }
 
-    /// Block until `root`'s index finished its scan and content indexing
-    /// (benchmarks); `false` on timeout or when `root` has no index.
     pub fn wait_until_indexed(&self, root: &Path, timeout: Duration) -> bool {
         let picker = lock(&self.inner.entries)
             .get(root)
@@ -515,7 +448,6 @@ impl WorkspaceSearch {
         picker.is_some_and(|picker| picker.wait_for_indexing_complete(timeout))
     }
 
-    /// Drop every index now (benchmarks measuring memory after eviction).
     #[doc(hidden)]
     pub fn release_all(&self) {
         let entries: Vec<_> = lock(&self.inner.entries).drain().collect();
@@ -525,8 +457,6 @@ impl WorkspaceSearch {
         self.release_home(|_| true);
     }
 
-    /// Drop `root`'s index now unless a chat warmed it, for a caller done
-    /// with an index it may have started. `true` if dropped.
     pub fn release_unless_warmed(&self, root: &Path) -> bool {
         if self.is_home(root) {
             return self.release_home(|home| !home.warmed);
@@ -543,14 +473,11 @@ impl WorkspaceSearch {
         true
     }
 
-    /// Number of live indexes.
     pub fn live(&self) -> usize {
         let home = lock(&self.inner.home_index).index.is_some();
         lock(&self.inner.entries).len() + usize::from(home)
     }
 
-    /// Drop every index idle past [`IDLE_EVICT`] (the reaper runs this every
-    /// [`REAPER_INTERVAL`]).
     pub fn evict_idle(&self) {
         let now = (self.inner.clock)();
         let expired: Vec<(PathBuf, Entry)> = {
@@ -578,10 +505,6 @@ impl WorkspaceSearch {
         self.inner.home.as_deref() == Some(root)
     }
 
-    /// Home's index, walking it in the background when missing or stale;
-    /// waits up to `wait` for a first walk. `warm`: a chat is asking.
-    /// `protected`: the walk is to read the protected folders too
-    /// (`HomeIndex::build_for`): someone is searching.
     fn home_index(
         &self,
         root: &Path,
@@ -599,14 +522,11 @@ impl WorkspaceSearch {
             .index
             .as_ref()
             .is_none_or(|index| index.built.elapsed() >= HOME_REFRESH || short(index));
-        // (A walk without them, under way, gives way to one with them.)
         let walking_short = home.building.is_some() && protected && !home.building_protected;
         if stale && (home.building.is_none() || walking_short) {
             if let Some(cancel) = home.building.take() {
                 cancel.cancel();
             }
-            // (A refresh keeps what the index read: once someone searched,
-            // the protected folders stay in it.)
             let protected = protected || home.index.as_ref().is_some_and(|index| index.protected);
             let cancel = Arc::new(crate::home_index::WalkCancel::default());
             home.building = Some(cancel.clone());
@@ -635,7 +555,6 @@ impl WorkspaceSearch {
         home.index.clone()
     }
 
-    /// Drop home's index (and stop its walk) when `drop` says so.
     fn release_home(&self, drop: impl FnOnce(&HomeEntry) -> bool) -> bool {
         let mut home = lock(&self.inner.home_index);
         if (home.index.is_none() && home.building.is_none()) || !drop(&home) {
@@ -648,14 +567,11 @@ impl WorkspaceSearch {
         self.inner.home_built.notify_all();
         std::mem::drop(home);
         std::mem::drop(dropped);
-        // Its paths sit in the pages of the walk's thread, long gone: only a
-        // forced collect gives them back.
         crate::heap::trim();
         tracing::info!("workspace search home index evicted");
         true
     }
 
-    /// `warm`: a chat is asking (see [`Entry::warmed`]).
     fn acquire(&self, root: &Path, warm: bool) -> Result<SharedFilePicker, WorkspaceSearchError> {
         self.start_reaper();
         let now = (self.inner.clock)();
@@ -667,8 +583,6 @@ impl WorkspaceSearch {
                 entry.warmed |= warm;
                 entry.picker.clone()
             } else {
-                // Create first: a root fff refuses (a filesystem root, a
-                // vanished folder) must not cost a healthy index its place.
                 let picker = create_picker(root, self.inner.watch)?;
                 if entries.len() >= MAX_LIVE {
                     evicted = lru_victim(&entries)
@@ -692,7 +606,6 @@ impl WorkspaceSearch {
     }
 
     fn start_reaper(&self) {
-        // (Something is about to be held: a parked reaper looks again.)
         let (woken, wake) = &*self.inner.reaper_wake;
         *lock(woken) = true;
         wake.notify_all();
@@ -720,7 +633,6 @@ fn build_home(
         return;
     };
     let mut home = lock(&inner.home_index);
-    // Released (or replaced) while walking: drop this result.
     if !home
         .building
         .as_ref()
@@ -739,8 +651,6 @@ fn build_home(
     home.building = None;
     inner.home_built.notify_all();
     drop(home);
-    // What the walk's workers allocated and dropped is in their pages, given
-    // back once they've exited (they're leaving now).
     std::thread::sleep(Duration::from_millis(200));
     crate::heap::trim();
 }
@@ -873,8 +783,6 @@ fn reap(inner: Weak<Inner>) {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
             }
             *woken = false;
-            // (Woken as something is used: it is held by now, or will be
-            // within the interval, which runs from here.)
         }
         std::thread::sleep(REAPER_INTERVAL);
         let Some(inner) = inner.upgrade() else {
@@ -900,17 +808,12 @@ fn create_picker(root: &Path, watch: bool) -> Result<SharedFilePicker, Workspace
         FilePickerOptions {
             base_path: root.to_string_lossy().into_owned(),
             enable_mmap_cache: false,
-            // No bigram index: it costs a third of a large repo's index memory
-            // and scan CPU on every focused chat, while grep without it still
-            // answers in ~20 ms on a 28k-file repo (see
-            // docs/performance-workspace-search.md).
             enable_content_indexing: false,
             mode: FFFMode::Neovim,
             cache_budget: ContentCacheBudget::from_overrides(0, CACHE_BUDGET_BYTES, 0),
             watch,
             follow_symlinks: false,
             enable_fs_root_scanning: false,
-            // Home gets `HomeIndex` instead (see the module docs).
             enable_home_dir_scanning: false,
             ..Default::default()
         },
@@ -941,8 +844,6 @@ fn create_picker(root: &Path, watch: bool) -> Result<SharedFilePicker, Workspace
     Ok(picker)
 }
 
-/// Stop the index's scan and watcher and free it. The write lock waits for
-/// in-flight searches, so this runs off the caller's thread.
 fn release(root: &Path, entry: Entry, reason: &'static str) {
     let root = root.to_path_buf();
     let picker = entry.picker;
@@ -959,10 +860,7 @@ fn release(root: &Path, entry: Entry, reason: &'static str) {
                 fff.stop_background_monitor();
                 drop(fff);
                 drop(guard);
-                // An index frees tens of MB in small blocks; glibc keeps them
-                // mapped unless asked to give them back.
                 #[cfg(all(target_os = "linux", target_env = "gnu"))]
-                // SAFETY: malloc_trim only walks the allocator's own arenas.
                 unsafe {
                     libc::malloc_trim(0);
                 }
@@ -1003,13 +901,10 @@ mod tests {
         std::os::unix::fs::symlink(root.join("src/main.rs"), root.join("alias.rs")).unwrap();
 
         assert!(!escapes_through_symlink(&root, "src/main.rs", false));
-        // Through a symlinked folder: never, names or contents.
         assert!(escapes_through_symlink(&root, "leak/secret", true));
         assert!(escapes_through_symlink(&root, "leak/secret", false));
-        // A symlink entry itself may be listed but not read.
         assert!(!escapes_through_symlink(&root, "alias.rs", true));
         assert!(escapes_through_symlink(&root, "alias.rs", false));
-        // Gone, or not a plain relative path: not served.
         assert!(escapes_through_symlink(&root, "src/missing.rs", false));
         assert!(escapes_through_symlink(&root, "../outside", false));
     }
@@ -1212,7 +1107,6 @@ mod tests {
             search.warm(root).unwrap();
             clock.advance(Duration::from_secs(1));
         }
-        // Touching the oldest makes the second the least recently used.
         search.warm(&folders[0].1).unwrap();
         clock.advance(Duration::from_secs(1));
 
@@ -1283,9 +1177,6 @@ mod tests {
         assert_eq!(search.live(), 0);
     }
 
-    /// Opening New project (an empty query) and a chat in home (a warm)
-    /// read no protected folder; the first search does, and answers as still
-    /// indexing until it has; later refreshes keep them.
     #[cfg(target_os = "macos")]
     #[test]
     fn home_reads_the_protected_folders_only_once_someone_searches() {
@@ -1298,7 +1189,6 @@ mod tests {
         let paths = |found: &NameSearch| -> Vec<String> {
             found.matches.iter().map(|m| m.path.clone()).collect()
         };
-        // The picker opening: an empty query, no protected folder read.
         search.warm(&home).unwrap();
         let opened = search
             .search_names_within(&home, "", 20, NameKinds::Directories, NAME_SCAN_WAIT)
@@ -1310,7 +1200,6 @@ mod tests {
                 .as_ref()
                 .is_some_and(|index| index.protected)
         );
-        // A search: the protected folders are read (never Music).
         let deadline = Instant::now() + Duration::from_secs(5);
         let found = loop {
             let found = search
@@ -1322,7 +1211,6 @@ mod tests {
             assert!(Instant::now() < deadline, "the search's walk finished");
         };
         assert_eq!(paths(&found), ["dev/plan.md", "Documents/proj/plan.md"]);
-        // A warm after it keeps what the index read.
         search.warm(&home).unwrap();
         assert!(
             lock(&search.inner.home_index)
@@ -1361,11 +1249,6 @@ mod tests {
     }
 }
 
-/// Whether `relative` (an index result under `root`) reaches outside the
-/// root through a symlink. fff's watcher follows links created after the
-/// first scan, so results are re-checked with ReadWorkspaceFile's rule: no
-/// symlinked folder on the way, and for contents, no symlinked file either.
-/// A path that no longer exists is treated as escaping (it can't be served).
 pub fn escapes_through_symlink(root: &Path, relative: &str, allow_final_link: bool) -> bool {
     let components: Vec<_> = Path::new(relative).components().collect();
     let mut current = root.to_path_buf();

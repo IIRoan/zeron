@@ -71,6 +71,8 @@ async fn check_forked_skill(parked: bool, failed: bool) {
         resume: None,
         code_mode: false,
         zeron_mcp_only: false,
+        system_instructions: None,
+        disable_native_subagents: false,
     };
     core.sessions
         .dispatch(CHAT, HarnessId::ClaudeCode, request, None)

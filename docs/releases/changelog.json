@@ -4,6 +4,29 @@
   "fork_repository": "IIRoan/zeron",
   "releases": [
     {
+      "version": "0.3.24",
+      "upstream_commit": "1de55727419f8fc711294afc12012978d213e1b5",
+      "upstream_url": "https://github.com/zeronsh/zeron/releases/tag/v0.3.24",
+      "published_at": "2026-12-02T23:57:56Z",
+      "notes_source": "github_release",
+      "upstream_notes": "## What's Changed\n* mcp: CLI-first Zeron tools via ZERON_RUN_FILE, engine-hosted McpClientPool, and 2-tool Codex bridge by @zeronsh[bot] in https://github.com/zeronsh/zeron/pull/1666\n* Zeron 0.3.24 by @wingleeio in https://github.com/zeronsh/zeron/pull/1693\n\n\n**Full Changelog**: https://github.com/zeronsh/zeron/compare/v0.3.23...v0.3.24",
+      "fork_changes": [
+        "Preserve installed service status and terminal lifecycle fixes",
+        "Improve Linux responsiveness, Git icons, and VM clipboard controls"
+      ],
+      "fork_through_commit": "38ab49fe8c8215ca7f3cff7f809e594d00eb9b9f"
+    },
+    {
+      "version": "0.3.23",
+      "upstream_commit": "2849e8fe8998ef960c9615a238107478120f6531",
+      "upstream_url": "https://github.com/zeronsh/zeron/releases/tag/v0.3.23",
+      "published_at": "2026-12-02T05:29:31Z",
+      "notes_source": "github_release",
+      "upstream_notes": "## What's Changed\n* fix(zgx): preserve markdown table width on remount to stop scroll jump by @wingleeio in https://github.com/zeronsh/zeron/pull/1663\n* Error capture telemetry and admin.zeron.sh dashboard by @wingleeio in https://github.com/zeronsh/zeron/pull/1667\n* Zeron 0.3.23 by @wingleeio in https://github.com/zeronsh/zeron/pull/1668\n\n\n**Full Changelog**: https://github.com/zeronsh/zeron/compare/v0.3.22...v0.3.23",
+      "fork_changes": [],
+      "fork_through_commit": "38ab49fe8c8215ca7f3cff7f809e594d00eb9b9f"
+    },
+    {
       "version": "0.3.20",
       "upstream_commit": "e5694031448f3e0cee7a3c24c0bfad1d7f570be6",
       "upstream_url": "https://github.com/zeronsh/zeron/releases/tag/v0.3.20",
@@ -243,31 +266,6 @@
         "Keep the Linux workbench layout and menu hover feedback alongside upstream pull-request panes and file selection."
       ],
       "fork_through_commit": "c6941f292f5a887053bf5664ec2238e478d8177b"
-    },
-    {
-      "version": "0.2.112",
-      "upstream_commit": "b40ac5ee31b59e98f283fc10d1132895afdae566",
-      "upstream_url": "https://github.com/zeronsh/zeron/releases/tag/v0.2.112",
-      "published_at": "2026-10-11T20:52:52Z",
-      "notes_source": "github_release",
-      "upstream_notes": "## What's Changed\n* Docs: add Spanish README by @jsgrrchg in https://github.com/zeronsh/zeron/pull/870\n* Mouse back/forward buttons navigate like the titlebar arrows by @jsgrrchg in https://github.com/zeronsh/zeron/pull/872\n* iOS: Group by Project setting for the Sessions page by @wingleeio in https://github.com/zeronsh/zeron/pull/875\n* Projectless chats get their own folder; home is never indexed by fff by @wingleeio in https://github.com/zeronsh/zeron/pull/876\n* Run the MCP bridge on two worker threads instead of one per core by @neo773 in https://github.com/zeronsh/zeron/pull/843\n* Opt out of macOS one-time-code AutoFill by @neo773 in https://github.com/zeronsh/zeron/pull/842\n* Let dropped files from any folder attach on macOS by @neo773 in https://github.com/zeronsh/zeron/pull/812\n\n\n**Full Changelog**: https://github.com/zeronsh/zeron/compare/v0.2.111...v0.2.112",
-      "fork_changes": [
-        "Fix Linux session drag-out and the tests the v0.2.111 merge broke",
-        "Make transitions and hover feedback consistent across the app"
-      ],
-      "fork_through_commit": "e293fb4e5f61b122a12f69802cbefd5733f912db"
-    },
-    {
-      "version": "0.2.111",
-      "upstream_commit": "40091d469aa8a3f1ab1ec7cb404957b742940278",
-      "upstream_url": "https://github.com/zeronsh/zeron/releases/tag/v0.2.111",
-      "published_at": "2026-10-10T22:42:03Z",
-      "notes_source": "github_release",
-      "upstream_notes": "## What's Changed\n* Unified workspace search on fff, content search, and a tabbed cmd+K palette by @jsgrrchg in https://github.com/zeronsh/zeron/pull/856\n\n\n**Full Changelog**: https://github.com/zeronsh/zeron/compare/v0.2.110...v0.2.111",
-      "fork_changes": [
-        "Keep shared databases and app services in one saved list"
-      ],
-      "fork_through_commit": "5805868044d65dc07d501bb35eec4055cfa5ec1d"
     }
   ]
 }

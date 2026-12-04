@@ -262,6 +262,7 @@ mod tests {
                 device_id: None,
                 side_chats_only: false,
                 waits_on_background: false,
+                ..Default::default()
             },
         ));
         let tools = Tools::new(zeron);

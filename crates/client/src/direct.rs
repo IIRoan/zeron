@@ -87,6 +87,7 @@ pub(crate) struct Direct {
     instance_id: String,
     token: String,
     connection: tokio::sync::Mutex<Option<Arc<RpcClient>>>,
+    stream_connection: tokio::sync::Mutex<Option<Arc<RpcClient>>>,
     host: Mutex<String>,
     connected: AtomicBool,
     failure: Mutex<Option<String>>,
@@ -100,6 +101,7 @@ impl Direct {
             instance_id: instance_id.into(),
             token: token.into(),
             connection: tokio::sync::Mutex::new(None),
+            stream_connection: tokio::sync::Mutex::new(None),
             host: Mutex::new(String::new()),
             connected: AtomicBool::new(false),
             failure: Mutex::new(None),
@@ -112,6 +114,12 @@ impl Direct {
         if let Some(rpc) = &*slot {
             return Ok(rpc.clone());
         }
+        let rpc = self.connect().await?;
+        *slot = Some(rpc.clone());
+        Ok(rpc)
+    }
+
+    async fn connect(&self) -> Result<Arc<RpcClient>> {
         let endpoint = endpoint_url(&self.endpoint)?;
         let rpc = Arc::new(
             zeron_rpc::connect_ws_authorized(&endpoint, Some(&format!("Bearer {}", self.token)))
@@ -127,7 +135,6 @@ impl Direct {
             ));
         }
         *lock(&self.host) = hello["deviceId"].as_str().unwrap_or_default().to_owned();
-        *slot = Some(rpc.clone());
         Ok(rpc)
     }
 
@@ -292,7 +299,33 @@ impl Direct {
         weak: &Weak<SessionCore>,
         chat: &str,
     ) -> Result<()> {
-        let rpc = self.client().await?;
+        // A transcript snapshot can take longer than the control request
+        // deadline to download. Keep it off the connection that carries
+        // presence checks and durable sends, using one shared stream socket.
+        let rpc = {
+            let mut slot = self.stream_connection.lock().await;
+            if slot.is_none() {
+                *slot = Some(self.connect().await?);
+            }
+            slot.as_ref().unwrap().clone()
+        };
+        let result = self.receive_session(&rpc, account, weak, chat).await;
+        if result.is_err() {
+            let mut slot = self.stream_connection.lock().await;
+            if slot.as_ref().is_some_and(|active| Arc::ptr_eq(active, &rpc)) {
+                *slot = None;
+            }
+        }
+        result
+    }
+
+    async fn receive_session(
+        &self,
+        rpc: &Arc<RpcClient>,
+        account: &Weak<ClientInner>,
+        weak: &Weak<SessionCore>,
+        chat: &str,
+    ) -> Result<()> {
         let mut stream = rpc
             .subscribe_scoped(methods::DIRECT_SESSION, json!({"chatId": chat}))
             .await
@@ -303,8 +336,8 @@ impl Direct {
                 frame = stream.recv() => frame.ok_or(ClientError::Closed)?,
                 _ = tokio::time::sleep(Duration::from_secs(2)) => {
                     if weak.upgrade().is_none() { return Ok(()); }
-                    let active = self.connection.lock().await;
-                    if active.as_ref().is_none_or(|c| !Arc::ptr_eq(c, &rpc)) { return Err(ClientError::Closed); }
+                    let active = self.stream_connection.lock().await;
+                    if active.as_ref().is_none_or(|c| !Arc::ptr_eq(c, rpc)) { return Err(ClientError::Closed); }
                     continue;
                 }
             };

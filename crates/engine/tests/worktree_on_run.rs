@@ -1,10 +1,3 @@
-//! Host-side worktree materialization: a Run command carrying a
-//! `WorktreeSpec` creates the isolated worktree on the HOST at drain time
-//! (the durable replacement for the composer's old blocking CreateWorktree
-//! relay RPC), runs there, and stamps the chat row's cwd + `zeron/<name>`
-//! branch. A second spec-carrying Run for the same chat REUSES the checkout
-//! instead of minting another.
-
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -26,7 +19,6 @@ use zeron_proto::{
 
 const CHAT: &str = "chat-worktree-run";
 
-/// Completes a one-line turn and records the cwd each run spawned with.
 struct RecordingHarness {
     cwds: Arc<Mutex<Vec<String>>>,
 }
@@ -116,7 +108,6 @@ fn run_payload(message_id: &str, repo_path: &str, space_id: Option<&str>) -> Ses
             model: None,
             reasoning: None,
             model_options: Default::default(),
-            // Fallback for hosts that predate the spec: the repo's own folder.
             cwd: repo_path.into(),
             sandbox: SandboxLevel::WorkspaceWrite,
             auto_approve: true,
@@ -133,6 +124,8 @@ fn run_payload(message_id: &str, repo_path: &str, space_id: Option<&str>) -> Ses
             }),
             env: Default::default(),
             extra_mcp: Vec::new(),
+            system_instructions: None,
+            disable_native_subagents: false,
         },
         message_id: message_id.into(),
     }
@@ -163,10 +156,95 @@ async fn worktree_location_supports_native_path_aliases() {
     check_worktree_setup_and_reuse(false, false).await;
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn existing_chat_dispatches_while_project_services_recover() {
+    check_followup_service_recovery(false).await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_initial_services_do_not_delay_every_followup() {
+    check_followup_service_recovery(true).await;
+}
+
+#[cfg(unix)]
+async fn check_followup_service_recovery(initial_failure: bool) {
+    use zeron_proto::{ProjectServiceReadiness, ProjectTerminalConfig, ProjectTerminalService, WorktreeDependencyMode};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-b", "main"]);
+    git(&root, &["config", "user.email", "t@example.com"]);
+    git(&root, &["config", "user.name", "Test"]);
+    std::fs::write(root.join("README.md"), "hello\n").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-m", "init"]);
+    let cwds = Arc::new(Mutex::new(Vec::new()));
+    let registry = HarnessRegistry::new();
+    registry.register(Arc::new(RecordingHarness { cwds: cwds.clone() }));
+    let core = EngineCore::assemble(&tmp.path().join("data"), Arc::new(registry), HarnessId::Mock, None).unwrap();
+    let space = "followup-services";
+    core.workspace.create_space(space, &core.device_id, &root.to_string_lossy(), None, false).unwrap();
+    core.workspace.create_chat(CHAT, Some(space), None, None, None).unwrap();
+    zeron_rpc::memory_client(core.rpc_service()).call(
+        zeron_rpc::methods::SET_WORKTREE_LOCATION_SETTINGS,
+        serde_json::json!({"useCustomDirectory":true,"customDirectory":tmp.path().join("worktrees")}),
+    ).await.unwrap();
+    let worktree = core.repos.create_worktree(&root, "main").await.unwrap();
+    core.workspace.set_chat_cwd(CHAT, &worktree.path).unwrap();
+    let environments = core.repos.worktree_settings();
+    let mut settings = environments.defaults(&root).unwrap();
+    settings.dependencies = WorktreeDependencyMode::Skip;
+    settings.setup_command = "printf setup >> prepared".into();
+    environments.save(&root, None, Some(settings)).unwrap();
+    let services = &core.project_actions.project_terminals;
+    services.save(space, &root, ProjectTerminalConfig { services: vec![ProjectTerminalService {
+        id: "database".into(), name: "Local test environment".into(), directory: ".".into(),
+        command: "if test -f service.fail; then exit 7; fi; exec sleep 60".into(),
+        restart_on_failure: false, depends_on: None,
+        setup_prerequisite: Some(ProjectServiceReadiness {
+            command: "touch check.started; test -f service.ready".into(), timeout_seconds: 30,
+        }),
+    }] }).unwrap();
+    if initial_failure {
+        std::fs::write(root.join("service.fail"), "fail").unwrap();
+    }
+    let send = |id: &str| {
+        let mut payload = run_payload(id, &worktree.path, None);
+        if let SessionCommandPayload::Run { request, .. } = &mut payload {
+            request.worktree = None;
+        }
+        core.doc_host.queue_command(CHAT, payload).unwrap();
+    };
+    send("first");
+    if !initial_failure {
+        wait_for(|| root.join("check.started").exists(), "initial readiness check").await;
+        assert!(cwds.lock().unwrap().is_empty(), "a new worktree still waits for its initial setup");
+        std::fs::write(root.join("service.ready"), "ready").unwrap();
+    }
+    wait_for(|| complete_assistant_count(&core) == 1, "first turn, including failed setup").await;
+    services.control_checkout(&core.terminals, &environments, space, &root,
+        std::path::Path::new(&worktree.path), Some("database"), "stop").await.unwrap();
+    for name in ["service.ready", "service.fail", "check.started"] {
+        let _ = std::fs::remove_file(root.join(name));
+    }
+    send("followup");
+    tokio::time::timeout(Duration::from_secs(2), wait_for(
+        || complete_assistant_count(&core) == 2, "followup without waiting for services",
+    )).await.expect("continuing chat waited for the unavailable test environment");
+    wait_for(|| root.join("check.started").exists(), "background recovery check").await;
+    assert!(!root.join("service.ready").exists(), "the readiness gate is still closed");
+    send("another-followup");
+    tokio::time::timeout(Duration::from_secs(2), wait_for(
+        || complete_assistant_count(&core) == 3, "another followup while recovery is running",
+    )).await.expect("continuing chat joined the background setup queue");
+    std::fs::write(root.join("service.ready"), "ready").unwrap();
+    core.shutdown().await;
+}
+
 async fn check_worktree_setup_and_reuse(use_project_symlink: bool, test_setup: bool) {
     let tmp = tempfile::tempdir().unwrap();
-    // Canonicalize: git records canonical paths in worktree gitdir links, and
-    // macOS tempdirs live behind the /var → /private/var symlink.
     let tmp_path = tmp.path().canonicalize().unwrap();
     let worktrees_root = tmp_path.join("Worktrees con espacios 日本語");
 
@@ -215,8 +293,6 @@ async fn check_worktree_setup_and_reuse(use_project_symlink: bool, test_setup: b
             true,
         )
         .expect("create project");
-    // Save through the same RPC as the editor: the Space may use an alias
-    // while the queued WorktreeSpec carries the canonical repository path.
     let client = zeron_rpc::memory_client(core.rpc_service());
     client
         .call(
@@ -246,8 +322,6 @@ async fn check_worktree_setup_and_reuse(use_project_symlink: bool, test_setup: b
         .expect("save setup Action");
     }
 
-    // Mirror the composer: createChat lands first (cwd-less; the engine
-    // resolves the project folder), then the queued Run carries the spec.
     client
         .call(
             zeron_rpc::methods::MUTATE,
@@ -259,7 +333,6 @@ async fn check_worktree_setup_and_reuse(use_project_symlink: bool, test_setup: b
         )
         .await
         .expect("createChat");
-    // Pre-title so the auto-titler's harness request stays out of the flow.
     core.workspace
         .rename_chat(CHAT, "Pre-titled")
         .expect("rename chat");
@@ -307,14 +380,11 @@ async fn check_worktree_setup_and_reuse(use_project_symlink: bool, test_setup: b
             std::fs::read_to_string(first.join("setup-worktree-path")).unwrap(),
             first_cwd
         );
-        // Reusing this checkout must not execute setup a second time.
         std::fs::remove_file(first.join("setup-marker")).unwrap();
     } else {
         assert!(setup.setup_action.is_none());
     }
 
-    // The chat row follows: cwd repointed at the worktree, branch stamped
-    // with the actual zeron/<name> (the composer only knew the base).
     let chat = core
         .workspace
         .chat(CHAT)
@@ -327,8 +397,6 @@ async fn check_worktree_setup_and_reuse(use_project_symlink: bool, test_setup: b
         "stamped branch is the worktree's own: {branch}"
     );
 
-    // Changing the destination only affects future worktrees. A duplicate
-    // spec-carrying Run (client retry) still REUSES the chat's old checkout.
     let next_root = tmp_path.join("new-worktree-location");
     client
         .call(
@@ -340,8 +408,6 @@ async fn check_worktree_setup_and_reuse(use_project_symlink: bool, test_setup: b
         )
         .await
         .expect("change destination while the old chat exists");
-    // Exercise identity across different spellings, including Windows verbatim
-    // versus Git-style paths. Avoid lowercasing names on case-sensitive volumes.
     #[cfg(windows)]
     let retry_path = repo_path
         .strip_prefix(r"\\?\")
@@ -375,7 +441,6 @@ async fn check_worktree_setup_and_reuse(use_project_symlink: bool, test_setup: b
     assert!(!first.join("setup-marker").exists());
 
     assert_eq!(std::fs::read_dir(&next_root).unwrap().count(), 0);
-    // The browser must be able to descend from the canonical saved location.
     let nested =
         zeron_proto::device_paths::child_folder(&next_root.to_string_lossy(), "Carpeta 日本語");
     std::fs::create_dir(&nested).unwrap();
@@ -511,8 +576,6 @@ async fn check_worktree_setup_and_reuse(use_project_symlink: bool, test_setup: b
     );
 }
 
-/// Long file paths are supported inside a checkout whose working directory
-/// fits Win32's process-start limit, regardless of global Git configuration.
 #[cfg(windows)]
 #[tokio::test]
 async fn worktree_location_supports_long_windows_files() {
@@ -538,7 +601,6 @@ async fn worktree_location_supports_long_windows_files() {
     )
     .unwrap();
     git(&repo, &["config", "core.longpaths", "false"]);
-    // Exercise a launchable checkout above Git's separate GIT_DIR limit.
     let destination = root.join("a".repeat(210 - root.to_string_lossy().encode_utf16().count()));
     let repos = zeron_engine::Repos::with_worktrees_root(
         &root.join("settings"),
@@ -628,8 +690,6 @@ async fn worktree_location_rejects_unlaunchable_windows_destinations() {
     assert!(!destination.exists(), "reject before creating the folder");
     assert_eq!(repos.worktree_location_settings(), previous);
 
-    // A saved root can fit while root/repository/generated-name exceeds the
-    // limit. Validate the final checkout before creating any directory/branch.
     let repo = root.join("repo");
     std::fs::create_dir(&repo).unwrap();
     git(&repo, &["init", "-b", "main"]);

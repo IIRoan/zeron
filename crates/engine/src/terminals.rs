@@ -5,10 +5,9 @@
 //!   bounded 1MB window (resumable via `afterSeq`) then tails live output — sent
 //!   as soon as it is read, paced at [`TERMINAL_OUTPUT_BATCH_MS`] only while it
 //!   streams; data rides base64 (PTY bytes ≠ UTF-8).
-//! - Live shells survive subscriber detach — a detached session is the user's
-//!   running process, kept until its tab is explicitly closed or the engine exits.
-//!   Only EXITED sessions expire (30min TTL on their inert replay buffers), and
-//!   [`MAX_TERMINALS`] bounds leakage from renderers that lost their tab state.
+//! - Commands survive subscriber detach. On Linux, detached idle shells expire
+//!   after a grace period; managed services and shells with jobs are preserved.
+//!   Exited replay buffers expire after 30min and yield capacity to new sessions.
 //! - Ownership: M5 is single-user local — every IPC/relay caller is the device
 //!   owner, so the per-user owner re-checks from zeron's Router land with real
 //!   multi-account auth in M6.
@@ -30,6 +29,7 @@ use tokio::sync::{mpsc, watch};
 use zeron_doc::TERMINAL_OUTPUT_BATCH_MS;
 use zeron_proto::{TerminalActivity, TerminalEvent, TerminalSession, TerminalStatus};
 
+mod cleanup;
 pub mod link;
 mod program_status;
 mod replies;
@@ -50,13 +50,13 @@ struct LiveTerminal {
     chat_id: Option<String>,
     seen_at: Option<chrono::DateTime<chrono::Utc>>,
     programs: ProgramTracker,
-    // Keep the private action script alive until the shell exits or the tab is closed.
     initial_script: Option<tempfile::NamedTempFile>,
     #[cfg(all(test, windows))]
     process_id: u32,
-    /// The shell's process id: something else in the PTY's foreground is a
-    /// program running ([`Terminals::status`]).
     shell_pid: Option<u32>,
+    /// Only reclaim the original shell, never a program it replaced itself with.
+    #[cfg(target_os = "linux")]
+    shell_executable: Option<std::path::PathBuf>,
     master: Option<Box<dyn portable_pty::MasterPty + Send>>,
     writer: Option<Box<dyn Write + Send>>,
     killer: Box<dyn portable_pty::ChildKiller + Send + Sync>,
@@ -64,22 +64,16 @@ struct LiveTerminal {
     reader_thread: Option<std::thread::JoinHandle<()>>,
     #[cfg(windows)]
     cleanup: Option<Arc<windows::Cleanup>>,
-    /// Live streams, each flagged when its viewer answers terminal queries
-    /// itself (an app from before host replies).
     subscribers: Vec<(mpsc::UnboundedSender<TerminalEvent>, bool)>,
-    /// Answers terminal queries from beside the PTY ([`replies`]).
     replies: replies::HostReplies,
     replay: VecDeque<TerminalEvent>,
     replay_bytes: usize,
     seq: u64,
     last_active_at: std::time::Instant,
+    detached_at: Option<std::time::Instant>,
     exited: bool,
-    /// Program-detection replies in the current window (rate-limited: see
-    /// `pump_output`).
     support_replies: u32,
     support_window: std::time::Instant,
-    /// Highest input seq applied per remote viewer, so input replayed after
-    /// a path change (direct link ↔ relay) is applied exactly once.
     applied_inputs: HashMap<String, u64>,
 }
 
@@ -203,16 +197,10 @@ impl portable_pty::ChildKiller for ServiceKiller {
 /// Remote viewers whose input seqs one terminal remembers.
 const MAX_INPUT_CLIENTS: usize = 16;
 
-/// Program-detection replies one terminal writes per [`SUPPORT_WINDOW`].
-/// Detection needs one per program launch; output that keeps asking faster
-/// is answered no further until the window turns over.
 const MAX_SUPPORT_REPLIES: u32 = 8;
 const SUPPORT_WINDOW: Duration = Duration::from_secs(10);
 
 impl LiveTerminal {
-    /// Stamp a seq, append to the bounded replay window, and fan out to live
-    /// subscribers. On `Exit` the subscriber senders are dropped so every
-    /// attached stream ends after delivering the event.
     fn emit(&mut self, event: TerminalEvent) {
         self.last_active_at = std::time::Instant::now();
         let bytes = match &event {
@@ -238,8 +226,6 @@ impl LiveTerminal {
         }
     }
 
-    /// The host answers queries unless a viewer that answers them itself is
-    /// attached (two answers would read as typed input).
     fn host_answers(&self) -> bool {
         !self
             .subscribers
@@ -256,20 +242,13 @@ impl LiveTerminal {
 struct TerminalsInner {
     sessions: Mutex<HashMap<String, Arc<Mutex<LiveTerminal>>>>,
     activity_tx: watch::Sender<Vec<(String, TerminalActivity)>>,
-    /// Bumped as each terminal opens ([`Terminals::watch_opened`]).
     opened_tx: watch::Sender<u64>,
-    /// Each terminal's chat, kept past the terminal's close: a server it
-    /// backgrounded outlives it and still belongs to that chat's previews.
     chats: Mutex<VecDeque<(String, String)>>,
 }
 
-/// Terminals whose chat [`Terminals::chats`] still remembers.
 const REMEMBERED_TERMINAL_CHATS: usize = 4096;
 
 impl TerminalsInner {
-    /// Called without a LiveTerminal lock; the graph's lock order is always
-    /// sessions → terminal. Only status transitions, never ordinary output,
-    /// rebuild this bounded projection.
     fn publish_activity(&self) {
         let mut chats = std::collections::BTreeMap::<String, TerminalActivity>::new();
         for (id, session) in lock(&self.sessions).iter() {
@@ -346,7 +325,6 @@ fn clamp_size(cols: u16, rows: u16) -> PtySize {
     }
 }
 
-/// The user's interactive shell: `$SHELL`, else the platform default.
 pub(crate) fn selected_shell() -> String {
     if cfg!(windows) {
         return windows_shell(|name| std::env::var_os(name), |path| path.is_file());
@@ -411,10 +389,6 @@ fn windows_shell(
         .unwrap_or_else(|| "cmd.exe".into())
 }
 
-/// Whether `shell` is PowerShell (7's `pwsh` or Windows PowerShell), which
-/// prints a banner as it starts unless told `-NoLogo`. Its last part, split
-/// at either slash: a Windows path reads the same wherever it's asked
-/// (`std::path` splits at `\` only on Windows, and the tests run on all).
 pub(crate) fn is_powershell(shell: &str) -> bool {
     let file = shell.rsplit(['/', '\\']).next().unwrap_or(shell);
     let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
@@ -422,7 +396,6 @@ pub(crate) fn is_powershell(shell: &str) -> bool {
 }
 
 impl Terminals {
-    /// Requires a tokio runtime (spawns the exited-session reaper).
     pub fn new() -> Self {
         let (activity_tx, _) = watch::channel(Vec::new());
         let terminals = Self {
@@ -433,7 +406,7 @@ impl Terminals {
                 chats: Mutex::new(VecDeque::new()),
             }),
         };
-        tokio::spawn(reaper_task(Arc::downgrade(&terminals.inner)));
+        tokio::spawn(cleanup::reaper_task(Arc::downgrade(&terminals.inner)));
         terminals
     }
 
@@ -441,13 +414,10 @@ impl Terminals {
         self.inner.activity_tx.subscribe()
     }
 
-    /// Changes as each terminal opens (preview discovery wakes on it).
     pub(crate) fn watch_opened(&self) -> watch::Receiver<u64> {
         self.inner.opened_tx.subscribe()
     }
 
-    /// Seen results no longer compete with new results in other program
-    /// records or terminals. Keep the records themselves for app inheritance.
     pub(crate) fn refresh_seen(&self, chats: &[zeron_proto::Chat]) {
         let mut changed = false;
         for session in lock(&self.inner.sessions).values() {
@@ -468,8 +438,6 @@ impl Terminals {
         }
     }
 
-    /// Attach an engine-owned terminal to its chat after opening. Reports may
-    /// arrive before this call; publish the current projection immediately.
     pub fn associate_chat(&self, terminal_id: &str, chat_id: &str) -> Result<(), EngineError> {
         let session = self.session(terminal_id)?;
         lock(&session).chat_id = Some(chat_id.to_owned());
@@ -485,20 +453,14 @@ impl Terminals {
         Ok(())
     }
 
-    /// Terminal id → chat for every terminal opened for a chat, open or
-    /// since closed (the newest [`REMEMBERED_TERMINAL_CHATS`]). Everything a
-    /// terminal starts carries its id (see [`zeron_proto::ORIGIN_ENV`]).
     pub fn chats(&self) -> HashMap<String, String> {
         lock(&self.inner.chats).iter().cloned().collect()
     }
 
-    /// Open a login shell in `cwd`. The PTY outlives every subscriber; it dies on
-    /// [`Self::close`], shell exit + TTL, or engine shutdown.
     pub fn open(&self, cwd: &str, cols: u16, rows: u16) -> Result<TerminalSession, EngineError> {
         self.open_with_environment(cwd, cols, rows, &HashMap::new())
     }
 
-    /// Open a login shell with host-resolved environment overrides.
     pub fn open_with_environment(
         &self,
         cwd: &str,
@@ -509,7 +471,6 @@ impl Terminals {
         self.open_with_shell_and_environment(cwd, cols, rows, None, environment)
     }
 
-    /// Explicit shell override (tests use `/bin/sh`).
     pub fn open_with_shell(
         &self,
         cwd: &str,
@@ -520,7 +481,6 @@ impl Terminals {
         self.open_with_shell_and_environment(cwd, cols, rows, shell, &HashMap::new())
     }
 
-    /// Explicit shell and environment override for focused integration tests.
     pub fn open_with_shell_and_environment(
         &self,
         cwd: &str,
@@ -532,8 +492,6 @@ impl Terminals {
         self.open_session(cwd, cols, rows, shell, environment, None)
     }
 
-    /// Run an exact command in a fresh interactive login shell. On Unix, only a
-    /// short bootstrap crosses the PTY's limited initial canonical line buffer.
     pub fn open_with_command(
         &self,
         cwd: &str,
@@ -602,10 +560,21 @@ impl Terminals {
         service: bool,
         host: bool,
     ) -> Result<TerminalSession, EngineError> {
-        if lock(&self.inner.sessions).len() >= MAX_TERMINALS {
-            return Err(EngineError::Other(format!(
-                "Too many open terminals (maximum {MAX_TERMINALS})"
-            )));
+        let reclaimed = {
+            let mut sessions = lock(&self.inner.sessions);
+            let previous = sessions.len();
+            if sessions.len() >= MAX_TERMINALS {
+                sessions.retain(|_, session| !lock(session).exited);
+            }
+            if sessions.len() >= MAX_TERMINALS {
+                return Err(EngineError::Other(format!(
+                    "Too many open terminals (maximum {MAX_TERMINALS})"
+                )));
+            }
+            sessions.len() != previous
+        };
+        if reclaimed {
+            self.inner.publish_activity();
         }
         if !std::fs::metadata(cwd).map(|m| m.is_dir()).unwrap_or(false) {
             return Err(EngineError::Other(
@@ -637,7 +606,6 @@ impl Terminals {
             shell_name = "sh".into();
         }
 
-        // Named before the shell starts, so everything it runs carries it.
         let id = new_id();
         let mut environment = environment.clone();
         environment.insert(
@@ -755,6 +723,11 @@ impl Terminals {
             #[cfg(all(test, windows))]
             process_id: child.process_id().expect("ConPTY child has a process id"),
             shell_pid: child.process_id(),
+            #[cfg(target_os = "linux")]
+            shell_executable: sandbox
+                .is_none()
+                .then(|| std::fs::canonicalize(&shell).ok())
+                .flatten(),
             master: Some(master),
             writer: Some(writer),
             killer,
@@ -771,6 +744,7 @@ impl Terminals {
             replay_bytes: 0,
             seq: 0,
             last_active_at: std::time::Instant::now(),
+            detached_at: Some(std::time::Instant::now()),
             exited: false,
             support_replies: 0,
             support_window: std::time::Instant::now(),
@@ -779,7 +753,6 @@ impl Terminals {
         lock(&self.inner.sessions).insert(id.clone(), session.clone());
         self.inner.opened_tx.send_modify(|n| *n = n.wrapping_add(1));
 
-        // Raw PTY bytes: blocking reader thread → batcher task.
         let (raw_tx, raw_rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let reader_thread = std::thread::Builder::new()
             .name(format!("pty-read-{id}"))
@@ -802,8 +775,6 @@ impl Terminals {
         let wait = tokio::task::spawn_blocking(move || child.wait());
         #[cfg(windows)]
         let wait = {
-            // Shell lifetime must not consume workers needed by other Windows
-            // process pipes, nor delay resuming a new terminal behind them.
             let (tx, rx) = tokio::sync::oneshot::channel();
             std::thread::Builder::new()
                 .name(format!("pty-wait-{id}"))
@@ -847,8 +818,6 @@ impl Terminals {
             .ok_or_else(|| EngineError::Other("Terminal not found".into()))
     }
 
-    /// Replay (from `after_seq`, bounded 1MB window) then live tail. The stream
-    /// ends after `Exit`; detaching (dropping the stream) leaves the PTY running.
     pub fn subscribe(
         &self,
         terminal_id: &str,
@@ -857,9 +826,6 @@ impl Terminals {
         self.subscribe_viewer(terminal_id, after_seq, false)
     }
 
-    /// [`Self::subscribe`] for a viewer; `answers_itself` marks an app from
-    /// before host replies, which answers terminal queries from its own
-    /// emulator — while one is attached the host stays silent.
     pub fn subscribe_viewer(
         &self,
         terminal_id: &str,
@@ -869,6 +835,7 @@ impl Terminals {
         let session = self.session(terminal_id)?;
         let mut session = lock(&session);
         session.last_active_at = std::time::Instant::now();
+        session.detached_at = None;
         let (tx, rx) = mpsc::unbounded_channel();
         let after = after_seq.unwrap_or(0);
         for event in &session.replay {
@@ -882,12 +849,9 @@ impl Terminals {
         if !session.exited {
             session.subscribers.push((tx, answers_itself));
         }
-        // On an exited session `tx` drops here: the stream ends after the replay.
         Ok(rx)
     }
 
-    /// Write input bytes; `data` is base64 (matching `Data` events), with a plain
-    /// UTF-8 fallback for lenient callers.
     pub fn write(&self, terminal_id: &str, data: &str) -> Result<(), EngineError> {
         let bytes = BASE64
             .decode(data)
@@ -895,7 +859,6 @@ impl Terminals {
         self.write_bytes(terminal_id, &bytes)
     }
 
-    /// Write trusted host-side bytes without applying the RPC base64 decoder.
     pub fn write_bytes(&self, terminal_id: &str, bytes: &[u8]) -> Result<(), EngineError> {
         if bytes.len() > MAX_INPUT_BYTES {
             return Err(EngineError::Other("Terminal input is too large".into()));
@@ -906,6 +869,7 @@ impl Terminals {
             return Err(EngineError::Other("Terminal has exited".into()));
         }
         session.last_active_at = std::time::Instant::now();
+        session.detached_at = None;
         let writer = session
             .writer
             .as_mut()
@@ -916,10 +880,6 @@ impl Terminals {
             .map_err(|e| EngineError::Other(format!("Terminal write failed: {e}")))
     }
 
-    /// Write input a remote viewer numbered: applied only if `seq` is newer
-    /// than the last one applied from `client`. Returns whether it was
-    /// applied (a replay of already-applied input is acknowledged, not
-    /// written twice).
     pub fn write_sequenced(
         &self,
         terminal_id: &str,
@@ -963,14 +923,14 @@ impl Terminals {
             .map_err(|e| EngineError::Other(format!("Terminal resize failed: {e}")))
     }
 
-    /// Whether closing it would end a program (something other than the
-    /// shell in its foreground), and whether its shell has exited: what a
-    /// viewer asks before closing a terminal's tab.
     pub fn status(&self, terminal_id: &str) -> Result<TerminalStatus, EngineError> {
         let session = self.session(terminal_id)?;
         let live = lock(&session);
         if live.exited {
-            return Ok(TerminalStatus { busy: false, exited: true });
+            return Ok(TerminalStatus {
+                busy: false,
+                exited: true,
+            });
         }
         #[cfg(unix)]
         let busy = match (
@@ -982,10 +942,12 @@ impl Terminals {
         };
         #[cfg(not(unix))]
         let busy = false;
-        Ok(TerminalStatus { busy, exited: false })
+        Ok(TerminalStatus {
+            busy,
+            exited: false,
+        })
     }
 
-    /// Kill the shell (if still running) and drop the session + replay buffer.
     pub fn close(&self, terminal_id: &str) -> Result<(), EngineError> {
         let session = lock(&self.inner.sessions)
             .remove(terminal_id)
@@ -1035,7 +997,6 @@ impl Terminals {
         !lock(&self.inner.sessions).is_empty()
     }
 
-    /// Engine shutdown: kill every live shell.
     pub fn shutdown(&self) {
         let sessions: Vec<_> = lock(&self.inner.sessions).drain().map(|(_, s)| s).collect();
         self.inner.publish_activity();
@@ -1096,8 +1057,6 @@ fn dispose(session: &Arc<Mutex<LiveTerminal>>, kill: bool) -> bool {
     true
 }
 
-/// Blocking PTY reader: forwards raw chunks until EOF. A closed PTY reads as an
-/// error on some platforms (EIO on Linux once the shell exits) — both end the loop.
 fn read_pty(mut reader: Box<dyn Read + Send>, tx: mpsc::UnboundedSender<Vec<u8>>) {
     let mut buf = vec![0u8; 64 * 1024];
     loop {
@@ -1105,8 +1064,6 @@ fn read_pty(mut reader: Box<dyn Read + Send>, tx: mpsc::UnboundedSender<Vec<u8>>
             Ok(0) | Err(_) => break,
             Ok(n) => {
                 if tx.send(buf[..n].to_vec()).is_err() {
-                    // ConPTY must finish writing even when the output pump is
-                    // gone; stopping this reader can deadlock ClosePseudoConsole.
                     #[cfg(not(windows))]
                     break;
                 }
@@ -1115,12 +1072,6 @@ fn read_pty(mut reader: Box<dyn Read + Send>, tx: mpsc::UnboundedSender<Vec<u8>>
     }
 }
 
-/// Turns raw chunks into `Data` events: immediately after a quiet spell, at
-/// most once per [`TERMINAL_OUTPUT_BATCH_MS`] while output keeps coming.
-/// ConPTY keeps its output pipe open while the pseudoconsole handle is alive, even after
-/// the child exits, so child wait and output reads must be driven concurrently. Once the
-/// child is gone we close the PTY handles, drain its final buffered output, then emit `Exit`.
-/// Holds only a weak session handle so a closed terminal tears this task down.
 async fn pump_output(
     session: Weak<Mutex<LiveTerminal>>,
     terminals: Weak<TerminalsInner>,
@@ -1134,8 +1085,6 @@ async fn pump_output(
         };
         let mut session = lock(&session);
         let update = session.programs.feed(&buffer);
-        // Answer terminal queries now, beside the PTY: a viewer's answer
-        // could arrive after the program stopped waiting.
         let answers = session.replies.feed(&buffer);
         if !answers.is_empty()
             && session.host_answers()
@@ -1144,11 +1093,6 @@ async fn pump_output(
         {
             tracing::debug!(%error, "terminal query answer failed");
         }
-        // Answer from the PTY owner, not a viewport: detection must work while
-        // detached and must not be replayed when another viewer attaches.
-        // At most one per batch and a few per window: the write goes to the
-        // PTY's input, which a program that never reads stdin fills, and this
-        // runs under the session lock.
         if update.queries > 0 && session.support_window.elapsed() >= SUPPORT_WINDOW {
             session.support_window = std::time::Instant::now();
             session.support_replies = 0;
@@ -1175,9 +1119,6 @@ async fn pump_output(
         true
     };
 
-    // Output that follows a quiet spell (a keystroke's echo) goes out the
-    // moment it is read; only a continuous stream waits out the pacing
-    // interval. Idle terminals need no timer.
     let flush = tokio::time::sleep(batch);
     tokio::pin!(flush);
     let mut buffer = Vec::new();
@@ -1191,7 +1132,6 @@ async fn pump_output(
                 Some(chunk) => {
                     let was_empty = buffer.is_empty();
                     buffer.extend_from_slice(&chunk);
-                    // Whatever the reader already has queued rides along.
                     while let Ok(more) = raw_rx.try_recv() {
                         buffer.extend_from_slice(&more);
                     }
@@ -1271,43 +1211,6 @@ async fn pump_output(
     }
 }
 
-/// Live shells never expire on idleness — a detached session is the user's running
-/// process. Only EXITED sessions are swept after [`EXITED_TTL`]: they're inert
-/// replay buffers held so a returning viewer can show the tail + exit status.
-async fn reaper_task(inner: Weak<TerminalsInner>) {
-    let Some(mut opened) = inner.upgrade().map(|inner| inner.opened_tx.subscribe()) else {
-        return;
-    };
-    // On the beat grid (`zeron_sync::wake`): it wakes with the sockets' pings.
-    let mut tick = zeron_sync::wake::beat_interval(REAPER_INTERVAL);
-    loop {
-        // With no terminal, open or exited, there is nothing to sweep and
-        // nothing to report: sleep until one opens.
-        opened.borrow_and_update();
-        let Some(none) = inner
-            .upgrade()
-            .map(|inner| lock(&inner.sessions).is_empty())
-        else {
-            break;
-        };
-        if none {
-            if opened.changed().await.is_err() {
-                break;
-            }
-            continue;
-        }
-        tick.tick().await;
-        let Some(inner) = inner.upgrade() else { break };
-        let mut sessions = lock(&inner.sessions);
-        sessions.retain(|_, session| {
-            let session = lock(session);
-            !(session.exited && session.last_active_at.elapsed() > EXITED_TTL)
-        });
-        drop(sessions);
-        inner.publish_activity();
-    }
-}
-
 #[cfg(all(test, windows))]
 mod windows_tests {
     use std::path::{Path, PathBuf};
@@ -1330,8 +1233,6 @@ mod windows_tests {
             .build()
             .unwrap();
         runtime.block_on(async {
-            // Hold the entire blocking pool before launch. Windows shell launch,
-            // exit observation, console close and reader join must still progress.
             let (release_pool, pool_gate) = std::sync::mpsc::channel();
             let (started, pool_started) = tokio::sync::oneshot::channel();
             let blocker = tokio::task::spawn_blocking(move || {
@@ -1355,8 +1256,6 @@ mod windows_tests {
             {
                 let mut live = super::lock(&session);
                 let reader = live.reader_thread.take().unwrap();
-                // Keep reader completion pending after real ConPTY EOF. This
-                // exposes the resource-transferred-but-not-finished interval.
                 live.reader_thread = Some(std::thread::spawn(move || {
                     reader.join().unwrap();
                     let _ = drained.send(());
@@ -1384,7 +1283,6 @@ mod windows_tests {
             });
             close_start.await.unwrap();
             let premature = tokio::time::timeout(Duration::from_millis(250), &mut closed).await;
-            // Release gates before asserting, including on the regression path.
             release_reader.send(()).unwrap();
             release_pool.send(()).unwrap();
             blocker.await.unwrap();
@@ -1401,14 +1299,9 @@ mod windows_tests {
         });
     }
 
-    /// An engine the app started ignores Ctrl+C (its own process group), as
-    /// this test makes itself: Ctrl+C in its terminal still interrupts what
-    /// the shell runs.
     #[test]
     fn ctrl_c_interrupts_a_program_though_the_engine_ignores_it() {
         use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
-        // SAFETY: a null handler with TRUE sets this process's ignore flag,
-        // as CREATE_NEW_PROCESS_GROUP does for a detached engine.
         unsafe { SetConsoleCtrlHandler(None, 1) };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1436,7 +1329,6 @@ mod windows_tests {
             terminals
                 .write(&terminal.id, &BASE64.encode("\u{3}"))
                 .unwrap();
-            // Interrupted, ping sums up what it sent; left running, it never does.
             collect_until(&mut rx, &mut events, |events| {
                 decoded(events).contains("Ping statistics")
             })
@@ -1522,8 +1414,6 @@ mod windows_tests {
             GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
         };
 
-        // Launching another PowerShell for each poll measures shell startup,
-        // not cleanup. Query the OS directly and never treat access errors as exit.
         let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if raw.is_null() {
             let error = std::io::Error::last_os_error();
@@ -1567,8 +1457,6 @@ mod windows_tests {
                 Some(&shell.to_string_lossy()),
             )
             .expect("open PowerShell in ConPTY");
-        // Lifecycle tests identify the process through the launcher, not a
-        // command typed into PSReadLine while PowerShell is still starting.
         let pid = super::lock(&terminals.session(&session.id).unwrap()).process_id;
         assert!(process_exists(pid).await, "PowerShell child is running");
         wait_for_shell_prompt(&terminals, &session.id).await;
@@ -1740,7 +1628,6 @@ mod windows_tests {
             for &pid in &descendants {
                 assert!(process_exists(pid).await);
             }
-            // Keep another session alive to prove cleanup targets only this job.
             let (unrelated, other_id, other_pid) = open_pid_fixture(tmp.path()).await;
             match operation {
                 "close" => terminals.close(&id).unwrap(),
@@ -1901,8 +1788,6 @@ mod initial_command_tests {
             if !std::path::Path::new(shell).exists() {
                 continue;
             }
-            // Deliberately leave the PTY in canonical mode while the bootstrap
-            // is written, instead of relying on a scheduler-dependent race.
             let wrapper = root.path().join("slow-shell");
             std::fs::write(
                 &wrapper,

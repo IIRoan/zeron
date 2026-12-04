@@ -1,6 +1,12 @@
 //! Real engine + authenticated gateway + Rust mobile client, without an edge.
 use serde_json::json;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 use zeron_client::{Client, ClientConfig, NewSession, SendRequest, SessionTarget};
 use zeron_engine::{EngineCore, HarnessRegistry};
 use zeron_harness::mock::MockHarness;
@@ -18,6 +24,60 @@ async fn until(label: &str, mut predicate: impl FnMut() -> bool) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn direct_mobile_pair_create_send_stream_restart_and_revoke() {
+    direct_mobile_send_flow(false, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn direct_mobile_sends_to_desktop_chat_after_hydration_and_restart() {
+    direct_mobile_send_flow(true, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn direct_mobile_slow_history_does_not_block_sends_or_presence() {
+    direct_mobile_send_flow(true, true).await;
+}
+
+// Every connection has a slow downstream, like a constrained cellular link.
+// Control replies are small; a large transcript must not sit ahead of them.
+async fn slow_downstream_proxy(
+    upstream: std::net::SocketAddr,
+    transferred: Arc<AtomicUsize>,
+) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        let mut connections = tokio::task::JoinSet::new();
+        loop {
+            let (phone, _) = tokio::select! {
+                result = listener.accept() => result.unwrap(),
+                _ = connections.join_next(), if !connections.is_empty() => continue,
+            };
+            let transferred = transferred.clone();
+            connections.spawn(async move {
+                let host = tokio::net::TcpStream::connect(upstream).await.unwrap();
+                let (mut phone_read, mut phone_write) = phone.into_split();
+                let (mut host_read, mut host_write) = host.into_split();
+                tokio::select! {
+                    _ = tokio::io::copy(&mut phone_read, &mut host_write) => {},
+                    _ = async {
+                        let mut bytes = [0; 4096];
+                        loop {
+                            let count = host_read.read(&mut bytes).await?;
+                            if count == 0 { return Ok::<(), std::io::Error>(()); }
+                            phone_write.write_all(&bytes[..count]).await?;
+                            transferred.fetch_add(count, Ordering::Relaxed);
+                            tokio::time::sleep(Duration::from_millis(20)).await;
+                        }
+                    } => {},
+                }
+            });
+        }
+    });
+    (address, task)
+}
+
+async fn direct_mobile_send_flow(desktop_created: bool, slow_history: bool) {
     let dir = tempfile::tempdir().unwrap();
     let registry = HarnessRegistry::new();
     registry.register(Arc::new(MockHarness {
@@ -40,6 +100,50 @@ async fn direct_mobile_pair_create_send_stream_restart_and_revoke() {
         None,
     )
     .unwrap();
+    let existing_chat = "desktop-created";
+    if desktop_created {
+        core.workspace
+            .create_chat(
+                existing_chat,
+                None,
+                Some(&core.device_id),
+                None,
+                Some(dir.path().to_string_lossy().into_owned()),
+            )
+            .unwrap();
+        core.doc_host
+            .open(existing_chat)
+            .unwrap()
+            .doc()
+            .push_message(&zeron_doc::SessionMessageEntry {
+                id: "desktop-history".into(),
+                role: zeron_doc::MessageRole::User,
+                parts: vec![zeron_doc::MessagePart::Text {
+                    id: "desktop-text".into(),
+                    text: if slow_history {
+                        // Deterministic incompressible text keeps the download in
+                        // flight beyond the 12-second control request deadline.
+                        let mut state = 1u32;
+                        (0..2 * 1024 * 1024)
+                            .map(|_| {
+                                state ^= state << 13;
+                                state ^= state >> 17;
+                                state ^= state << 5;
+                                char::from(b'!' + (state % 90) as u8)
+                            })
+                            .collect()
+                    } else {
+                        "desktop history".into()
+                    },
+                }],
+                created_at: 1,
+                device_id: core.device_id.clone(),
+                status: None,
+                continuation_of: None,
+                duration_ms: None,
+            })
+            .unwrap();
+    }
     let ipc = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let ipc_url = format!("ws://{}", ipc.local_addr().unwrap());
     let token = zeron_rpc::ipc_auth::issue_token(&dir.path().join("engine")).unwrap();
@@ -47,7 +151,14 @@ async fn direct_mobile_pair_create_send_stream_restart_and_revoke() {
     let store = zeron_rpc::remote::RemoteStore::open(dir.path().join("gateway")).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let url = format!("http://{address}");
+    let transferred = Arc::new(AtomicUsize::new(0));
+    let (phone_address, proxy) = if slow_history {
+        let (address, task) = slow_downstream_proxy(address, transferred.clone()).await;
+        (address, Some(task))
+    } else {
+        (address, None)
+    };
+    let url = format!("http://{phone_address}");
     let gateway = tokio::spawn(zeron_rpc::remote::serve_with_data_dir(
         listener,
         ipc_url.clone(),
@@ -73,18 +184,78 @@ async fn direct_mobile_pair_create_send_stream_restart_and_revoke() {
             .any(|d| d.id == core.device_id)
     })
     .await;
-    let chat = phone
-        .create_session(NewSession {
-            target: SessionTarget::Projectless {
-                device_id: core.device_id.clone(),
-            },
-            config: None,
-            branch: None,
-            cwd: None,
-            title: Some("Direct test".into()),
+    let chat = if desktop_created {
+        until("desktop chat discovered", || {
+            phone.workspace().session(existing_chat).is_some()
         })
-        .unwrap();
+        .await;
+        existing_chat.to_owned()
+    } else {
+        phone
+            .create_session(NewSession {
+                target: SessionTarget::Projectless {
+                    device_id: core.device_id.clone(),
+                },
+                config: None,
+                branch: None,
+                cwd: None,
+                title: Some("Direct test".into()),
+            })
+            .unwrap()
+    };
     let handle = phone.open_session(&chat).unwrap();
+    if desktop_created && !slow_history {
+        until("desktop history hydrated", || {
+            handle
+                .snapshot()
+                .entries
+                .iter()
+                .any(|entry| entry.id == "desktop-history")
+        })
+        .await;
+    }
+    if slow_history {
+        until("history download started", || {
+            transferred.load(Ordering::Relaxed) > 64 * 1024
+        })
+        .await;
+        handle
+            .send(SendRequest::text("send while history downloads"))
+            .unwrap();
+        let host_doc = core.doc_host.open(&chat).unwrap();
+        let replied = || {
+            host_doc.doc().read_commands().unwrap().len() == 1
+                && host_doc.doc().read_entries_shared().unwrap().iter().any(|entry| {
+                    entry.parts.iter().any(|part| matches!(part,
+                        zeron_doc::MessagePart::Text { text, .. } if text == "reply from the instance"))
+                })
+        };
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            until("message delivered during history download", replied),
+        )
+        .await
+        .expect("a history download must not block sending a message");
+        tokio::time::sleep(Duration::from_secs(13)).await;
+        assert!(
+            !handle.snapshot().hydrated,
+            "history should still be downloading during the presence check"
+        );
+        assert!(
+            handle.composer().host.online,
+            "a slow history download must not mark the laptop offline"
+        );
+        assert!(matches!(
+            phone.connectivity().state,
+            zeron_client::ConnectivityState::Connected
+        ));
+        phone.shutdown();
+        proxy.unwrap().abort();
+        gateway.abort();
+        ipc_task.abort();
+        core.shutdown().await;
+        return;
+    }
     handle.send(SendRequest::text("hello instance")).unwrap();
     until("reply on phone", || handle.snapshot().entries.iter().any(|entry| entry.parts().iter().any(|part| matches!(part, zeron_doc::MessagePart::Text { text, .. } if text.contains("reply from the instance"))))).await;
     until("send acknowledged", || {

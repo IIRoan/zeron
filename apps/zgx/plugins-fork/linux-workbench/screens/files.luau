@@ -35,8 +35,6 @@ local fm = require("../ui/fork_motion")
 type Workspace = Workspace.Workspace
 type View = Workspace.View
 
--- What plugins add to the files' menus (screens/plugins' registry): a menu that
--- can't load leaves the menus as they are.
 local menus: any = nil
 do
 	local ok, found = pcall(function()
@@ -51,19 +49,11 @@ export type Props = {
 	project: any?,
 	session: any?,
 	radius: string?,
-	-- A tab's own view of its folder (the panel's): its id, and what opens
-	-- a file in a new tab (a file picked while this one has unsaved edits).
 	view: string?,
 	on_open_in_new_tab: ((path: string) -> ())?,
-	-- The file a new tab opens with.
 	initial: string?,
-	-- A file picked here that's open in another of the panel's tabs: that
-	-- tab is shown instead (true), this one left as it was.
 	open_elsewhere: ((path: string) -> boolean)?,
-	-- Files carried with the chat's next message (the tree's row menu's Add
-	-- to Chat), in place of the chat page's own.
 	on_add_to_chat: ((paths: { string }, root: string?) -> ())?,
-	-- How the keyboard leaves the code (ds/code_editor's `escape_hint`).
 	escape_hint: string?,
 	[any]: any,
 }
@@ -85,9 +75,6 @@ ui.effect(function()
     if unsaved:peek()~=dirty then unsaved:set(dirty) end
 end)
 
--- The chat page's "carry these files with the next message" (screens/chat
--- `shared.add_to_chat`), if the chat page is there (a fixture mounts files
--- alone).
 local function add_to_chat_fn(): ((paths: { string }, root: string?) -> ())?
 	local ok, shared = pcall(function(): any
 		return (require :: any)("@app/screens/chat/shared")
@@ -99,7 +86,6 @@ local function add_to_chat_fn(): ((paths: { string }, root: string?) -> ())?
 end
 local add_to_chat = add_to_chat_fn()
 
--- How big a file opens (the host's editable limit, as the shipping app).
 local LIMIT = 8 * 1024 * 1024
 
 -- Whether the tree shows beside the file: remembered, as the app would.
@@ -107,7 +93,6 @@ local tree_shown = Prefs.persist("files_tree", true)
 
 type Where = { key: string, target: api.Target, name: string }
 
--- Which folder the pane shows, and where it is.
 local function where_of(project: any, session: any): Where?
 	local target = paths.target_of(project, session)
 	if not target then
@@ -118,12 +103,10 @@ local function where_of(project: any, session: any): Where?
 	local name: string = (if type(pv) == "table" then pv.name :: string? else nil)
 		or (if root then string.match(root, "[^/]+$") else nil)
 		or ui.t("files.name_fallback"):get()
-	-- (One folder, one tree: sessions in the same folder share it.)
 	local key = `{target.device or "here"}:{root or target.chat or target.space}`
 	return { key = key, target = target, name = name }
 end
 
--- Deleting, asked first: what goes, and that it goes for good.
 local DeleteQuestion = ui.component(function(props: { w: Workspace }): Node
 	local w = props.w
 	local asking = ui.use_state(false)
@@ -136,7 +119,6 @@ local DeleteQuestion = ui.component(function(props: { w: Workspace }): Node
 		end
 	end)
 	return ui.div {
-		-- (Deletes for good: no plugin reaches it.)
 		hook = false,
 		ds.Dialog {
 			open = asking,
@@ -165,14 +147,17 @@ local DeleteQuestion = ui.component(function(props: { w: Workspace }): Node
 	}
 end)
 
--- What went wrong (a save, a rename), over the pane: dismissed, or tried
--- again where that's a way on.
 local function notice(w: Workspace): Node
-	-- (Said here, in the language chosen: the problem keeps its words' keys
-	-- and the file's name.)
 	local function title(): string
 		local p = w.problem:get()
-		return if p then ui.t(p.what, { name = p.name or "" }):get() else ""
+		if not p then
+			return ""
+		end
+		local args: { [string]: any } = { name = p.name or "" }
+		if p.what == "files.workspace.not_revealed" then
+			args.platform = ds.Locale.platform()
+		end
+		return ui.t(p.what, args):get()
 	end
 	local function body(): string
 		local p = w.problem:get()
@@ -218,7 +203,6 @@ local function notice(w: Workspace): Node
 	}
 end
 
--- The pane for one folder, through view `v` (the file open).
 local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): Node
     local find_open=ui.use_state(false)
     local finder={open=find_open,doc=v.doc};finders[v.id]=finder
@@ -227,8 +211,6 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 	-- one staged) which; its words. Kept by the view, across a reload.
 	local draft = ui.state(`files_comment:{v.id}`, nil :: { path: string, line: number, editing: string? }?)
 	local draft_text = ui.state(`files_comment_text:{v.id}`, "")
-	-- A line asked for (a link to `path:line`), handed to the editor once
-	-- that file shows here.
 	local reveal_line = ui.state(`files_reveal:{v.id}`, nil :: any)
 	ui.effect(function()
 		local want = Workspace.lines:get()[v.id]
@@ -240,22 +222,13 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			end)
 		end
 	end)
-	-- A later session in the same folder: its own chat to address.
 	ui.effect(function()
 		local now = here()
 		if now and now.key == w.key then
 			w.target = now.target
 		end
 	end)
-	-- Following the disk while it shows; read, or read again (a folder
-	-- shown before may have changed while it wasn't followed).
-	-- (Stopped by the build's own cleanup: one made inside an effect isn't
-	-- run when a presence swaps its content.)
 	ui.on_cleanup(Workspace.watch(w))
-	-- (A beat after it's built, so a build begun again starts them again,
-	-- rather than leaving them half-done.)
-	-- (Read kept from before: nothing read again. The watch says if
-	-- something may have changed meanwhile.)
 	ui.after(0, function()
 		if not w.listed then
 			Workspace.load(w, "")
@@ -264,15 +237,10 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 	ui.effect(function()
 		Workspace.drain(w, api.events:get())
 	end)
-	-- Git's statuses for this folder, as they change: the tree's marks and
-	-- the file's.
 	ui.effect(function()
 		api.git:get()
 		Workspace.apply_git(w)
 	end)
-	-- The file follows the tree's pick (one kept from before is read again
-	-- if this run hasn't read it). In a tab, a file picked while this one
-	-- has unsaved edits opens in a tab of its own, this one staying put.
 	if props.initial and v.active:peek() == nil and v.doc:peek() == nil then
 		v.active:set(props.initial)
 	end
@@ -283,14 +251,11 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		if a == last then
 			return
 		end
-		-- Open in another tab already: that one, this one as it was.
 		if a and props.open_elsewhere and props.open_elsewhere(a) then
 			v.active:set(last)
 			return
 		end
 		if last and a and props.on_open_in_new_tab and v.dirty:peek() then
-			-- (This one back to its file first: the panel asks which tab
-			-- shows `a`, and this one doesn't.)
 			v.active:set(last)
 			props.on_open_in_new_tab(a)
 			return
@@ -298,8 +263,6 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		last = a
 		Workspace.open(v, a)
 	end)
-	-- The filter finds names in folders not read yet: asked once typing
-	-- pauses, only the last answer kept, dropped if the pane goes first.
 	local query = ui.debounced(w.filter, 160)
 	local found = ui.resource(function(): any
 		local q = query:get()
@@ -353,7 +316,6 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		grow = 1,
 		min_h = 0,
 		rounded = radius,
-		-- The bars' buttons sit in the card's corners: concentric.
 		theme = if radius then { zeron = { icon_button = { radius = control.nest(radius, 1, 6) } } } else nil,
 		tree = {
 			model = w.model,
@@ -387,10 +349,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			on_reveal = reveal,
 			openable = here,
 			more_menu = more_menu :: any,
-			-- (In a panel's tab: a file of its own tab beside this one.)
 			on_open_new = props.on_open_in_new_tab,
-			-- Carried with the chat's next message (the chat page's, if it's
-			-- there).
 			on_add_to_chat = props.on_add_to_chat or add_to_chat,
 		},
 		viewer = {
@@ -412,15 +371,12 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			on_save = function(path: string, text: string)
 				Workspace.save(v, path, text)
 			end,
-			-- Settings → Files: wrapping to begin with, and saving on its own.
 			wrap_default = function(): boolean
 				return prefs.word_wrap:get()
 			end,
 			autosave = function(): number?
 				return if prefs.autosave:get() then prefs.autosave_delay:get() else nil
 			end,
-			-- Review comments on the code's lines, staged on the chat's
-			-- composer (screens/files/comments): a + in the gutter starts one.
 			blocks = function(): { any }
 				local d = v.doc:get()
 				if not d then
@@ -473,11 +429,8 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 					inset = c.inset,
 					joined = c.joined,
 					ds.CommentCard {
-						-- (A string: the card says it in its name.)
 						-- zgx-lint: allow(untracked-get)
 						author = { id = "me", name = ui.t("files.comment.you"):get() },
-						-- (A draft that goes with your next message: no time,
-						-- and nothing to call it pending, every one is.)
 						body = b.body,
 						mine = true,
 						compact = true,
@@ -510,8 +463,6 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 					comments.move(key, line)
 				end
 			end,
-			-- A Markdown preview's pictures (the folder's files) and links to
-			-- its files: one opens here, a folder shows in the tree.
 			picture = function(path: string, src: string): string?
 				return Workspace.picture(w, path, src)
 			end,
@@ -529,8 +480,6 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			end,
 			reveal_line = reveal_line,
 			escape_hint = props.escape_hint,
-			-- Settings' code font size (nil until Settings has one: the
-			-- design system's).
 			code_size = function(): number?
 				local size = (prefs :: any).code_font_size
 				return if size then size:get() else nil
@@ -576,8 +525,6 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			ds.IconButton {icon="magnifer",label="Find in Files",size="sm",on_click=function() Search.show() end},
 		},
 		notice(w),
-		-- Reading the folder failed: why, and a way on (a real swap, by
-		-- which shows; reading again brings the pane).
 		ui.presence(function(): string
 			local s = w.status:get()
 			return if s == "offline" or s == "failed" then s else "pane"
@@ -606,12 +553,9 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 	}
 end
 
--- A session's files through a view (`props.view`, a tab's; else the
--- folder's own pane view).
 local Folder = ui.component(function(props: Props): Node
 	local project, session = props.project, props.session
 	if project == nil and session == nil then
-		-- Not told: where the shell is.
 		local route = require("@app/screens/shell/route") :: any
 		project, session = route.project, route.session
 	end
@@ -627,7 +571,6 @@ local Folder = ui.component(function(props: Props): Node
 			box[k] = v
 		end
 	end
-	-- (It fills the room it's given, as a pane does.)
 	if box.w == nil and box.w_full == nil then
 		box.w_full = true
 	end
@@ -635,8 +578,6 @@ local Folder = ui.component(function(props: Props): Node
 		box.h_full = true
 	end
 	box.min_h = box.min_h or 0
-	-- Another folder is another tree (ds/file_tree takes its model as it is
-	-- made): keyed by the folder alone, never by what's in it.
 	box[#box + 1] = ui.presence(function(): string
 		local w = here:get()
 		return if w then w.key else ""
@@ -651,8 +592,6 @@ local Folder = ui.component(function(props: Props): Node
 				body = ui.t("files.none.body") :: any,
 			}
 		end
-		-- (A pane that fails to build, a template's or a plugin's mistake,
-		-- says so here: the window, and the edits kept, carry on.)
 		local ws = Workspace.get(w.key, w.target, w.name)
 		local v = Workspace.view(ws, props.view or `pane:{w.key}`)
 		local ok, built = pcall(folder, ws, v, props, now)
@@ -671,19 +610,14 @@ local Folder = ui.component(function(props: Props): Node
 	return ui.column(box)
 end)
 
--- The files pane on its own (the session page's, before the panel).
 M.Pane = Folder
 
--- One file tab of the panel: `view` its tab's id.
 M.Tab = Folder
 
--- A file tab's file and whether it has unsaved edits (its title).
 M.tab_file = Workspace.view_file
 M.show_in_tab = Workspace.show_in_view
--- Once `path` shows in tab view `id`, its editor goes to `at`.
 M.show_line = Workspace.show_line
 
--- A file tab closed: its view's slot goes back.
 function M.close_tab(id: string)
 	Workspace.release(id)
 end

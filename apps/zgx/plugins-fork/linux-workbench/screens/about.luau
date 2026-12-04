@@ -81,16 +81,9 @@ export type About = {
 
 M.now = ui.shared("about", { app_version = "", available = false } :: About)
 
--- What this window is doing about an update ("" nothing): "checking",
--- "updating", "updated" (the engine starting again on `M.version`), or how
--- the last try ended: "current", "unmanaged", "offline", "failed".
 M.doing = ui.state("about_doing", "")
--- The version an update went to.
 local updated_to = ui.state("about_updated_to", "")
 
--- An engine build ("<commit>.<seconds>") or this app's ("<seconds>"), as
--- people read it: the commit's first seven, the day it was built (in the
--- locale shown: read where it's drawn).
 function M.build(b: string?): string?
 	if not b or b == "" then
 		return nil
@@ -110,7 +103,6 @@ function M.build(b: string?): string?
 	return day or (if commit then string.sub(commit, 1, 7) else b)
 end
 
--- When the newest release was last asked, said shortly.
 local function ago(ms: number?): string?
 	if not ms then
 		return nil
@@ -148,13 +140,10 @@ function M.update()
 		M.doing:set("updated")
 	end, function(err: any)
 		local word = err.message
-		-- (Held: the page says why from `about.held`.)
 		M.doing:set(if word == "held" then "" elseif word == "unmanaged" or word == "current" or word == "offline" then word else "failed")
 	end)
 end
 
--- "Get beta updates": the host answers with the channel it chose (or why
--- not, `channel_note`), and the switch follows that.
 local beta = ui.state("about_beta", false)
 ui.effect(function()
 	beta:set(M.now:get().channel == "beta")
@@ -163,8 +152,6 @@ function M.set_beta(on: boolean)
 	host.invoke("about.channel", on)
 end
 
--- What the update row says now: its title, its line, and its action (in
--- the locale shown: read where it's drawn).
 export type Update = { title: string, line: string, action: string?, accent: boolean? }
 
 function M.describe(a: About, doing: string): Update
@@ -178,7 +165,6 @@ function M.describe(a: About, doing: string): Update
 	end
 	local retry = ui.t("common.retry"):get()
 	if a.self_updating then
-		-- The Zeron app's own updates (Zeron.app's lifecycle).
 		local mine = a.app_version
 		if doing == "checking" then
 			return { title = s("checking"), line = s("checking_line") }
@@ -246,8 +232,6 @@ function M.describe(a: About, doing: string): Update
 	}
 end
 
--- The version facts as text, for a bug report (in English, as support
--- reads them).
 function M.summary(a: About): string
 	local lines = {
 		`Zeron engine: {a.engine_version or "not connected"}`,
@@ -343,7 +327,6 @@ function M.view(): Node
 						description = function(): string
 							return now_update().line
 						end,
-						-- (Updating is the one accented action; the rest ask again.)
 						control = ui.row {
 							items = "center",
 							ui.show(function(): boolean
@@ -369,9 +352,6 @@ function M.view(): Node
 							}),
 						},
 					}),
-					-- The release channel (an install that follows channels).
-					-- (A row that comes and goes brings its own hairline: none under the
-					-- one above while it's away.)
 					ui.show(function(): boolean
 						return M.now:get().channels == true
 					end, ui.column {
