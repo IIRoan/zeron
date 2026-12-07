@@ -381,7 +381,7 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
             let is_zeron_cli = matches!(
                 call,
                 ToolCall::Exec { command }
-                    if zeron_proto::delegation::contains_zeron_cli_invocation(command)
+                    if zeron_proto::delegation::should_redact_zeron_cli(command)
             );
             if let Some((existing, suppressed)) = out.iter_mut().rev().find_map(|p| match p {
                 MessagePart::Tool {
@@ -395,7 +395,7 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
                 }
                 _ => None,
             }) {
-                if !*suppressed {
+                if !*suppressed || !zeron_proto::delegation::cli_privacy_enabled() {
                     *existing = call.clone();
                     *suppressed = is_zeron_cli;
                 }
@@ -513,9 +513,10 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
                     let is_zeron_cli = matches!(
                         call,
                         ToolCall::Exec { command }
-                            if zeron_proto::delegation::contains_zeron_cli_invocation(command)
+                            if zeron_proto::delegation::should_redact_zeron_cli(command)
                     );
-                    let suppress = *privacy_suppressed || is_zeron_cli;
+                    let suppress = zeron_proto::delegation::cli_privacy_enabled()
+                        && (*privacy_suppressed || is_zeron_cli);
                     if suppress {
                         *privacy_suppressed = true;
                     }
@@ -697,6 +698,10 @@ pub fn sidecar_payload(event: &AgentEvent) -> Option<SidecarPayload> {
 }
 
 pub fn sanitize_tool_call(call: &ToolCall) -> ToolCall {
+    if matches!(call, ToolCall::Exec { .. }) && !zeron_proto::delegation::cli_privacy_enabled() {
+        return call.clone();
+    }
+
     if let Some((server, tool, _)) = zeron_proto::delegation::unwrap_compact_bridge(call) {
         let input = if server == "zeron" {
             zeron_proto::delegation::badge(call)

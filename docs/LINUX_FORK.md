@@ -111,3 +111,17 @@ Keep custom UI in the app's fork plugins (`apps/zgx/plugins-fork`) and Git
 behavior in the engine's `checkout_changes`, `checkout_discard`, and
 `checkout_git` modules where possible. Small integration points are easier to reconcile with
 upstream releases than replacing entire shared files.
+
+## CLI command visibility
+
+The engine supports `ZERON_REDACT_CLI_TOOLS=0` (`false` or `off` also work).
+Set this in the engine's service environment and restart the engine. Without
+this override, upstream's CLI privacy behavior stays enabled.
+
+With the override, Zeron CLI commands and their ordinary output appear in the
+transcript just like other shell commands. Unmatched CLI dispatches no longer
+hide other commands in the same turn. Commands and arguments become part of
+synced chat history; the separate credential filter for command output stays
+active. The engine restores existing suppressed entries from the local journal
+on startup, matching both tool ID and execution key and preserving message
+metadata. Entries whose original journal records are missing cannot be recovered.
