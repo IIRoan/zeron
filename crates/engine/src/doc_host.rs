@@ -2873,6 +2873,103 @@ impl DocHost {
         Ok(())
     }
 
+    /// Restore local CLI entries once the owner has opted out of CLI privacy.
+    /// Journal execution keys prevent provider tool-id reuse from restoring the
+    /// wrong command. Remote documents and missing journal records are untouched.
+    fn restore_cli_visibility(
+        &self,
+        chat_id: &str,
+        journals_dir: &std::path::Path,
+    ) -> Result<usize, EngineError> {
+        let journal = crate::run_journal::RunJournal::open(journals_dir)?;
+        let mut pending = vec![chat_id.to_owned()];
+        let mut seen = std::collections::HashSet::new();
+        let mut restored = 0;
+        while let Some(doc_id) = pending.pop() {
+            if !seen.insert(doc_id.clone()) {
+                continue;
+            }
+            let handle = self.open(&doc_id)?;
+            let before = restored;
+            let entries = handle.doc().read_entries()?;
+            let wanted = entries
+                .iter()
+                .flat_map(|entry| &entry.parts)
+                .filter_map(|part| match part {
+                    zeron_doc::MessagePart::Tool {
+                        id,
+                        execution_key: Some(key),
+                        privacy_suppressed: true,
+                        ..
+                    } => Some((id.clone(), key.clone())),
+                    _ => None,
+                })
+                .collect();
+            let mut exchanges = journal.tool_exchanges_for_keys(chat_id, &wanted)?;
+            for entry in entries {
+                for part in entry.parts {
+                    let zeron_doc::MessagePart::Tool {
+                        id,
+                        execution_key,
+                        privacy_suppressed,
+                        subagent_ref,
+                        ..
+                    } = part
+                    else {
+                        continue;
+                    };
+                    if let Some(sub_doc) = subagent_ref {
+                        if sub_doc.starts_with(&format!("{chat_id}--sub--")) {
+                            pending.push(sub_doc);
+                        }
+                    }
+                    if !privacy_suppressed {
+                        continue;
+                    }
+                    let Some(key) = execution_key else { continue };
+                    let Some(exchange) = exchanges.remove(&(id.clone(), key.clone())) else {
+                        continue;
+                    };
+                    let zeron_proto::ToolCall::Exec { command } = exchange.call else {
+                        continue;
+                    };
+                    let result = exchange.result.as_ref().map(|result| {
+                        (
+                            result.output.as_deref().unwrap_or_default(),
+                            result.exit_code,
+                            result.is_error,
+                        )
+                    });
+                    if handle
+                        .doc()
+                        .restore_suppressed_exec(&id, &key, &command, result)?
+                    {
+                        restored += 1;
+                    }
+                }
+            }
+            if restored > before {
+                self.save_snapshot(&handle);
+                if doc_id != chat_id {
+                    let entries =
+                        zeron_doc::join_continuation_entries(handle.doc().read_entries()?);
+                    self.upload_tool_sidecar_durable(
+                        chat_id,
+                        zeron_doc::SidecarPayload {
+                            part_id: doc_id,
+                            output: Some(
+                                serde_json::to_string(&entries)
+                                    .map_err(|e| EngineError::Other(e.to_string()))?,
+                            ),
+                            diff: None,
+                        },
+                    );
+                }
+            }
+        }
+        Ok(restored)
+    }
+
     pub fn spawn_transcript_salvage(&self, journals_dir: std::path::PathBuf) {
         let host = self.clone();
         self.spawn_worker(async move {
@@ -2883,14 +2980,25 @@ impl DocHost {
                 if chat.device_id != host.inner.config.device_id {
                     continue;
                 }
-                if chat.room_gen.unwrap_or(1) < 2 {
-                    continue;
-                }
                 let journal = journals_dir.join(format!("{}.jsonl", chat.id));
                 let journaled = std::fs::metadata(&journal)
                     .map(|m| m.len() > 0)
                     .unwrap_or(false);
                 if !journaled {
+                    continue;
+                }
+                if !zeron_proto::delegation::cli_privacy_enabled() {
+                    let restore_host = host.clone();
+                    let restore_id = chat.id.clone();
+                    let restore_dir = journals_dir.clone();
+                    match tokio::task::spawn_blocking(move || restore_host.restore_cli_visibility(&restore_id, &restore_dir)).await {
+                        Ok(Ok(restored)) if restored > 0 => tracing::info!(chat = %chat.id, restored, "restored CLI command visibility"),
+                        Ok(Err(err)) => tracing::warn!(chat = %chat.id, error = %err, "CLI command restoration failed"),
+                        Err(err) => tracing::warn!(chat = %chat.id, error = %err, "CLI command restoration worker failed"),
+                        _ => {}
+                    }
+                }
+                if chat.room_gen.unwrap_or(1) < 2 {
                     continue;
                 }
                 if let Err(err) = host.salvage_chat_transcript(&chat.id).await {
@@ -8174,3 +8282,146 @@ mod remote_delivery;
 
 #[path = "doc_host_attachments.rs"]
 mod attachment_store;
+
+#[cfg(test)]
+mod cli_visibility_restore_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn restores_commands_from_matching_journal_records_and_is_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(DocsStore::open(dir.path().join("store")).unwrap());
+        let host = DocHost::new(
+            store,
+            DocHostConfig {
+                device_id: "host".into(),
+                default_harness: HarnessId::Mock,
+                edge: None,
+            },
+        );
+        let handle = host.open_local("restore-chat").unwrap();
+        let journal_dir = dir.path().join("journals");
+        let journal = crate::run_journal::RunJournal::open(&journal_dir).unwrap();
+        let call = zeron_proto::AgentEvent::ToolCall {
+            id: "exec".into(),
+            call: zeron_proto::ToolCall::Exec {
+                command: "cargo test".into(),
+            },
+        };
+        let result = zeron_proto::AgentEvent::ToolResult {
+            id: "exec".into(),
+            is_error: false,
+            output: Some("passed".into()),
+            diff: None,
+            preview_paths: vec![],
+            image_payloads: vec![],
+            exit_code: Some(0),
+        };
+        journal
+            .append_with_execution_key("restore-chat", &call, Some("key-1"))
+            .unwrap();
+        journal
+            .append_with_execution_key("restore-chat", &result, Some("key-1"))
+            .unwrap();
+        journal.flush_all();
+        let mut parts = vec![];
+        zeron_doc::fold_event_into_parts(&mut parts, &call);
+        let zeron_doc::MessagePart::Tool { execution_key, .. } = &mut parts[0] else {
+            panic!()
+        };
+        *execution_key = Some("key-1".into());
+        let child_id = "restore-chat--sub--spawn";
+        let zeron_doc::MessagePart::Tool { subagent_ref, .. } = &mut parts[0] else {
+            panic!()
+        };
+        *subagent_ref = Some(child_id.into());
+        let child = host.open_local(child_id).unwrap();
+        let child_call = zeron_proto::AgentEvent::ToolCall {
+            id: "exec".into(),
+            call: zeron_proto::ToolCall::Exec {
+                command: "cargo check".into(),
+            },
+        };
+        let child_result = zeron_proto::AgentEvent::ToolResult {
+            id: "exec".into(),
+            is_error: false,
+            output: Some("child passed".into()),
+            diff: None,
+            preview_paths: vec![],
+            image_payloads: vec![],
+            exit_code: Some(0),
+        };
+        for event in [&child_call, &child_result] {
+            journal
+                .append_with_execution_key(
+                    "restore-chat",
+                    &zeron_proto::AgentEvent::Subagent {
+                        parent_tool_use_id: "spawn".into(),
+                        event: Box::new(event.clone()),
+                    },
+                    Some("key-2"),
+                )
+                .unwrap();
+        }
+        journal.flush_all();
+        let mut child_parts = vec![];
+        zeron_doc::fold_event_into_parts(&mut child_parts, &child_call);
+        let zeron_doc::MessagePart::Tool { execution_key, .. } = &mut child_parts[0] else {
+            panic!()
+        };
+        *execution_key = Some("key-2".into());
+        child
+            .doc()
+            .push_message(&zeron_doc::SessionMessageEntry {
+                id: "child-entry".into(),
+                role: zeron_doc::MessageRole::Assistant,
+                parts: child_parts,
+                created_at: 1,
+                device_id: "host".into(),
+                status: Some(zeron_doc::MessageStatus::Complete),
+                duration_ms: None,
+                continuation_of: None,
+            })
+            .unwrap();
+        child
+            .doc()
+            .suppress_tool_parts_by_execution_keys(&["key-2"])
+            .unwrap();
+        handle
+            .doc()
+            .push_message(&zeron_doc::SessionMessageEntry {
+                id: "entry".into(),
+                role: zeron_doc::MessageRole::Assistant,
+                parts,
+                created_at: 1,
+                device_id: "host".into(),
+                status: Some(zeron_doc::MessageStatus::Complete),
+                duration_ms: None,
+                continuation_of: None,
+            })
+            .unwrap();
+        handle
+            .doc()
+            .suppress_tool_parts_by_execution_keys(&["key-1"])
+            .unwrap();
+        assert_eq!(
+            host.restore_cli_visibility("restore-chat", &journal_dir)
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            host.restore_cli_visibility("restore-chat", &journal_dir)
+                .unwrap(),
+            0
+        );
+        assert!(
+            matches!(&handle.doc().read_entries().unwrap()[0].parts[0], zeron_doc::MessagePart::Tool { privacy_suppressed: false, output: Some(output), .. } if output == "passed")
+        );
+        assert!(
+            matches!(&child.doc().read_entries().unwrap()[0].parts[0], zeron_doc::MessagePart::Tool {
+            call: zeron_proto::ToolCall::Exec { command }, privacy_suppressed: false, output: Some(output), ..
+        } if command == "cargo check" && output == "child passed")
+        );
+        host.shutdown_workers().await;
+    }
+}

@@ -39,14 +39,16 @@ pub fn read(
     let ToolCall::Exec { command } = &exchange.call else {
         return Err(ToolOutputError::NotACommand);
     };
-    if zeron_proto::delegation::contains_zeron_cli_invocation(command) {
+    if zeron_proto::delegation::should_redact_zeron_cli(command) {
         return Err(ToolOutputError::NotACommand);
     }
     let result = exchange.result.ok_or(ToolOutputError::NotFinished)?;
-    match journal.tool_output_decision(chat, execution_key)? {
-        Some(ToolOutputDecision::Allowed) => {}
-        Some(ToolOutputDecision::Suppressed) => return Err(ToolOutputError::NotACommand),
-        None => return Err(ToolOutputError::NotAvailable),
+    if zeron_proto::delegation::cli_privacy_enabled() {
+        match journal.tool_output_decision(chat, execution_key)? {
+            Some(ToolOutputDecision::Allowed) => {}
+            Some(ToolOutputDecision::Suppressed) => return Err(ToolOutputError::NotACommand),
+            None => return Err(ToolOutputError::NotAvailable),
+        }
     }
     let whole = result.output.as_deref().and_then(|output| {
         zeron_doc::command_output_end(command, output, usize::MAX, TOOL_OUTPUT_MAX_BYTES)

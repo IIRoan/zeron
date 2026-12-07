@@ -1354,6 +1354,78 @@ impl SessionDoc {
         None
     }
 
+    /// Restore a suppressed command from its host journal. Both identities must
+    /// match, and only the command fields are changed; message text, reviews and
+    /// subagent metadata stay in place. Safe to repeat after a restart.
+    pub fn restore_suppressed_exec(
+        &self,
+        tool_id: &str,
+        execution_key: &str,
+        command: &str,
+        result: Option<(&str, Option<i32>, bool)>,
+    ) -> Result<bool, DocError> {
+        if execution_key.is_empty() {
+            return Ok(false);
+        }
+        let messages = self.doc.get_list("messages");
+        for i in 0..messages.len() {
+            let Some(loro::ValueOrContainer::Container(loro::Container::Map(entry))) =
+                messages.get(i)
+            else {
+                continue;
+            };
+            let Some(loro::ValueOrContainer::Container(loro::Container::List(parts))) =
+                entry.get("parts")
+            else {
+                continue;
+            };
+            for j in 0..parts.len() {
+                let Some(loro::ValueOrContainer::Container(loro::Container::Map(part))) =
+                    parts.get(j)
+                else {
+                    continue;
+                };
+                let matches = |field: &str, expected: &str| {
+                    matches!(part.get(field),
+                    Some(loro::ValueOrContainer::Value(LoroValue::String(value))) if value.as_str() == expected)
+                };
+                if !matches("kind", "tool")
+                    || !matches("id", tool_id)
+                    || !matches("executionKey", execution_key)
+                    || !matches!(
+                        part.get("privacySuppressed"),
+                        Some(loro::ValueOrContainer::Value(LoroValue::Bool(true)))
+                    )
+                {
+                    continue;
+                }
+                part.insert(
+                    "call",
+                    loro_value_from_json(&serde_json::to_value(zeron_proto::ToolCall::Exec {
+                        command: command.to_owned(),
+                    })?),
+                )?;
+                part.delete("privacySuppressed")?;
+                if let Some((output, exit_code, is_error)) = result {
+                    part.insert("resolved", true)?;
+                    part.insert("isError", is_error)?;
+                    if let Some(code) = exit_code {
+                        part.insert("exitCode", code as i64)?;
+                    }
+                    if let Some(tail) = crate::parts::command_output_tail(command, output) {
+                        part.insert("output", tail.text)?;
+                        part.insert("outputBytes", tail.bytes as i64)?;
+                        part.insert("outputLines", tail.lines as i64)?;
+                        part.insert("outputTruncated", tail.truncated)?;
+                    }
+                }
+                self.commit();
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub fn suppress_tool_parts_by_execution_keys(
         &self,
         execution_keys: &[&str],
