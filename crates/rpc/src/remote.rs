@@ -280,7 +280,7 @@ pub async fn serve_with_data_dir(
     let engine = connect_gateway_ipc(&ipc, data_dir.as_deref()).await?;
     let info = engine.call(methods::ENGINE_INFO, json!({})).await?;
     let scope = json!({"deviceId": info["deviceId"], "workspaceScope": info["workspaceScope"]});
-    let instance = store.identity(scope)?;
+    let instance = store.identity(scope.clone())?;
     engine
         .call(methods::DIRECT_REGISTRY, json!({}))
         .await
@@ -304,13 +304,13 @@ pub async fn serve_with_data_dir(
         let Ok(permit) = limit.clone().try_acquire_owned() else {
             continue;
         };
-        let (ipc, data_dir, store, instance, device, info) = (
+        let (ipc, data_dir, store, instance, device, scope) = (
             ipc.clone(),
             data_dir.clone(),
             store.clone(),
             instance.clone(),
             device.clone(),
-            info.clone(),
+            scope.clone(),
         );
         connections.spawn(async move {
             let _permit = permit;
@@ -333,7 +333,9 @@ pub async fn serve_with_data_dir(
             let Ok(Ok(socket)) = tokio::time::timeout(Duration::from_secs(5), tokio_tungstenite::accept_hdr_async_with_config(socket, check, Some(config))).await else { return };
             let Some(credential) = credential else { return };
             let Ok(engine) = connect_gateway_ipc(&ipc, data_dir.as_deref()).await else { return };
-            if engine.call(methods::ENGINE_INFO, json!({})).await.ok().as_ref() != Some(&info) { return; }
+            // The same instance on any build: an engine update must not lock paired phones out.
+            let Ok(now) = engine.call(methods::ENGINE_INFO, json!({})).await else { return };
+            if json!({"deviceId": now["deviceId"], "workspaceScope": now["workspaceScope"]}) != scope { return; }
             let engine = Arc::new(engine);
             let service = Arc::new(Gateway { engine, store: store.clone(), instance, device, credential: credential.clone() });
             let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<String>(64);
@@ -416,7 +418,13 @@ mod tests {
         async fn handle(&self, method: &str, _: Value) -> Result<RpcReply, RpcError> {
             match method {
                 methods::ENGINE_INFO => {
-                    RpcReply::value(&json!({"deviceId":"host", "workspaceScope":"local"}))
+                    // A new build on every call, as after an engine update.
+                    static BUILD: std::sync::atomic::AtomicUsize =
+                        std::sync::atomic::AtomicUsize::new(0);
+                    let build = BUILD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    RpcReply::value(
+                        &json!({"deviceId":"host", "workspaceScope":"local", "build": build}),
+                    )
                 }
                 methods::DIRECT_REGISTRY => RpcReply::value(&json!({"rows":[]})),
                 methods::LIST_MODELS => RpcReply::value(&json!([])),
