@@ -168,6 +168,16 @@ pub(crate) fn load_registry(store: &DocsStore, device_id: &str) -> Result<Option
     Ok(Some(doc))
 }
 
+/// Registry rows no device owns (the owner's sidebar and project looks): a
+/// direct phone reads and writes them as they are. A row kind missing here
+/// makes the phone's whole write batch refused, and its sync loop with it.
+pub(crate) fn direct_shared_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "preferences" | "sidebarPins" | "sidebarLocations" | "sidebarSections" | "repositoryLooks"
+    )
+}
+
 pub type PeerAliveHook = Arc<dyn Fn(&str) + Send + Sync>;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -636,8 +646,7 @@ impl WorkspaceHost {
                     row.fields.get("deviceId").and_then(|v| v.as_str())
                         == Some(self.inner.config.device_id.as_str())
                 }
-                "preferences" | "sidebarPins" => true,
-                _ => false,
+                kind => direct_shared_kind(kind),
             })
             .collect()
     }

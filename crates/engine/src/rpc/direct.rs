@@ -32,10 +32,8 @@ impl EngineRpc {
                         .map_err(|e| RpcError::BadParams(e.to_string()))?;
                 if ops.len() > 400
                     || ops.iter().any(|op| {
-                        !matches!(
-                            op.kind.as_str(),
-                            "chats" | "spaces" | "preferences" | "sidebarPins" | "sessions"
-                        )
+                        !matches!(op.kind.as_str(), "chats" | "spaces" | "sessions")
+                            && !crate::workspace_host::direct_shared_kind(&op.kind)
                     })
                 {
                     return Err(RpcError::BadParams("invalid direct registry batch".into()));

@@ -256,6 +256,24 @@ async fn direct_mobile_send_flow(desktop_created: bool, slow_history: bool) {
         core.shutdown().await;
         return;
     }
+    // An unpin writes sidebar rows: the host must take them, or the phone's
+    // sync stalls and every send after it waits on a host it calls offline.
+    until("chat on host", || {
+        core.workspace.chat(&chat).unwrap().is_some()
+    })
+    .await;
+    core.workspace
+        .change_sidebar_pin(&zeron_proto::SidebarPinChange::Pin {
+            session_id: chat.clone(),
+            after: None,
+            before: None,
+        })
+        .unwrap();
+    until("pin on phone", || {
+        phone.workspace().pins_ready && phone.workspace().front.pinned.iter().any(|r| r.id == chat)
+    })
+    .await;
+    phone.unpin_session(&chat).unwrap();
     handle.send(SendRequest::text("hello instance")).unwrap();
     until("reply on phone", || handle.snapshot().entries.iter().any(|entry| entry.parts().iter().any(|part| matches!(part, zeron_doc::MessagePart::Text { text, .. } if text.contains("reply from the instance"))))).await;
     until("send acknowledged", || {
