@@ -637,8 +637,10 @@ impl WorkspaceHost {
         Ok(())
     }
 
+    /// Sorted, so the same rows always serialize (and hash) the same.
     pub(crate) fn direct_rows(&self) -> Vec<zeron_doc::registry::RegistryRow> {
-        self.read(|doc| doc.direct_rows())
+        let mut rows: Vec<_> = self
+            .read(|doc| doc.direct_rows())
             .into_iter()
             .filter(|row| match row.kind.as_str() {
                 "devices" => row.id == self.inner.config.device_id,
@@ -648,7 +650,9 @@ impl WorkspaceHost {
                 }
                 kind => direct_shared_kind(kind),
             })
-            .collect()
+            .collect();
+        rows.sort_by(|a, b| (&a.kind, &a.id).cmp(&(&b.kind, &b.id)));
+        rows
     }
 
     pub(crate) fn direct_push(

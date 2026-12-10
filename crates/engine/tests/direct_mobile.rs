@@ -1,5 +1,5 @@
 //! Real engine + authenticated gateway + Rust mobile client, without an edge.
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     sync::{
         Arc,
@@ -295,6 +295,18 @@ async fn direct_mobile_send_flow(desktop_created: bool, slow_history: bool) {
         host_doc.doc().read_commands().unwrap().len(),
         1,
         "replayed delivery must not mint another command"
+    );
+    let registry = |revision: Value| {
+        local.call(
+            zeron_rpc::methods::DIRECT_REGISTRY,
+            json!({ "revision": revision }),
+        )
+    };
+    let first = registry(Value::Null).await.unwrap();
+    let again = registry(first["revision"].clone()).await.unwrap();
+    assert!(
+        again["unchanged"] == true || again["revision"] != first["revision"],
+        "a phone holding the current revision must not download every row again"
     );
     gateway.abort();
     let _ = gateway.await;

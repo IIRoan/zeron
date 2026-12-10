@@ -14,6 +14,16 @@ pub(super) fn handles(method: &str) -> bool {
     )
 }
 
+/// Changes whenever the direct rows do (they arrive sorted, so equal rows hash equal).
+fn revision(rows: &[zeron_doc::registry::RegistryRow]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    serde_json::to_vec(rows)
+        .unwrap_or_default()
+        .hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
 impl EngineRpc {
     pub(super) async fn direct_rpc(
         &self,
@@ -22,10 +32,21 @@ impl EngineRpc {
     ) -> Result<RpcReply, RpcError> {
         let failed = |e: String| RpcError::Failed(e);
         match method {
-            methods::DIRECT_REGISTRY => RpcReply::value(&json!({
-                "protocol": 1, "deviceId": self.doc_host.device_id(),
-                "rows": self.workspace.direct_rows(),
-            })),
+            methods::DIRECT_REGISTRY => {
+                let rows = self.workspace.direct_rows();
+                let revision = revision(&rows);
+                // A phone polls every second: skip the download when it already has these rows.
+                if params["revision"].as_str() == Some(revision.as_str()) {
+                    return RpcReply::value(&json!({
+                        "protocol": 1, "deviceId": self.doc_host.device_id(),
+                        "revision": revision, "unchanged": true,
+                    }));
+                }
+                RpcReply::value(&json!({
+                    "protocol": 1, "deviceId": self.doc_host.device_id(),
+                    "revision": revision, "rows": rows,
+                }))
+            }
             methods::DIRECT_REGISTRY_PUSH => {
                 let ops: Vec<zeron_doc::registry::RowOp> =
                     serde_json::from_value(params["ops"].clone())
@@ -63,7 +84,8 @@ impl EngineRpc {
                 self.workspace
                     .direct_push(ops)
                     .map_err(|e| failed(e.to_string()))?;
-                RpcReply::value(&json!({"rows": self.workspace.direct_rows()}))
+                let rows = self.workspace.direct_rows();
+                RpcReply::value(&json!({"revision": revision(&rows), "rows": rows}))
             }
             methods::DIRECT_SESSION | methods::DIRECT_SESSION_PUSH => {
                 let p: ChatParams = parse_params(params.clone())?;
