@@ -45,10 +45,12 @@ export type Props = {
 	room: State<number>?,
 	commands: { [string]: () -> () }?,
 	over: State<boolean>?,
+	-- (The tree with no file beside it: it has the whole pane.)
+	alone: boolean?,
 	[any]: any,
 }
 
-local OWN = { shown = true, tree = true, viewer = true, head = true, width = true, commands = true, room = true, over = true, children = true }
+local OWN = { shown = true, tree = true, viewer = true, head = true, width = true, commands = true, room = true, over = true, alone = true, children = true }
 
 local SLIDE = { duration = 260, ease = "out(3)" }
 local INK = { duration = 160 }
@@ -80,6 +82,9 @@ local made = ui.component(function(props: Props): Node
 		return if type(doc) == "function" then doc() else doc:get()
 	end
 	local function narrow(): boolean
+		if props.alone then
+			return true
+		end
 		local w = room:get()
 		return w > 0 and w < tree_w + FILE_LEAST
 	end
@@ -305,7 +310,10 @@ local made = ui.component(function(props: Props): Node
 		box[#box + 1] = toggle_button
 	end
 	box[#box + 1] = tree
-	box[#box + 1] = FileViewer(viewer_props)
+	-- (The tree's own tab shows no file: no viewer to keep at no width.)
+	if not props.alone then
+		box[#box + 1] = FileViewer(viewer_props)
+	end
 	return ui.row(box)
 end)
 

@@ -304,12 +304,27 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 	local function open_external(path: string)
 		Workspace.open_external(w, path)
 	end
+	-- In a panel a file chosen in the tree opens in a tab of its own. The tab
+	-- with no file of its own is the tree, the whole of it; a file's tab is
+	-- the file, the whole of it, its tree hidden until asked for. The tree
+	-- marks its own pick: the tab's file, or in the tree's tab the last one.
+	local open_tab = props.on_open_in_new_tab
+	local tabbed = open_tab ~= nil
+	local tree_tab = tabbed and props.initial == nil
+	local shown = if tabbed and not tree_tab then ui.state(`files_tree_shown:{v.id}`, false) else tree_shown
+	local picked = if tabbed then ui.use_state(v.active:peek()) else v.active
+	if tabbed then
+		ui.effect(function()
+			picked:set(v.active:get())
+		end)
+	end
 	-- (The pane's toggle, for the directory bar's button.)
 	local pane_commands: { [string]: any } = {}
 	local pane = FilesPane {
 		id = "files-pane",
 		hook = "files.pane",
-		shown = tree_shown,
+		shown = shown,
+		alone = tree_tab,
 		commands = pane_commands,
 		-- Narrow with a file open, the tree over it: kept by the view, so a
 		-- pane made again shows it as it was.
@@ -324,7 +339,17 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		theme = if radius then { zeron = { icon_button = { radius = control.nest(radius, 1, 6) } } } else nil,
 		tree = {
 			model = w.model,
-			active = v.active,
+			active = picked,
+			on_open = if open_tab
+				then function(path: string)
+					if path ~= v.active:peek() then
+						if not tree_tab then
+							picked:set(v.active:peek())
+						end
+						open_tab(path)
+					end
+				end
+				else nil,
 			reveal = v.reveal,
 			offset = w.offset,
 			folds = w.folds,
@@ -498,7 +523,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			end,
 			on_crumb = function(dir: string)
 				v.reveal:set(if dir == "" then nil else dir)
-				tree_shown:set(true)
+				shown:set(true)
 				if w.pane_room:peek() < 648 then w.drawer:set(true) end
 			end,
 			on_retry = function(path: string)
@@ -519,12 +544,13 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		h_full = true,
 		min_h = 0,
 		ui.row {id="fork-files-directory",w_full=true,h=30,shrink=0,px="$space.2",gap="$space.2",items="center",border_sides={0,0,1,0},border_color="$border.subtle",
-			-- (The file tree's toggle, the pane having no band of its own.)
-			ds.IconButton {label="Toggle file tree",tooltip="Toggle file tree",size="sm",tone="quiet",
+			-- (The file tree's toggle, the pane having no band of its own; none
+			-- in the tree's own tab.)
+			ui.show(function(): boolean return not tree_tab end, ds.IconButton {label="Toggle file tree",tooltip="Toggle file tree",size="sm",tone="quiet",
 				on_click=function() if pane_commands.toggle then pane_commands.toggle() end end,
 				-- (The glyph's parts are placed absolutely: held in a box of
 				-- its own, or they go to the bar's corner.)
-				ui.div {relative=true,w=14,h=14,shrink=0,ds.SidebarIcon {open=tree_shown,size=14}}},
+				ui.div {relative=true,w=14,h=14,shrink=0,ds.SidebarIcon {open=shown,size=14}}}),
 			ds.FadeText {w.target.root or w.name,grow=1,min_w=0,text_size="$font.size.xs",color="$text.secondary",tooltip=w.target.root or w.name},
 			ds.IconButton {icon="copy",label="Copy directory path",size="sm",on_click=function() ui.clipboard.write(w.target.root or w.name) end},
 			ds.IconButton {icon="magnifer",label="Find in Files",size="sm",on_click=function() Search.show() end},
