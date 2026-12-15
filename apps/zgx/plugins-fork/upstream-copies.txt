@@ -34,3 +34,7 @@ zeron-git/ui/git.luau                     ui/ds/git.luau                       e
 zeron-git/ui/context_menu.luau            ui/ds/context_menu.luau              e0405d4f0dd674c08410084ad70b4c975ff129d6
 project-services/ui/context_menu.luau     ui/ds/context_menu.luau              e0405d4f0dd674c08410084ad70b4c975ff129d6
 project-services/ui/dialog.luau           ui/ds/dialog.luau                    e0405d4f0dd674c08410084ad70b4c975ff129d6
+pr-review/viewer.luau                     plugins-builtin/github/viewer.luau   e0405d4f0dd674c08410084ad70b4c975ff129d6
+pr-review/pulls.luau                      plugins-builtin/github/pulls.luau    e0405d4f0dd674c08410084ad70b4c975ff129d6
+pr-review/html.luau                       plugins-builtin/github/html.luau     e0405d4f0dd674c08410084ad70b4c975ff129d6
+pr-review/locales/en.json                 plugins-builtin/github/locales/en.json e0405d4f0dd674c08410084ad70b4c975ff129d6

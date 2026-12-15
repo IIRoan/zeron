@@ -17,6 +17,8 @@ pub const SHARED_READ: &[(&str, Option<&str>)] = &[
     ("zeron.device", Some("zeron.devices")),
     ("zeron.devices", Some("zeron.devices")),
     ("zeron.draft", Some("zeron.draft")),
+    // (Fork.) Harness and model names only, as the composer's picker lists them.
+    ("chat.catalog", Some("zeron.models")),
     ("zgx.window.shown", None),
     ("zgx.window.active", None),
     // A boolean only, so project settings can guard worktree removal without
@@ -43,7 +45,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
 pub const NEVER_REPLACED: &[&str] = &["@app/screens/plugins", "@app/screens/shell/settings"];
 
 /// Each plugin's own actions (`plugin.<id>.<name>`).
-pub const OWN_ACTIONS: &[&str] = &["result", "ack", "send", "menus", "toast", "problem", "open_tab", "add_page", "github_watch", "github_call", "store_set", "setting_status", "open_url", "notify", "cost", "run", "db", "service_call", "agents", "menu_run", "compose_comment", "draft", "draft_of", "file", "block", "workbench"];
+pub const OWN_ACTIONS: &[&str] = &["result", "ack", "send", "menus", "toast", "problem", "open_tab", "add_page", "github_watch", "github_call", "store_set", "setting_status", "open_url", "notify", "cost", "run", "db", "service_call", "agents", "menu_run", "compose_comment", "draft", "draft_of", "file", "block", "workbench", "selection"];
 /// Each plugin's own shared state, to read (`plugin.<id>.<name>`).
 pub const OWN_SHARED: &[&str] = &["calls", "inbox", "records", "github", "store", "settings", "locales", "menu_items", "composed", "drafts"];
 
@@ -169,7 +171,9 @@ pub fn capabilities(id: &str, permissions: &[String], change: &[String], replace
             "links.open" => {}
             "commands" => {}
             "notifications" => {}
-            "usage.read" | "accounts.read" | "accounts.switch" | "accounts.pin" | "models.read" | "models.set" | "messages.send" => {}
+            // (Fork.) The composer's model list, for a plugin's own picker.
+            "models.read" => out.push(named("zeron.models")),
+            "usage.read" | "accounts.read" | "accounts.switch" | "accounts.pin" | "models.set" | "messages.send" => {}
             "panel.tabs" => out.push(Capability::OverrideElement(tab_selector(id))),
             "pages.add" => out.push(Capability::OverrideElement(page_selector(id))),
             "navigate" => out.push(named("zeron.navigate")),
@@ -319,6 +323,14 @@ mod tests {
         assert_eq!(capabilities("stash", &s(&["draft"]), &[], &[]), vec![own("stash"), draft.clone()]);
         assert!(!capabilities("x", &s(&["compose"]), &[], &[]).contains(&draft));
         assert!(SHARED_READ.contains(&("zeron.draft", Some("zeron.draft"))));
+    }
+
+    #[test]
+    fn only_models_read_reads_the_model_catalog() {
+        let models = Capability::Named("zeron.models".into());
+        assert_eq!(capabilities("pr", &s(&["models.read"]), &[], &[]), vec![own("pr"), models.clone()]);
+        assert!(!capabilities("x", &s(&["models.set", "sessions.read"]), &[], &[]).contains(&models));
+        assert!(SHARED_READ.contains(&("chat.catalog", Some("zeron.models"))));
     }
 
     #[test]

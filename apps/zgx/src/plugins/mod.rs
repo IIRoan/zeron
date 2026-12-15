@@ -2162,6 +2162,24 @@ impl Bridge {
                 }
             }
         });
+        // Fork: the text the person has selected in the window (zgx gives
+        // Luau no API for it), as the app's own `read_selection` reads it,
+        // for a plugin allowed the clipboard: what it could read once copied.
+        // PR Review asks for it to ask a chat about highlighted code.
+        host.async_action(format!("plugin.{id}.selection"), {
+            let (me, plugin) = (me.clone(), plugin.clone());
+            move |_| {
+                let (me, plugin) = (me.clone(), plugin.clone());
+                async move {
+                    let b = me.upgrade().ok_or("This plugin isn't on")?;
+                    let item = b.item(&plugin).ok_or("This plugin isn't on")?;
+                    if !item.may("clipboard") {
+                        return Err("This plugin wasn't allowed the clipboard".to_string());
+                    }
+                    Ok(b.ui.upgrade().map_or(Value::Nil, |ui| crate::selected(&ui)))
+                }
+            }
+        });
         host.async_action(format!("plugin.{id}.workbench"), {
             let (me, plugin) = (me.clone(), plugin.clone());
             move |asked| {

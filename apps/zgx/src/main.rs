@@ -681,7 +681,8 @@ fn script_host_at(cx: &mut WindowContext, path: PathBuf, entry: &str) -> ScriptH
     host
 }
 
-fn selected(ui: &Ui) -> Value {
+// (Also a fork plugin's `plugin.<id>.selection`: src/plugins/mod.rs.)
+pub(crate) fn selected(ui: &Ui) -> Value {
     if !ui.has_text_selection() {
         return Value::Nil;
     }

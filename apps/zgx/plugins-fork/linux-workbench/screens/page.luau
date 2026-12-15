@@ -497,7 +497,9 @@ return function(props: Props): Node
 				absolute = true,
 				left = 0,
 				right = 0,
-				top = TITLE_H - INSET,
+				-- (Fork: from the card's top. The strip above is a chat's
+				-- header, which a plugin page doesn't have, so it stood empty.)
+				top = 0,
 				bottom = 0,
 				ui.presence(function(): string
 					local c = route.current:get()

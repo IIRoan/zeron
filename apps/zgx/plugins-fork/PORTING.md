@@ -145,6 +145,15 @@ zgx. Engine-side work needs no port: zgx runs the same engine.
 - The host's only additions for the new plugins are two gateway groups
   (`src/plugins/workbench.rs`) and decoding a VM screenshot into a `host:`
   image (`src/plugins/mod.rs`).
+- PR Review adds two more, each a few lines in an upstream file to keep
+  through merges: the `plugin.<id>.selection` action (the window's
+  highlighted text for a plugin allowed `clipboard`; `src/plugins/mod.rs`,
+  named in `OWN_ACTIONS` in `src/plugins/grants.rs`, with `selected` in
+  `src/main.rs` made `pub(crate)`), and
+  `zeron.open { page = "<plugin>/<page>" }` opening a plugin's page
+  (`ui/screens/plugins/init.luau`). Its AI review reads the composer's
+  model list: `chat.catalog` in `SHARED_READ`, granted by `models.read`
+  (`src/plugins/grants.rs`), shown with `@ds/model_picker`.
 - `src/plugins/fork_tests.rs`: every fork plugin loads into the shell (and a
   broken one is caught), the SDK copies match, the ports and models read
   the engine's replies, and the Sandbox and Windows VM tabs are driven
