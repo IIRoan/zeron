@@ -990,6 +990,12 @@ fn find_in_files_is_the_explorer_s_code_view() {
     // name); the tree's toggle is the directory bar's.
     assert!(app.find("#files-pane >> role:textbox \"Filter files\"").is_none(), "{}", app.tree());
     assert!(!app.shown("file-viewer-head"), "{}", app.tree());
+    // Refresh lists the folder again (Workspace.resync): a file added since
+    // shows. (The shell fixture answers the listing in Luau.)
+    app.click("#fork-files-directory >> role:button \"Refresh\"");
+    app.frames(30);
+    assert_eq!(app.error(), None);
+    assert!(app.find("#file-tree >> role:treeitem \"README.md\"").is_some(), "{}", app.tree());
     app.click("#fork-files-directory >> role:button \"Toggle file tree\"");
     app.frames(60);
     assert_eq!(app.error(), None);
