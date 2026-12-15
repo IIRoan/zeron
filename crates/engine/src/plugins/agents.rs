@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use futures::future::BoxFuture;
 use serde_json::{Map, Value as Json, json};
 use zeron_proto::{
-    AgentAccount, AgentAccountsSnapshot, Chat, ChatConfig, DoneStatus, HarnessId, Model, ReasoningLevel,
+    AgentAccount, AgentAccountsSnapshot, AgentEvent, Chat, ChatConfig, DoneStatus, HarnessId, Model, ReasoningLevel,
     Session, SessionStatus, UserInputAnswer, run_errors::ProviderProblem,
 };
 
@@ -242,6 +242,9 @@ struct State {
     queued_by: HashMap<String, By>,
     declined: HashSet<(String, HarnessId)>,
     replies: HashMap<String, String>,
+    // (Fork.) A turn's text so far, per chat: (the message being written,
+    // the last one finished), for harnesses whose `Done` has no `result`.
+    drafts: HashMap<String, (String, String)>,
     actions: HashMap<String, VecDeque<Json>>,
     notices: HashMap<String, VecDeque<String>>,
     failures: HashMap<(String, Target, String), u32>,
@@ -1487,6 +1490,41 @@ impl Agents {
         self.tell(raws);
         if settled {
             self.run_pending();
+        }
+    }
+
+    /// (Fork.) A chat's own events (not its subagents'): a turn's reply is
+    /// its harness's `result`, else the last message it wrote — only Claude
+    /// gives a `result`, so Codex and the rest ended with no reply at all.
+    pub fn observe_event(&self, chat: &str, event: &AgentEvent) {
+        let reply = {
+            let mut st = self.state();
+            match event {
+                AgentEvent::TextDelta { text } => {
+                    st.drafts.entry(chat.to_owned()).or_default().0.push_str(text);
+                    return;
+                }
+                AgentEvent::ToolCall { .. } | AgentEvent::AssistantMessageCompleted { .. } => {
+                    if let Some((now, last)) = st.drafts.get_mut(chat)
+                        && !now.trim().is_empty()
+                    {
+                        *last = std::mem::take(now);
+                    }
+                    return;
+                }
+                AgentEvent::Done { result, .. } => {
+                    let (now, last) = st.drafts.remove(chat).unwrap_or_default();
+                    match result.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+                        Some(result) => result.to_owned(),
+                        None if !now.trim().is_empty() => now.trim().to_owned(),
+                        None => last.trim().to_owned(),
+                    }
+                }
+                _ => return,
+            }
+        };
+        if !reply.is_empty() {
+            self.observe_reply(chat, &reply);
         }
     }
 
