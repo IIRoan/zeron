@@ -21,6 +21,7 @@ python3 scripts/tests/test_sync_zgx_fork.py
 python3 scripts/tests/test_snapshot_release_notes.py
 python3 scripts/snapshot-release-notes.py --check
 python3 scripts/tests/test_fork_workflows.py
+python3 scripts/tests/test_fork_package.py
 python3 scripts/check-fork-workflows.py
 cargo test --locked -p zeron-engine checkout_ --lib -- --test-threads=1
 cargo test --locked -p zeron-engine --test local_first --test project_terminals \

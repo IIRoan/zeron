@@ -69,6 +69,29 @@ fn compute_builtin_plugins_metadata(repo_root: &Path) -> Option<(String, String)
         files.insert("zeron.luau".to_owned(), sdk_sha256.clone());
         inventory.insert(name, files);
     }
+    // Only the Linux fork installer ships these additional built-ins.
+    // Mirror bundle-fork-plugins.py, including the Git plugin's icon tree.
+    println!("cargo:rerun-if-env-changed=ZERON_LINUX_FORK_BUNDLE");
+    if std::env::var("ZERON_LINUX_FORK_BUNDLE").as_deref() == Ok("1") {
+        let fork = repo_root.join("apps/zgx/plugins-fork");
+        println!("cargo:rerun-if-changed={}", fork.display());
+        for entry in std::fs::read_dir(fork).ok()? {
+            let entry = entry.ok()?;
+            let path = entry.path();
+            if !entry.file_type().ok()?.is_dir() || !path.join("zeron-plugin.json").is_file() {
+                continue;
+            }
+            let name = entry.file_name().into_string().ok()?;
+            let mut files = BTreeMap::new();
+            collect_plugin_files(&path, "", &mut files)?;
+            if name == "zeron-git" {
+                let icons = repo_root.join("apps/zgx/ui/assets/icons/files");
+                println!("cargo:rerun-if-changed={}", icons.display());
+                collect_plugin_files(&icons, "assets/icons/files", &mut files)?;
+            }
+            assert!(inventory.insert(name, files).is_none(), "duplicate built-in");
+        }
+    }
     if inventory.is_empty() {
         return None;
     }

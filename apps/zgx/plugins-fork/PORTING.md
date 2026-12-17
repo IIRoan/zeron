@@ -292,7 +292,7 @@ for example `target/install-beta-picker-*/build.sh`):
 source scripts/linux-env.sh
 export LUAU_CXXFLAGS=-DNDEBUG
 touch crates/engine/build.rs   # else --build-id keeps the previous commit
-cargo build --locked --release -p zeron --bin zeron-engine
+ZERON_LINUX_FORK_BUNDLE=1 cargo build --locked --release -p zeron --bin zeron-engine
 cargo build --locked --release -p zeron-rpc --bin zeron-remote
 (cd apps/zgx && cargo build --locked --release --features beta)
 scripts/build-sandbox-helper.sh   # target/sandbox-helper/zeron-sandbox
