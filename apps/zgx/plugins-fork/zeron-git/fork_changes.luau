@@ -158,9 +158,6 @@ return function(zeron: any,Repo: any)
             }
         end
         ui.on_cleanup(function() w.menu_extra=nil end)
-        ui.effect(function()
-            if m.discard_ask:get() then ui.after(0,function() m.discard_ask:set(nil);ask(paths(nil,true),true) end) end
-        end)
         -- Each file row's button, by its key: the chosen one is kept in view.
         local row_els: {[string]: any}=setmetatable({},{__mode="v"}) :: any
         local function select(row: any,event: any?)

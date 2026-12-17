@@ -17,14 +17,13 @@ export type Block = Git.Block
 
 export type File = { path: string, status: string, add: number, del: number }
 
-function M.file_row(f: File, check: Node?, label: string?, opts: { h: number?, px: any? }?): Node
+function M.file_row(f: File, label: string?, height: number): Node
 	return ui.row {
 		w_full = true,
-		h = (opts and opts.h) or 36,
-		px = (opts and opts.px) or "$space.3",
+		h = height,
+		px = "$space.3",
 		gap = "$space.2",
 		items = "center",
-		check,
 		Badge.FileStatus { status = f.status :: any },
 		FileIcon { name = string.match(f.path, "[^/]+$") or f.path, size = 16 },
 		FadeText {

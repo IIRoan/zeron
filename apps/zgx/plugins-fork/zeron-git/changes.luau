@@ -3,19 +3,12 @@
 local Changes = require("./ui/git_changes")
 local git = require("./ui/git")
 local Button = require("@ds/button")
-local IconButton = require("@ds/icon_button").IconButton
-local Checkbox = require("@ds/checkbox")
-local TextArea = require("@ds/text_area")
-local SplitButton = require("@ds/split_button")
 local EmptyState = require("@ds/empty_state")
-local FadeText = require("@ds/fade_text")
-local Dialog = require("@ds/dialog").Dialog
-local people = require("@ds/people")
 local progress = require("@ds/progress")
 local banner = require("@ds/banner")
 local Inline = require("@ds/inline_block")
 
-
+-- Branch and turn comparisons only. The working tree uses fork_changes.
 return function(zeron: any, Repo: any, words: any)
 	local function said_notice(p: any, status: any?, retry: (() -> ())?, dismiss: (() -> ())?): Node
 		local w = words(p, status)
@@ -35,20 +28,12 @@ return function(zeron: any, Repo: any, words: any)
 		local filter = ui.state(`git.{id}.filter`, "")
 		local open = ui.state(`git.{id}.open`, {} :: { [string]: boolean })
 		local folded = ui.state(`git.{id}.folded`, {} :: { [string]: boolean })
-		local chosen = ui.state(`git.{id}.chosen`, "")
+		local chosen = ui.state(`git.{id}.comparison_chosen`, "")
 		local list_offset = ui.state(`git.{id}.list_scroll`, 0)
 		local diff_offset = ui.use_state(0)
-		local discard_open = ui.use_state(false)
-		local discard_paths = ui.use_state({} :: { string })
 
 		local function status(): any
 			return m.status:get()
-		end
-		local function scope(): string
-			return m.scope:get()
-		end
-		local function working(): boolean
-			return m.scope:get() == "working"
 		end
 
 		local branch_info = ui.use_state(nil :: any)
@@ -78,11 +63,6 @@ return function(zeron: any, Repo: any, words: any)
 			end
 		end)
 
-		local function ask_discard(paths: { string })
-			discard_paths:set(paths)
-			discard_open:set(true)
-		end
-
 		local function sync_node(): Node
 			return ui.row {
 			shrink = 0,
@@ -103,7 +83,7 @@ return function(zeron: any, Repo: any, words: any)
 					return m.acting:get() ~= nil
 				end,
 				on_click = function()
-					m.act("pull", "pull")
+					m.act({ kind = "pull" })
 				end,
 			}),
 			ui.show(function(): boolean
@@ -127,7 +107,7 @@ return function(zeron: any, Repo: any, words: any)
 					return m.acting:get() ~= nil
 				end,
 				on_click = function()
-					m.act("push", "push")
+					m.act({ kind = "push" })
 				end,
 			}),
 		}
@@ -141,24 +121,6 @@ return function(zeron: any, Repo: any, words: any)
 				zeron.slot("branch", { direction = "row", gap = "$space.1", items = "center" }),
 			}
 		end
-
-		ui.effect(function()
-			local ask = m.discard_ask:get()
-			if ask then
-				ui.after(0, function()
-					m.discard_ask:set(nil)
-					local paths: { string } = {}
-					for _, f in m.files:peek() do
-						if f.status ~= "conflict" then
-							table.insert(paths, f.path)
-						end
-					end
-					if #paths > 0 then
-						ask_discard(paths)
-					end
-				end)
-			end
-		end)
 
 		local state_notice = ui.show(function(): boolean
 			local s = status()
@@ -182,7 +144,7 @@ return function(zeron: any, Repo: any, words: any)
 		} })
 		local act_notice = ui.presence(function(): string
 			local a = m.act_problem:get()
-			if not a or a.what == "commit" or a.what == "push" then
+			if not a then
 				return ""
 			end
 			return `{a.what}:{a.problem.code or a.problem.reason}:{a.problem.words}`
@@ -204,53 +166,7 @@ return function(zeron: any, Repo: any, words: any)
 		local function files(): { Repo.File }
 			return m.files:get()
 		end
-		local function stage_of(path: string): string
-			local f = m.by_path:get()[path]
-			return if f then f.stage or "none" else "none"
-		end
-		local function box(f: Repo.File): Node?
-			if not working() then
-				return nil
-			end
-			if f.status == "conflict" then
-				return ui.div { w = 16, h = 16, shrink = 0 }
-			end
-			return Checkbox {
-				value = function(): boolean
-					return stage_of(f.path) == "all"
-				end,
-				mixed = function(): boolean
-					return stage_of(f.path) == "some"
-				end,
-				on_change = function(on: boolean)
-					m.stage({ f.path }, on)
-				end,
-				name = f.path,
-			}
-		end
-		local function staged_count(): number
-			local n = 0
-			for _, f in m.files:get() do
-				if f.stage == "all" or f.stage == "some" then
-					n += 1
-				end
-			end
-			return n
-		end
-		local stage_all = Checkbox {
-			value = function(): boolean
-				local list = m.files:get()
-				return #list > 0 and staged_count() == #list
-			end,
-			mixed = function(): boolean
-				local n = staged_count()
-				return n > 0 and n < #m.files:get()
-			end,
-			on_change = function(on: boolean)
-				m.stage_all(on)
-			end,
-			name = zeron.s("stage_all"),
-		}
+
 		local function lines_of(f: Repo.File): { any }?
 			local d = m.diff_of(f)
 			return if d then d.lines else nil
@@ -279,45 +195,6 @@ return function(zeron: any, Repo: any, words: any)
 			end
 			local d = m.diff_of(f)
 			return d == nil or d.lines == nil or d.cut == true or d.problem ~= nil
-		end
-		local function menu_of(f: Repo.File): { any }?
-			if not working() or f.status == "conflict" then
-				return nil
-			end
-			local staged = stage_of(f.path) ~= "none"
-			return {
-				{
-					label = zeron.s(if staged then "file.unstage" else "file.stage"),
-					icon = if staged then "minus" else "plus",
-					on_select = function()
-						m.stage({ f.path }, not staged)
-					end,
-				},
-				{ separator = true },
-				{
-					label = zeron.s("file.discard"),
-					icon = "trash-bin-minimalistic",
-					danger = true,
-					on_select = function()
-						ask_discard({ f.path })
-					end,
-				},
-			}
-		end
-		local function trail_of(f: Repo.File): Node?
-			if not working() or f.status == "conflict" then
-				return nil
-			end
-			return IconButton {
-				icon = "trash-bin-minimalistic",
-				label = zeron.s("file.discard"),
-				size = "sm",
-				tone = "quiet",
-				class = "git-discard",
-				on_click = function()
-					ask_discard({ f.path })
-				end,
-			}
 		end
 
 		local composing = ui.use_state(nil :: { path: string, key: string, lines: { git.Line } }?)
@@ -449,7 +326,6 @@ return function(zeron: any, Repo: any, words: any)
 					local c = m.changes:get()
 					return if c and c.total then zeron.s("changes.partial", { n = #(c.files or {}), total = c.total }) else ""
 				end,
-				lead = if working() then stage_all else nil,
 				narrow = narrow,
 				columns = if narrow then 1 else 2,
 				folded = folded,
@@ -459,12 +335,9 @@ return function(zeron: any, Repo: any, words: any)
 					chosen:set(f.path)
 					diff_offset:set(0)
 				end,
-				box = if working() then box else nil,
 				lines = lines_of,
 				foot = foot_of,
 				foot_when = foot_when,
-				menu = menu_of,
-				trail = trail_of,
 				offset = list_offset,
 				row_class = "git-file",
 			}
@@ -512,20 +385,7 @@ return function(zeron: any, Repo: any, words: any)
 			return if #(c.files or {}) == 0 then `empty:{c.scope}` else "list"
 		end
 		local function empty(scope_now: string): Node
-			if scope_now == "working" then
-				return EmptyState {
-					icon = "git-commit",
-					title = zeron.s("empty.working_title"),
-					body = function(): string
-						local s = status()
-						if s and s.branch and (s.ahead or 0) > 0 then
-							return zeron.s("empty.working_ahead", { n = s.ahead, branch = s.branch })
-						end
-						return zeron.s("empty.working_body", { branch = (s and s.branch) or "" })
-					end,
-					fill = true,
-				}
-			elseif scope_now == "branch" then
+			if scope_now == "branch" then
 				return EmptyState {
 					icon = "git-branch",
 					title = zeron.s("empty.branch_title"),
@@ -578,188 +438,6 @@ return function(zeron: any, Repo: any, words: any)
 			}
 		end, { w_full = true, grow = 1, min_h = 0, enter = { opacity = { 0, 1 }, duration = 120 } })
 
-		local function commit(push: boolean, amend: boolean)
-			local message = m.message:peek()
-			m.act("commit", "commit", { message = message, amend = amend }, function()
-				m.message:set("")
-				if push then
-					ui.after(0, function()
-						m.act("push", "push")
-					end)
-				end
-			end)
-		end
-		local function commit_label(): string
-			local n = staged_count()
-			return if n == 0 then zeron.s("commit.button") else zeron.s("commit.files", { n = n })
-		end
-		local function conflicts(): boolean
-			local s = status()
-			return s ~= nil and (s.conflicts or 0) > 0
-		end
-		local function dock_phase(): string
-			if not working() then
-				return "none"
-			end
-			if m.acting:get() == "push" then
-				return "pushing"
-			end
-			local a = m.act_problem:get()
-			if a and (a.what == "push" or a.what == "commit") then
-				return `failed:{a.what}:{a.problem.code or a.problem.reason}`
-			end
-			return "commit"
-		end
-		local dock = ui.presence(dock_phase, function(key: string): Node
-			if key == "none" then
-				return ui.row { id = "git-dock-foot", w_full = true, shrink = 0, pt = "$space.2", justify = "end", gap = "$space.1", items = "center", branch_slot(), sync_node() }
-			end
-			local inner: Node
-			if key == "pushing" then
-				inner = ui.column {
-					w_full = true,
-					gap = "$space.2",
-					ui.row {
-						gap = "$space.2",
-						items = "center",
-						progress.ProgressRing { size = 14, tone = "neutral", label = zeron.s("push.pushing_label") },
-						FadeText {
-							function(): string
-								local s = status()
-								local where = if s and s.upstream then s.upstream else `{(s and s.remote) or "origin"}/{(s and s.branch) or ""}`
-								return zeron.s("push.pushing", { n = math.max(1, (s and s.ahead) or 1), where = where })
-							end,
-							grow = 1,
-							text_size = "$font.size.md",
-							color = "$text.secondary",
-						},
-					},
-					progress.ProgressBar { size = "thin", w_full = true, label = zeron.s("push.pushing_label") },
-				}
-			elseif string.sub(key, 1, 7) == "failed:" then
-				local a = m.act_problem:peek()
-				local w = words(a.problem, m.status:peek())
-				local actions: { any } = {}
-				if a.what == "push" and a.problem.code == "rejected" then
-					table.insert(actions, {
-						label = zeron.s("push.pull_then_push"),
-						primary = true,
-						on_click = function()
-							m.act("pull", "pull", nil, function()
-								ui.after(0, function()
-									m.act("push", "push")
-								end)
-							end)
-						end,
-					})
-				end
-				if w.retry or a.what == "push" then
-					table.insert(actions, {
-						label = zeron.s("try_again"),
-						on_click = function()
-							m.act_problem:set(nil)
-							if a.what == "push" then
-								m.act("push", "push")
-							end
-						end,
-					})
-				end
-				inner = banner.Callout {
-					tone = "danger",
-					title = w.title,
-					body = w.body,
-					actions = actions,
-					on_dismiss = function()
-						m.act_problem:set(nil)
-					end,
-				}
-			else
-				local button = SplitButton {
-					commit_label,
-					size = "xs",
-					disabled = function(): boolean
-						return conflicts() or staged_count() == 0 or m.message:get() == "" or m.acting:get() ~= nil
-					end,
-					items = {
-						{
-							label = zeron.s("commit.and_push"),
-							icon = "arrow-up",
-							on_click = function()
-								commit(true, false)
-							end,
-						},
-						{
-							label = zeron.s("commit.amend"),
-							icon = "pen",
-							on_click = function()
-								commit(false, true)
-							end,
-						},
-					},
-					on_click = function()
-						commit(false, false)
-					end,
-				}
-				local who = ui.presence(function(): string
-					local s = status()
-					return (s and s.who ~= "" and s.who) or zeron.s("commit.you")
-				end, function(name: string): Node
-					return people.Person { id = `git-author-{name}`, name = name, size = 18 }
-				end, { shrink = 1, min_w = 0 })
-				inner = ui.column {
-					w_full = true,
-					gap = "$space.2",
-					TextArea {
-						value = m.message,
-						placeholder = zeron.t("commit.placeholder"),
-						name = zeron.s("commit.message"),
-						subject = { soft = 50, max = 72 },
-						rows = if wide then 2 else 1,
-						max_rows = 6,
-						w_full = true,
-					},
-					ui.row {
-						id = "git-dock-foot",
-						w_full = true,
-						gap = "$space.1",
-						items = "center",
-						who,
-						ui.div { grow = 1 },
-						branch_slot(),
-						sync_node(),
-						ui.div { id = "git-commit", shrink = 0, pl = "$space.1", button },
-					},
-				}
-			end
-			return ui.column {
-				w_full = true,
-				shrink = 0,
-				pt = "$space.3",
-				ui.div { w_full = true, shrink = 0, pt = "$space.3", border_sides = { 1, 0, 0, 0 }, border_color = "$zeron.settings.rule", inner },
-			}
-		end, { w_full = true, shrink = 0 })
-
-		local discard_dialog = Dialog {
-			open = discard_open,
-			tone = "danger",
-			title = function(): string
-				local paths = discard_paths:get()
-				if #paths == 1 then
-					return zeron.s("discard.title_one", { name = string.match(paths[1], "([^/]+)$") or paths[1] })
-				end
-				return zeron.s("discard.title_many", { n = #paths })
-			end,
-			body = zeron.t("discard.body"),
-			confirm = {
-				label = zeron.s("discard.confirm"),
-				on_click = function()
-					local paths = discard_paths:peek()
-					discard_open:set(false)
-					m.act("discard", "discard", { paths = paths })
-				end,
-			},
-		}
-
 		return ui.column {
 			id = "git-changes",
 			w_full = true,
@@ -769,8 +447,7 @@ return function(zeron: any, Repo: any, words: any)
 			state_notice,
 			act_notice,
 			body,
-			dock,
-			discard_dialog,
+			ui.row { id = "git-dock-foot", w_full = true, shrink = 0, pt = "$space.2", justify = "end", gap = "$space.1", items = "center", branch_slot(), sync_node() },
 		}
 	end)
 end

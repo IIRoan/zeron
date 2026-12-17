@@ -318,39 +318,4 @@ mod tests {
         }
         assert_eq!(screen_name("windows-vm", "remote", "p"), "plugin/windows-vm/windows-vm/remote/p");
     }
-
-    fn run_fork_script(name: &str) {
-        use zgx_script::{ScriptHost, testing::TestApp};
-        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins-fork/zeron-git");
-        let root = std::env::temp_dir().join(format!("zeron-fork-{name}-{}",std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        for name in ["selection.luau","staging.luau","workbench.luau"] {
-            std::fs::copy(source.join(name),root.join(name)).unwrap();
-        }
-        let script = std::fs::read_to_string(source.join("tests").join(format!("{name}.luau"))).unwrap();
-        let entry = root.join("app.luau");
-        std::fs::write(&entry,format!("{script}\nreturn ui.text {{ id='passed', 'passed' }}")).unwrap();
-        let mut app = TestApp::new(move |runtime| ScriptHost::new(runtime,&entry));
-        app.frames(2);
-        assert_eq!(app.error(),None);
-        assert_eq!(app.text("passed"),"passed");
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn fork_selection_ranges_mixed_sides_and_staging_follow_focus() {
-        run_fork_script("selection");
-    }
-    #[test]
-    fn fork_staging_projects_add_delete_and_partial_files_but_not_gitlinks() {
-        run_fork_script("staging");
-    }
-    #[test]
-    fn fork_remote_refresh_fetches_then_updates_both_commit_counts() {
-        run_fork_script("refresh");
-    }
-    #[test]
-    fn fork_staging_queue_reconciles_replies_and_failed_batches() {
-        run_fork_script("queue");
-    }
 }

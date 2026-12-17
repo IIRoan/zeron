@@ -102,7 +102,8 @@ return function(zeron: any,m: any,problem: any)
         return false
     end
     function w.refresh()
-        if #w.queue>0 then w.again=true;return end
+        -- Draining the queue always refreshes the checkout.
+        if #w.queue>0 then return end
         if w.loading then w.again=true;return end
         w.loading=true
         local context=w.context();local repository=w.repository:peek();local epoch=w.epoch
@@ -172,15 +173,19 @@ return function(zeron: any,m: any,problem: any)
             w.error:set(problem(e).words);settled()
         end)
     end
+    function w.can_mutate(): boolean
+        return not w.busy:peek() and #w.queue == 0 and not w.conflict_open:peek()
+            and w.verified:peek() and not m.acting:peek()
+    end
     function w.perform(method: string,params: any?,done: ((any)->())?,pin: any?)
-        if w.busy:peek() or #w.queue>0 or w.conflict_open:peek() or not w.verified:peek() or m.acting:peek() then return end
+        if not w.can_mutate() then return end
         local r=w.repo();if not r or not r.complete then w.error:set("Refresh the repository before changing it.");return end
         local captured=pin or w.capture()
         w.busy:set(true);w.epoch+=1;w.error:set("")
         w.call(method,params,captured):after(function(value: any)
             w.epoch+=1;w.busy:set(false)
             if done then done(value) end
-            w.refresh();m.refresh(true);w.load_details()
+            m.refresh(true);w.load_details()
         end,function(e: any)
             w.epoch+=1;w.busy:set(false);w.error:set(problem(e).words);w.refresh()
         end)
@@ -244,18 +249,16 @@ return function(zeron: any,m: any,problem: any)
             table.remove(w.queue,1)
             w.baseline=result.repositories or w.baseline
             w.signature=nil;w.epoch+=1;w.busy:set(false);w.publish()
-            if job.done then job.done(result) end
-            if #w.queue>0 then drain() else w.refresh();m.refresh(true) end
+            if #w.queue>0 then drain() else m.refresh(true) end
         end,function(e: any)
             table.remove(w.queue,1)
             w.epoch+=1;w.verified:set(false);w.error:set(problem(e).words);w.publish()
-            if job.failed then job.failed(e) end
             -- Git may have written before its reply was lost. Re-read the
             -- real index before another queued write or a commit is allowed.
             zeron.workbench("GetCheckoutChanges",job.pin.context,{}):after(function(result: any)
                 w.baseline=result.repositories or {};w.signature=nil;w.epoch+=1;w.verified:set(true)
                 w.busy:set(false);w.publish()
-                if #w.queue>0 then drain() else w.refresh();m.refresh(true) end
+                if #w.queue>0 then drain() else m.refresh(true) end
             end,function(read_error: any)
                 w.queue={};w.busy:set(false);w.publish()
                 w.error:set(`Unable to verify the index: {problem(read_error).words}. Refresh before changing files.`)
@@ -267,7 +270,7 @@ return function(zeron: any,m: any,problem: any)
         table.insert(w.queue,job)
         w.epoch+=1;w.publish({paths=paths,staged=job.staged});drain()
     end
-    function w.stage(paths: {string},staged: boolean,done: any?,failed: any?): boolean?
+    function w.stage(paths: {string},staged: boolean)
         if not w.can_stage(paths) then return end
         local r=w.repo();if not r or not r.complete then w.error:set("Refresh the repository before staging files.");return end
         local accepted,seen={},{}
@@ -275,7 +278,7 @@ return function(zeron: any,m: any,problem: any)
             if not seen[path] and w.staging_pending(path)==nil then seen[path]=true;table.insert(accepted,path) end
         end
         if #accepted==0 then return end
-        local job={paths=accepted,staged=staged,pin=w.capture(),done=done,failed=failed}
+        local job={paths=accepted,staged=staged,pin=w.capture()}
         local conflicts=false
         for _,file in r.files do if staged and seen[file.path] and Selection.conflict(file) then conflicts=true end end
         if conflicts then
@@ -286,7 +289,6 @@ return function(zeron: any,m: any,problem: any)
                 else w.conflict_job=job;w.conflict_count=#markers;w.conflict_open:set(true) end
             end,function(e: any) w.busy:set(false);w.error:set(problem(e).words);w.refresh() end)
         else enqueue(job) end
-        return true
     end
     function w.confirm_stage()
         local job=w.conflict_job;w.conflict_job=nil;w.conflict_open:set(false)
@@ -303,46 +305,6 @@ return function(zeron: any,m: any,problem: any)
     function w.undo()
         local recovery=w.recovery:peek();if not recovery then return end
         w.perform("RestoreCheckoutDiscard",{recoveryId=recovery.result.recoveryId,checksum=recovery.result.checksum},function() w.recovery:set(nil) end,recovery)
-    end
-    -- Keep upstream History, branch/turn diffs and plugin slots. Their
-    -- existing controls use the same guarded mutations as this view.
-    function w.intercept(method: string,args: any?): any?
-        local a=args or {};local pin=w.capture();local native=nil;local params={}
-        if method=="stage" or method=="unstage" then
-            local staged=method=="stage"
-            local paths=if a.all then Selection.paths(w.repo(),{},if staged then "unstaged" else "staged",true) else a.paths or {}
-            return {after=function(_self: any,ok: any,bad: any)
-                if not w.stage(paths,staged,ok,bad) and bad then bad("Wait for the index to finish updating, then try again.") end
-            end}
-        elseif method=="commit" then native="CommitCheckoutStaged";params={message=a.message or "",amend=a.amend or false,stagePaths={}}
-        elseif method=="push" or method=="pull" or method=="fetch" or method=="switch" then
-            native="RunCheckoutGitAction"
-            local action: any={kind=method}
-            if method=="switch" then action=if a.create then {kind="createBranch",name=a.branch} else {kind="switchBranch",branch=a.branch}
-            elseif method=="push" and a.publish then
-                local d=w.details:peek();action={kind="publish",remote=(d and d.publishRemote) or a.remote or "origin"}
-            end
-            params={action=action}
-        elseif method=="discard" then
-            if w.busy:peek() or not w.verified:peek() or w.conflict_open:peek() then
-                return {after=function(_self: any,_ok: any,bad: any) if bad then bad("Wait for the index to finish updating.") end end}
-            end
-            -- The upstream UI has already shown its confirmation. Still
-            -- preview immediately before applying and keep the undo record.
-            return {after=function(_self: any,ok: any,bad: any)
-                local paths=a.paths or {};if a.all then local r=w.repo();for _,f in (r and r.files) or {} do table.insert(paths,f.path) end end
-                w.call("PreviewCheckoutDiscard",{paths=paths,includeStaged=true},pin):after(function(preview: any)
-                    w.call("DiscardCheckoutChanges",{preview=preview},pin):after(function(result: any)
-                        w.recovery:set({context=pin.context,params=pin.params,result=result});if ok then ok(result) end
-                    end,bad)
-                end,bad)
-            end}
-        end
-        if not native then return nil end
-        if w.busy:peek() or not w.verified:peek() or w.conflict_open:peek() then
-            return {after=function(_self: any,_ok: any,bad: any) if bad then bad("Wait for the index to finish updating.") end end}
-        end
-        return w.call(native,params,pin)
     end
     return w
 end

@@ -28,3 +28,4 @@ assert(selected["staged:a.rs"] and selected["staged:b.rs"] and selected["unstage
 assert(chosen.key=="staged:a.rs" and next_anchor=="staged:a.rs")
 selected,chosen,next_anchor=S.reconcile({files={file("c.rs")}},selected,chosen,next_anchor)
 assert(not selected["staged:a.rs"] and selected["unstaged:c.rs"] and chosen==nil and next_anchor==nil)
+return ui.text { id = "passed", "passed" }

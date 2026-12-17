@@ -1202,7 +1202,7 @@ return function(zeron: any, Repo: any, words: any)
 							size = "md",
 							tone = "quiet",
 							on_click = function()
-								model.act("fetch", "fetch", nil, function()
+								model.act({ kind = "fetch" }, function()
 									model.load_history(false)
 								end)
 							end,
@@ -1318,7 +1318,7 @@ return function(zeron: any, Repo: any, words: any)
 						return
 					end
 					branching:set(false)
-					model.act("switch", "switch", { branch = name, create = true, start = branch_from:peek() }, function()
+					model.act({ kind = "createBranch", name = name }, function()
 						model.branches:set(nil)
 						model.load_history(false)
 					end)

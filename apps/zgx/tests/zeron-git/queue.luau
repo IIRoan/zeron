@@ -84,3 +84,4 @@ ui.after(0,function()
     for _,call in calls do if call.method=="RunCheckoutGitAction" and call.params.action.kind=="push" then push=call end end
     assert(push and push.params.expectedHead=="after" and push.params.expectedBranch=="main","push uses the new commit's pin")
 end)
+return ui.text { id = "passed", "passed" }

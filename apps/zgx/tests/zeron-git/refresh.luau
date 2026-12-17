@@ -53,3 +53,4 @@ assert(calls[start+3].method=="GetCheckoutGitDetails")
 poll.bad("stale poll failed")
 assert(calls[start+4].method=="GetCheckoutChanges","retry the post-fetch status read after a late poll failure")
 assert(race.error:peek()=="","an obsolete poll cannot replace the refresh result")
+return ui.text { id = "passed", "passed" }

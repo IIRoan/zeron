@@ -84,30 +84,45 @@ fn every_fork_plugin_loads_into_the_shell() {
     assert!(said.iter().any(|(_, words)| words.contains("boom")), "a broken plugin wasn't told: {said:?}");
 }
 
-#[test]
-fn disabled_git_history_preserves_commit_tabs_and_handles_restored_history() {
-    let entry = bundled("zeron-git").join("test-history.luau");
-    std::fs::write(&entry, r#"
-local z = { s = function(k) return k end }
-local repo = require("./repo")(z)
-local View = require("./view")(z, repo, function() return {} end)
-local opened = {}
-local panel = { open_tab = function(tab) table.insert(opened, tab) end }
-repo.open_tab(panel, "s", "history")
-repo.open_tab(panel, "s", "changes")
-repo.open_commit(panel, "s", { sha = "abc", subject = "Commit" })
-assert(#opened == 2 and opened[1].kind == "git-changes")
-assert(opened[2].kind == "git-commit" and opened[2].data.commit.sha == "abc")
-return View { view = "history", tab = { data = { session = "s" } } }
-"#).unwrap();
-    let ui = Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/app.luau");
+fn run_fork_script(name: &str) -> TestApp {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let entry = bundled("zeron-git").join("test.luau");
+    std::fs::copy(root.join(format!("tests/zeron-git/{name}.luau")), &entry).unwrap();
     let mut app = TestApp::new(move |runtime| {
-        super::lend_design_system(ScriptHost::new(runtime, entry.clone()), &ui)
+        super::lend_design_system(ScriptHost::new(runtime, &entry), &root.join("ui/app.luau"))
     });
     app.ui.scene.borrow_mut().resize(700., 500.);
     app.frames(10);
-    assert_eq!(app.error(), None);
+    assert_eq!(app.error(), None, "{name}");
+    app
+}
+
+#[test]
+fn disabled_git_history_preserves_commit_tabs_and_handles_restored_history() {
+    let mut app = run_fork_script("history");
     assert!(shows(&mut app, "History is off"), "{}", app.tree());
+}
+
+#[test]
+fn git_reads_only_the_requested_comparison() {
+    assert_eq!(run_fork_script("comparisons").text("passed"), "passed");
+}
+
+#[test]
+fn fork_selection_ranges_mixed_sides_and_staging_follow_focus() {
+    assert_eq!(run_fork_script("selection").text("passed"), "passed");
+}
+#[test]
+fn fork_staging_projects_add_delete_and_partial_files_but_not_gitlinks() {
+    assert_eq!(run_fork_script("staging").text("passed"), "passed");
+}
+#[test]
+fn fork_remote_refresh_fetches_then_updates_both_commit_counts() {
+    assert_eq!(run_fork_script("refresh").text("passed"), "passed");
+}
+#[test]
+fn fork_staging_queue_reconciles_replies_and_failed_batches() {
+    assert_eq!(run_fork_script("queue").text("passed"), "passed");
 }
 
 /// The Linux Workbench replaces eight of Zeron's screens with the fork's
