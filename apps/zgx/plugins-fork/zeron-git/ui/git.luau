@@ -1,136 +1,19 @@
+-- Reuse the design system without modifying it for other plugins. The
+-- fork adds file icons, combined diffs, native paint and sideways scrolling.
+local Git = require("@ds/git")
 local Badge = require("@ds/badge")
-local material = require("@ds/material")
-local Icon = require("@ds/icon")
 local FileIcon = require("@ds/file_icons")
-local Text = require("@ds/text")
-local Tabs = require("@ds/tabs")
-local Select = require("@ds/select")
 local FadeText = require("@ds/fade_text")
-local progress = require("@ds/progress")
-local layout = require("@ds/layout")
-local Settings = require("@ds/settings")
 local Inline = require("@ds/inline_block")
-local people = require("@ds/people")
-local control = require("@ds/control")
 local locale = require("@ds/locale")
 local Syntax = require("@ds/syntax")
 local lex = require("@ds/syntax/lex")
 
-local M = {}
-
-M.RADIUS = "$radius.xl"
-M.EDGE = 1
-function M.text_inset(): number
-	return ((ui.theme.get("space.3") :: number?) or 12) + M.EDGE
-end
-M.HEAD_END, M.HEAD_GAP = "$space.2", "$space.1"
-function M.end_inset(): number
-	return ((ui.theme.get("space.2") :: number?) or 8) + M.EDGE
-end
-
-function M.glyph(inside: any, tone: string?, size: number?): Node
-	local d = size or 32
-	return ui.row {
-		w = d,
-		h = d,
-		shrink = 0,
-		items = "center",
-		justify = "center",
-		rounded = "$radius.full",
-		bg = if tone then `$zeron.tone.{tone}.wash` else "$zeron.secondary.bg",
-		color = if tone then `$zeron.tone.{tone}.ink` else "$text.secondary",
-		if type(inside) == "string" then Icon { name = inside :: any, size = if d >= 32 then 16 else 14 } else inside,
-	}
-end
-
-local function quiet(text: string): Node
-	return ui.text { text, literal = true, text_size = "$font.size.sm", color = "$text.tertiary" }
-end
-
-export type Header = {
-	state: string,
-	number: number,
-	title: string,
-	author: people.Who?,
-	opened: (string | Node)?,
-	branch: string?,
-	base: string?,
-	added: number?,
-	removed: number?,
-	actions: Node?,
-}
-
-function M.header(pr: Header, narrow: boolean?): Node
-	local who: { Node } = {}
-	if pr.author then
-		table.insert(who, people.Person { id = pr.author.id, name = pr.author.name, src = pr.author.src, size = 18 } :: any)
-	end
-	if type(pr.opened) == "string" then
-		table.insert(who, quiet(`opened {pr.opened}`))
-	elseif pr.opened then
-		table.insert(who, pr.opened :: Node)
-	end
-	local where: { Node } = {}
-	if pr.branch and pr.branch ~= "" then
-		table.insert(where, Badge.Badge { pr.branch, icon = "git-branch", mono = true })
-		if pr.base and pr.base ~= "" then
-			table.insert(where, quiet("into"))
-			table.insert(where, Badge.Badge { pr.base, icon = "git-branch", mono = true })
-		end
-	end
-	local stat = if pr.added or pr.removed then Badge.DiffStat { added = pr.added or 0, removed = pr.removed or 0 } else nil
-	local function dotted(parts: { { Node } }): { Node }
-		local out: { Node } = {}
-		for _, part in parts do
-			if #part > 0 then
-				if #out > 0 then
-					table.insert(out, quiet("·"))
-				end
-				for _, n in part do
-					table.insert(out, n)
-				end
-			end
-		end
-		return out
-	end
-	local first: { any } = { w_full = true, gap = "$space.3", items = "center" }
-	table.insert(first, Text { pr.title, style = "heading", wrap = true, heading = 1, shrink = 1, min_w = 0 })
-	table.insert(first, Badge.PullRequest { state = pr.state :: any, number = pr.number, size = "md" })
-	table.insert(first, ui.div { grow = 1 })
-	if pr.actions then
-		table.insert(first, pr.actions)
-	end
-	local lines: { Node } = { ui.row(first) }
-	local rest = if narrow then { dotted({ who }), dotted({ where, if stat then { stat } else {} }) } else { dotted({ who, where, if stat then { stat } else {} }) }
-	for _, line in rest do
-		if #line > 0 then
-			table.insert(lines, ui.row { gap = "$space.2", items = "center", flex_wrap = true, table.unpack(line) })
-		end
-	end
-	return ui.column { w_full = true, gap = "$space.2", table.unpack(lines) }
-end
-
-export type TabsProps = {
-	value: State<string>,
-	options: { any },
-	badges: { Node },
-	narrow: boolean?,
-	inset: any?,
-	trail_inset: any?,
-}
-
-function M.tabs(o: TabsProps): Node
-	local trail = if #o.badges > 0 then ui.row { gap = "$space.2", items = "center", flex_wrap = true, table.unpack(o.badges) } else nil
-	if o.narrow then
-		return ui.column {
-			w_full = true,
-			gap = "$space.3",
-			Tabs { value = o.value, label = locale.t("ds.git.pull_request") :: any, options = o.options, inset = o.inset },
-			if trail then ui.div { w_full = true, pl = o.trail_inset, trail } else nil,
-		}
-	end
-	return Tabs { value = o.value, label = locale.t("ds.git.pull_request") :: any, options = o.options, trail = trail, inset = o.inset }
-end
+local M = table.clone(Git)
+export type Line = Git.Line
+export type Pair = Git.Pair
+export type BlockCtx = Git.BlockCtx
+export type Block = Git.Block
 
 export type File = { path: string, status: string, add: number, del: number }
 
@@ -154,145 +37,9 @@ function M.file_row(f: File, check: Node?, label: string?, opts: { h: number?, p
 	}
 end
 
-function M.card(head: Node?, rows: { Node }, faded: ((i: number) -> boolean)?): Node
-	local items: { any } = {}
-	if head then
-		table.insert(items, head)
-	end
-	for i, r in rows do
-		if i > 1 or head then
-			table.insert(items, ui.div {
-				h = 1,
-				w_full = true,
-				shrink = 0,
-				bg = "$zeron.settings.rule",
-				aria_hidden = true,
-				opacity = if faded
-					then function(): number
-						return if faded(i) then 0 else 1
-					end
-					else nil,
-			})
-		end
-		table.insert(items, r)
-	end
-	return ui.column {
-		w_full = true,
-		rounded = M.RADIUS,
-		bg = material.pick("$zeron.settings.tint", "$zeron.settings.card"),
-		border = M.EDGE,
-		border_color = "$zeron.settings.edge",
-		overflow = "hidden",
-		table.unpack(items),
-	}
-end
-
-function M.rule(): Node
-	return ui.div { h = 1, w_full = true, shrink = 0, bg = "$zeron.settings.rule", aria_hidden = true }
-end
-
-export type FrameProps = { id: string?, fill: boolean?, padded: boolean?, [number]: Child }
-
-function M.frame(props: FrameProps): Node
-	local kids: { any } = {}
-	for _, c in ipairs(props :: any) do
-		table.insert(kids, c)
-	end
-	return ui.column {
-		id = props.id,
-		w_full = true,
-		h_full = if props.fill then true else nil,
-		min_h = if props.fill then 0 else nil,
-		px = if props.padded then "$space.4" else nil,
-		py = if props.padded then "$space.3" else nil,
-		rounded = M.RADIUS,
-		bg = material.pick("$zeron.settings.tint", "$zeron.settings.card"),
-		border = M.EDGE,
-		border_color = "$zeron.settings.edge",
-		overflow = "hidden",
-		table.unpack(kids),
-	}
-end
-
-function M.chevron(angle: () -> number, size: number?, duration: number?): Node
-	local d = size or 14
-	local folded = ui.computed(function(): boolean
-		return angle() ~= 0
-	end)
-	local box = ui.ref()
-	local last = folded:peek()
-	ui.effect(function()
-		local now = folded:get()
-		if now == last then
-			return
-		end
-		last = now
-		anime.animate(box, { rotate = { if now then 90 else -90, 0 }, duration = duration or 160, ease = "outQuart" })
-	end)
-	return ui.div {
-		ref = box,
-		w = d,
-		h = d,
-		shrink = 0,
-		items = "center",
-		justify = "center",
-		color = "$text.tertiary",
-		Icon {
-			name = function(): Icon.Name
-				return if folded:get() then "alt-arrow-right" else "alt-arrow-down"
-			end,
-			size = d,
-		},
-	}
-end
-
-local ListRow = require("@ds/list_row").ListRow
-local function Selectable(props: { row: Node, chosen: () -> boolean, label: string, on_click: () -> (), class: string?, rounded: any? }): Node
-	return ListRow {
-		class = props.class,
-		selected = props.chosen,
-		label = props.label,
-		on_click = props.on_click,
-		ui.row { w_full = true, relative = true, props.row },
-	}
-end
-
-function M.selectable(row: Node, chosen: () -> boolean, label: string, on_click: () -> (), class: string?): Node
-	return Selectable { row = row, chosen = chosen, label = label, on_click = on_click, class = class }
-end
-
-function M.faded(chosen: () -> number): (i: number) -> boolean
-	return function(i: number): boolean
-		local c = chosen()
-		return c == i or c == i - 1
-	end
-end
-
-function M.files_list(list: { File }, chosen: State<number>, head: Node?): Node
-	local rows: { Node } = {}
-	for i, f in list do
-		table.insert(rows, M.selectable(M.file_row(f), function()
-			return chosen:get() == i
-		end, f.path, function()
-			chosen:set(i)
-		end))
-	end
-	return M.card(head, rows, M.faded(function()
-		return chosen:get()
-	end))
-end
-
-function M.files_select(list: { File }, chosen: State<number>): Node
-	local options: { any } = {}
-	for i, f in list do
-		table.insert(options, { value = i, label = f.path, description = `+{f.add} −{f.del}` })
-	end
-	return Select { value = chosen, options = options, name = locale.t("ds.git.file") :: any, size = "sm", w_full = true }
-end
-
-export type Line = { kind: string, old: number?, new: number?, text: string }
-
-function M.parse(text: { string } | string, max: number?): { Line }
+-- Stop at the display limit without allocating a line table for an
+-- entire lockfile. Ignore file headers and a final newline.
+function M.parse(patch: string, limit: number): ({ Line }, boolean)
 	local out: { Line } = {}
 	local old, new = 0, 0
 	-- A combined diff's hunks (a conflict's, `diff --cc`:
@@ -302,9 +49,6 @@ function M.parse(text: { string } | string, max: number?): { Line }
 	-- neither side's, and left out.
 	local cols = 1
 	local function each(line: string)
-		if max and #out >= max then
-			return
-		end
 		local a, c = string.match(line, "^@@ %-(%d+),?%d* %+(%d+)")
 		local ats: string? = nil
 		if not a then
@@ -335,20 +79,28 @@ function M.parse(text: { string } | string, max: number?): { Line }
 			new += 1
 		end
 	end
-	if type(text) == "string" then
-		for line in string.gmatch(text .. "\n", "([^\n]*)\n") do
-			each(line)
-		end
-	else
-		for _, line in text do
-			each(line)
-		end
+	local at = if string.sub(patch, 1, 2) == "@@" then 1 else (string.find(patch, "\n@@", 1, true) or #patch) + 1
+	for _ = 1, limit do
+		if at > #patch then break end
+		local stop = string.find(patch, "\n", at, true) or #patch + 1
+		each(string.sub(patch, at, stop - 1))
+		at = stop + 1
 	end
-	return out
+	return out, at <= #patch
 end
 
-function M.line_key(l: Line): string
-	return if l.new then `n{l.new}` else `o{l.old}`
+function M.paint_request(path: string, source: any, lines: { Line }): any
+	local old, new, pairs = {}, {}, {}
+	for _, line in lines do
+		if line.old then table.insert(old, line.old) end
+		if line.new then table.insert(new, line.new) end
+	end
+	for _, pair in Git.pairs(lines) do
+		if pair.left and pair.right and pair.left.kind == "-" and pair.right.kind == "+" then
+			table.insert(pairs, { pair.left.old, pair.right.new })
+		end
+	end
+	return { path = path, oldText = source.oldText, newText = source.newText, oldLines = old, newLines = new, pairs = pairs }
 end
 
 local TAB = 4
@@ -370,11 +122,6 @@ local function expand(text: string): string
 	end
 	return table.concat(out)
 end
-M.expand = expand
-
-M.prefs = {
-	split = ui.persist("ds.git.diff_split", false),
-}
 
 -- A diff's lines coloured as their language is (ds/syntax: the editor's
 -- own highlighters), worked out once per list of lines, the first time
@@ -408,7 +155,7 @@ end
 -- The module owns the pump, rather than a virtual row: scrolling a row
 -- away must not cancel a file's unfinished highlighting forever.
 local fallback_jobs: { () -> boolean } = {}
-local fallback_wake = ui.state("git.fallback_wake", 0)
+local fallback_wake = ui.state("git.fork_fallback_wake", 0)
 ui.effect(function()
 	fallback_wake:get()
 	local function pump()
@@ -522,48 +269,10 @@ function M.paint(lines: { Line }, data: any)
 	M.paint_version:add(1)
 end
 
--- A diff side by side: each hunk's header, then its lines paired, what
--- was taken out on the left beside what was put in on the right, a line
--- unchanged on both. `at`: each side's index in `lines` (for its colours).
-export type Pair = { hunk: Line?, left: Line?, right: Line?, li: number?, ri: number? }
-function M.pairs(lines: { Line }): { Pair }
-	local out: { Pair } = {}
-	local dels: { number } = {}
-	local adds: { number } = {}
-	local function flush()
-		for k = 1, math.max(#dels, #adds) do
-			local li, ri = dels[k], adds[k]
-			table.insert(out, { left = if li then lines[li] else nil, right = if ri then lines[ri] else nil, li = li, ri = ri })
-		end
-		table.clear(dels)
-		table.clear(adds)
-	end
-	for i, l in lines do
-		if l.kind == "hunk" then
-			flush()
-			table.insert(out, { hunk = l })
-		elseif l.kind == "-" then
-			if #adds > 0 then
-				flush()
-			end
-			table.insert(dels, i)
-		elseif l.kind == "+" then
-			table.insert(adds, i)
-		else
-			flush()
-			table.insert(out, { left = l, right = l, li = i, ri = i })
-		end
-	end
-	flush()
-	return out
-end
-
 local NUM, SIGN = 36, 16
 function M.gutter(narrow: boolean?): number
 	return Inline.SLOT + (if narrow then NUM else NUM * 2) + SIGN
 end
-
-M.HUNK_H, M.LINE_H = 24, 22
 
 -- One line of the diff. With `on_comment`, the + shows in its slot at the
 -- line's start under the pointer, to say something about it.
@@ -615,42 +324,6 @@ local function code(l: Line, runs_of: { Run }?, shift: Shift?): Node
 		},
 	}
 end
-M.code = code
-
-local function mark_of(mark: (() -> string?)?): Node?
-	if not mark then
-		return nil
-	end
-	return ui.div {
-		class = "diff-mark",
-		absolute = true,
-		left = 0,
-		top = 0,
-		bottom = 0,
-		right = 0,
-		pointer_events = false,
-		aria_hidden = true,
-		opacity = function(): number
-			return if mark() then 1 else 0
-		end,
-		bg = function(): string
-			return if mark() == "lit" then "$zeron.diff.comment_wash" else "#00000000"
-		end,
-		ui.div {
-			class = "diff-mark-bar",
-			absolute = true,
-			left = 0,
-			top = 0,
-			bottom = 0,
-			w = ui.raw(2, "a comment's bar at the line's start"),
-			bg = "$accent",
-			opacity = function(): number
-				return if mark() == "lit" then 1 else 0.55
-			end,
-		},
-	}
-end
-M.mark_of = mark_of
 
 local function add_props(base: { [string]: any }, extra: { [string]: any }?, dragging: State<boolean>): { [string]: any }
 	if not extra then
@@ -708,7 +381,7 @@ local DiffLine = ui.component(function(props: { line: Line, narrow: boolean?, on
 	table.insert(numbers, ui.text { if l.kind == " " then "" else l.kind, w = SIGN, shrink = 0, align = "center", font = "$font.mono", text_size = "$font.size.sm", color = ink })
 	local kids: { Node } = numbers
 	table.insert(kids, code(l, props.runs, props.shift))
-	local mark = mark_of(props.mark)
+	local mark = Git.mark_of(props.mark)
 	if mark then
 		table.insert(kids, mark)
 	end
@@ -733,24 +406,6 @@ local DiffLine = ui.component(function(props: { line: Line, narrow: boolean?, on
 	return ui.row(row)
 end)
 M.DiffLine = DiffLine
-
-function M.hunk_row(l: Line): Node
-	local ranges, context = string.match(l.text, "^(@@ [^@]* @@)%s*(.*)$")
-	return ui.row {
-		class = "diff-hunk",
-		label = l.text,
-		w_full = true,
-		h = M.HUNK_H,
-		px = "$space.3",
-		gap = "$space.3",
-		items = "center",
-		bg = "$zeron.secondary.bg",
-		ui.text { ranges or l.text, literal = true, shrink = 0, font = "$font.mono", text_size = "$font.size.xs", color = "$text.tertiary" },
-		if context and context ~= ""
-			then ui.text { context, literal = true, shrink = 0, font = "$font.mono", text_size = "$font.size.xs", color = "$text.secondary" }
-			else nil,
-	}
-end
 
 -- A pair of lines side by side (`M.pairs`): each half its number, sign
 -- and text, on its own wash; a half with no line (a line only put in, or
@@ -827,7 +482,7 @@ local SplitLine = ui.component(function(props: { pair: Pair, left_runs: { Run }?
 		half(p.left, "left", props.left_runs, props.shift, ui.div { w = Inline.SLOT, shrink = 0 }),
 		ui.div { w = 1, shrink = 0, bg = "$zeron.settings.rule", aria_hidden = true },
 		half(r, "right", props.right_runs, props.shift, slot),
-		mark_of(props.mark),
+		Git.mark_of(props.mark),
 	}
 	for k, v in props.row or {} do
 		row[k] = v
@@ -835,444 +490,5 @@ local SplitLine = ui.component(function(props: { pair: Pair, left_runs: { Run }?
 	return ui.row(row)
 end)
 M.SplitLine = SplitLine
-
-export type BlockCtx = { inset: number, joined: boolean, reveal: Inline.Reveal? }
-
-export type Block = { kind: string, build: (ctx: BlockCtx) -> Node }
-
-export type Diff = {
-	narrow: boolean?,
-	after: ((key: string) -> { Block }?)?,
-	on_comment: ((key: string, line: Line) -> ())?,
-	reveal: Inline.Reveal?,
-	actions: Node?,
-	foot: Node?,
-}
-
-function M.diff_head(f: File, actions: Node?): Node
-	return ui.row {
-		w_full = true,
-		h = 40,
-		shrink = 0,
-		px = "$space.3",
-		gap = "$space.2",
-		items = "center",
-		Badge.FileStatus { status = f.status :: any },
-		FileIcon { name = string.match(f.path, "[^/]+$") or f.path, size = 16 },
-		FadeText { f.path, grow = 1, text_size = "$font.size.md", color = "$text.primary" },
-		Badge.DiffStat { added = f.add, removed = f.del },
-		actions,
-	}
-end
-
-function M.diff(f: File, list: { Line }, opts: Diff?): Node
-	local o: Diff = opts or {}
-	local room = ui.ref()
-	local inset = M.gutter(o.narrow)
-	local lines: { Node } = {}
-	for _, l in list do
-		if l.kind == "hunk" then
-			table.insert(lines, M.hunk_row(l))
-		else
-			local key = M.line_key(l)
-			table.insert(lines, DiffLine {
-				line = l,
-				narrow = o.narrow,
-				on_comment = if o.on_comment
-					then function()
-						(o.on_comment :: any)(key, l)
-					end
-					else nil,
-			})
-			local after = o.after
-			if after then
-				local slots = ui.computed(function(): { string }
-					local out: { string } = {}
-					for i, b in after(key) or {} do
-						table.insert(out, `{i}:{b.kind}`)
-					end
-					return out
-				end)
-				table.insert(
-					lines,
-					ui.each(slots, function(slot: string): Node
-						local i = tonumber(string.match(slot, "^(%d+)")) :: number
-						local b = (after(key) or {})[i]
-						if not b then
-							return ui.div {}
-						end
-						return ui.div {
-							w = function(): number
-								return (room.width or 600) - 16
-							end,
-							shrink = 0,
-							self = "start",
-							b.build({ inset = inset, joined = i > 1, reveal = o.reveal }),
-						}
-					end, {
-						key = function(slot: string): string
-							return slot
-						end,
-						w_full = true,
-					})
-				)
-			end
-		end
-	end
-	local rows: { Node } = {
-		ui.scroll_x {
-			id = "diff-lines",
-			ref = room,
-			w_full = true,
-			ui.column { id = "diff-content", min_w = "100%", py = "$space.1", table.unpack(lines) },
-		},
-	}
-	if o.foot then
-		table.insert(rows, o.foot)
-	end
-	return M.card(M.diff_head(f, o.actions), rows)
-end
-
-export type Check = { name: string, state: string, detail: string, link: string?, on_open: (() -> ())? }
-
-local function check_lead(state: string, size: number?): Node
-	if state == "passing" then
-		return M.glyph("check-circle", "success", size)
-	elseif state == "failing" then
-		return M.glyph("close-circle", "danger", size)
-	elseif state == "running" then
-		return M.glyph(progress.ProgressRing { size = if (size or 32) >= 32 then 16 else 14, tone = "neutral", label = locale.s("ds.git.running") }, nil, size)
-	end
-	return M.glyph("minus", nil, size)
-end
-
-local function check_row(c: Check): Node
-	local link = c.link or (if c.state == "failing" then locale.s("ds.git.see_what_failed") else locale.s("ds.git.log"))
-	return Settings.Row {
-		label = c.name,
-		description = c.detail,
-		lead = check_lead(c.state),
-		control = if link ~= "" then layout.Link { link, tone = "quiet", size = "sm", on_click = c.on_open } else nil,
-	}
-end
-M.check_row = check_row
-
-function M.checks(list: { Check }): Node
-	local rows: { Node } = {}
-	for _, c in list do
-		table.insert(rows, check_row(c))
-	end
-	return Settings.Group(rows :: any)
-end
-
-function M.checks_summary(list: { Check }): (string, string?, string)
-	local passed = 0
-	local failing: Check? = nil
-	local running: Check? = nil
-	local failed_n, running_n = 0, 0
-	for _, c in list do
-		if c.state == "passing" then
-			passed += 1
-		elseif c.state == "failing" then
-			failing = failing or c
-			failed_n += 1
-		elseif c.state == "running" then
-			running = running or c
-			running_n += 1
-		end
-	end
-	local called = if failing
-		then (if failed_n > 1
-			then locale.s("ds.git.check_failed_more", { name = (failing :: Check).name, n = tostring(failed_n - 1) })
-			else locale.s("ds.git.check_failed", { name = (failing :: Check).name }))
-		elseif running then (if running_n > 1
-			then locale.s("ds.git.check_running_more", { name = (running :: Check).name, n = tostring(running_n - 1) })
-			else locale.s("ds.git.check_running", { name = (running :: Check).name }))
-		else nil
-	local outcome = if failing then "danger" elseif running then "neutral" else "success"
-	return locale.s("ds.git.passed_of", { passed = tostring(passed), total = tostring(#list) }), called, outcome
-end
-
-export type ChecksBlock = { list: { Check }, open: State<boolean>, log: Node?, summary: string?, empty: string? }
-
-function M.checks_block(o: ChecksBlock): Node
-	local summary, called, outcome = M.checks_summary(o.list)
-	if o.summary then
-		summary, called, outcome = o.summary, nil, if #o.list == 0 then "none" else outcome
-	end
-	local open = o.open
-	local lead: Node
-	if outcome == "danger" then
-		lead = M.glyph("close-circle", "danger")
-	elseif outcome == "neutral" then
-		lead = M.glyph(progress.ProgressRing { size = 16, tone = "neutral", label = locale.s("ds.git.running") }, nil)
-	elseif outcome == "none" then
-		lead = M.glyph("minus", nil)
-	else
-		lead = M.glyph("check-circle", "success")
-	end
-	local rows: { Node } = {}
-	for _, c in o.list do
-		table.insert(rows, ui.div { h = 1, w_full = true, shrink = 0, bg = "$zeron.settings.rule", aria_hidden = true })
-		table.insert(rows, check_row(c))
-	end
-	if #o.list == 0 and o.empty then
-		table.insert(rows, ui.div { h = 1, w_full = true, shrink = 0, bg = "$zeron.settings.rule", aria_hidden = true })
-		table.insert(rows, ui.div { w_full = true, px = "$space.4", py = "$space.3", ui.text { o.empty, wrap = true, text_size = "$font.size.sm", color = "$text.secondary" } })
-	end
-	if o.log then
-		table.insert(rows, ui.div { w_full = true, px = "$space.4", pb = "$space.4", o.log })
-	end
-	local header = ui.button {
-		id = "checks-head",
-		label = if called
-			then locale.t("ds.git.checks_label_called", { summary = summary, called = called })
-			else locale.t("ds.git.checks_label", { summary = summary }),
-		expanded = open,
-		w_full = true,
-		h = 60,
-		px = "$space.4",
-		gap = "$space.3",
-		items = "center",
-		cursor = "pointer",
-		bg = "#00000000",
-		hover = { bg = "$hover" },
-		active = { bg = "#00000000" },
-		focus = { border = 0 },
-		on_click = function()
-			open:set(not open:peek())
-		end,
-		lead,
-		ui.column {
-			grow = 1,
-			min_w = 0,
-			items = "start",
-			gap = "$zeron.space.hair",
-			ui.text { locale.t("ds.git.checks"), text_size = "$font.size.md", line_height = "$font.line.md", weight = "$font.weight.medium", color = "$text.primary" },
-			FadeText {
-				if called then `{summary} · {called}` else summary,
-				literal = true,
-				w_full = true,
-				text_size = "$font.size.sm",
-				line_height = "$font.line.sm",
-				color = "$text.secondary",
-			},
-		},
-		M.chevron(function(): number
-			return if open:get() then 180 else 0
-		end, 16, 200),
-	}
-	local body = ui.column {
-		id = "checks-body",
-		w_full = true,
-		overflow = "hidden",
-		layout = "height",
-		layout_clip = true,
-		layout_duration = 200,
-		layout_ease = "outQuart",
-		ui.show(open, ui.column { w_full = true, table.unpack(rows) }),
-	}
-	return ui.column {
-		w_full = true,
-		rounded = M.RADIUS,
-		bg = material.pick("$zeron.settings.tint", "$zeron.settings.card"),
-		border = M.EDGE,
-		border_color = "$zeron.settings.edge",
-		overflow = "hidden",
-		header,
-		body,
-	}
-end
-
-function M.log(lines: { string }): Node
-	local rows: { Node } = {}
-	for _, s in lines do
-		table.insert(rows, ui.text { s, literal = true, font = "$font.mono", text_size = "$font.size.xs", line_height = "$font.line.sm", color = if string.match(s, "^FAIL") then "$zeron.tone.danger.ink" else "$text.secondary", wrap = true })
-	end
-	return ui.column {
-		w_full = true,
-		px = "$space.3",
-		py = "$space.2",
-		rounded = "$radius.md",
-		bg = "$zeron.secondary.bg",
-		table.unpack(rows),
-	}
-end
-
-export type Event = {
-	kind: "commits" | "comment" | "checks" | "review" | "merged",
-	at: number,
-	who: people.Who?,
-	commits: { any }?,
-	body: string?,
-	content: Node?,
-	where: string?,
-	on_where: (() -> ())?,
-	where_label: string?,
-	checks: { Check }?,
-	sha: string?,
-	verdict: string?,
-	verb: string?,
-}
-
-export type ActivityOpts = { branch: string?, base: string? }
-
-local LEAD = 24
-
-local function line(e: Event, what: string | Message, extra: Node?): Node
-	return ui.row {
-		w_full = true,
-		min_h = LEAD,
-		gap = "$space.1",
-		items = "center",
-		flex_wrap = true,
-		if e.who then people.name(e.who, "$font.size.sm") else nil,
-		ui.text { what, literal = true, text_size = "$font.size.sm", color = "$text.secondary" },
-		extra,
-		people.Timestamp { at = e.at, size = "sm", tone = "tertiary" },
-	}
-end
-
-local function note(...: Node): Node
-	return ui.column {
-		w_full = true,
-		px = "$space.3",
-		py = "$space.2",
-		gap = "$space.1",
-		rounded = "$radius.lg",
-		bg = material.pick("$zeron.settings.note", "$zeron.settings.card"),
-		border = 1,
-		border_color = "$zeron.settings.edge",
-		...,
-	}
-end
-
-local function said(e: Event): Node
-	return note(e.content or ui.text { e.body or "", literal = true, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.primary", wrap = true })
-end
-
-local function where_chip(e: Event): Node
-	local chip = Badge.Badge { e.where or "", mono = true }
-	if not e.on_where then
-		return chip
-	end
-	return ui.row {
-		role = "link",
-		label = e.where_label or (e.where or ""),
-		focusable = true,
-		cursor = "pointer",
-		shrink = 0,
-		rounded = "$radius.sm",
-		hover = { opacity = 0.8 },
-		focus = control.ring,
-		on_click = e.on_where,
-		chip,
-	}
-end
-
-local function event(e: Event, last: boolean, o: ActivityOpts): Node
-	local lead: Node
-	local body: Node
-	if e.kind == "commits" then
-		local commits = e.commits or {}
-		lead = M.glyph("git-commit", nil, LEAD)
-		local rows: { Node } = {}
-		for _, c in commits do
-			table.insert(rows, ui.row {
-				w_full = true,
-				gap = "$space.2",
-				items = "center",
-				ui.text { c.sha, literal = true, w = 60, shrink = 0, font = "$font.mono", text_size = "$font.size.xs", color = "$text.tertiary" },
-				FadeText { c.subject, grow = 1, text_size = "$font.size.sm", color = "$text.primary" },
-			})
-		end
-		body = ui.column {
-			w_full = true,
-			gap = "$space.2",
-			line(
-				e,
-				e.verb
-					or (if o.branch
-						then locale.t("ds.git.pushed_to", { n = tostring(#commits), branch = o.branch })
-						else locale.t("ds.git.pushed", { n = tostring(#commits) }))
-			),
-			note(table.unpack(rows)),
-		}
-	elseif e.kind == "comment" then
-		local who = e.who or { id = "someone", name = locale.s("ds.git.someone") }
-		lead = people.face(who, LEAD)
-		local parts: { Node } = {
-			if e.where
-				then line(e, e.verb or locale.t("ds.git.commented_on"), where_chip(e))
-				else line(e, e.verb or locale.t("ds.git.commented")),
-		}
-		if (e.body and e.body ~= "") or e.content then
-			table.insert(parts, said(e))
-		end
-		body = ui.column { w_full = true, gap = "$space.2", table.unpack(parts) }
-	elseif e.kind == "checks" then
-		local summary, called, outcome = M.checks_summary(e.checks or {})
-		lead = if outcome == "danger"
-			then M.glyph("close-circle", "danger", LEAD)
-			elseif outcome == "neutral" then M.glyph(progress.ProgressRing { size = 14, tone = "neutral", label = locale.s("ds.git.running") }, nil, LEAD)
-			else M.glyph("check-circle", "success", LEAD)
-		body = line(
-			e,
-			if called
-				then locale.t("ds.git.checks_ran_called", { sha = e.sha or "", summary = summary, called = called })
-				else locale.t("ds.git.checks_ran", { sha = e.sha or "", summary = summary }),
-			nil
-		)
-	elseif e.kind == "review" then
-		local who = e.who or { id = "someone", name = locale.s("ds.git.someone") }
-		lead = people.face(who, LEAD)
-		local verb = e.verb
-			or (if e.verdict == "approved"
-				then locale.t("ds.git.approved")
-				elseif e.verdict == "changes" then locale.t("ds.git.asked_for_changes")
-				else locale.t("ds.git.commented"))
-		local first = line(e, verb, Badge.Review { state = e.verdict :: any, size = "sm" })
-		if (e.body and e.body ~= "") or e.content then
-			body = ui.column { w_full = true, gap = "$space.2", first, said(e) }
-		else
-			body = first
-		end
-	else
-		lead = M.glyph("pull-request", "success", LEAD)
-		body = line(e, e.verb or (if o.base then locale.t("ds.git.merged_into", { base = o.base }) else locale.t("ds.git.merged")))
-	end
-	return ui.row {
-		class = "git-event",
-		w_full = true,
-		gap = "$space.3",
-		items = "start",
-		pb = if last then 0 else "$space.4",
-		ui.div { w = LEAD, h = LEAD, shrink = 0, rounded = "$radius.full", bg = "$zeron.window", items = "center", justify = "center", lead },
-		ui.column { grow = 1, min_w = 0, body },
-	}
-end
-
-function M.activity(events: { Event }, opts: ActivityOpts?): Node
-	local o = opts or {}
-	local rows: { Node } = {}
-	for i, e in events do
-		table.insert(rows, event(e, i == #events, o))
-	end
-	return ui.column {
-		w_full = true,
-		relative = true,
-		ui.div {
-			absolute = true,
-			left = LEAD / 2 - 0.5,
-			top = LEAD / 2,
-			bottom = LEAD / 2,
-			w = 1,
-			bg = "$zeron.settings.rule",
-			pointer_events = "none",
-			aria_hidden = true,
-		},
-		table.unpack(rows),
-	}
-end
 
 return M

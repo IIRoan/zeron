@@ -2,7 +2,6 @@
 
 local Changes = require("./ui/git_changes")
 local git = require("./ui/git")
-local Badge = require("@ds/badge")
 local Button = require("@ds/button")
 local IconButton = require("@ds/icon_button").IconButton
 local Checkbox = require("@ds/checkbox")
@@ -11,8 +10,6 @@ local SplitButton = require("@ds/split_button")
 local EmptyState = require("@ds/empty_state")
 local FadeText = require("@ds/fade_text")
 local Dialog = require("@ds/dialog").Dialog
-local Menu = require("@ds/menu")
-local Glass = require("@ds/glass")
 local people = require("@ds/people")
 local progress = require("@ds/progress")
 local banner = require("@ds/banner")
@@ -43,7 +40,6 @@ return function(zeron: any, Repo: any, words: any)
 		local diff_offset = ui.use_state(0)
 		local discard_open = ui.use_state(false)
 		local discard_paths = ui.use_state({} :: { string })
-		local push_after = ui.use_state(false)
 
 		local function status(): any
 			return m.status:get()

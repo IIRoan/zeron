@@ -16,14 +16,12 @@ local Button = require("@ds/button")
 local Icon = require("@ds/icon")
 local IconButton = require("@ds/icon_button").IconButton
 local TextArea = require("@ds/text_area")
-local TextField = require("@ds/text_field")
 local Text = require("@ds/text")
 local Select = require("@ds/select")
 local Switch = require("@ds/switch")
 local SearchField = require("@ds/search_field")
 local control = require("@ds/control")
 local Markdown = require("@ds/markdown")
-local PanelHome = require("@ds/panel_home")
 local EmptyState = require("@ds/empty_state")
 local banner = require("@ds/banner")
 local progress = require("@ds/progress")
@@ -144,21 +142,13 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					resolve(nil)
 					return
 				end
-				pulls.repository(cwd):after(function(repo: string)
-					pulls.for_branch(repo, b):after(function(pr: any)
-						if pr then
+				pulls.folder(cwd):after(function(folder: any)
+					pulls.for_branch(folder.preferred, b):after(function(pr: any)
+						if pr or folder.own == folder.preferred then
 							resolve(pr)
-							return
+						else
+							pulls.for_branch(folder.own, b):after(resolve, reject)
 						end
-						pulls.repositories(cwd):after(function(list: { string })
-							if list[1] and list[1] ~= repo then
-								pulls.for_branch(list[1], b):after(resolve, reject)
-							else
-								resolve(nil)
-							end
-						end, function()
-							resolve(nil)
-						end)
 					end, reject)
 				end, reject)
 			end
@@ -207,9 +197,9 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 				failed = why or "failed"
 				settle()
 			end)
-			pulls.submodules(cwd):after(function(subs: { any })
-				last = #subs
-				for i, sub in subs do
+			pulls.folder(cwd):after(function(folder: any)
+				last = #folder.subs
+				for i, sub in folder.subs do
 					waiting += 1
 					head(`{cwd}/{sub.path}`, function(b: string?)
 						if not b or BASES[b] then
@@ -494,11 +484,11 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			local found = checkout:get()
 			return if found then zeron.s("ask.none_on_branch", { branch = found.branch }) else zeron.s("ask.no_chat")
 		end
-		local function chats(): { any }
+		local chats = ui.computed(function(): { any }
 			return ask.chats(url, checkout:get())
-		end
+		end)
 		local function chat(): { id: string, title: string }?
-			local list = chats()
+			local list = chats:get()
 			local want = target:get()
 			for _, c in list do
 				if c.id == want then
@@ -671,9 +661,8 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			return Settings.Section { title = zeron.s("overview.title"), git.frame { id = "pr-review-overview", padded = true, body } }
 		end
 		-- (Fork.) An AI review: a model you choose with the composer's picker
-		-- reviews the change in a chat of its own (started in the checkout of
-		-- the chat asked here), and what it finds is posted on GitHub as one
-		-- review of line comments. `reload`: the page again, once posted.
+		-- reviews the PR checkout in a separate chat. Its findings go to
+		-- GitHub as one review. Reload the page once posted.
 		local catalog: any = nil
 		local function ai_review(reload: () -> ()): Node
 			-- (An app without the fork's grant has no list: an empty picker,
@@ -744,7 +733,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 				last = s
 			end)
 			local function start()
-				local d, c, m = pr:peek(), chat(), chosen()
+				local d, m = pr:peek(), chosen()
 				if not d or not available() then
 					zeron.toast(hint())
 					return
@@ -764,7 +753,6 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					model = string.match(m.value, "^[^/]+/(.+)$") or m.value,
 					effort = if fits then e else nil,
 					label = m.label,
-					from = c and c.id,
 					checkout = checkout:peek(),
 				})
 				if not fresh then
@@ -978,14 +966,14 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		-- Which chat is asked: the branch's (newest first), chosen among them.
 		local function who(): Node
 			return ui.presence(function(): string
-				return if #chats() > 1 then "pick" else "one"
+				return if #chats:get() > 1 then "pick" else "one"
 			end, function(key: string): Node
 				if key == "pick" then
 					return Select {
 						value = target,
 						options = function(): { any }
 							local out = {}
-							for _, c in chats() do
+							for _, c in chats:get() do
 								table.insert(out, { value = c.id, label = c.title, icon = "chat-round-line" })
 							end
 							return out
@@ -1825,8 +1813,9 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 				end
 			end
 			for _, path in order do
-				pulls.repositories(path):after(function(list: { string })
-					of[path] = list
+				pulls.folder(path):after(function(folder: any)
+					of[path] = { folder.own }
+					for _, sub in folder.subs do table.insert(of[path], sub.repo) end
 					publish()
 				end, publish)
 			end

@@ -16,7 +16,6 @@ local ListRow = require("@ds/list_row").ListRow
 local motion = require("@ds/motion")
 local Dialog = require("@ds/dialog").Dialog
 local TextField = require("@ds/text_field")
-local Icon = require("@ds/icon")
 local people = require("@ds/people")
 local progress = require("@ds/progress")
 local banner = require("@ds/banner")

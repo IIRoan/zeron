@@ -25,13 +25,13 @@ return function(zeron: any, pulls: any)
 		end
 
 		local projects = zeron.projects()
-		local ids = {}
+		local candidates = {}
 		for id, project in projects do
 			if project.here and project.path and project.path ~= "" then
-				table.insert(ids, id)
+				table.insert(candidates, { id = id, path = project.path, root = true })
 			end
 		end
-		table.sort(ids)
+		table.sort(candidates, function(a, b) return a.id < b.id end)
 		-- Prefer an existing checkout even if an earlier clone also matched.
 		local fallback = nil
 		local function inspect(id: string, root: string, skip: () -> ())
@@ -53,10 +53,6 @@ return function(zeron: any, pulls: any)
 
 		-- Visit project roots in stable order, then matching submodules.
 		-- Recheck each submodule's own remote before using its worktrees.
-		local candidates = {}
-		for _, id in ids do
-			table.insert(candidates, { id = id, path = projects[id].path, root = true })
-		end
 		local function try(i: number)
 			local candidate = candidates[i]
 			if not candidate then
@@ -66,25 +62,16 @@ return function(zeron: any, pulls: any)
 			local function skip()
 				try(i + 1)
 			end
-			local function collect(subs: { any })
-				for _, sub in subs do
-					if matches(sub.repo) and string.sub(sub.path, 1, 1) ~= "/"
-						and not table.find(string.split(sub.path, "/"), "..") then
-						table.insert(candidates, { id = candidate.id, path = `{candidate.path}/{sub.path}`, root = false })
-					end
-				end
-				skip()
-			end
-			pulls.repositories(candidate.path):after(function(names: { string })
-				if matches(names[1]) then
+			pulls.folder(candidate.path):after(function(folder: any)
+				if matches(folder.own) then
 					inspect(candidate.id, candidate.path, skip)
 					return
 				end
 				if candidate.root then
-					for _, name in names do
-						if matches(name) then
-							pulls.submodules(candidate.path):after(collect, skip)
-							return
+					for _, sub in folder.subs do
+						if matches(sub.repo) and string.sub(sub.path, 1, 1) ~= "/"
+							and not table.find(string.split(sub.path, "/"), "..") then
+							table.insert(candidates, { id = candidate.id, path = `{candidate.path}/{sub.path}`, root = false })
 						end
 					end
 				end

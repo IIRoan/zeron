@@ -191,9 +191,8 @@ return function(zeron: any, pulls: any)
 			for _, p in parts_of({ where = q.where, snippet = q.snippet, lang = q.lang }) do
 				table.insert(parts, p)
 			end
-			for _, c in q.comments or {} do
-				local body = string.gsub(c.body or "", "\n", "\n> ")
-				table.insert(parts, `> **@{c.login}:** {body}`)
+			for _, line in quoted(q.comments) do
+				table.insert(parts, line)
 			end
 			table.insert(parts, FIX)
 			return table.concat(parts, "\n\n")
@@ -593,8 +592,7 @@ return function(zeron: any, pulls: any)
 		end)
 	end
 
-	-- Starts one: `o` { harness, model (its id), effort?, label, from (the
-	-- chat whose checkout it reads) }. False when one is already going.
+	-- Starts one: `o` { harness, model (its id), effort?, label, checkout }. False when one is already going.
 	function M.ai_review(pr: any, o: any): boolean
 		for _, e in list_now() do
 			local s = M.status(e)
@@ -602,7 +600,7 @@ return function(zeron: any, pulls: any)
 				return false
 			end
 		end
-		local s = o.checkout or zeron.sessions()[o.from] or {}
+		local s = o.checkout
 		local prompt = first_prompt(pr, s, ai_prompt(pr))
 		local id = `{os.time()}-{math.random(1, 1000000)}`
 		here[id] = true

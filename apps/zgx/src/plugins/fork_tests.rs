@@ -122,35 +122,31 @@ fn chat_usage_keeps_project_identity_and_shows_delegation_details() {
     assert_eq!(app.error(), None);
 }
 
-/// The fork's plugins that use the SDK carry upstream's own unchanged
-/// (plugins-sdk/zeron.luau stays upstream's) and the fork's addition beside
-/// it (plugins-fork/fork_sdk.luau), byte for byte. Linux Workbench replaces
-/// screens and uses neither. Each carries the fork's motion
-/// (plugins-fork/fork_motion.luau) too, Linux Workbench in its ui/. Fix with
-/// `for d in apps/zgx/plugins-fork/*/; do [ -f "$d/zeron.luau" ] && cp apps/zgx/plugins-sdk/zeron.luau apps/zgx/plugins-fork/fork_sdk.luau apps/zgx/plugins-fork/fork_motion.luau "$d"; done; cp apps/zgx/plugins-fork/fork_motion.luau apps/zgx/plugins-fork/linux-workbench/ui/`.
+/// Independent packages carry only the shared modules they use.
+/// Refresh the copies with scripts/sync-zgx-fork.py.
 #[test]
 fn fork_plugins_carry_the_sdk_and_its_fork_addition() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let sdk = std::fs::read(root.join("plugins-sdk/zeron.luau")).unwrap();
-    let addition = std::fs::read(dir().join("fork_sdk.luau")).unwrap();
-    let motion = std::fs::read(dir().join("fork_motion.luau")).unwrap();
-    let mut stale = Vec::new();
-    let copy = dir().join("linux-workbench/ui/fork_motion.luau");
-    if std::fs::read(&copy).ok().as_ref() != Some(&motion) {
-        stale.push(copy.strip_prefix(root).unwrap().display().to_string());
-    }
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins-sdk/zeron.luau");
+    let check = |copy: &Path, source: &Path| {
+        assert!(std::fs::read(copy).unwrap() == std::fs::read(source).unwrap(), "stale {}", copy.display());
+    };
     for id in FORK_PLUGINS {
+        let plugin = dir().join(id);
         if *id == "linux-workbench" {
+            check(&plugin.join("ui/fork_motion.luau"), &dir().join("fork_motion.luau"));
             continue;
         }
-        for (name, canonical) in [("zeron.luau", &sdk), ("fork_sdk.luau", &addition), ("fork_motion.luau", &motion)] {
-            let copy = dir().join(id).join(name);
-            if std::fs::read(&copy).ok().as_ref() != Some(canonical) {
-                stale.push(copy.strip_prefix(root).unwrap().display().to_string());
+        check(&plugin.join("zeron.luau"), &sdk);
+        if *id != "pr-review" {
+            for name in ["fork_sdk.luau", "fork_motion.luau"] {
+                check(&plugin.join(name), &dir().join(name));
             }
         }
+        if matches!(*id, "windows-vm" | "project-services" | "project-sandbox") {
+            check(&plugin.join("fork_project.luau"), &dir().join("fork_project.luau"));
+        }
     }
-    assert!(stale.is_empty(), "stale or missing SDK copies in fork plugins: {stale:?}");
+    check(&dir().join("project-services/ui/context_menu.luau"), &dir().join("zeron-git/ui/context_menu.luau"));
 }
 
 /// `script` run in a window of its own, the named fork files beside it: it
@@ -376,7 +372,12 @@ assert(ask.of(pr.url)[1].reply == "Both answered." and ask.of(pr.url)[2].kind ==
 fn pr_review_starts_one_chat_in_the_matching_worktree_and_keeps_the_first_answer() {
     run_luau(
         "pr-review-start",
-        &[("pr-review/ask.luau", "ask.luau"), ("pr-review/checkout.luau", "checkout.luau")],
+        &[
+            ("pr-review/ask.luau", "ask.luau"),
+            ("pr-review/checkout.luau", "checkout.luau"),
+            ("pr-review/pulls.luau", "pulls.luau"),
+            ("pr-review/github.luau", "github.luau"),
+        ],
         r#"
 local kept, listeners, sessions, made, sent = {}, {}, {}, {}, {}
 local accept, reject
@@ -402,13 +403,27 @@ local zeron = {
     reason = tostring,
     on = function(event, fn) listeners[event] = fn end,
 }
-local pulls = {
-    repositories = function(path)
-        if path == "/repo/lib" then return ok({ "O/Lib" }) end
-        return ok({ "O/R", "O/Lib" })
-    end,
-    submodules = function() return ok({ {repo = "O/Lib", path = "lib"} }) end,
-}
+zeron.db = { exec = function() return ok(true) end }
+local get_tree = zeron.run
+local initialized, remotes = true, 0
+zeron.run = function(program, args, opts)
+    local lib = opts.cwd == "/repo/lib"
+    if args[1] == "remote" then
+        remotes += 1
+        local repo = if lib and initialized then "O/Lib" else "O/R"
+        return ok({status = 0, stdout = "upstream https://github.com/base/main.git\norigin git@github.com:" .. repo .. ".git"})
+    elseif args[1] == "config" then
+        return ok({status = 0, stdout = if lib then "" else "submodule.lib.path lib\nsubmodule.lib.url ../Lib.git"})
+    elseif lib then
+        assert(initialized and args[1] == "worktree")
+        return ok({status = 0, stdout = "worktree /repo/lib\0branch refs/heads/not-checked-out\0\0"})
+    end
+    return get_tree(program, args, opts)
+end
+local pulls = require("./pulls")(zeron, {})
+pulls.folder("/repo"):after(function(f)
+    assert(f.preferred == "base/main" and f.own == "O/R" and f.subs[1].repo == "O/Lib")
+end)
 local ask = require("./ask")(zeron, pulls)
 local pr = { url = "https://github.com/o/r/pull/899", headRefName = "task/TS-1705", number = 899 }
 local found
@@ -441,14 +456,11 @@ pr.headRepo = "other/fork"
 ask.checkout(pr, function(c) found = c end)
 assert(not found)
 pr.headRepo = "o/lib"
-zeron.run = function(_, _, opts)
-    assert(opts.cwd == "/repo/lib")
-    return ok({status = 0, stdout = "worktree /repo/lib\0branch refs/heads/not-checked-out\0\0"})
-end
 ask.checkout(pr, function(c) found = c end)
-assert(found and found.cwd == "/repo/lib" and not found.prepare)
+assert(found and found.cwd == "/repo/lib" and not found.prepare and remotes == 2)
 -- An uninitialized submodule sees the parent Git repository.
-pulls.repositories = function() return ok({ "O/R", "O/Lib" }) end
+initialized = false
+pulls.forget()
 ask.checkout(pr, function(c) found = c end)
 assert(not found)
 "#,
@@ -505,7 +517,7 @@ local x = can["src/x.rs"]
 assert(x.R10 and x.L10 and x.L11 and x.L12 and x.R11 and x.R12 and x.R13 and x.L13)
 assert(not x.R14 and not x.L14 and not x.R9 and can["new.txt"].R2 and not can["new.txt"].L1)
 local pr = { url = "https://github.com/o/r/pull/7", number = 7, title = "Add x", id = "PR_1", headRefName = "feat/x", baseRefName = "main", headRefOid = "h1", baseRefOid = "b1" }
-local choice = { harness = "codex", model = "gpt-x", effort = "high", label = "GPT X", from = "a" }
+local choice = { harness = "codex", model = "gpt-x", effort = "high", label = "GPT X", checkout = zeron.sessions().a }
 assert(ask.ai_review(pr, choice))
 assert(not ask.ai_review(pr, choice), "one at a time")
 local m = made[1]
@@ -544,7 +556,6 @@ e = ask.latest(pr.url, "ai_review")
 assert(ask.status(e) == "posted" and e.posted.n == 0 and e.posted.off == 3)
 -- (An answer with no findings in it: said, nothing posted.)
 refuse = false
-choice.from = nil
 choice.checkout = { project = "p", cwd = "/linked tree", device = "d" }
 assert(ask.ai_review(pr, choice))
 assert(made[3].cwd == "/linked tree" and made[3].project == "p")
@@ -1044,7 +1055,15 @@ fn a_long_diff_line_scrolls_sideways_to_its_end() {
 require("@ds").setup()
 local Changes = require("./ui/git_changes")
 local git = require("./ui/git")
-local lines = git.parse({ "@@ -1,1 +1,1 @@", "-short", "+begin_" .. string.rep("very_long_identifier_", 30) .. "_end" }, 100)
+local patch = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,1 +1,1 @@\n-short\n+begin_" .. string.rep("very_long_identifier_", 30) .. "_end\n"
+local lines, cut = git.parse(patch, 3)
+assert(#lines == 3 and not cut)
+local partial, more = git.parse(patch, 2)
+assert(#partial == 2 and more)
+local request = git.paint_request("x", {oldText = "before", newText = "after"}, lines)
+assert(request.oldLines[1] == 1 and request.newLines[1] == 1 and request.pairs[1][2] == 1)
+local conflict = git.parse("@@@ -3,1 -4,1 +5,1 @@@\n -other parent\n++added", 3)
+assert(#conflict == 2 and conflict[2].new == 5 and conflict[2].text == "added")
 local View = ui.component(function(): Node
 	return Changes.list { id = "t", bare = true, columns = 1, files = { Changes.file("a.ts", "modified", 1, 1) }, lines = function() return lines end }
 end)

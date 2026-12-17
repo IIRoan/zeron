@@ -22,7 +22,8 @@ implementation); agents use the same through MCP (`service_*`, `sandbox_*`,
 ## The SDK and the fork's addition
 
 A plugin that uses the SDK carries `zeron.luau`, a byte-for-byte copy of
-upstream's `plugins-sdk/zeron.luau`, and `fork_sdk.luau`, a copy of
+upstream's `plugins-sdk/zeron.luau`. Plugins using the fork API also carry
+`fork_sdk.luau`, a copy of
 `plugins-fork/fork_sdk.luau` (`src/plugins/fork_tests.rs` checks both):
 
 ```lua
@@ -47,7 +48,7 @@ and stage the plugin copies. Use `--check` to verify them without writing.
 
 ## Motion
 
-Each plugin also carries `fork_motion.luau`, a copy of
+Each plugin except PR Review carries `fork_motion.luau`, a copy of
 `plugins-fork/fork_motion.luau` (Linux Workbench's in its `ui/`; the same
 test checks them). Whatever moves content uses it, so it moves as Zeron's
 own lists and panels do (`@ds/motion`'s pace and ease, and Reduce motion):

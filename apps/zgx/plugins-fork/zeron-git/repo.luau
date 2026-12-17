@@ -387,28 +387,11 @@ return function(zeron: any)
 				end
 				m.diff_cache[key] = {}
 				m.call("diff", { a = c.a, b = c.b, path = f.path, old = f.old }, 60):after(function(d: any)
-					local lines: { string } = {}
-					local started = false
-					for line in string.gmatch((d.text or "") .. "\n", "([^\n]*)\n") do
-						if not started and string.sub(line, 1, 2) == "@@" then
-							started = true
-						end
-						if started then
-							table.insert(lines, line)
-						end
-					end
-					if lines[#lines] == "" then
-						table.remove(lines)
-					end
-					local parsed=gitds.parse(lines,MAX_LINES)
-					done({lines=parsed,cut=d.cut or #lines>MAX_LINES})
-					if d.oldText~=nil and d.newText~=nil then
-						local old,new,pairs={},{},{}
-						for _,line in parsed do if line.old then table.insert(old,line.old) end;if line.new then table.insert(new,line.new) end end
-						for _,pair in gitds.pairs(parsed) do
-							if pair.left and pair.right and pair.left.kind=="-" and pair.right.kind=="+" then table.insert(pairs,{pair.left.old,pair.right.new}) end
-						end
-						zeron.workbench("HighlightGitDiff",{session=id},{path=f.path,oldText=d.oldText,newText=d.newText,oldLines=old,newLines=new,pairs=pairs}):after(function(paint: any)
+					local parsed, cut = gitds.parse(d.text or "", MAX_LINES)
+					done({ lines = parsed, cut = d.cut or cut })
+					if d.oldText ~= nil and d.newText ~= nil then
+						local request = gitds.paint_request(f.path, d, parsed)
+						zeron.workbench("HighlightGitDiff", { session = id }, request):after(function(paint: any)
 							gitds.paint(parsed,paint);m.diffs:add(1)
 						end,function(err: any) print(`git highlighting: {err}`) end)
 					end

@@ -28,19 +28,7 @@ local function status(row: any,repository: any): (string,string)
         elseif value=="renamed" or value=="copied" then "$accent" else "$warning"
     return letter,color
 end
--- A diff is read to its first MAX_LINES lines, never split whole: a
--- lockfile's, split whole twice, ran the plugin out of memory.
-local MAX_LINES=10000
-local function patch_lines(text: string): {any}
-    local lines={}
-    local at=if string.sub(text,1,2)=="@@" then 1 else (string.find(text,"\n@@",1,true) or #text)+1
-    while at<=#text and #lines<MAX_LINES do
-        local stop=string.find(text,"\n",at,true) or #text+1
-        table.insert(lines,string.sub(text,at,stop-1))
-        at=stop+1
-    end
-    return git.parse(lines,MAX_LINES)
-end
+local MAX_LINES = 10000
 -- Two patches' lines alike, their hunks' headers aside: the engine writes
 -- a one-line side's count (`+1,1`) where git leaves it out (`+1`).
 local function same_lines(a: {any},b: {any}?): boolean
@@ -82,7 +70,6 @@ return function(zeron: any,Repo: any)
             branch_info:set(if s then {session=m.id,device=device,cwd=cwd,branch=s.branch,upstream=s.upstream,
                 remote=s.remote,remote_url=s.remote_url,pushed=s.pushed,ahead=s.ahead,behind=s.behind,base=s.base,base_ahead=s.base_ahead,head=s.oid} else nil)
         end)
-        local paint_status=ui.state(`git.{m.id}.highlight_status`,"idle")
         local diff_cache: any=nil;local diff_version=ui.use_state(0);local last="";local diff_row=""
         ui.after(0,function() w.refresh();w.load_details() end)
         local previous_repository=w.repository:peek()
@@ -198,26 +185,25 @@ return function(zeron: any,Repo: any)
             w.call("GetCheckoutChangeDiff",{path=row.file.path,staged=row.group=="staged"}):after(function(result: any)
                 if last~=key then return end
                 diff_row=row.key
-                diff_cache=patch_lines(result.patch or "");diff:set({truncated=result.truncated,checksum=result.checksum});diff_version:add(1)
+                local cut
+                diff_cache, cut = git.parse(result.patch or "", MAX_LINES)
+                diff:set({truncated = result.truncated or cut, checksum = result.checksum})
+                diff_version:add(1)
                 -- (A conflict has no index side to read: Git refuses it.)
-                if conflict(row.file) then paint_status:set("plain");return end
+                if conflict(row.file) then return end
                 -- Optional full texts come from the same captured tree pair.
                 -- A racing change leaves the engine patch intact and falls
                 -- back to independent old/new line lexers.
                 local context=w.context();local cwd=context.scope.cwd .. (if repo~="" then "/" .. repo else "")
-                paint_status:set("reading sources")
                 zeron.service(context.scope.device):call("selection_diff",{cwd=cwd,path=row.file.path,old=row.file.oldPath,staged=row.group=="staged"}):after(function(source: any)
-                    if last~=key or not source.oldText or not source.newText then paint_status:set("stale or binary");return end
-                    local parsed=patch_lines(source.text or "")
-                    if not same_lines(parsed,diff_cache) then paint_status:set("snapshot changed");return end
-                    local old,new,pairs={},{},{}
-                    for _,line in parsed do if line.old then table.insert(old,line.old) end;if line.new then table.insert(new,line.new) end end
-                    for _,pair in git.pairs(parsed) do if pair.left and pair.right and pair.left.kind=="-" and pair.right.kind=="+" then table.insert(pairs,{pair.left.old,pair.right.new}) end end
-                    paint_status:set("highlighting")
-                    zeron.workbench("HighlightGitDiff",context,{path=row.file.path,oldText=source.oldText,newText=source.newText,oldLines=old,newLines=new,pairs=pairs}):after(function(paint: any)
-                        if last==key then git.paint(diff_cache,paint);diff_version:add(1);paint_status:set("ready") end
-                    end,function(e: any) paint_status:set(tostring(e));print(`git highlighting: {e}`) end)
-                end,function(e: any) paint_status:set(tostring(e));print(`git diff sources: {e}`) end)
+                    if last ~= key or not source.oldText or not source.newText then return end
+                    local parsed = git.parse(source.text or "", MAX_LINES)
+                    if not same_lines(parsed, diff_cache) then return end
+                    local request = git.paint_request(row.file.path, source, parsed)
+                    zeron.workbench("HighlightGitDiff", context, request):after(function(paint: any)
+                        if last==key then git.paint(diff_cache,paint);diff_version:add(1) end
+                    end,function(e: any) print(`git highlighting: {e}`) end)
+                end,function(e: any) print(`git diff sources: {e}`) end)
             end,function(e: any) if last==key then w.error:set(tostring(e)) end end)
         end)
         -- A conflict resolved with one side, asked first (the old app's

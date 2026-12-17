@@ -2,11 +2,8 @@
 
 local IconButton = require("@ds/icon_button").IconButton
 local git = require("./ui/git")
-local Menu = require("@ds/menu")
-local Glass = require("@ds/glass")
 local Dropdown = require("@ds/dropdown")
 local Dialog = require("@ds/dialog").Dialog
-local TextField = require("@ds/text_field")
 local EmptyState = require("@ds/empty_state")
 local progress = require("@ds/progress")
 local Branches=require("./branches")
