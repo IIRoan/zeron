@@ -1351,7 +1351,7 @@ return function(zeron: any, Repo: any, words: any)
 				if not panel then
 					return
 				end
-				local h = model.history:peek()
+				local h = model.history and model.history:peek()
 				for _, x in (h and h.commits) or {} do
 					if x.sha == p then
 						Repo.open_commit(panel, model.id, x)

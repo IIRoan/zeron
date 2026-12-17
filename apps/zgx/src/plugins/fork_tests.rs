@@ -84,6 +84,32 @@ fn every_fork_plugin_loads_into_the_shell() {
     assert!(said.iter().any(|(_, words)| words.contains("boom")), "a broken plugin wasn't told: {said:?}");
 }
 
+#[test]
+fn disabled_git_history_preserves_commit_tabs_and_handles_restored_history() {
+    let entry = bundled("zeron-git").join("test-history.luau");
+    std::fs::write(&entry, r#"
+local z = { s = function(k) return k end }
+local repo = require("./repo")(z)
+local View = require("./view")(z, repo, function() return {} end)
+local opened = {}
+local panel = { open_tab = function(tab) table.insert(opened, tab) end }
+repo.open_tab(panel, "s", "history")
+repo.open_tab(panel, "s", "changes")
+repo.open_commit(panel, "s", { sha = "abc", subject = "Commit" })
+assert(#opened == 2 and opened[1].kind == "git-changes")
+assert(opened[2].kind == "git-commit" and opened[2].data.commit.sha == "abc")
+return View { view = "history", tab = { data = { session = "s" } } }
+"#).unwrap();
+    let ui = Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/app.luau");
+    let mut app = TestApp::new(move |runtime| {
+        super::lend_design_system(ScriptHost::new(runtime, entry.clone()), &ui)
+    });
+    app.ui.scene.borrow_mut().resize(700., 500.);
+    app.frames(10);
+    assert_eq!(app.error(), None);
+    assert!(shows(&mut app, "History is off"), "{}", app.tree());
+}
+
 /// The Linux Workbench replaces eight of Zeron's screens with the fork's
 /// layout, kept in step with upstream's own (three-way merged): with a chat
 /// open its panel, page, sidebar and files all run, and none may fail.

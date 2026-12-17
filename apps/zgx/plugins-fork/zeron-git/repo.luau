@@ -44,7 +44,7 @@ local MAX_LINES = 2000
 
 return function(zeron: any)
 	local gitds = require("./ui/git")
-	local M = {}
+	local M = { HISTORY = false }
 
 	function M.problem(err: any): Problem
 		local text = if type(err) == "table" and err.message then tostring(err.message) else tostring(err)
@@ -127,13 +127,6 @@ return function(zeron: any)
 			act_problem = ui.state(`git.{id}.act_problem`, nil :: { what: string, problem: Problem }?),
 			discard_ask = ui.state(`git.{id}.discard_ask`, nil :: number?),
 			message = ui.state(`git.{id}.message`, ""),
-			history = ui.state(`git.{id}.history`, nil :: { commits: { Commit }, more: boolean }?),
-			history_problem = ui.state(`git.{id}.history_problem`, nil :: Problem?),
-			history_head = "",
-			history_all = ui.state(`git.{id}.history_all`, false),
-			history_query = ui.state(`git.{id}.history_query`, ""),
-			history_chosen = ui.state(`git.{id}.history_chosen`, ""),
-			history_loading_state = ui.state(`git.{id}.history_loading`, false),
 			infos = ui.state(`git.{id}.infos`, {} :: { [string]: any }),
 			branches = ui.state(`git.{id}.branches`, nil :: { any }?),
 			seen = "",
@@ -145,6 +138,14 @@ return function(zeron: any)
 			listening = false,
 			answered_at = 0,
 		}
+		if M.HISTORY then
+			m.history = ui.state(`git.{id}.history`, nil :: { commits: { Commit }, more: boolean }?)
+			m.history_problem = ui.state(`git.{id}.history_problem`, nil :: Problem?)
+			m.history_head = ""
+			m.history_all = ui.state(`git.{id}.history_all`, false)
+			m.history_query = ui.state(`git.{id}.history_query`, "")
+			m.history_loading_state = ui.state(`git.{id}.history_loading`, false)
+		end
 		models[id] = m
 
 		local function where(): (string?, string?)
@@ -257,7 +258,7 @@ return function(zeron: any)
 					m.seen = key
 					m.load_changes()
 				end
-				if m.history:peek() and (s.oid or "") .. (s.branch or "") ~= m.history_head then
+				if m.history and m.history:peek() and (s.oid or "") .. (s.branch or "") ~= m.history_head then
 					m.load_history(false)
 				end
 				m.answered_at = ui.now()
@@ -458,10 +459,9 @@ return function(zeron: any)
 		function m.load_history(more: boolean)
 			local all, query = m.history_all:peek(), m.history_query:peek()
 			local what = `{all}|{query}`
-			if m.history_loading and what == asked_for and more then
+			if m.history_loading_state:peek() and what == asked_for and more then
 				return
 			end
-			m.history_loading = true
 			m.history_loading_state:set(true)
 			asked_for = what
 			local have = m.history:peek()
@@ -472,7 +472,6 @@ return function(zeron: any)
 				if asked_for ~= what then
 					return
 				end
-				m.history_loading = false
 				m.history_loading_state:set(false)
 				local commits = if more and have then table.clone(have.commits) else {}
 				for _, c in h.commits or {} do
@@ -484,7 +483,6 @@ return function(zeron: any)
 				if asked_for ~= what then
 					return
 				end
-				m.history_loading = false
 				m.history_loading_state:set(false)
 				m.history_problem:set(M.problem(err))
 			end)
@@ -535,6 +533,7 @@ return function(zeron: any)
 	M.KINDS = { changes = "git-changes", history = "git-history", commit = "git-commit" }
 	function M.open_tab(panel: any, session: string, view: string, scope: string?)
 		local history = view == "history"
+		if history and not M.HISTORY then return end
 		if scope == "working" or scope == "branch" or scope == "turn" then
 			M.get(session).set_scope(scope, nil)
 		end

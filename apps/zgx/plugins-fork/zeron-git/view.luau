@@ -9,7 +9,7 @@ local progress = require("@ds/progress")
 local Branches=require("./branches")
 local SyncCounts=require("./sync_counts")
 local fm=require("./fork_motion")
-local ForkHistory=require("./fork_history")
+local GroupedMenu = require("./grouped_menu")
 
 local SCOPES = { "working", "branch", "turn" }
 local SCOPE_ICON: { [string]: string } = { working = "pen", branch = "git-branch", turn = "chat-round-line" }
@@ -17,14 +17,9 @@ local SCOPE_ICON: { [string]: string } = { working = "pen", branch = "git-branch
 local WIDE = 760
 
 return function(zeron: any, Repo: any, words: any)
-	ForkHistory.apply(zeron, Repo)
 	local ChangesView = require("./changes")(zeron, Repo, words)
 	local ForkChanges = require("./fork_changes")(zeron,Repo)
-	local HistoryView, CommitView = require("./history")(zeron, Repo, words)
-
-	-- The branch the checkout is on, as a chip; a click lists the others
-	-- (local first, then the remote's not here yet), and New branch.
-	local function branch_switcher(m: any): Node return Branches.Button(m) end
+	local HistoryView, CommitView
 
 	local taken: { [string]: boolean } = {}
 
@@ -139,12 +134,14 @@ return function(zeron: any, Repo: any, words: any)
 		})
 	end
 
-	-- The rest of what can be done to the checkout, under ⋯: fetch, pull,
-	-- discard everything (Changes asks first).
-	local GroupedMenu=require("./grouped_menu")
-	local function more_menu(m: any): Node return GroupedMenu(m) end
-
 	return ui.component(function(props: { tab: any, view: string, panel: any? }): Node
+		-- Restored tabs should not start a checkout watcher for a disabled view.
+		if props.view == "history" and not Repo.HISTORY then
+			return EmptyState { icon = "git-commit", title = "History is off", body = "This build leaves Git history out. Close this tab.", size = "sm", fill = true }
+		end
+		if not CommitView and (props.view == "history" or props.view == "commit") then
+			HistoryView, CommitView = require("./history")(zeron, Repo, words)
+		end
 		local data = props.tab.data or {}
 		local here = zeron.context("session")
 		local id = data.session or (here and here.id)
@@ -205,7 +202,7 @@ return function(zeron: any, Repo: any, words: any)
 				min_w = 64,
 				justify = "end",
 				items = "center",
-				branch_switcher(m),
+				Branches.Button(m),
 			},
 			-- At its end, as the browser's page controls are.
 			ui.row {
@@ -226,7 +223,7 @@ return function(zeron: any, Repo: any, words: any)
 						m.workbench.refresh_remote()
 					end,
 				},
-				more_menu(m),
+				GroupedMenu(m),
 			},
 		}
 
@@ -277,10 +274,6 @@ return function(zeron: any, Repo: any, words: any)
 			local which, layout = string.match(key, "^ready:([^:]+):([^:]+)")
 			local wide = layout == "wide"
 			if which == "history" then
-				-- (Off in the fork: a History tab from before says so.)
-				if not ForkHistory.on then
-					return EmptyState { icon = "git-commit", title = "History is off", body = "This build leaves Git history out. Close this tab.", size = "sm", fill = true }
-				end
 				return HistoryView { model = m, wide = wide, panel = props.panel }
 			elseif which == "commit" then
 				local c = data.commit
