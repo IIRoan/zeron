@@ -30,13 +30,7 @@ return function(zeron: any, Model: any)
 		ui.after(0, function()
 			m.refresh()
 		end)
-		local tick = 0
-		ui.every(1000, function()
-			tick += 1
-			if m.building_now() or tick % 5 == 0 then
-				m.refresh()
-			end
-		end)
+		ui.every(1000, m.poll)
 
 		local function sandbox(): any?
 			local r = m.reply:get()
@@ -305,20 +299,5 @@ return function(zeron: any, Model: any)
 		}
 	end)
 
-	return ui.component(function(p: any): Node
-		return ui.presence(function()
-			local c = Model.context(p.session, p.project)
-			return if c then c.key else ""
-		end, function(key: string): Node
-			local c = Model.context(p.session, p.project)
-			if key == "" or not c then
-				return ui.column {
-					w_full = true,
-					p = "$space.4",
-					ui.text { "Open a chat in a project to see its sandbox.", color = "$text.tertiary", text_size = "$font.size.sm" },
-				}
-			end
-			return Pane { context = c, panel = p.panel }
-		end, fm.swap { w_full = true, h_full = true })
-	end)
+	return require("./fork_project").panel(Model, Pane, "Open a chat in a project to see its sandbox.")
 end

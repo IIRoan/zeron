@@ -1,7 +1,6 @@
 --!strict
 -- The Linux fork's addition to the plugin SDK. plugins-sdk/zeron.luau stays
--- upstream's own; each fork plugin carries this beside its zeron.luau
--- (a byte-for-byte copy, checked by src/plugins/examples_tests.rs):
+-- upstream's own. The bundler adds this module to plugins using project tools.
 --
 --   local zeron = require("./fork_sdk")(require("./zeron")("my-plugin"), "my-plugin")
 --

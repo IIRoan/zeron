@@ -37,7 +37,7 @@ zeron.place {
 			end
 			seen = k.n
 			local letter = string.upper(tostring(k.key or ""))
-			if letter == "C" or letter == "H" then
+			if letter == "C" or (Repo.HISTORY and letter == "H") then
 				ui.after(0, function()
 					Repo.open_tab(panel, session.id, if letter == "H" then "history" else "changes")
 				end)
@@ -59,7 +59,7 @@ zeron.place {
 			w_full = true,
 			gap = "$zeron.list.gap",
 			row("git-open-changes", "file-diff", zeron.t("empty_page.changes"), "changes", "C"),
-			row("git-open-history", "git-commit", zeron.t("empty_page.history"), "history", "H"),
+			if Repo.HISTORY then row("git-open-history", "git-commit", zeron.t("empty_page.history"), "history", "H") else nil,
 		}
 	end,
 }

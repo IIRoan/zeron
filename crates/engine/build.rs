@@ -75,7 +75,7 @@ fn compute_builtin_plugins_metadata(repo_root: &Path) -> Option<(String, String)
     if std::env::var("ZERON_LINUX_FORK_BUNDLE").as_deref() == Ok("1") {
         let fork = repo_root.join("apps/zgx/plugins-fork");
         println!("cargo:rerun-if-changed={}", fork.display());
-        for entry in std::fs::read_dir(fork).ok()? {
+        for entry in std::fs::read_dir(&fork).ok()? {
             let entry = entry.ok()?;
             let path = entry.path();
             if !entry.file_type().ok()?.is_dir() || !path.join("zeron-plugin.json").is_file() {
@@ -90,6 +90,21 @@ fn compute_builtin_plugins_metadata(repo_root: &Path) -> Option<(String, String)
                 collect_plugin_files(&icons, "assets/icons/files", &mut files)?;
             }
             assert!(inventory.insert(name, files).is_none(), "duplicate built-in");
+        }
+        // Hash each shared module once, under every path it ships at.
+        let modules = std::fs::read_to_string(fork.join("shared-files.txt")).expect("fork shared modules");
+        for line in modules.lines() {
+            let mut fields = line.split_whitespace();
+            let source = repo_root.join("apps/zgx").join(fields.next().expect("module path"));
+            assert!(source.symlink_metadata().unwrap().is_file(), "invalid module {source:?}");
+            let digest = sha256_hex(&std::fs::read(&source).unwrap());
+            let file = source.file_name().unwrap().to_str().unwrap();
+            for target in fields {
+                let (plugin, prefix) = target.split_once('/').unwrap_or((target, ""));
+                let path = if prefix.is_empty() { file.to_owned() } else { format!("{prefix}/{file}") };
+                let bundle = inventory.get_mut(plugin).expect("unknown plugin");
+                assert!(bundle.insert(path, digest.clone()).is_none(), "duplicate shared module {file}");
+            }
         }
     }
     if inventory.is_empty() {

@@ -16,7 +16,6 @@ local ListRow = require("@ds/list_row").ListRow
 local motion = require("@ds/motion")
 local Dialog = require("@ds/dialog").Dialog
 local TextField = require("@ds/text_field")
-local Icon = require("@ds/icon")
 local people = require("@ds/people")
 local progress = require("@ds/progress")
 local banner = require("@ds/banner")
@@ -1203,7 +1202,7 @@ return function(zeron: any, Repo: any, words: any)
 							size = "md",
 							tone = "quiet",
 							on_click = function()
-								model.act("fetch", "fetch", nil, function()
+								model.act({ kind = "fetch" }, function()
 									model.load_history(false)
 								end)
 							end,
@@ -1319,7 +1318,7 @@ return function(zeron: any, Repo: any, words: any)
 						return
 					end
 					branching:set(false)
-					model.act("switch", "switch", { branch = name, create = true, start = branch_from:peek() }, function()
+					model.act({ kind = "createBranch", name = name }, function()
 						model.branches:set(nil)
 						model.load_history(false)
 					end)
@@ -1352,7 +1351,7 @@ return function(zeron: any, Repo: any, words: any)
 				if not panel then
 					return
 				end
-				local h = model.history:peek()
+				local h = model.history and model.history:peek()
 				for _, x in (h and h.commits) or {} do
 					if x.sha == p then
 						Repo.open_commit(panel, model.id, x)

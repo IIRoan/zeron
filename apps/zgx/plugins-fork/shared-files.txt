@@ -1,0 +1,6 @@
+plugins-sdk/zeron.luau                  pr-review project-sandbox project-services windows-vm zeron-git
+plugins-fork/fork_sdk.luau              project-sandbox project-services windows-vm zeron-git
+plugins-fork/fork_project.luau          project-sandbox project-services windows-vm
+plugins-fork/fork_motion.luau           linux-workbench/ui project-sandbox project-services windows-vm zeron-git
+plugins-fork/zeron-git/ui/context_menu.luau project-services/ui
+plugins-fork/fork_environment.luau      project-sandbox windows-vm

@@ -1,5 +1,7 @@
 --!strict
 
+local Changes = require("@ds/git_changes")
+
 export type Problem = { reason: string, code: string?, words: string }
 
 export type Status = {
@@ -22,18 +24,7 @@ export type Status = {
 	who: string?,
 }
 
-export type File = {
-	path: string,
-	dir: string,
-	name: string,
-	status: string,
-	add: number,
-	del: number,
-	rev: string?,
-	old: string?,
-	stage: string?,
-	binary: boolean?,
-}
+export type File = Changes.File & { old: string?, binary: boolean? }
 
 export type Commit = { sha: string, parents: { string }, author: string, email: string, at: number, refs: { string }, subject: string }
 
@@ -44,7 +35,7 @@ local MAX_LINES = 2000
 
 return function(zeron: any)
 	local gitds = require("./ui/git")
-	local M = {}
+	local M = { HISTORY = false }
 
 	function M.problem(err: any): Problem
 		local text = if type(err) == "table" and err.message then tostring(err.message) else tostring(err)
@@ -59,29 +50,16 @@ return function(zeron: any)
 		return { reason = reason, words = rest }
 	end
 
-	function M.to_files(list: { any }?, staging: { [string]: string }?): { File }
+	function M.to_files(list: { any }?): { File }
 		local out: { File } = {}
 		for _, f in list or {} do
-			local dir, name = string.match(f.path, "^(.*)/([^/]+)$")
-			local shown = name or f.path
-			local title: string? = nil
+			local file: File = Changes.file(f.path, f.status, f.add or 0, f.del or 0)
+			file.rev, file.old, file.binary = f.rev, f.old, f.binary
 			if type(f.old) == "string" and f.old ~= f.path then
-				shown = `{string.match(f.old, "([^/]+)$") or f.old} → {shown}`
-				title = `{f.old} → {f.path}`
+				file.name = `{string.match(f.old, "([^/]+)$") or f.old} → {file.name}`
+				file.title = `{f.old} → {f.path}`
 			end
-			table.insert(out, {
-				path = f.path,
-				dir = dir or "",
-				name = shown,
-				title = title,
-				status = f.status,
-				add = f.add or 0,
-				del = f.del or 0,
-				rev = f.rev,
-				old = f.old,
-				stage = (staging and staging[f.path]) or f.stage,
-				binary = f.binary,
-			})
+			table.insert(out, file)
 		end
 		return out
 	end
@@ -120,20 +98,11 @@ return function(zeron: any)
 			base = ui.state(`git.{id}.base`, nil :: string?),
 			changes = ui.state(`git.{id}.changes`, nil :: any),
 			changes_problem = ui.state(`git.{id}.changes_problem`, nil :: Problem?),
-			staging = ui.state(`git.{id}.staging`, {} :: { [string]: string }),
 			diffs = ui.state(`git.{id}.diffs`, 0),
 			diff_cache = {} :: { [string]: Diff },
 			acting = ui.state(`git.{id}.acting`, nil :: string?),
 			act_problem = ui.state(`git.{id}.act_problem`, nil :: { what: string, problem: Problem }?),
-			discard_ask = ui.state(`git.{id}.discard_ask`, nil :: number?),
 			message = ui.state(`git.{id}.message`, ""),
-			history = ui.state(`git.{id}.history`, nil :: { commits: { Commit }, more: boolean }?),
-			history_problem = ui.state(`git.{id}.history_problem`, nil :: Problem?),
-			history_head = "",
-			history_all = ui.state(`git.{id}.history_all`, false),
-			history_query = ui.state(`git.{id}.history_query`, ""),
-			history_chosen = ui.state(`git.{id}.history_chosen`, ""),
-			history_loading_state = ui.state(`git.{id}.history_loading`, false),
 			infos = ui.state(`git.{id}.infos`, {} :: { [string]: any }),
 			branches = ui.state(`git.{id}.branches`, nil :: { any }?),
 			seen = "",
@@ -145,6 +114,14 @@ return function(zeron: any)
 			listening = false,
 			answered_at = 0,
 		}
+		if M.HISTORY then
+			m.history = ui.state(`git.{id}.history`, nil :: { commits: { Commit }, more: boolean }?)
+			m.history_problem = ui.state(`git.{id}.history_problem`, nil :: Problem?)
+			m.history_head = ""
+			m.history_all = ui.state(`git.{id}.history_all`, false)
+			m.history_query = ui.state(`git.{id}.history_query`, "")
+			m.history_loading_state = ui.state(`git.{id}.history_loading`, false)
+		end
 		models[id] = m
 
 		local function where(): (string?, string?)
@@ -159,67 +136,46 @@ return function(zeron: any)
 		m.workbench=require("./workbench")(zeron,m,M.problem)
 
 		function m.call(method: string, args: { [string]: any }?, timeout: number?): any
-			local native=m.workbench.intercept(method,args)
-			if native then return native end
 			local device, cwd = where()
 			local a = if args then table.clone(args) else {}
 			a.cwd = cwd
 			return zeron.service(device):call(method, a, { timeout = timeout or 60 })
 		end
 
-		local memo: { changes: any, staging: any, files: { File }, by_path: { [string]: File } }? = nil
-		local function worked(c: any, staging: any): any
-			if not memo or memo.changes ~= c or memo.staging ~= staging then
-				local files = M.to_files(if c then c.files else nil, staging)
-				local map: { [string]: File } = {}
-				for _, f in files do
-					map[f.path] = f
-				end
-				memo = { changes = c, staging = staging, files = files, by_path = map }
+		m.files = ui.computed(function(): { File }
+			local changes = m.changes:get()
+			return M.to_files(if changes then changes.files else nil)
+		end)
+		m.by_path = ui.computed(function(): { [string]: File }
+			local map: { [string]: File } = {}
+			for _, f in m.files:get() do
+				map[f.path] = f
 			end
-			return memo
-		end
-		m.files = {
-			get = function(_self: any): { File }
-				return worked(m.changes:get(), m.staging:get()).files
-			end,
-			peek = function(_self: any): { File }
-				return worked(m.changes:peek(), m.staging:peek()).files
-			end,
-		}
-		m.by_path = {
-			get = function(_self: any): { [string]: File }
-				return worked(m.changes:get(), m.staging:get()).by_path
-			end,
-			peek = function(_self: any): { [string]: File }
-				return worked(m.changes:peek(), m.staging:peek()).by_path
-			end,
-		}
+			return map
+		end)
 
 		function m.load_changes()
+			-- The native checkout read already supplies the working tree.
+			local scope, base = m.scope:peek(), m.base:peek()
+			if scope == "working" then return end
 			if m.loading_changes then
 				m.again = true
 				return
 			end
 			m.loading_changes = true
 			m.again = false
-			local scope = m.scope:peek()
-			m.call("changes", { scope = scope, base = m.base:peek(), chat = id }, 120):after(function(c: any)
+			local function finish(c: any?, problem: Problem?)
 				m.loading_changes = false
-				if scope == m.scope:peek() then
-					m.changes:set(c)
-					m.changes_problem:set(nil)
-					m.staging:set({})
+				if scope == m.scope:peek() and base == m.base:peek() then
+					if c then m.changes:set(c) end
+					m.changes_problem:set(problem)
 				end
-				if m.again or scope ~= m.scope:peek() then
-					m.load_changes()
-				end
+				if m.again then m.load_changes() end
+			end
+			m.call("changes", { scope = scope, base = base, chat = id }, 120):after(function(c: any)
+				finish(c, nil)
 			end, function(err: any)
-				m.loading_changes = false
-				m.changes_problem:set(M.problem(err))
-				if m.again then
-					m.load_changes()
-				end
+				finish(nil, M.problem(err))
 			end)
 		end
 
@@ -257,7 +213,7 @@ return function(zeron: any)
 					m.seen = key
 					m.load_changes()
 				end
-				if m.history:peek() and (s.oid or "") .. (s.branch or "") ~= m.history_head then
+				if m.history and m.history:peek() and (s.oid or "") .. (s.branch or "") ~= m.history_head then
 					m.load_history(false)
 				end
 				m.answered_at = ui.now()
@@ -387,28 +343,11 @@ return function(zeron: any)
 				end
 				m.diff_cache[key] = {}
 				m.call("diff", { a = c.a, b = c.b, path = f.path, old = f.old }, 60):after(function(d: any)
-					local lines: { string } = {}
-					local started = false
-					for line in string.gmatch((d.text or "") .. "\n", "([^\n]*)\n") do
-						if not started and string.sub(line, 1, 2) == "@@" then
-							started = true
-						end
-						if started then
-							table.insert(lines, line)
-						end
-					end
-					if lines[#lines] == "" then
-						table.remove(lines)
-					end
-					local parsed=gitds.parse(lines,MAX_LINES)
-					done({lines=parsed,cut=d.cut or #lines>MAX_LINES})
-					if d.oldText~=nil and d.newText~=nil then
-						local old,new,pairs={},{},{}
-						for _,line in parsed do if line.old then table.insert(old,line.old) end;if line.new then table.insert(new,line.new) end end
-						for _,pair in gitds.pairs(parsed) do
-							if pair.left and pair.right and pair.left.kind=="-" and pair.right.kind=="+" then table.insert(pairs,{pair.left.old,pair.right.new}) end
-						end
-						zeron.workbench("HighlightGitDiff",{session=id},{path=f.path,oldText=d.oldText,newText=d.newText,oldLines=old,newLines=new,pairs=pairs}):after(function(paint: any)
+					local parsed, cut = gitds.parse(d.text or "", MAX_LINES)
+					done({ lines = parsed, cut = d.cut or cut })
+					if d.oldText ~= nil and d.newText ~= nil then
+						local request = gitds.paint_request(f.path, d, parsed)
+						zeron.workbench("HighlightGitDiff", { session = id }, request):after(function(paint: any)
 							gitds.paint(parsed,paint);m.diffs:add(1)
 						end,function(err: any) print(`git highlighting: {err}`) end)
 					end
@@ -419,55 +358,25 @@ return function(zeron: any)
 			return {}
 		end
 
-		function m.act(what: string, method: string, args: { [string]: any }?, done: ((value: any) -> ())?, failed: ((p: Problem) -> ())?)
-			if m.acting:peek() then
+		-- Comparison and history controls report failures in their own banners.
+		function m.act(action: any, done: (() -> ())?)
+			local what = action.kind
+			local w = m.workbench
+			if m.acting:peek() then return end
+			if not w.can_mutate() then
+				m.act_problem:set({ what = what, problem = M.problem("Wait for the index to finish updating.") })
 				return
 			end
 			m.acting:set(what)
 			m.act_problem:set(nil)
-			m.call(method, args, 300):after(function(value: any)
+			w.call("RunCheckoutGitAction", { action = action }):after(function()
 				m.acting:set(nil)
-				if done then
-					done(value)
-				end
+				if done then done() end
 				m.refresh(true)
 			end, function(err: any)
 				m.acting:set(nil)
-				local p = M.problem(err)
-				m.act_problem:set({ what = what, problem = p })
-				if failed then
-					failed(p)
-				end
+				m.act_problem:set({ what = what, problem = M.problem(err) })
 				m.refresh(true)
-			end)
-		end
-
-		function m.stage(paths: { string }, on: boolean)
-			local now = table.clone(m.staging:peek())
-			for _, p in paths do
-				now[p] = if on then "all" else "none"
-			end
-			m.staging:set(now)
-			m.call(if on then "stage" else "unstage", { paths = paths }):after(function()
-				m.refresh(true)
-			end, function(err: any)
-				m.staging:set({})
-				m.act_problem:set({ what = if on then "stage" else "unstage", problem = M.problem(err) })
-			end)
-		end
-		function m.stage_all(on: boolean)
-			local now: { [string]: string } = {}
-			for _, f in m.files:peek() do
-				if f.status ~= "conflict" then
-					now[f.path] = if on then "all" else "none"
-				end
-			end
-			m.staging:set(now)
-			m.call(if on then "stage" else "unstage", { all = true }):after(function()
-				m.refresh(true)
-			end, function(err: any)
-				m.staging:set({})
-				m.act_problem:set({ what = if on then "stage" else "unstage", problem = M.problem(err) })
 			end)
 		end
 
@@ -475,10 +384,9 @@ return function(zeron: any)
 		function m.load_history(more: boolean)
 			local all, query = m.history_all:peek(), m.history_query:peek()
 			local what = `{all}|{query}`
-			if m.history_loading and what == asked_for and more then
+			if m.history_loading_state:peek() and what == asked_for and more then
 				return
 			end
-			m.history_loading = true
 			m.history_loading_state:set(true)
 			asked_for = what
 			local have = m.history:peek()
@@ -489,7 +397,6 @@ return function(zeron: any)
 				if asked_for ~= what then
 					return
 				end
-				m.history_loading = false
 				m.history_loading_state:set(false)
 				local commits = if more and have then table.clone(have.commits) else {}
 				for _, c in h.commits or {} do
@@ -501,7 +408,6 @@ return function(zeron: any)
 				if asked_for ~= what then
 					return
 				end
-				m.history_loading = false
 				m.history_loading_state:set(false)
 				m.history_problem:set(M.problem(err))
 			end)
@@ -552,6 +458,7 @@ return function(zeron: any)
 	M.KINDS = { changes = "git-changes", history = "git-history", commit = "git-commit" }
 	function M.open_tab(panel: any, session: string, view: string, scope: string?)
 		local history = view == "history"
+		if history and not M.HISTORY then return end
 		if scope == "working" or scope == "branch" or scope == "turn" then
 			M.get(session).set_scope(scope, nil)
 		end

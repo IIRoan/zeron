@@ -31,12 +31,7 @@ class SyncTests(unittest.TestCase):
         self.git(self.repo, "tag", "v1")
         fork_lines = LINES.copy()
         fork_lines[1] = "line 2, the fork's\n"
-        self.write({"apps/zgx/plugins-fork/fork_sdk.luau": "fork sdk\n",
-                    "apps/zgx/plugins-fork/fork_motion.luau": "motion\n",
-                    "apps/zgx/plugins-fork/plug/zeron.luau": "sdk 1\n",
-                    "apps/zgx/plugins-fork/plug/fork_sdk.luau": "fork sdk\n",
-                    "apps/zgx/plugins-fork/plug/ui/fork_motion.luau": "motion\n",
-                    "apps/zgx/plugins-fork/plug/shell.luau": "".join(fork_lines),
+        self.write({"apps/zgx/plugins-fork/plug/shell.luau": "".join(fork_lines),
                     "apps/zgx/plugins-fork/plug/menu.luau":
                         'local Icon = require("@ds/icon")\n' + "".join(fork_lines),
                     "apps/zgx/plugins-fork/upstream-copies.txt":
@@ -93,7 +88,7 @@ class SyncTests(unittest.TestCase):
         menu = self.fork_file("plug/menu.luau")
         self.assertIn('require("@ds/text")', menu)
         self.assertNotIn("@self/", menu)
-        self.assertEqual(self.fork_file("plug/zeron.luau"), "sdk 2\n")
+        self.assertFalse((self.repo / "apps/zgx/plugins-fork/plug/zeron.luau").exists())
         self.assertIn(v2, self.fork_file("upstream-copies.txt"))
         self.assertNotIn(self.v1, self.fork_file("upstream-copies.txt"))
         self.assertEqual(self.git(self.repo, "diff", "--name-only"), "")  # all staged

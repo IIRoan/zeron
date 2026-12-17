@@ -22,3 +22,4 @@ projected=S.project(projected,{off});by={};for _,f in projected[1].files do by[f
 assert(by.new.index=="unchanged" and by.new.worktree=="untracked")
 assert(by.partial.worktree=="untracked" and by.removed.worktree=="deleted")
 assert(S.project(baseline,{{paths={"new"},staged=true,pin={params={repository="other"}}}})[1].files[1].index=="unchanged")
+return ui.text { id = "passed", "passed" }

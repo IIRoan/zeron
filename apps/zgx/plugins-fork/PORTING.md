@@ -29,7 +29,7 @@ terminals have their own optional dock; Services never occupies that dock.
 | Editor find; content search with case, word, regex, globs, folder and ignored-file controls | Existing zgx editor, a scoped file-viewer adapter, and `linux-workbench/screens/files_search.luau`; bounded `files.search_content` native bridge | Real files, invalid regex, ignored files, include/exclude/folder, and UTF-8 match navigation and focused-editor Ctrl+F checked. |
 | Staged/unstaged/conflict groups, Ctrl/Shift selection, queued staging, partial files, submodules | `zeron-git/{selection,staging,workbench,fork_changes}.luau` | Real index and UI checks; failed queue and conflict-marker regressions. Repository/index sides stay separate. |
 | Syntax and changed-character highlights, split/unified diffs, wrapping | `zeron-git/ui/*`, `src/plugins/highlight.rs` | Shared fork syntax parser, full-document context, UTF-8 regression checks. |
-| Git history (the History tab and its commit graph) is off | `zeron-git/fork_history.luau` (`on = false`), one guard in `zeron-git/view.luau`; the rail button is gone from `linux-workbench/screens/fork_layout.luau` | Upstream's `history.luau` and `init.luau` stay as upstream has them, so their changes merge cleanly: nothing opens a History tab (`Repo.open_tab` is wrapped, so the panel home's H key does nothing), its panel-home row isn't drawn, and a History tab left open says History is off. `on = true` brings it all back. The menu's History group (incoming, outgoing and recent commits, cherry-pick, revert) stays. |
+| The Git History tab and commit graph are off | `HISTORY = false` in `zeron-git/repo.luau` | Git omits its History row and H shortcut. Restored History tabs explain how to close them. Individual commits still open from the History menu, including incoming and outgoing commits. |
 | All Git commands, history, stashes, remotes, recoverable discard and conflict actions | `zeron-git/{commands,command_items,grouped_menu,view}.luau`; existing checkout engine | 45 commands in grouped menus and searchable commands. Existing engine integration covered discard/undo, stashes and local bare remotes; no external GitHub mutation. |
 | Recent/fuzzy/full-ref branch picker; create a missing branch | `zeron-git/{branch_choices,branches}.luau` | Real recent/all/fuzzy search and confirmed branch creation. Destructive actions retain captured HEAD, branch, repository and checkout. |
 | Commit drafts per repository; confirmation before staging an empty index; commit/push sequencing | `zeron-git/workbench.luau` | Stable storage survives tool changes; index-only commit and empty-index cancellation checked. Regression checks that push receives the new commit's HEAD and later typing survives completion. |
@@ -156,7 +156,7 @@ zgx. Engine-side work needs no port: zgx runs the same engine.
   model list: `chat.catalog` in `SHARED_READ`, granted by `models.read`
   (`src/plugins/grants.rs`), shown with `@ds/model_picker`.
 - `src/plugins/fork_tests.rs`: every fork plugin loads into the shell (and a
-  broken one is caught), the SDK copies match, the ports and models read
+  broken one is caught), the ports and models read
   the engine's replies, and the Sandbox and Windows VM tabs are driven
   against the engine's reply shapes.
 - Linux Workbench's seven screen overrides and its copies of `ds/sidebar`,
@@ -224,10 +224,10 @@ the beta's copies alone:
   copies and their commits are listed in `upstream-copies.txt`: Linux
   Workbench's screen overrides and its `ds/` copies, Zeron Git's copy of
   the stock Git plugin and of `ds/git`, `ds/git_changes` and
-  `ds/context_menu`, and Project Services' `ds/context_menu` and
-  `ds/dialog`. Each line's commit moves to the release.
-- The plugins' SDK copies (`zeron.luau`, `fork_sdk.luau`,
-  `fork_motion.luau`) are refreshed.
+  `ds/context_menu`, and Project Services' `ds/dialog`. Each line's commit
+  moves to the release.
+- Shared modules such as the SDK and the Git context menu are distributed
+  at packaging time according to `shared-files.txt`.
 - If upstream moved its zgx pin, the zgx fork (branch `zeron-fork` of
   `~/Documents/zgx`) is rebased onto the new pin. The old commit stays as
   `backup/zeron-fork-<commit>`, and `Cargo.toml`'s

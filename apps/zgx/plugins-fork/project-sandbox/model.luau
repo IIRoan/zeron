@@ -6,31 +6,10 @@
 -- One model per project, shared by its settings section and its panel tab.
 local STEP = "▸"
 
+local Project = require("./fork_project")
+
 return function(zeron: any)
-	local M = {}
-	local models: { [string]: any } = {}
-
-	function M.message(err: any): string
-		return if type(err) == "table" and err.message then tostring(err.message) else tostring(err)
-	end
-
-	-- A project's context: the scope every call holds to (the project's
-	-- device and folder), from a chat in it or the project itself.
-	function M.context(session: string?, project: string?): any?
-		local chat = if session then zeron.context_of("session", session) else nil
-		project = (chat and chat.project) or project
-		local p = if project then zeron.context_of("project", project) else nil
-		if not p or not p.path or not p.device then
-			return nil
-		end
-		return {
-			project = project,
-			name = p.name or "Project",
-			root = p.path,
-			scope = { device = p.device, project = project, cwd = p.path },
-			key = `{p.device}:{project}`,
-		}
-	end
+	local M = Project.environment(zeron)
 
 	-- The build log's steps ("▸ Building the image …"); the last says where
 	-- it is, "▸ Failed: …" that it stopped.
@@ -76,10 +55,7 @@ return function(zeron: any)
 		return text
 	end
 
-	function M.get(context: any): any
-		if models[context.key] then
-			return models[context.key]
-		end
+	function M.create(context: any): any
 		local key = context.key
 		local m: any = {
 			context = context,
@@ -89,27 +65,15 @@ return function(zeron: any)
 			-- takes minutes; it carries on if its page closes).
 			requesting = ui.state(`sandbox.{key}.requesting`, ""),
 			log = ui.state(`sandbox.{key}.log`, false),
-			loading = false,
 		}
-		models[key] = m
 
 		function m.call(method: string, params: any?): any
 			return zeron.workbench(method, context, params or {})
 		end
 
-		function m.refresh()
-			if m.loading then
-				return
-			end
-			m.loading = true
-			m.call("GetProjectSandbox"):after(function(reply: any)
-				m.loading = false
-				m.reply:set(reply)
-			end, function(err: any)
-				m.loading = false
-				m.error:set(M.message(err))
-			end)
-		end
+		Project.reader(m, function()
+			return m.call("GetProjectSandbox")
+		end)
 
 		-- Building (or turning off) now, read reactively.
 		function m.building(): boolean
@@ -150,11 +114,13 @@ return function(zeron: any)
 			if m.requesting:peek() ~= "" then
 				return
 			end
+			m.invalidate()
 			m.requesting:set(if enabled then "on" else "off")
 			m.error:set("")
 			local params = if settings then table.clone(settings) else {}
 			params.enabled = enabled
 			m.call("SetProjectSandbox", params):after(function(reply: any)
+				m.invalidate()
 				m.requesting:set("")
 				m.reply:set(reply)
 				if not enabled then
@@ -169,8 +135,9 @@ return function(zeron: any)
 					done()
 				end
 			end, function(err: any)
+				m.invalidate()
 				m.requesting:set("")
-				m.error:set(M.message(err))
+				m.error:set(Project.message(err))
 				if enabled then
 					zeron.toast(`Sandbox build failed · {context.name}`)
 				end

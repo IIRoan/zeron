@@ -2,9 +2,8 @@
 local zeron = require("./fork_sdk")(require("./zeron")("project-services"), "project-services")
 local Model = require("./model")(zeron)
 local Running = require("./running")(zeron, Model)
-local View = require("./view")(zeron, Model, Running)
+local View, Setup = require("./view")(zeron, Model, Running)
 local PanelHome = require("@ds/panel_home")
-local Setup = require("./editor")(zeron,Model).Setup
 
 zeron.page {id="running-services",title="Running services",icon="widget",build=function(): Node
     return ui.scroll {w_full=true,h_full=true,

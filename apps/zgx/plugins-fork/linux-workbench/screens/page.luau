@@ -121,12 +121,6 @@ return function(props: Props): Node
 		local b = if id then splits.shown_frames:get()[id] else nil
 		return b or splits.WHOLE
 	end
-	local function at_top_left(id: string?): boolean
-		return splits.top_left(box_of(id))
-	end
-	local function at_top_right(id: string?): boolean
-		return splits.top_right(box_of(id))
-	end
 	local panel_open: () -> boolean = function(): boolean
 		return false
 	end

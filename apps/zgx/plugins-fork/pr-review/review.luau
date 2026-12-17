@@ -16,14 +16,12 @@ local Button = require("@ds/button")
 local Icon = require("@ds/icon")
 local IconButton = require("@ds/icon_button").IconButton
 local TextArea = require("@ds/text_area")
-local TextField = require("@ds/text_field")
 local Text = require("@ds/text")
 local Select = require("@ds/select")
 local Switch = require("@ds/switch")
 local SearchField = require("@ds/search_field")
 local control = require("@ds/control")
 local Markdown = require("@ds/markdown")
-local PanelHome = require("@ds/panel_home")
 local EmptyState = require("@ds/empty_state")
 local banner = require("@ds/banner")
 local progress = require("@ds/progress")
@@ -31,6 +29,8 @@ local git = require("@ds/git")
 local Badge = require("@ds/badge")
 local Settings = require("@ds/settings")
 local ModelPicker = require("@ds/model_picker")
+
+local inbox = require("./inbox")
 
 local MAX_RECENT = 12
 -- A highlight longer than this is cut (a message, not a file).
@@ -74,8 +74,12 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		return zeron.s("time.days", { n = s // 86400 })
 	end
 
+	local function state_of(pr: any): string
+		return if pr.isDraft or pr.state == "draft" then "draft" else string.lower(pr.state or "open")
+	end
+
 	local function remember(d: any)
-		local list = { { url = d.url, number = d.number, title = d.title, state = if d.isDraft then "draft" else string.lower(d.state or "open") } }
+		local list = { { url = d.url, number = d.number, title = d.title, state = state_of(d) } }
 		for _, r in recent:peek() or {} do
 			if r.url ~= d.url and #list < MAX_RECENT then
 				table.insert(list, r)
@@ -144,21 +148,13 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					resolve(nil)
 					return
 				end
-				pulls.repository(cwd):after(function(repo: string)
-					pulls.for_branch(repo, b):after(function(pr: any)
-						if pr then
+				pulls.folder(cwd):after(function(folder: any)
+					pulls.for_branch(folder.preferred, b):after(function(pr: any)
+						if pr or folder.own == folder.preferred then
 							resolve(pr)
-							return
+						else
+							pulls.for_branch(folder.own, b):after(resolve, reject)
 						end
-						pulls.repositories(cwd):after(function(list: { string })
-							if list[1] and list[1] ~= repo then
-								pulls.for_branch(list[1], b):after(resolve, reject)
-							else
-								resolve(nil)
-							end
-						end, function()
-							resolve(nil)
-						end)
 					end, reject)
 				end, reject)
 			end
@@ -207,9 +203,9 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 				failed = why or "failed"
 				settle()
 			end)
-			pulls.submodules(cwd):after(function(subs: { any })
-				last = #subs
-				for i, sub in subs do
+			pulls.folder(cwd):after(function(folder: any)
+				last = #folder.subs
+				for i, sub in folder.subs do
 					waiting += 1
 					head(`{cwd}/{sub.path}`, function(b: string?)
 						if not b or BASES[b] then
@@ -457,12 +453,48 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			remember(d)
 		end, function() end)
 
-		local function chats(): { { id: string, title: string } }
+		local checkout = ui.use_state(nil :: any)
+		local locating = ui.use_state(true)
+		local starting = ui.use_state(false)
+		local generation = 0
+		local previous: string? = nil
+		ui.effect(function()
 			local d = pr:get()
-			return ask.chats(d and d.headRefName, from, M.branch_of)
+			if not d then return end
+			-- Session updates share the projects signal. Only repeat Git
+			-- discovery when the PR or local project folders change.
+			local folders = {}
+			for id, project in zeron.projects() do
+				if project.here then table.insert(folders, `{id}:{project.path}`) end
+			end
+			table.sort(folders)
+			local key = `{d.headRepo}:{d.headRefName}:{d.headRefOid}:` .. table.concat(folders, "\0")
+			if previous == key then return end
+			previous = key
+			generation += 1
+			local mine = generation
+			locating:set(true)
+			ask.checkout(d, function(found: any)
+				if generation == mine then
+					checkout:set(found)
+					locating:set(false)
+				end
+			end)
+		end)
+		local function available(): boolean
+			return not locating:get() and checkout:get() ~= nil and not starting:get()
 		end
+		local function hint(): string
+			if locating:get() then return zeron.s("ask.locating") end
+			if starting:get() then return zeron.s("ask.starting") end
+			local found = checkout:get()
+			return if found then zeron.s("ask.none_on_branch", { branch = found.branch }) else zeron.s("ask.no_chat")
+		end
+		local chats = ui.computed(function(): { any }
+			return ask.chats(url, checkout:get())
+		end)
 		local function chat(): { id: string, title: string }?
-			local list = chats()
+			local list = chats:get()
 			local want = target:get()
 			for _, c in list do
 				if c.id == want then
@@ -479,25 +511,35 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		-- Asks the chat: the Ask box (with the questions waiting), or Fix.
 		-- (`quiet`: what's asked shows where it was asked, not in the pane:
 		-- the Summary's overview.)
-		local function send(q: any, quiet: boolean?): boolean
+		local function send(q: any, quiet: boolean?, delivered: (() -> ())?): boolean
 			local d, c = pr:peek(), chat()
-			if not d or not c then
-				zeron.toast(zeron.s("ask.no_chat"))
+			if not d or not available() then
+				zeron.toast(hint())
 				return false
 			end
 			note:set(nil)
 			-- (The same already on its way: that one, shown.)
-			local fresh = ask.send(d, c.id, q, function(why: string?)
+			local title = if c then c.title else zeron.s("ask.a_chat")
+			if not c then starting:set(true) end
+			local fresh = ask.send(d, c and c.id, q, function(why: string?)
+				if not c then starting:set(false) end
 				if why then
 					note:set(why)
-				elseif not full then
-					local fixing = q.kind == "fix" or q.kind == "fix_all" or q.kind == "checks" or q.kind == "apply"
-					zeron.toast(zeron.s(if fixing then "ask.fix_sent" else "ask.sent", { chat = c.title }))
+					zeron.toast(why)
+					return
 				end
-			end)
+				if not c and delivered then delivered() end
+				if not full then
+					local fixing = q.kind == "fix" or q.kind == "fix_all" or q.kind == "checks" or q.kind == "apply"
+					zeron.toast(zeron.s(if fixing then "ask.fix_sent" else "ask.sent", { chat = title }))
+				end
+			end, checkout:peek())
 			if not fresh then
-				zeron.toast(zeron.s("ask.already", { chat = c.title }))
+				if not c then starting:set(false) end
+				zeron.toast(zeron.s("ask.already", { chat = title }))
+				return false
 			end
+			if c and delivered then delivered() end
 			if quiet then
 				return true
 			end
@@ -519,19 +561,6 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			local status = ask.status(e)
 			return if status == "done" then "done" elseif status == "failed" or status == "lost" then "failed" else "waiting"
 		end
-		local function findings(): { any }
-			local e = ask.latest(url, "review")
-			local gone = dismissed:get() or {}
-			local out: { any } = {}
-			for _, f in (e and ask.findings(e.reply)) or {} do
-				f.uid = `{e.id}|{f.id}`
-				if not gone[f.uid] then
-					table.insert(out, f)
-				end
-			end
-			return out
-		end
-
 		-- The Summary's overview, written by the chat on its branch: asked
 		-- for once, then kept with what was asked of it.
 		local function overview(): Node
@@ -555,7 +584,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 						ui.text {
 							function(): string
 								local c = chat()
-								return if c then zeron.s("overview.ask", { chat = c.title }) else zeron.s("ask.no_chat")
+								return if c then zeron.s("overview.ask", { chat = c.title }) else hint()
 							end,
 							literal = true,
 							wrap = true,
@@ -569,7 +598,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 							tone = "secondary",
 							size = "sm",
 							disabled = function(): boolean
-								return chat() == nil
+								return not available()
 							end,
 							on_click = write,
 							Icon { name = "magic-stick", size = 14 },
@@ -625,9 +654,8 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			return Settings.Section { title = zeron.s("overview.title"), git.frame { id = "pr-review-overview", padded = true, body } }
 		end
 		-- (Fork.) An AI review: a model you choose with the composer's picker
-		-- reviews the change in a chat of its own (started in the checkout of
-		-- the chat asked here), and what it finds is posted on GitHub as one
-		-- review of line comments. `reload`: the page again, once posted.
+		-- reviews the PR checkout in a separate chat. Its findings go to
+		-- GitHub as one review. Reload the page once posted.
 		local catalog: any = nil
 		local function ai_review(reload: () -> ()): Node
 			-- (An app without the fork's grant has no list: an empty picker,
@@ -698,9 +726,9 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 				last = s
 			end)
 			local function start()
-				local d, c, m = pr:peek(), chat(), chosen()
-				if not d or not c then
-					zeron.toast(zeron.s("ask.no_chat"))
+				local d, m = pr:peek(), chosen()
+				if not d or not available() then
+					zeron.toast(hint())
 					return
 				end
 				if not m then
@@ -718,7 +746,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					model = string.match(m.value, "^[^/]+/(.+)$") or m.value,
 					effort = if fits then e else nil,
 					label = m.label,
-					from = c.id,
+					checkout = checkout:peek(),
 				})
 				if not fresh then
 					zeron.toast(zeron.s("ai.already"))
@@ -815,7 +843,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					tone = "secondary",
 					size = "sm",
 					disabled = function(): boolean
-						return busy() or chat() == nil
+						return busy() or not available()
 					end,
 					on_click = start,
 					Icon { name = "magic-stick", size = 14 },
@@ -833,12 +861,17 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			if string.match(q, "%S") == nil and #items == 0 then
 				return
 			end
-			local sent = send({ question = q, snippet = picked:peek(), items = if #items > 0 then items else nil })
-			if sent then
-				draft:set("")
-				picked:set(nil)
-				set_queue(url, {})
-			end
+			local selection = picked:peek()
+			send({ question = q, snippet = selection, items = if #items > 0 then items else nil }, false, function()
+				if draft:peek() == q then draft:set("") end
+				if picked:peek() == selection then picked:set(nil) end
+				local sent, left = {}, {}
+				for _, item in items do sent[item.id] = true end
+				for _, item in queue_of(url) do
+					if not sent[item.id] then table.insert(left, item) end
+				end
+				set_queue(url, left)
+			end)
 		end
 
 		local hooks = {
@@ -874,7 +907,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 				send({ kind = "review", question = "" })
 			end,
 			review_state = review_state,
-			findings = findings,
+			notes = ask.notes(url, dismissed),
 			dismiss = function(uid: string)
 				local next = table.clone(dismissed:peek() or {})
 				next[uid] = true
@@ -926,14 +959,14 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		-- Which chat is asked: the branch's (newest first), chosen among them.
 		local function who(): Node
 			return ui.presence(function(): string
-				return if #chats() > 1 then "pick" else "one"
+				return if #chats:get() > 1 then "pick" else "one"
 			end, function(key: string): Node
 				if key == "pick" then
 					return Select {
 						value = target,
 						options = function(): { any }
 							local out = {}
-							for _, c in chats() do
+							for _, c in chats:get() do
 								table.insert(out, { value = c.id, label = c.title, icon = "chat-round-line" })
 							end
 							return out
@@ -943,11 +976,10 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 				return ui.text {
 					function(): string
 						local c = chat()
-						local d = pr:get()
 						if c then
 							return zeron.s("ask.to", { chat = c.title })
 						end
-						return zeron.s("ask.none_on_branch", { branch = (d and d.headRefName) or "" })
+						return hint()
 					end,
 					literal = true,
 					text_size = "$font.size.sm",
@@ -1075,7 +1107,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		end
 		local function suggested(): Node
 			return ui.show(function(): boolean
-				return string.match(draft:get(), "%S") == nil and picked:get() == nil and #queue_of(url) == 0 and chat() ~= nil
+				return string.match(draft:get(), "%S") == nil and picked:get() == nil and #queue_of(url) == 0 and available()
 			end, ui.presence(function(): string
 				return table.concat(prompts(), "\n")
 			end, function(key: string): Node
@@ -1099,7 +1131,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		local function fix_all(): Node
 			return ui.show(function(): boolean
 				local b = bridge:get()
-				return b ~= nil and b.unresolved() > 0 and chat() ~= nil
+				return b ~= nil and b.unresolved() > 0 and available()
 			end, Button {
 				function(): string
 					local b = bridge:get()
@@ -1138,9 +1170,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					rows = rows,
 					max_rows = 10,
 					w_full = true,
-					on_submit = function()
-						ask_box()
-					end,
+					on_submit = ask_box,
 				},
 				ui.row {
 					w_full = true,
@@ -1154,7 +1184,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 						end,
 						size = "sm",
 						disabled = function(): boolean
-							return chat() == nil or (string.match(draft:get(), "%S") == nil and #queue_of(url) == 0)
+							return not available() or (string.match(draft:get(), "%S") == nil and #queue_of(url) == 0)
 						end,
 						on_click = ask_box,
 					},
@@ -1225,6 +1255,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			}
 		end
 
+		local exchanges = ui.computed(function() return ask.of(url) end)
 		local pane = ui.show(function(): boolean
 			return pane_open:get() == true
 		end, ui.column {
@@ -1260,7 +1291,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 				offset = pane_scroll,
 				follow = true,
 				ui.presence(function(): string
-					return if #ask.of(url) == 0 then "empty" else "list"
+					return if #exchanges:get() == 0 then "empty" else "list"
 				end, function(key: string): Node
 					if key == "empty" then
 						return ui.column {
@@ -1271,9 +1302,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 						}
 					end
 					return ui.each(
-						ui.computed(function(): { any }
-							return ask.of(url)
-						end),
+						exchanges,
 						function(_e: any, _i: number, now: any): Node
 							return Exchange(now, title_of, prompts_shown)
 						end,
@@ -1307,9 +1336,6 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 
 	local STATE_ICON: { [string]: string } = { open = "pull-request", draft = "pull-request-draft", merged = "git-merge", closed = "pull-request-closed" }
 
-	local function state_of(pr: any): string
-		return if pr.isDraft or pr.state == "draft" then "draft" else string.lower(pr.state or "open")
-	end
 	local function repo_of(url: string?): string?
 		local owner, name = pulls.parse(url or "")
 		return if owner then `{owner}/{name}` else nil
@@ -1323,15 +1349,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			return nil
 		end
 		local at = os.time({ year = tonumber(y) :: number, month = tonumber(mo) :: number, day = tonumber(d) :: number, hour = tonumber(h) :: number, min = tonumber(mi) :: number, sec = tonumber(se) :: number }) + UTC_OFFSET
-		local s = math.max(0, os.time() - at)
-		if s < 60 then
-			return zeron.s("time.just_now")
-		elseif s < 3600 then
-			return zeron.s("time.minutes", { n = s // 60 })
-		elseif s < 86400 then
-			return zeron.s("time.hours", { n = s // 3600 })
-		end
-		return zeron.s("time.days", { n = s // 86400 })
+		return ago_at(at)
 	end
 
 	local function on_enter(go: () -> ()): (e: any) -> boolean?
@@ -1669,51 +1687,21 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			end)
 			return { table.unpack(list, 1, math.min(#list, 12)) }
 		end)
-		local prs = seen_prs
 		ui.effect(function()
 			for _, c in chats:get() do
 				if due(`chat:{c.key}`) then
 					M.prs_of_chat(c.s.cwd, c.branch):after(function(list: { any })
 						-- (Kept for the chats shown, no others.)
 						local next: { [string]: any } = {}
+						local current = seen_prs.peek()
 						for _, x in chats:peek() do
-							next[x.key] = prs.peek()[x.key]
+							next[x.key] = if x.key == c.key then list else current[x.key]
 						end
-						next[c.key] = list
-						prs.replace(next)
+						seen_prs.replace(next)
 					end, function() end)
 				end
 			end
 		end)
-		local function chats_where(open: boolean): { any }
-			local out: { any } = {}
-			local have = prs.get()
-			for _, c in chats:get() do
-				local list: { any } = {}
-				local live = false
-				for _, pr in have[c.key] or {} do
-					if shown(repo_of(pr.url)) then
-						table.insert(list, pr)
-						live = live or not (pr.state == "CLOSED" or pr.state == "MERGED")
-					end
-				end
-				if #list > 0 and live == open then
-					local urls: { string } = {}
-					for _, pr in list do
-						table.insert(urls, `{pr.url}:{state_of(pr)}`)
-					end
-					table.insert(out, { id = c.id, key = `{c.key}|{table.concat(urls, ",")}`, title = c.s.title or "", prs = list })
-				end
-			end
-			return out
-		end
-		local chats_open = ui.computed(function(): { any }
-			return chats_where(true)
-		end)
-		local chats_done = ui.computed(function(): { any }
-			return chats_where(false)
-		end)
-
 		-- Your projects on this computer (the one you chatted in last first)
 		-- and their repositories on GitHub (each one's submodules' after its
 		-- own).
@@ -1740,65 +1728,63 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			return table.concat(paths, "\n")
 		end)
 		-- (As last seen till git has answered for every project.)
-		local repos = {
-			get = function(): { string }
-				return seen_repos.get().list or {}
-			end,
-			peek = function(): { string }
-				return seen_repos.peek().list or {}
-			end,
-		}
+		local repos = ui.computed(function() return seen_repos.get().list or {} end)
 		ui.effect(function()
-			local order: { string } = {}
-			for path in string.gmatch(folders:get(), "[^\n]+") do
-				table.insert(order, path)
-			end
+			local paths = folders:get()
+			if paths == "" then return end
+			local order = string.split(paths, "\n")
 			-- (In the projects' order, whichever git answers first.)
 			local of: { [string]: { string } } = {}
 			local waiting = #order
 			local function publish()
 				waiting -= 1
-				if waiting > 0 then
-					return
-				end
-				local out: { string } = {}
+				if waiting > 0 or paths ~= folders:peek() then return end
+				local out, seen = {}, {}
 				for _, path in order do
 					for _, r in of[path] or {} do
-						if not table.find(out, r) then
+						if not seen[r] then
+							seen[r] = true
 							table.insert(out, r)
 						end
 					end
 				end
-				if table.concat(out, "\n") ~= table.concat(repos.peek(), "\n") then
+				if table.concat(out, "\n") ~= table.concat(repos:peek(), "\n") then
 					seen_repos.replace({ list = out })
 				end
 			end
 			for _, path in order do
-				pulls.repositories(path):after(function(list: { string })
-					of[path] = list
+				pulls.folder(path):after(function(folder: any)
+					of[path] = { folder.own }
+					for _, sub in folder.subs do table.insert(of[path], sub.repo) end
 					publish()
 				end, publish)
 			end
 		end)
 
-		-- Each shown repository's open pull requests that are yours, once
-		-- GitHub says (what was kept shows first).
-		local open = seen_open
+		local visible_repos = ui.computed(function(): { string }
+			local scope = {}
+			for _, repo in repos:get() do
+				if shown(repo) then table.insert(scope, repo) end
+			end
+			return scope
+		end)
+
+		-- Each shown repository's open pull requests that are yours.
 		ui.effect(function()
-			for _, r in repos.get() do
-				if shown(r) and due(`open:{r}`) then
+			for _, r in visible_repos:get() do
+				if due(`open:{r}`) then
 					local function got(page: any)
-						open.put(r, page.items or {})
+						seen_open.put(r, page.items or {})
 					end
 					-- (GitHub not answering: what was seen stays.)
 					local function refresh()
 						pulls.list(r, { filter = "authored", refresh = true }):after(got, function()
-							if open.peek()[r] == nil then
+							if seen_open.peek()[r] == nil then
 								got({ items = {} })
 							end
 						end)
 					end
-					if open.peek()[r] ~= nil then
+					if seen_open.peek()[r] ~= nil then
 						refresh()
 					else
 						pulls.list(r, { filter = "authored", cached = true }):after(function(page: any)
@@ -1809,105 +1795,23 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 				end
 			end
 		end)
-		-- (The ones a chat of yours is on show with the chat.)
-		local function in_chats(): { [string]: boolean }
-			local seen: { [string]: boolean } = {}
-			local have = prs.get()
-			for _, c in chats:get() do
-				for _, pr in have[c.key] or {} do
-					seen[pr.url] = true
-				end
-			end
-			return seen
-		end
-		local function yours(): { any }
-			local seen = in_chats()
-			local out: { any } = {}
-			local have = open.get()
-			for _, r in repos.get() do
-				if shown(r) then
-					for _, pr in have[r] or {} do
-						if not seen[pr.url] then
-							seen[pr.url] = true
-							table.insert(out, pr)
-						end
-					end
-				end
-			end
-			table.sort(out, function(a, b): boolean
-				return (a.updatedAt or "") > (b.updatedAt or "")
-			end)
-			return out
-		end
-		-- Yours sorted as an inbox: what needs you (checks failing, changes
-		-- asked for), what can go in, what waits on others, drafts.
-		local function category(pr: any): string
-			if pr.isDraft then
-				return "drafts"
-			end
-			local ci = pr.ci and pr.ci.state
-			if ci == "failed" then
-				return "failing"
-			elseif pr.reviewDecision == "changesRequested" then
-				return "changes"
-			elseif pr.reviewDecision == "approved" and ci ~= "pending" then
-				return "ready"
-			end
-			return "waiting"
-		end
-		local function yours_in(cat: string): () -> { any }
-			return function(): { any }
-				local out: { any } = {}
-				for _, pr in yours() do
-					if category(pr) == cat then
-						table.insert(out, pr)
-					end
-				end
-				return out
-			end
-		end
-		-- Others' open pull requests that ask for your review, in the shown
-		-- repositories (one search for all; as last seen till it answers).
+		-- One search for all repositories that ask for your review.
 		ui.effect(function()
-			local scope: { string } = {}
-			for _, r in repos.get() do
-				if shown(r) then
-					table.insert(scope, r)
-				end
-			end
+			local scope = visible_repos:get()
 			if #scope > 0 and due("asked") then
 				pulls.search(scope, "is:open review-requested:@me"):after(function(items: { any })
 					seen_asked.replace({ list = items })
 				end, function() end)
 			end
 		end)
-		local function asked_of_you(): { any }
-			local out: { any } = {}
-			local seen = in_chats()
-			for _, pr in seen_asked.get().list or {} do
-				if shown(repo_of(pr.url)) and not seen[pr.url] then
-					table.insert(out, pr)
-				end
-			end
-			return out
-		end
-
-		local function recents(): { any }
-			local seen = in_chats()
-			for _, pr in yours() do
-				seen[pr.url] = true
-			end
-			for _, pr in asked_of_you() do
-				seen[pr.url] = true
-			end
-			local out: { any } = {}
-			for _, r in recent:get() or {} do
-				if #out < 5 and not seen[r.url] and shown(repo_of(r.url)) then
-					table.insert(out, r)
-				end
-			end
-			return out
-		end
+		local groups = ui.computed(function()
+			return inbox({
+				chats = chats:get(), prs = seen_prs.get(), repos = visible_repos:get(), open = seen_open.get(),
+				asked = seen_asked.get().list or {}, recent = recent:get() or {},
+			}, function(pr) return shown(repo_of(pr.url)) end, state_of)
+		end)
+		local chats_open = ui.computed(function() return groups:get().open end)
+		local chats_done = ui.computed(function() return groups:get().done end)
 		local function rows_of(list: () -> { any }, o: { who: boolean? }?): Node
 			return ui.presence(function(): string
 				local parts: { string } = {}
@@ -1924,7 +1828,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			end, { w_full = true })
 		end
 		local loading = ui.computed(function(): boolean
-			return folders:get() ~= "" and next(open.get()) == nil
+			return folders:get() ~= "" and next(seen_open.get()) == nil
 		end)
 
 		-- The field: words are searched for as you type (in the shown
@@ -1940,13 +1844,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			if text == "" then
 				return
 			end
-			local scope: { string } = {}
-			for _, r in repos.peek() do
-				if not (hidden:peek() or {})[r] then
-					table.insert(scope, r)
-				end
-			end
-			pulls.search(scope, text):after(function(items: { any })
+			pulls.search(visible_repos:peek(), text):after(function(items: { any })
 				if query:peek() == text then
 					results:set(items)
 				end
@@ -2048,8 +1946,8 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			Text { zeron.t("settings.title"), style = "label", tone = "secondary" },
 			ui.text { zeron.t("settings.body"), wrap = true, text_size = "$font.size.sm", color = "$text.tertiary" },
 			ui.presence(function(): string
-				local all: { string } = table.clone(repos.get())
-				for _, list in prs.get() do
+				local all: { string } = table.clone(repos:get())
+				for _, list in seen_prs.get() do
 					for _, pr in list do
 						local r = repo_of(pr.url)
 						if r and not table.find(all, r) then
@@ -2142,20 +2040,15 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					end }),
 				}),
 			})),
-			ui.show(function(): boolean
-				return #asked_of_you() > 0
-			end, block(zeron.t("home.inbox.review"), function(): number
-				return #asked_of_you()
-			end, { rows_of(asked_of_you, { who = true }) })),
 			ui.column((function(): { any }
 				local out: { any } = { w_full = true }
-				for _, cat in { "failing", "changes", "ready", "waiting", "drafts" } do
-					local list = yours_in(cat)
+				for _, cat in { "review", "failing", "changes", "ready", "waiting", "drafts" } do
+					local function list() return groups:get()[cat] end
 					table.insert(out, ui.show(function(): boolean
 						return #list() > 0
 					end, block(zeron.t(`home.inbox.{cat}`), function(): number
 						return #list()
-					end, { rows_of(list) })))
+					end, { rows_of(list, if cat == "review" then { who = true } else nil) })))
 				end
 				return out
 			end)()),
@@ -2170,10 +2063,10 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 				ui.text { zeron.t("home.loading"), text_size = "$font.size.sm", color = "$text.tertiary" },
 			}),
 			ui.show(function(): boolean
-				return #recents() > 0
-			end, block(zeron.t("home.recent"), nil, { rows_of(recents) })),
+				return #groups:get().recent > 0
+			end, block(zeron.t("home.recent"), nil, { rows_of(function() return groups:get().recent end) })),
 			ui.show(function(): boolean
-				return not loading:get() and #chats_open:get() == 0 and #chats_done:get() == 0 and #yours() == 0 and #asked_of_you() == 0 and #recents() == 0
+				return not loading:get() and groups:get().empty
 			end, EmptyState { icon = "pull-request", title = zeron.s("home.empty_title"), body = zeron.s("home.empty_body"), size = "sm" }),
 		}
 

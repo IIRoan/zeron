@@ -1,7 +1,6 @@
 -- The main window, after setup: Zeron's shell.
 
 local ds = require("@ds")
-local material = require("@ds/material")
 local auth = require("@account/auth")
 local activity = require("@app/screens/shell/activity")
 local sessions = require("@account/sessions")
@@ -18,8 +17,6 @@ local host = require("@app/screens/settings/host")
 local appearance = require("@app/screens/shell/appearance")
 local motion = require("@ds/motion")
 local fork_layout = require("./fork_layout")
-
-local TITLE_H = 38
 
 for _, module in {
 	"@app/screens/shell/sidebar",
@@ -342,9 +339,6 @@ return function(): Node
 				}
 			)
 	end
-	local frosted = ui.computed(function(): number
-		return if material.see_through() then 1 else 0
-	end)
 	return ui.column {
 		ref = root,
 		on_resize = function(size)

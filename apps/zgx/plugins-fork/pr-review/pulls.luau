@@ -24,7 +24,7 @@ query($owner: String!, $name: String!, $number: Int!) {
     pullRequest(number: $number) {
       id number title body url state isDraft createdAt reviewDecision additions deletions
       mergeable mergeStateStatus merged mergedAt mergedBy { login } closed closedAt
-      isCrossRepository viewerDidAuthor allCommits: commits { totalCount }
+      headRepository { nameWithOwner } isCrossRepository viewerDidAuthor allCommits: commits { totalCount }
       autoMergeRequest { enabledAt mergeMethod enabledBy { login } }
       author { login avatarUrl(size: 96) } baseRefName headRefName headRefOid baseRefOid
       files(first: 100) { nodes { path additions deletions changeType viewerViewedState } }
@@ -160,6 +160,7 @@ local function shape(pr: any, viewer: string?, repository: any?): any
 		mergedAt = pr.mergedAt,
 		mergedBy = pr.mergedBy,
 		closedAt = pr.closedAt,
+		headRepo = pr.headRepository and pr.headRepository.nameWithOwner,
 		isCrossRepository = pr.isCrossRepository,
 		viewerDidAuthor = pr.viewerDidAuthor,
 		commitCount = pr.allCommits and pr.allCommits.totalCount,
@@ -228,7 +229,7 @@ end
 -- The repository of a folder from `git remote -v`, the remote chosen as gh
 -- chooses (upstream, github, origin), else the only GitHub repository its
 -- remotes name; nil if none, or several and none of those.
-local function remote_repository(listing: string?): string?
+local function remote_repository(listing: string?): (string?, string?)
 	local by_remote: { [string]: string } = {}
 	local distinct: { [string]: boolean } = {}
 	local count = 0
@@ -243,16 +244,9 @@ local function remote_repository(listing: string?): string?
 			end
 		end
 	end
-	for _, remote in { "upstream", "github", "origin" } do
-		if by_remote[remote] then
-			return by_remote[remote]
-		end
-	end
-	if count == 1 then
-		local only = next(distinct)
-		return only
-	end
-	return nil
+	local preferred = by_remote.upstream or by_remote.github or by_remote.origin
+	if not preferred and count == 1 then preferred = next(distinct) end
+	return preferred, by_remote.origin or preferred
 end
 
 -- (PR Review.) The GitHub repository a submodule's address in a repository
@@ -277,9 +271,6 @@ return function(zeron: any, auth: any)
 	local M = {}
 	M.task = gh.task
 	M.parse = parse
-	M.github_remote = github_remote
-	M.remote_repository = remote_repository
-	M.submodule_repository = submodule_repository
 
 	local function failed(why: string): Gh.Task
 		return gh.task(function(_resolve, reject)
@@ -596,44 +587,6 @@ return function(zeron: any, auth: any)
 		end)
 	end
 
-	-- Which GitHub repository the folder at `path` (on this Mac) is
-	-- (`owner/name`), kept once known.
-	function M.repository(path: string?): Gh.Task
-		if type(path) ~= "string" or path == "" then
-			return failed(zeron.s("pulls.no_folder"))
-		end
-		local key = `repo:{path}`
-		return gh.task(function(resolve, reject)
-			gh.cached(key, function(value: any?)
-				if type(value) == "string" and value ~= "" then
-					resolve(value)
-					return
-				end
-				local function found(name: string)
-					gh.keep(key, name)
-					resolve(name)
-				end
-				-- (gh can't place a remote whose host it doesn't know, such as
-				-- one through a local proxy: then the folder's remotes, read
-				-- as gh would choose among them.)
-				local function from_remotes()
-					zeron.run("git", { "remote", "-v" }, { cwd = path, timeout = 30 }):after(function(r: any)
-						local name = if type(r) == "table" and r.status == 0 then remote_repository(r.stdout) else nil
-						if name then
-							found(name)
-						else
-							reject(zeron.s("pulls.no_repo"))
-						end
-					end, function(err: any)
-						reject(tostring(if type(err) == "table" and err.message then err.message else err))
-					end)
-				end
-				-- (No gh here: the folder's remotes, read as gh would choose.)
-				from_remotes()
-			end)
-		end)
-	end
-
 	-- (PR Review.) Pull requests of these repositories, anyone's, open or
 	-- not, matching `text` as GitHub's search reads it, newest updates first.
 	function M.search(repositories: { string }, text: string): Gh.Task
@@ -662,26 +615,15 @@ return function(zeron: any, auth: any)
 	-- to (origin's, else as gh chooses; a fork's upstream is everyone's) and
 	-- its submodules (its .gitmodules: each one's repository and folder in
 	-- it). Kept while the plugin runs.
-	local folders: { [string]: any } = {}
-	local function folder(path: string): Gh.Task
-		return gh.task(function(resolve, reject)
-			if folders[path] then
-				resolve(folders[path])
-				return
-			end
+	local folders: { [string]: Gh.Task } = {}
+	function M.folder(path: string): Gh.Task
+		if folders[path] then return folders[path] end
+		local task = gh.task(function(resolve, reject)
 			local function lines(r: any): string
 				return if type(r) == "table" and r.status == 0 then r.stdout or "" else ""
 			end
 			zeron.run("git", { "remote", "-v" }, { cwd = path, timeout = 30 }):after(function(remotes: any)
-				local listing = lines(remotes)
-				local own: string? = nil
-				for line in string.gmatch(listing, "[^\n]+") do
-					local remote, url = string.match(line, "^(%S+)%s+(%S+)")
-					if remote == "origin" then
-						own = own or github_remote(url)
-					end
-				end
-				own = own or remote_repository(listing)
+				local preferred, own = remote_repository(lines(remotes))
 				if not own then
 					reject(zeron.s("pulls.no_repo"))
 					return
@@ -707,8 +649,7 @@ return function(zeron: any, auth: any)
 							table.insert(subs, { repo = repo, path = by[name].path or name })
 						end
 					end
-					folders[path] = { own = own, subs = subs }
-					resolve(folders[path])
+					resolve({ preferred = preferred, own = own, subs = subs })
 				end
 				-- (No .gitmodules, or nothing in it: git says 1, and it's just
 				-- its own.)
@@ -721,32 +662,13 @@ return function(zeron: any, auth: any)
 				reject(tostring(if type(err) == "table" and err.message then err.message else err))
 			end)
 		end)
-	end
-
-	-- (PR Review.) The GitHub repositories of the folder at `path` that are
-	-- yours to list: its own, then its submodules', each once.
-	function M.repositories(path: string): Gh.Task
-		return gh.task(function(resolve, reject)
-			folder(path):after(function(f: any)
-				local list = { f.own }
-				for _, sub in f.subs do
-					if not table.find(list, sub.repo) then
-						table.insert(list, sub.repo)
-					end
-				end
-				resolve(list)
-			end, reject)
+		-- Share in-flight reads between the home page and checkout picker.
+		-- A failed read can be retried on the next visit.
+		folders[path] = task
+		task:after(function() end, function()
+			if folders[path] == task then folders[path] = nil end
 		end)
-	end
-
-	-- (PR Review.) The submodules of the folder at `path`: each one's
-	-- repository and folder (relative to it).
-	function M.submodules(path: string): Gh.Task
-		return gh.task(function(resolve, reject)
-			folder(path):after(function(f: any)
-				resolve(f.subs)
-			end, reject)
-		end)
+		return task
 	end
 
 	-- (PR Review.) A failed check's annotations, GitHub's notes on what
@@ -945,11 +867,9 @@ query($owner: String!, $name: String!, $head: String!, $base: String!) {
 		end)
 	end
 
-	M.forget = gh.forget
-	M.graphql = gh.graphql
-	M.cached = gh.cached
-	M.keep = gh.keep
-	M.ci_of = ci_of
-	M.nodes = nodes
+	function M.forget()
+		folders = {}
+		gh.forget()
+	end
 	return M
 end

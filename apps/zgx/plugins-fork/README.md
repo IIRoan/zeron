@@ -11,7 +11,7 @@ own files stay as upstream ships them: `ui/`, `plugins-sdk/`,
 | `project-services` additions (1.2) | Each app service's **Start after** (`dependsOn`: databases and other app services), and startup progress from the engine's `startups` ("Waiting for …"); Stop also ends a start. |
 | `project-sandbox` — Project Sandbox | The project's devcontainer sandbox: its section of the project's settings page (config, host and published ports, read-only files, GitHub login, commit signing; Turn on, Apply and rebuild, Turn off), and a tab with its container, what it reaches and publishes, build progress, the build log and a two-press Rebuild. |
 | `windows-vm` — Windows VM | The project's Windows VM: its section of the project's settings page (automatic ports, ports either way, services that start it, the viewer; Connect, Start, Stop, Reconnect ports, Disconnect), and a tab with the VM's screen (a click opens the live viewer), its health, ports, and a command to run in PowerShell or on the desktop. |
-| `pr-review` — PR Review | A pull request, draft or not, reviewed full screen (its page) or beside a chat (the chat's panel home has its branch's pull request), as GitHub's review reads: Viewed boxes and a count, every file's diff in one scroll beside the file list, comments on a range of lines. Questions written under lines (or on highlighted code) wait together and go to the chat on the pull request's branch as one message; a review thread's Fix with agent asks that chat to make the change, or just answer it there, never on GitHub; answers show beside the review. Its home lists your chats with their pull requests, a chat's submodule ones beside its own (closed and merged chats folded away), then your other open ones in your projects' repositories and their submodules' (SSH host aliases such as `github-work` read as GitHub); it opens with its lists as last seen (kept in the plugin's store) and freshens them behind, searches anyone's as you type, and has a switch per repository. Signs in with a GitHub token (kept in the plugin's store until Sign out), so private repositories work without gh. Its Summary opens with what to do next (checks failing, threads open, a draft, changes asked for, checks running), the failed checks (each with GitHub's failure line, its job log from the failure on, Re-run, Fix with agent), a short overview written by the chat, an AI review (a model you choose with the composer's model picker reviews the change in a chat of its own, in the checkout of the chat on its branch; its findings are posted on GitHub from your account as one review, each on its line, the ones off the diff in the review's summary), and stacked pull requests. Code has a since-your-last-look filter (accent dots on files changed since), open-thread stepping, Fix all with agent, Review with agent (the chat's findings, asked for as JSON, shown on their lines with Fix, Ask, Add to my review, Dismiss), a pending review (comments kept, then sent at once as comment, request changes or approve), suggested changes and Apply with agent, the whole file around a diff, generated files (lockfiles, snapshots, dist, vendor) folded, resolved threads folded to a line, long threads shortened, reactions, and keys (`j`/`k` files, `n`/`p` threads, `v` viewed, `1`–`3` tabs, `?`). Merge has Merge when ready (GitHub's auto-merge, where the repository allows it) and, once merged, Revert. Home sorts your pull requests into drafts, failing, changes asked, ready and waiting, lists the ones that ask for your review, and notifies (every two minutes while Zeron runs; a switch in its settings) when yours are approved, get changes asked, fail or merge, and when your review is asked for. Job logs come through `curl` (`zeron.run`), the token on its stdin, because the plugin network refuses GitHub's redirect to its log storage. Copies the GitHub plugin's viewer (`upstream-copies.txt`); the window's highlighted text comes from the fork's `plugin.<id>.selection` host action (with `clipboard`). |
+| `pr-review` — PR Review | A pull request, draft or not, reviewed full screen (its page) or beside a chat (the chat's panel home has its branch's pull request), as GitHub's review reads: Viewed boxes and a count, every file's diff in one scroll beside the file list, comments on a range of lines. Questions written under lines (or on highlighted code) go together to a matching chat or start one in the PR checkout; a review thread's Fix with agent asks that chat to make the change, or just answer it there, never on GitHub; answers show beside the review. Its home lists your chats with their pull requests, a chat's submodule ones beside its own (closed and merged chats folded away), then your other open ones in your projects' repositories and their submodules' (SSH host aliases such as `github-work` read as GitHub); it opens with its lists as last seen (kept in the plugin's store) and freshens them behind, searches anyone's as you type, and has a switch per repository. Signs in with a GitHub token (kept in the plugin's store until Sign out), so private repositories work without gh. Its Summary opens with what to do next (checks failing, threads open, a draft, changes asked for, checks running), the failed checks (each with GitHub's failure line, its job log from the failure on, Re-run, Fix with agent), a short overview written by the chat, an AI review (a model you choose with the composer's model picker reviews the change in a chat of its own, in the checkout of the chat on its branch; its findings are posted on GitHub from your account as one review, each on its line, the ones off the diff in the review's summary), and stacked pull requests. Code has a since-your-last-look filter (accent dots on files changed since), open-thread stepping, Fix all with agent, Review with agent (the chat's findings, asked for as JSON, shown on their lines with Fix, Ask, Add to my review, Dismiss), a pending review (comments kept, then sent at once as comment, request changes or approve), suggested changes and Apply with agent, the whole file around a diff, generated files (lockfiles, snapshots, dist, vendor) folded, resolved threads folded to a line, long threads shortened, reactions, and keys (`j`/`k` files, `n`/`p` threads, `v` viewed, `1`–`3` tabs, `?`). Merge has Merge when ready (GitHub's auto-merge, where the repository allows it) and, once merged, Revert. Home sorts your pull requests into drafts, failing, changes asked, ready and waiting, lists the ones that ask for your review, and notifies (every two minutes while Zeron runs; a switch in its settings) when yours are approved, get changes asked, fail or merge, and when your review is asked for. Job logs come through `curl` (`zeron.run`), the token on its stdin, because the plugin network refuses GitHub's redirect to its log storage. Copies the GitHub plugin's viewer (`upstream-copies.txt`); the window's highlighted text comes from the fork's `plugin.<id>.selection` host action (with `clipboard`). |
 | `linux-workbench` — Linux Workbench | Screen overrides for the original fork layout and look: activity rail and full-height tools left, chats/projects right, flush columns in the theme's own colours, the title bar's controls over the chat list, and Services in the left tools panel. The rail opens Sandbox and Windows VM when they're on; each chat keeps its own files panel width and shell dock height. Settings → Projects: a project's row (or its gear and menu in the chat list) opens its settings page, where the plugins put their sections (`slot:linux-workbench.project-environment`, `slot:linux-workbench.project-settings`, the project as `zeron.context("project")`); a plugin opens it with `zeron.open { settings = "project:<id>" }`. |
 
 The engine does the work for every one of them (the services manager,
@@ -21,9 +21,15 @@ implementation); agents use the same through MCP (`service_*`, `sandbox_*`,
 
 ## The SDK and the fork's addition
 
-A plugin that uses the SDK carries `zeron.luau`, a byte-for-byte copy of
-upstream's `plugins-sdk/zeron.luau`, and `fork_sdk.luau`, a copy of
-`plugins-fork/fork_sdk.luau` (`src/plugins/fork_tests.rs` checks both):
+Each shared module has one source file. Each row of `shared-files.txt`
+names that file relative to `apps/zgx`, then the plugin directories where
+it ships. The release bundler copies the files into independent snapshots.
+The engine hashes the same files at their destination paths. The shell
+tests use those snapshots too.
+
+For local plugin development, run the bundler below with a fresh resources
+directory and load the plugin from its `plugins-builtin/` directory.
+Plugins that use the fork API load both SDK modules together.
 
 ```lua
 local zeron = require("./fork_sdk")(require("./zeron")("my-plugin"), "my-plugin")
@@ -33,11 +39,21 @@ local zeron = require("./fork_sdk")(require("./zeron")("my-plugin"), "my-plugin"
 project tools gateway below, and `zeron.ports.parse`/`format` and
 `zeron.words` for port and name lists written as the engine reads them.
 
+## Shared project code
+
+Edit `plugins-fork/fork_project.luau` for project context and errors. Sandbox
+and Windows VM also use its reader to share polling between settings and
+the panel. Services keeps its own polling because pending operations and
+snapshots belong to a checkout, while editor state belongs to a session.
+
+Edit `zeron-git/ui/context_menu.luau` for the Wayland menu used by Git and
+Services. Only Git's copy participates in the upstream three-way merge.
+Run `python3 scripts/tests/test_fork_package.py` from the repository root
+to check the staged files against the engine inventory.
+
 ## Motion
 
-Each plugin also carries `fork_motion.luau`, a copy of
-`plugins-fork/fork_motion.luau` (Linux Workbench's in its `ui/`; the same
-test checks them). Whatever moves content uses it, so it moves as Zeron's
+Each plugin except PR Review carries `fork_motion.luau`. Whatever moves content uses it, so it moves as Zeron's
 own lists and panels do (`@ds/motion`'s pace and ease, and Reduce motion):
 
 - `fm.each(list, key, build, opts)`: a keyed list whose rows slide to new

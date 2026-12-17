@@ -1,50 +1,20 @@
 local locale = require("@ds/locale")
 local motion = require("@ds/motion")
-local Button = require("@ds/button")
 local IconButton = require("@ds/icon_button").IconButton
-local Icon = require("@ds/icon")
-local TextField = require("@ds/text_field")
 local glass = require("@ds/glass")
 local material = require("@ds/material")
 
-local M = {}
-
-export type Action = { label: string | Message | () -> string, on_click: (() -> ())?, keep_open: boolean?, busy: (() -> boolean)?, disabled: (() -> boolean)? }
-export type DialogProps = {
-	open: State<boolean>,
-	title: string | Message | () -> string,
-	body: (string | Message | () -> string)?,
-	tone: ("default" | "danger")?,
-	icon: Icon.Name?,
-	size: ("sm" | "md" | "lg")?,
-	confirm: Action?,
-	cancel: (string | Message | false)?,
-	aside: Action?,
-	confirm_text: string?,
-	dismissable: boolean?,
-	hold: (() -> boolean)?,
-	build: (() -> Node)?,
-	[number]: Child,
-}
+-- Keep the custom sheet's draft-safe dismissal. The confirmation dialog
+-- uses the same controls and keyboard behavior as the rest of the app.
+local M = { Dialog = require("@ds/dialog").Dialog }
 
 local IN = { duration = 200, ease = "out(3)" }
-local RING = 3
-local MARGIN, MIN_ROOM = 24, 96
-
-local function window_height(): number
-	local window = (ui :: any).window
-	local size = if type(window) == "table" or type(window) == "userdata" then window.size else nil
-	local ok, v = pcall(function(): any
-		return if size ~= nil then size:get() else nil
-	end)
-	return if ok and type(v) == "table" and type(v.height) == "number" and v.height > 0 then v.height else 10000
-end
 local OUT = { duration = 130, ease = "in(2)" }
 
 -- The stage: the modal, kept up while the panel leaves. `phase` runs from 0
 -- (gone) to 1 (here) and the caller's panel follows it; `panel` builds it,
 -- and `w`, `h` and `placement` place it; `ref` is the bare panel's.
-local function stage(props: { open: State<boolean>, label: Label, dismissable: boolean, hold: (() -> boolean)?, w: any, h: any, placement: any, ref: any?, on_close: (() -> ())?, panel: (phase: State<number>) -> Node }): Node
+local function stage(props: { open: State<boolean>, label: Label, dismissable: boolean, w: any, h: any, placement: any, ref: any?, on_close: (() -> ())?, panel: (phase: State<number>) -> Node }): Node
 	local open = props.open
 	local phase = ui.use_state(if open:peek() then 1 else 0)
 	local shown = ui.use_state(open:peek())
@@ -76,9 +46,6 @@ local function stage(props: { open: State<boolean>, label: Label, dismissable: b
 			return shown:get()
 		end,
 		on_close = function()
-			if props.hold and props.hold() then
-				return
-			end
 			if props.on_close then props.on_close() else open:set(false) end
 		end,
 		label = props.label,
@@ -112,205 +79,6 @@ local function panel(props: ContainerProps): ContainerProps
 	props.shadow = "$zeron.dialog.shadow"
 	return props
 end
-
-local DialogBody = ui.component(function(args: { props: DialogProps, close: () -> (), phase: State<number> }): Node
-	local props, close, phase = args.props, args.close, args.phase
-	local danger = props.tone == "danger"
-	local typed = ui.use_state("")
-	local function ready(): boolean
-		local confirm = props.confirm
-		if confirm and confirm.disabled and confirm.disabled() then
-			return false
-		end
-		return props.confirm_text == nil or typed:get() == props.confirm_text
-	end
-	local function go()
-		if not ready() then
-			return
-		end
-		local confirm = props.confirm
-		if confirm and confirm.busy and confirm.busy() then
-			return
-		end
-		if confirm and not confirm.keep_open then
-			close()
-		end
-		if confirm and confirm.on_click then
-			confirm.on_click()
-		end
-	end
-	local children: { any } = {}
-	for _, c in ipairs(props :: any) do
-		table.insert(children, c)
-	end
-	if props.build then
-		table.insert(children, props.build())
-	end
-	local has_field = #children > 0 or props.confirm_text ~= nil
-	local head_h = ui.use_state(64)
-	local foot_h = ui.use_state(36)
-	local content_h = ui.use_state(0)
-	local function measured(state: State<number>): (size: { w: number, h: number }) -> ()
-		return function(size: { w: number, h: number })
-			if math.abs(state:peek() - size.h) > 0.5 then
-				state:set(size.h)
-			end
-		end
-	end
-	local function room(): number
-		local pad = (ui.theme.get("space.5") :: number?) or 20
-		return math.max(MIN_ROOM, window_height() - 2 * MARGIN - 4 * pad - head_h:get() - foot_h:get())
-	end
-	local function content_height(): number?
-		local h = content_h:get()
-		return if h > 0 then math.min(h, room()) else nil
-	end
-	return ui.column(panel {
-		w_full = true,
-		min_h = 0,
-		p = "$space.5",
-		gap = "$space.5",
-		opacity = function()
-			return phase:get()
-		end,
-		scale = function()
-			return 0.98 + 0.02 * phase:get()
-		end,
-		y = function()
-			return 4 * (1 - phase:get())
-		end,
-		on_key = function(e)
-			if e.key == "Enter" and not danger and props.confirm then
-				go()
-				return true
-			end
-			return false
-		end,
-		ui.column {
-			on_resize = measured(head_h),
-			gap = "$zeron.space.tight",
-			shrink = 0,
-			if props.icon
-				then ui.div { pb = "$zeron.space.tight", color = "$text.secondary", Icon { name = props.icon, size = 20 } }
-				else nil,
-			ui.text { props.title, literal = true, heading = 2, text_size = "$font.size.lg", line_height = "$font.line.lg", weight = "$font.weight.semibold", color = "$text.primary", wrap = true },
-			if props.body
-				then ui.text { props.body, literal = true, text_size = "$font.size.md", line_height = 20, color = "$text.secondary", wrap = true }
-				else nil,
-		},
-		if #children > 0
-			then ui.scroll {
-				w_full = true,
-				h = content_height,
-				m = ui.raw(-RING, "a focus ring's reach, given back"),
-				fade = { 12, 12 },
-				fade_overflow = true,
-				ui.column {
-					w_full = true,
-					p = ui.raw(RING, "a focus ring's reach"),
-					gap = "$space.3",
-					on_resize = measured(content_h),
-					table.unpack(children),
-				},
-			}
-			else nil,
-		if props.confirm_text
-			then ui.column {
-				gap = "$space.2",
-				ui.rich {
-					text_size = "$font.size.md",
-					line_height = 20,
-					color = "$text.secondary",
-					ui.span { locale.t("ds.dialog.type_confirm.before") },
-					ui.span { props.confirm_text, literal = true, font = "$font.mono", color = "$text.primary" },
-					ui.span { locale.t("ds.dialog.type_confirm.after") },
-				},
-				TextField {
-					value = typed,
-					name = locale.t("ds.dialog.type_confirm.name", { word = props.confirm_text }),
-					w_full = true,
-					autofocus = true,
-					on_key = function(e: any): boolean?
-						if e.key == "Enter" and not (e.shift or e.cmd or e.alt or e.ctrl) then
-							go()
-							return true
-						end
-						return nil
-					end,
-				},
-			}
-			else nil,
-		ui.row {
-			on_resize = measured(foot_h),
-			gap = "$space.2",
-			justify = "end",
-			items = "center",
-			shrink = 0,
-			if props.aside
-				then ui.div {
-					grow = 1,
-					min_w = 0,
-					Button {
-						props.aside.label,
-						tone = "ghost",
-						on_click = function()
-							close()
-							local run = (props.aside :: Action).on_click
-							if run then
-								run()
-							end
-						end,
-					},
-				}
-				else nil,
-			if props.cancel ~= false
-				then Button {
-					(props.cancel or locale.t("common.cancel")) :: any,
-					tone = "secondary",
-					disabled = function(): boolean
-						return props.hold ~= nil and props.hold()
-					end,
-					on_click = close,
-				}
-				else nil,
-			if props.confirm
-				then Button {
-					props.confirm.label,
-					tone = if danger then "danger" else "primary",
-					busy = props.confirm.busy,
-					disabled = function()
-						return not ready()
-					end,
-					on_mount = if has_field or danger
-						then nil
-						else function(el: Element)
-							ui.after(0, function()
-								el:focus()
-							end)
-						end,
-					on_click = go,
-				}
-				else nil,
-		},
-	})
-end)
-
-M.Dialog = ui.component(function(props: DialogProps): Node
-	local open = props.open
-	local function close()
-		open:set(false)
-	end
-	return stage {
-		open = open,
-		label = props.title,
-		dismissable = props.dismissable ~= false,
-		hold = props.hold,
-		w = `$zeron.dialog.{props.size or "sm"}`,
-		panel = function(phase: State<number>): Node
-			return DialogBody { props = props, close = close, phase = phase }
-		end,
-	}
-end)
 
 export type SheetProps = {
 	open: State<boolean>,

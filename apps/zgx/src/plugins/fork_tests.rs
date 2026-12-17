@@ -25,9 +25,27 @@ fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins-fork")
 }
 
+/// Exercise the same self-contained snapshots the installer ships. Each
+/// test thread owns its temporary resources until its last window closes.
+fn bundled(id: &str) -> PathBuf {
+    thread_local! {
+        static RESOURCES: tempfile::TempDir = {
+            let root = tempfile::tempdir().unwrap();
+            let result = std::process::Command::new("python3")
+                .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/bundle-fork-plugins.py"))
+                .args(["--apply", "--resources"])
+                .arg(root.path())
+                .output().unwrap();
+            assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+            root
+        };
+    }
+    RESOURCES.with(|root| root.path().join("plugins-builtin").join(id))
+}
+
 /// A fork plugin as the bridge lists a bundled one.
 fn fork(id: &str) -> Item {
-    let dir = dir().join(id);
+    let dir = bundled(id);
     let manifest: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("zeron-plugin.json")).unwrap()).unwrap();
     Item {
@@ -56,18 +74,55 @@ fn every_fork_plugin_loads_into_the_shell() {
         assert!(said.is_empty(), "{id} reported problems: {said:?}");
     }
     // (One that fails as it loads is told: this test would see it.)
-    let broken = std::env::temp_dir().join(format!("zeron-fork-broken-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&broken);
-    std::fs::create_dir_all(&broken).unwrap();
-    for name in ["zeron-plugin.json", "zeron.luau", "fork_sdk.luau", "fork_motion.luau", "model.luau", "settings.luau", "view.luau"] {
-        std::fs::copy(dir().join("project-sandbox").join(name), broken.join(name)).unwrap();
-    }
+    let broken = tempfile::tempdir().unwrap();
+    let broken = broken.path();
+    std::fs::copy(bundled("project-sandbox").join("zeron.luau"), broken.join("zeron.luau")).unwrap();
     std::fs::write(broken.join("init.luau"), "local zeron = require(\"./zeron\")(\"project-sandbox\")\nerror(\"boom\")\n").unwrap();
     let mut item = fork("project-sandbox");
     item.json["snapshot"] = json!(broken);
     let said = problems(vec![item]);
     assert!(said.iter().any(|(_, words)| words.contains("boom")), "a broken plugin wasn't told: {said:?}");
-    let _ = std::fs::remove_dir_all(broken);
+}
+
+fn run_fork_script(name: &str) -> TestApp {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let entry = bundled("zeron-git").join("test.luau");
+    std::fs::copy(root.join(format!("tests/zeron-git/{name}.luau")), &entry).unwrap();
+    let mut app = TestApp::new(move |runtime| {
+        super::lend_design_system(ScriptHost::new(runtime, &entry), &root.join("ui/app.luau"))
+    });
+    app.ui.scene.borrow_mut().resize(700., 500.);
+    app.frames(10);
+    assert_eq!(app.error(), None, "{name}");
+    app
+}
+
+#[test]
+fn disabled_git_history_preserves_commit_tabs_and_handles_restored_history() {
+    let mut app = run_fork_script("history");
+    assert!(shows(&mut app, "History is off"), "{}", app.tree());
+}
+
+#[test]
+fn git_reads_only_the_requested_comparison() {
+    assert_eq!(run_fork_script("comparisons").text("passed"), "passed");
+}
+
+#[test]
+fn fork_selection_ranges_mixed_sides_and_staging_follow_focus() {
+    assert_eq!(run_fork_script("selection").text("passed"), "passed");
+}
+#[test]
+fn fork_staging_projects_add_delete_and_partial_files_but_not_gitlinks() {
+    assert_eq!(run_fork_script("staging").text("passed"), "passed");
+}
+#[test]
+fn fork_remote_refresh_fetches_then_updates_both_commit_counts() {
+    assert_eq!(run_fork_script("refresh").text("passed"), "passed");
+}
+#[test]
+fn fork_staging_queue_reconciles_replies_and_failed_batches() {
+    assert_eq!(run_fork_script("queue").text("passed"), "passed");
 }
 
 /// The Linux Workbench replaces eight of Zeron's screens with the fork's
@@ -122,37 +177,6 @@ fn chat_usage_keeps_project_identity_and_shows_delegation_details() {
     assert_eq!(app.error(), None);
 }
 
-/// The fork's plugins that use the SDK carry upstream's own unchanged
-/// (plugins-sdk/zeron.luau stays upstream's) and the fork's addition beside
-/// it (plugins-fork/fork_sdk.luau), byte for byte. Linux Workbench replaces
-/// screens and uses neither. Each carries the fork's motion
-/// (plugins-fork/fork_motion.luau) too, Linux Workbench in its ui/. Fix with
-/// `for d in apps/zgx/plugins-fork/*/; do [ -f "$d/zeron.luau" ] && cp apps/zgx/plugins-sdk/zeron.luau apps/zgx/plugins-fork/fork_sdk.luau apps/zgx/plugins-fork/fork_motion.luau "$d"; done; cp apps/zgx/plugins-fork/fork_motion.luau apps/zgx/plugins-fork/linux-workbench/ui/`.
-#[test]
-fn fork_plugins_carry_the_sdk_and_its_fork_addition() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let sdk = std::fs::read(root.join("plugins-sdk/zeron.luau")).unwrap();
-    let addition = std::fs::read(dir().join("fork_sdk.luau")).unwrap();
-    let motion = std::fs::read(dir().join("fork_motion.luau")).unwrap();
-    let mut stale = Vec::new();
-    let copy = dir().join("linux-workbench/ui/fork_motion.luau");
-    if std::fs::read(&copy).ok().as_ref() != Some(&motion) {
-        stale.push(copy.strip_prefix(root).unwrap().display().to_string());
-    }
-    for id in FORK_PLUGINS {
-        if *id == "linux-workbench" {
-            continue;
-        }
-        for (name, canonical) in [("zeron.luau", &sdk), ("fork_sdk.luau", &addition), ("fork_motion.luau", &motion)] {
-            let copy = dir().join(id).join(name);
-            if std::fs::read(&copy).ok().as_ref() != Some(canonical) {
-                stale.push(copy.strip_prefix(root).unwrap().display().to_string());
-            }
-        }
-    }
-    assert!(stale.is_empty(), "stale or missing SDK copies in fork plugins: {stale:?}");
-}
-
 /// `script` run in a window of its own, the named fork files beside it: it
 /// passes by drawing `passed` (Luau `assert`s fail it).
 fn run_luau(name: &str, files: &[(&str, &str)], script: &str) {
@@ -197,7 +221,7 @@ assert(type(z.workbench) == "function")
 fn the_sandbox_model_reads_its_build_log_as_the_desktop_did() {
     run_luau(
         "sandbox-model",
-        &[("project-sandbox/model.luau", "model.luau")],
+        &[("project-sandbox/model.luau", "model.luau"), ("fork_project.luau", "fork_project.luau")],
         r#"
 local Model = require("./model")({})
 local log = "▸ Checking the devcontainer config\nok\n▸ Building the image (devcontainer build)\nstep 3/9\n"
@@ -216,7 +240,7 @@ assert(Model.tail("", 600) == "")
 fn the_vm_model_says_its_readings_as_the_desktop_did() {
     run_luau(
         "vm-model",
-        &[("windows-vm/model.luau", "model.luau")],
+        &[("windows-vm/model.luau", "model.luau"), ("fork_project.luau", "fork_project.luau")],
         r#"
 local Model = require("./model")({})
 assert(Model.duration(59) == "0 min")
@@ -231,14 +255,76 @@ assert(Model.ran({}) == "Ended without an exit code")
     );
 }
 
-/// PR Review asks the chat on a pull request's branch (the newest first; the
-/// chat it was opened from when none is), says which pull request and lines,
-/// and keeps the answer of a turn its own message set off, no other.
+#[test]
+fn project_models_share_reads_and_reject_late_results() {
+    run_luau(
+        "project-reads",
+        &[
+            ("fork_project.luau", "fork_project.luau"),
+            ("windows-vm/model.luau", "vm.luau"),
+            ("project-services/model.luau", "services.luau"),
+            ("project-sandbox/model.luau", "sandbox.luau"),
+        ],
+        r#"
+local calls = {}
+local z = {
+    context_of = function(kind, id)
+        if kind == "session" then return { project = "p", cwd = "/tree" } end
+        return { name = "Atlas", device = "d", path = "/repo" }
+    end,
+    workbench = function(method, context, params)
+        local key = params.action or method
+        return { after = function(_, yes, no)
+            calls[key] = { yes = yes, no = no, count = (calls[key] and calls[key].count or 0) + 1 }
+        end }
+    end,
+    toast = function() end,
+}
+local vm = require("./vm")(z)
+local sandbox = require("./sandbox")(z)
+local services = require("./services")(z)
+assert(services.context("s").scope.cwd == "/tree")
+assert(services.context("s", nil, "/other").key == "d:p:/other:s")
+assert(vm.context("s").scope.cwd == "/repo" and sandbox.context("s").key == "d:p")
+local v = vm.get(vm.context("s"))
+v.refresh()
+v.capture()
+v.diagnose()
+v.disconnect()
+calls.SetProjectWindowsVm.yes({})
+calls.screenshot.yes({result = {src = "old"}})
+calls.diagnostics.yes({result = {uptime = 1}})
+calls.GetProjectWindowsVm.yes({settings = {}})
+assert(v.reply:peek().settings == nil and not v.screen:peek() and not v.health:peek())
+assert(calls.GetProjectWindowsVm.count == 2)
+calls.GetProjectWindowsVm.yes({})
+v.poll()
+assert(calls.GetProjectWindowsVm.count == 2)
+local s = sandbox.get(sandbox.context("s"))
+s.refresh()
+s.poll()
+assert(calls.GetProjectSandbox.count == 1)
+s.apply(true)
+calls.GetProjectSandbox.no({message = "stale"})
+assert(s.error:peek() == "" and calls.GetProjectSandbox.count == 2)
+calls.SetProjectSandbox.yes({sandbox = {state = "ready"}})
+calls.GetProjectSandbox.yes({})
+assert(s.reply:peek().sandbox.state == "ready")
+calls.GetProjectSandbox.no({message = "offline"})
+assert(s.error:peek() == "offline")
+s.refresh()
+calls.GetProjectSandbox.yes({})
+assert(s.error:peek() == "")
+"#,
+    );
+}
+
+/// PR Review asks the newest chat on the branch and keeps its answer.
 #[test]
 fn pr_review_asks_the_chat_on_the_branch_and_keeps_its_answer() {
     run_luau(
         "pr-review-ask",
-        &[("pr-review/ask.luau", "ask.luau")],
+        &[("pr-review/ask.luau", "ask.luau"), ("pr-review/checkout.luau", "checkout.luau")],
         r#"
 local kept, listeners, sent = {}, {}, {}
 local zeron = {
@@ -267,13 +353,13 @@ local zeron = {
 	end,
 }
 local ask = require("./ask")(zeron)
-local chats = ask.chats("feat/x", "c")
+local checkout = { project = "p", cwd = "/project", branch = "feat/x" }
+local sessions = zeron.sessions()
+for _, s in sessions do s.project = "p" s.cwd = "/project" end
+sessions.other = { project = "other", cwd = "/other", branch = "feat/x" }
+zeron.sessions = function() return sessions end
+local chats = ask.chats("url", checkout)
 assert(#chats == 2 and chats[1].id == "b" and chats[2].id == "a")
-local none = ask.chats("gone", "c")
-assert(#none == 1 and none[1].id == "c")
--- (A chat with no branch recorded goes by the one its checkout is on.)
-local live = ask.chats("feat/y", nil, function(s) return if s.title == "Elsewhere" then "feat/y" else s.branch end)
-assert(#live == 1 and live[1].id == "c")
 local pr ={ url = "https://github.com/o/r/pull/7", number = 7, title = "Add x" }
 ask.send(pr, "b", { question = "Why?", where = "src/x.rs:3–5", snippet = "+let x = 1;", lang = "rs" })
 assert(#sent == 1 and sent[1].chat == "b")
@@ -306,6 +392,124 @@ listeners["turn.finished"]({ chat = "b", outcome = "completed", by = { plugin = 
 local fix = sent[3].text
 assert(string.find(fix, "> **@rev:** Use y\n> please", 1, true) and string.find(fix, "just answer it here", 1, true))
 assert(ask.of(pr.url)[1].reply == "Both answered." and ask.of(pr.url)[2].kind == "fix")
+-- The viewer asks once per diff line. Multiple notes at the same location
+-- stay ordered, and an old-side note is distinct from a new-side note.
+kept.asks = {
+    {id="old", pr=pr.url, kind="review", reply='[{"path":"other","line":2}]'},
+    {id="new", pr=pr.url, kind="review", reply='[{"path":"file","line":2},{"path":"file","line":2},{"path":"file","line":2,"side":"old"}]'},
+}
+local dismissed = ui.state("test.dismissed", {})
+local parsed, parse = 0, ask.findings
+ask.findings = function(reply) parsed += 1; return parse(reply) end
+local notes = ask.notes(pr.url, dismissed)
+for i = 1, 1000 do
+    local matches = notes:get().lines[`file|n{i}`]
+    if i == 2 then assert(#matches == 2) else assert(not matches) end
+end
+assert(parsed == 1 and notes:get().count == 3)
+local lines = notes:get().lines
+assert(lines["file|o2"][1].uid == "new|3:file:2")
+dismissed:set({[lines["file|n2"][1].uid] = true})
+assert(notes:get().count == 2 and notes:get().lines["file|n2"][1].uid == "new|2:file:2")
+"#,
+    );
+}
+
+#[test]
+fn pr_review_starts_one_chat_in_the_matching_worktree_and_keeps_the_first_answer() {
+    run_luau(
+        "pr-review-start",
+        &[
+            ("pr-review/ask.luau", "ask.luau"),
+            ("pr-review/checkout.luau", "checkout.luau"),
+            ("pr-review/pulls.luau", "pulls.luau"),
+            ("pr-review/github.luau", "github.luau"),
+        ],
+        r#"
+local kept, listeners, sessions, made, sent = {}, {}, {}, {}, {}
+local accept, reject
+local function ok(value)
+    return { after = function(_, done) done(value) end }
+end
+local zeron = {
+    store = function()
+        return { get = function() return kept end, peek = function() return kept end,
+            set = function(_, v) kept = v end }
+    end,
+    projects = function() return { p = { here = true, device = "d", path = "/repo" } } end,
+    sessions = function() return sessions end,
+    run = function(program, args, opts)
+        assert(program == "git" and args[1] == "worktree" and opts.cwd == "/repo")
+        return ok({ status = 0, stdout = "worktree /repo\0branch refs/heads/main\0\0worktree /linked tree\0HEAD abc\0branch refs/heads/task/TS-1705\0\0" })
+    end,
+    new_chat = function(args)
+        table.insert(made, args)
+        return { after = function(_, yes, no) accept, reject = yes, no end }
+    end,
+    send_message = function(args) table.insert(sent, args) return ok({}) end,
+    reason = tostring,
+    on = function(event, fn) listeners[event] = fn end,
+}
+zeron.db = { exec = function() return ok(true) end }
+local get_tree = zeron.run
+local initialized, remotes = true, 0
+zeron.run = function(program, args, opts)
+    local lib = opts.cwd == "/repo/lib"
+    if args[1] == "remote" then
+        remotes += 1
+        local repo = if lib and initialized then "O/Lib" else "O/R"
+        return ok({status = 0, stdout = "upstream https://github.com/base/main.git\norigin git@github.com:" .. repo .. ".git"})
+    elseif args[1] == "config" then
+        return ok({status = 0, stdout = if lib then "" else "submodule.lib.path lib\nsubmodule.lib.url ../Lib.git"})
+    elseif lib then
+        assert(initialized and args[1] == "worktree")
+        return ok({status = 0, stdout = "worktree /repo/lib\0branch refs/heads/not-checked-out\0\0"})
+    end
+    return get_tree(program, args, opts)
+end
+local pulls = require("./pulls")(zeron, {})
+pulls.folder("/repo"):after(function(f)
+    assert(f.preferred == "base/main" and f.own == "O/R" and f.subs[1].repo == "O/Lib")
+end)
+local ask = require("./ask")(zeron, pulls)
+local pr = { url = "https://github.com/o/r/pull/899", headRefName = "task/TS-1705", number = 899 }
+local found
+ask.checkout(pr, function(c) found = c end)
+assert(found and found.cwd == "/linked tree" and found.project == "p")
+local q = { kind = "checks", checks = { {name = "Translation check"} } }
+local why
+assert(ask.send(pr, nil, q, function(err) why = err end, found))
+assert(not ask.send(pr, nil, q, nil, found))
+assert(#made == 1 and made[1].cwd == found.cwd and made[1].device == "d" and made[1].project == "p")
+assert(string.find(made[1].prompt, "Translation check", 1, true))
+reject("declined")
+assert(why == "declined" and #kept == 0)
+assert(ask.send(pr, nil, q, nil, found))
+accept({chat = "new"})
+assert(not ask.send(pr, nil, q, nil, found) and #made == 2)
+assert(#sent == 0 and kept[1].chat == "new")
+sessions.new = { project = "p", cwd = found.cwd, title = "Checks" }
+listeners["turn.finished"]({chat = "new", by = {plugin = "pr-review"}, outcome = "completed", reply = "Fixed."})
+assert(kept[1].reply == "Fixed.")
+assert(ask.chats(pr.url, found)[1].id == "new")
+assert(ask.send(pr, "new", {question = "How?"}))
+assert(#made == 2 and #sent == 1 and sent[1].chat == "new")
+pr.headRefName = "not-checked-out"
+ask.checkout(pr, function(c) found = c end)
+assert(found.prepare and found.cwd == "/repo" and #ask.chats(pr.url, found) == 0)
+assert(ask.send(pr, nil, q, nil, found))
+assert(string.find(made[3].prompt, "isolated worktree", 1, true))
+pr.headRepo = "other/fork"
+ask.checkout(pr, function(c) found = c end)
+assert(not found)
+pr.headRepo = "o/lib"
+ask.checkout(pr, function(c) found = c end)
+assert(found and found.cwd == "/repo/lib" and not found.prepare and remotes == 2)
+-- An uninitialized submodule sees the parent Git repository.
+initialized = false
+pulls.forget()
+ask.checkout(pr, function(c) found = c end)
+assert(not found)
 "#,
     );
 }
@@ -319,7 +523,7 @@ assert(ask.of(pr.url)[1].reply == "Both answered." and ask.of(pr.url)[2].kind ==
 fn pr_review_posts_an_ai_review_on_its_lines() {
     run_luau(
         "pr-review-ai",
-        &[("pr-review/ask.luau", "ask.luau")],
+        &[("pr-review/ask.luau", "ask.luau"), ("pr-review/checkout.luau", "checkout.luau")],
         r#"
 local kept, listeners, made, posted = {}, {}, {}, {}
 local refuse = false
@@ -360,7 +564,7 @@ local x = can["src/x.rs"]
 assert(x.R10 and x.L10 and x.L11 and x.L12 and x.R11 and x.R12 and x.R13 and x.L13)
 assert(not x.R14 and not x.L14 and not x.R9 and can["new.txt"].R2 and not can["new.txt"].L1)
 local pr = { url = "https://github.com/o/r/pull/7", number = 7, title = "Add x", id = "PR_1", headRefName = "feat/x", baseRefName = "main", headRefOid = "h1", baseRefOid = "b1" }
-local choice = { harness = "codex", model = "gpt-x", effort = "high", label = "GPT X", from = "a" }
+local choice = { harness = "codex", model = "gpt-x", effort = "high", label = "GPT X", checkout = zeron.sessions().a }
 assert(ask.ai_review(pr, choice))
 assert(not ask.ai_review(pr, choice), "one at a time")
 local m = made[1]
@@ -399,7 +603,9 @@ e = ask.latest(pr.url, "ai_review")
 assert(ask.status(e) == "posted" and e.posted.n == 0 and e.posted.off == 3)
 -- (An answer with no findings in it: said, nothing posted.)
 refuse = false
+choice.checkout = { project = "p", cwd = "/linked tree", device = "d" }
 assert(ask.ai_review(pr, choice))
+assert(made[3].cwd == "/linked tree" and made[3].project == "p")
 listeners["turn.finished"]({ chat = "r3", outcome = "completed", by = { plugin = "pr-review" }, reply = "I couldn't read it." })
 e = ask.latest(pr.url, "ai_review")
 assert(#posted == 3 and ask.status(e) == "post_failed" and e.post_failed == "ai.no_findings")
@@ -416,17 +622,10 @@ type Calls = std::rc::Rc<std::cell::RefCell<Vec<(String, serde_json::Value)>>>;
 /// `zeron.open` among them, as "open").
 fn mount(
     plugin: &str,
-    files: &[&str],
     view: &str,
     reply: impl Fn(&str, &serde_json::Value) -> serde_json::Value + 'static,
 ) -> (TestApp, Calls) {
-    let root = std::env::temp_dir().join(format!("zeron-fork-view-{plugin}-{}-{}", std::process::id(), rand_suffix()));
-    std::fs::create_dir_all(&root).unwrap();
-    for name in files {
-        // (A file in a folder of its own, as project-services' ui/dialog.luau.)
-        std::fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
-        std::fs::copy(dir().join(plugin).join(name), root.join(name)).unwrap();
-    }
+    let root = bundled(plugin);
     let entry = root.join("app.luau");
     std::fs::write(
         &entry,
@@ -508,8 +707,7 @@ fn running_services_show_checkouts_and_stop_only_the_selected_run() {
             "run":{"serviceId":"db","status":"running","readiness":"ready","terminal":{"id":"db"}}}
     ])));
     let rows=inventory.clone();
-    let files=["fork_sdk.luau","fork_motion.luau","model.luau","running_model.luau","running.luau"];
-    let (mut app,calls)=mount("project-services",&files,"running",move |method,params| {
+    let (mut app,calls)=mount("project-services","running",move |method,params| {
         if method=="StopActiveProjectService" {
             rows.borrow_mut().as_array_mut().unwrap().retain(|r| r["run"]["terminal"]["id"]!=params["terminalId"]);
         }
@@ -541,8 +739,6 @@ fn running_services_show_checkouts_and_stop_only_the_selected_run() {
     assert_eq!(app.error(),None);
 }
 
-const SANDBOX_FILES: &[&str] = &["fork_sdk.luau", "fork_motion.luau", "model.luau", "settings.luau", "view.luau"];
-
 fn sandbox_on() -> serde_json::Value {
     json!({
         "available": true,
@@ -559,7 +755,7 @@ fn sandbox_on() -> serde_json::Value {
 
 #[test]
 fn the_sandbox_tab_says_off_and_offers_to_set_it_up() {
-    let (mut app, calls) = mount("project-sandbox", SANDBOX_FILES, "view", |method, _| match method {
+    let (mut app, calls) = mount("project-sandbox", "view", |method, _| match method {
         "GetProjectSandbox" => json!({ "available": true, "sandbox": null, "build": { "running": false, "log": "" },
             "suggestedConfig": "/work/atlas/.devcontainer/devcontainer.json" }),
         _ => json!({}),
@@ -579,7 +775,7 @@ fn the_sandbox_tab_says_off_and_offers_to_set_it_up() {
 
 #[test]
 fn the_sandbox_tab_shows_its_container_and_rebuilds_only_when_asked_twice() {
-    let (mut app, calls) = mount("project-sandbox", SANDBOX_FILES, "view", |method, params| match method {
+    let (mut app, calls) = mount("project-sandbox", "view", |method, params| match method {
         "GetProjectSandbox" => sandbox_on(),
         "SetProjectSandbox" => {
             assert_eq!(params["enabled"], true);
@@ -610,7 +806,7 @@ fn the_sandbox_tab_shows_its_container_and_rebuilds_only_when_asked_twice() {
 
 #[test]
 fn the_sandbox_settings_refuse_a_relative_config_and_send_what_the_form_says() {
-    let (mut app, calls) = mount("project-sandbox", SANDBOX_FILES, "settings", |method, _| match method {
+    let (mut app, calls) = mount("project-sandbox", "settings", |method, _| match method {
         "GetProjectSandbox" => json!({ "available": true, "sandbox": null, "build": { "running": false, "log": "" },
             "suggestedConfig": "/work/atlas/.devcontainer/devcontainer.json" }),
         "SetProjectSandbox" => sandbox_on(),
@@ -637,11 +833,9 @@ fn the_sandbox_settings_refuse_a_relative_config_and_send_what_the_form_says() {
     assert_eq!(sent["shareGithub"], false);
 }
 
-const VM_FILES: &[&str] = &["fork_sdk.luau", "fork_motion.luau", "model.luau", "settings.luau", "view.luau"];
-
 #[test]
 fn the_vm_tab_offers_to_connect_a_project_that_has_none() {
-    let (mut app, calls) = mount("windows-vm", VM_FILES, "view", |method, _| match method {
+    let (mut app, calls) = mount("windows-vm", "view", |method, _| match method {
         "GetProjectWindowsVm" => json!({ "available": true, "settings": null, "vm": null, "result": null }),
         _ => json!({}),
     });
@@ -655,7 +849,7 @@ fn the_vm_tab_offers_to_connect_a_project_that_has_none() {
 
 #[test]
 fn the_vm_settings_connect_the_ports_the_form_says() {
-    let (mut app, calls) = mount("windows-vm", VM_FILES, "settings", |method, _| match method {
+    let (mut app, calls) = mount("windows-vm", "settings", |method, _| match method {
         "GetProjectWindowsVm" => json!({ "available": true, "settings": null, "vm": null, "result": null }),
         "SetProjectWindowsVm" => json!({ "available": true, "settings": { "root": "/work/atlas", "toVm": [3000], "fromVm": [], "viewer": true, "startWith": ["web"], "autoPorts": true },
             "vm": { "state": "stopped" }, "result": null }),
@@ -680,7 +874,7 @@ fn the_vm_settings_connect_the_ports_the_form_says() {
 
 #[test]
 fn the_vm_tab_shows_a_running_vm_and_runs_a_command_in_it() {
-    let (mut app, calls) = mount("windows-vm", VM_FILES, "view", |method, params| match method {
+    let (mut app, calls) = mount("windows-vm", "view", |method, params| match method {
         "GetProjectWindowsVm" => json!({
             "available": true,
             "settings": { "root": "/work/atlas", "toVm": [3000], "fromVm": [8080], "viewer": true, "startWith": [], "autoPorts": true },
@@ -896,7 +1090,15 @@ fn a_long_diff_line_scrolls_sideways_to_its_end() {
 require("@ds").setup()
 local Changes = require("./ui/git_changes")
 local git = require("./ui/git")
-local lines = git.parse({ "@@ -1,1 +1,1 @@", "-short", "+begin_" .. string.rep("very_long_identifier_", 30) .. "_end" }, 100)
+local patch = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,1 +1,1 @@\n-short\n+begin_" .. string.rep("very_long_identifier_", 30) .. "_end\n"
+local lines, cut = git.parse(patch, 3)
+assert(#lines == 3 and not cut)
+local partial, more = git.parse(patch, 2)
+assert(#partial == 2 and more)
+local request = git.paint_request("x", {oldText = "before", newText = "after"}, lines)
+assert(request.oldLines[1] == 1 and request.newLines[1] == 1 and request.pairs[1][2] == 1)
+local conflict = git.parse("@@@ -3,1 -4,1 +5,1 @@@\n -other parent\n++added", 3)
+assert(#conflict == 2 and conflict[2].new == 5 and conflict[2].text == "added")
 local View = ui.component(function(): Node
 	return Changes.list { id = "t", bare = true, columns = 1, files = { Changes.file("a.ts", "modified", 1, 1) }, lines = function() return lines end }
 end)
@@ -1016,8 +1218,7 @@ fn the_muute_preset_saves_what_the_desktop_did() {
     });
     let snapshot = json!({ "defaults": settings, "settings": settings, "hasOverrides": false, "detectedWorkflow": "muute",
         "detectedEnvFiles": [], "databases": [], "appServices": [], "worktrees": [] });
-    let files = ["fork_sdk.luau", "fork_motion.luau", "model.luau", "editor.luau", "worktrees.luau", "ui/dialog.luau"];
-    let (mut app, calls) = mount("project-services", &files, "setup", move |method, _| match method {
+    let (mut app, calls) = mount("project-services", "setup", move |method, _| match method {
         // (Saving refreshes the project's services.)
         "GetProjectTerminals" => json!({ "config": { "services": [] }, "runs": [], "startups": [] }),
         _ => snapshot.clone(),
@@ -1056,5 +1257,89 @@ fn the_muute_preset_saves_what_the_desktop_did() {
     assert!(app.wait_until(|_| calls.borrow().iter().filter(|(m, _)| m == "SaveWorktreeSettings").count() == 2), "{}", app.tree());
     let sent = calls.borrow().iter().filter(|(m, _)| m == "SaveWorktreeSettings").nth(1).unwrap().1["settings"].clone();
     assert_eq!(sent["variables"], json!({ "APP_VALUE": "a=c", "NEW": " x" }));
+    assert_eq!(app.error(), None);
+}
+
+#[test]
+fn review_inbox_preserves_chat_priority_and_groups_each_authored_pr_once() {
+    run_luau("review-inbox", &[("pr-review/inbox.luau", "inbox.luau")], r#"
+local inbox = require("./inbox")
+local function group(data)
+    return inbox(data, function(pr) return not pr.hidden end, function(pr) return pr.state or "open" end)
+end
+local live = {url="chat",state="OPEN"}
+local closed = {url="closed",state="MERGED"}
+local hidden = {url="hidden",hidden=true}
+local older = {url="older",updatedAt="2026-01-01"}
+local newer = {url="newer",updatedAt="2026-02-01"}
+local data = {
+    chats={{key="a",s={}}, {key="b",s={}}},
+    prs={a={closed,live,hidden}, b={closed}}, repos={"repo","fork"},
+    open={repo={live,older,newer,{url="red",ci={state="failed"}},{url="draft",isDraft=true,ci={state="failed"}}},
+          fork={newer,{url="changes",reviewDecision="changesRequested"},{url="ready",reviewDecision="approved"}}},
+    asked={live,hidden,{url="request"}}, recent={live,older,hidden,{url="request"}},
+}
+for i=1,7 do table.insert(data.recent,{url=tostring(i)}) end
+local g = group(data)
+assert(#g.open==1 and #g.open[1].prs==2 and #g.done==1)
+assert(#g.review==1 and g.review[1].url=="request")
+assert(#g.waiting==2 and g.waiting[1]==newer and g.waiting[2]==older)
+assert(g.failing[1].url=="red" and g.drafts[1].url=="draft")
+assert(g.changes[1].url=="changes" and g.ready[1].url=="ready")
+assert(#g.recent==5 and g.recent[5].url=="5" and not g.empty)
+assert(group({chats={},prs={},repos={},open={},asked={hidden},recent={hidden}}).empty)
+"#);
+}
+
+#[test]
+fn service_drafts_preserve_snapshots_and_pending_saves() {
+    run_luau("service-drafts", &[
+        ("project-services/model.luau", "model.luau"),
+        ("fork_project.luau", "fork_project.luau"),
+    ], r#"
+local model = require("./model")({})
+local db = {id="db",setupPrerequisite={command="check",timeoutSeconds=120}}
+local app = {id="app",name="Web",dependsOn={"db"}}
+local original = {db, app}
+local sent = model.edit(original, "db", "timeout", "30")
+local next = model.edit(sent, "db", "readiness", "other")
+assert(db.setupPrerequisite.timeoutSeconds==120 and sent[1].setupPrerequisite.timeoutSeconds==30)
+assert(sent[1].setupPrerequisite.command=="check" and next[1].setupPrerequisite.command=="other")
+assert(sent[2]==app and next[2]==app and not model.edit(next,"db","timeout","30"))
+local updated = model.edit(next, "app", "name", "Server")
+assert(updated[2].name=="Server" and app.name=="Web" and updated[2].dependsOn[1]=="db")
+assert(not model.edit(updated,"gone","name","ignored"))
+"#);
+}
+
+#[test]
+fn worktree_database_edits_save_the_selected_fields() {
+    let (mut app, calls) = mount("project-services", "setup", |method, _| match method {
+        "GetProjectTerminals" => json!({"config":{"services":[]}, "runs":[], "startups":[]}),
+        _ => json!({
+            "settings":{"branchPrefix":"keep","envFiles":[{"path":".env","mode":"copy"}]}, "worktrees":[],
+            "databases":[{"id":"db","name":"Postgres","command":"start","directory":"","restartOnFailure":false,
+                "setupPrerequisite":{"command":"check","timeoutSeconds":120}}]
+        }),
+    });
+    app.ui.scene.borrow_mut().resize(800., 1200.);
+    assert!(app.wait_until(|a| shows(a, "Project defaults apply")), "{}", app.tree());
+    app.click("role:tab \"Environment files\"");
+    app.frames(30);
+    app.fill("role:textbox \"Environment file\"", ".env.local");
+    app.click("role:button \"Add env file\"");
+    app.frames(30);
+    app.click("role:tab \"Shared databases\"");
+    app.frames(30);
+    app.fill("role:textbox \"Readiness command\"", "check-db");
+    app.fill("role:textbox \"Readiness timeout (seconds)\"", "45");
+    app.click("role:button \"Save\"");
+    assert!(app.wait_until(|_| calls.borrow().iter().any(|(m, _)| m == "SaveWorktreeSettings")), "{}", app.tree());
+    let sent = calls.borrow().iter().find(|(m, _)| m == "SaveWorktreeSettings").unwrap().1.clone();
+    assert_eq!(sent["settings"]["branchPrefix"], "keep");
+    assert_eq!(sent["settings"]["envFiles"], json!([
+        {"path":".env.local","mode":"copy"}, {"path":".env","mode":"copy"}
+    ]));
+    assert_eq!(sent["databases"][0]["setupPrerequisite"], json!({"command":"check-db","timeoutSeconds":45}));
     assert_eq!(app.error(), None);
 }

@@ -19,7 +19,6 @@ local motion = require("@ds/motion")
 local seam = require("@ds/seam")
 local locale = require("@ds/locale")
 local SessionRow = require("@ds/session_row")
-local People = require("@ds/people")
 local EditorMenu = require("@ds/editor_menu")
 
 local split_grouped = ui.shared("split.grouped", {} :: { string })

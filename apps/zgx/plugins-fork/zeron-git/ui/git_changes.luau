@@ -3,42 +3,17 @@ local FadeText = require("@ds/fade_text")
 local SearchField = require("@ds/search_field")
 local Rail = require("@ds/rail")
 local control = require("@ds/control")
-local ContextMenu = require("@ds/context_menu")
+local Changes = require("@ds/git_changes")
 local ToggleButton = require("@ds/toggle_button")
 local git = require("./git")
 local locale = require("@ds/locale")
 
-local M = {}
-
+-- Keep the custom virtualized diff, share file metadata with the design system.
+local M = { file = Changes.file }
 M.HEAD, M.GROUP, M.FILE, M.HUNK, M.LINE, M.FOOT = 40, 36, 30, git.HUNK_H, git.LINE_H, 36
 local BLOCK_GUESS = 140
 
-export type File = { path: string, dir: string, name: string, status: string, add: number, del: number, rev: string?, title: string? }
-
-function M.file(path: string, status: string, add: number, del: number): File
-	local dir, name = string.match(path, "^(.*)/([^/]+)$")
-	return { path = path, dir = dir or "", name = name or path, status = status, add = add, del = del }
-end
-
-function M.totals(files: { File }): { files: number, folders: number, add: number, del: number }
-	local dirs: { [string]: boolean } = {}
-	local folders, add, del = 0, 0, 0
-	for _, f in files do
-		if not dirs[f.dir] then
-			dirs[f.dir] = true
-			folders += 1
-		end
-		add += f.add
-		del += f.del
-	end
-	return { files = #files, folders = folders, add = add, del = del }
-end
-
-function M.count(n: number): string
-	local s = tostring(n)
-	return (string.gsub(string.reverse(s), "(%d%d%d)", "%1,"):reverse():gsub("^,", ""))
-end
-
+export type File = Changes.File
 export type Row = { key: string, kind: string, h: number, file: File?, dir: string?, index: number?, lkey: string?, label: string?, path: string?, split: boolean? }
 
 export type ListProps = {
@@ -51,7 +26,6 @@ export type ListProps = {
 	open: State<{ [string]: boolean }>?,
 	chosen: State<string>?,
 	on_choose: ((f: File) -> ())?,
-	box: ((f: File) -> Node?)?,
 	lines: ((f: File) -> { git.Line }?)?,
 	foot: ((f: File) -> Node?)?,
 	foot_when: ((f: File) -> boolean)?,
@@ -65,8 +39,6 @@ export type ListProps = {
 	on_frame: ((el: any) -> ())?,
 	id: string?,
 	row_class: string?,
-	menu: ((f: File) -> { ContextMenu.Entry }?)?,
-	trail: ((f: File) -> Node?)?,
 	-- Side by side: the person's choice (`git.prefs`) unless said. Long
 	-- lines are never wrapped: the code scrolls sideways.
 	split: State<boolean>?,
@@ -79,26 +51,6 @@ end
 local function fkey(f: File): string
 	return if f.rev then `{f.path}@{f.rev}` else f.path
 end
-
-local Trailed = ui.component(function(props: { row: Node, trail: Node }): Node
-	local over = ui.use_state(false)
-	return ui.row {
-		w_full = true,
-		items = "center",
-		on_hover = function(inside: boolean)
-			over:set(inside)
-		end,
-		ui.div { grow = 1, min_w = 0, props.row },
-		ui.div {
-			shrink = 0,
-			pr = "$space.2",
-			opacity = function(): number
-				return if over:get() then 1 else 0
-			end,
-			props.trail,
-		},
-	}
-end)
 
 local GroupRow = ui.component(function(props: { dir: string, n: number, folded: State<{ [string]: boolean }> }): Node
 	local dir, n, folded = props.dir, props.n, props.folded
@@ -359,34 +311,12 @@ local List = ui.component(function(props: ListProps): Node
 			return group_row(r.dir :: string, r.index or 0, folded)
 		elseif r.kind == "file" then
 			local f = r.file :: File
-			local function slot(node: Node): Node
-				return node
-			end
-			local row = git.file_row(f, if props.box then props.box(f) else nil, r.label, { h = M.FILE })
-			local trail = if props.trail then props.trail(f) else nil
-			if trail then
-				row = Trailed { row = row, trail = trail }
-			end
-			local function with_menu(node: Node): Node
-				local menu = props.menu
-				if not menu then
-					return node
-				end
-				return ContextMenu {
-					label = f.path,
-					ring = "$radius.sm",
-					w_full = true,
-					items = function()
-						return menu(f)
-					end,
-					node,
-				}
-			end
+			local row = git.file_row(f, r.label, M.FILE)
 			if narrow then
 				local is_open = function(): boolean
 					return (open and open:get()[f.path]) == true
 				end
-				return slot(with_menu(git.selectable(ui.row {
+				return git.selectable(ui.row {
 					w_full = true,
 					h = M.FILE,
 					items = "center",
@@ -406,16 +336,16 @@ local List = ui.component(function(props: ListProps): Node
 						now[f.path] = if now[f.path] then nil else true
 						open:set(now)
 					end
-				end, props.row_class)))
+				end, props.row_class)
 			end
 			local chosen = props.chosen
-			return slot(with_menu(git.selectable(row, function(): boolean
+			return git.selectable(row, function(): boolean
 				return chosen ~= nil and chosen:get() == f.path
 			end, f.path, function()
 				if props.on_choose then
 					props.on_choose(f)
 				end
-			end, props.row_class)))
+			end, props.row_class)
 		elseif r.kind == "hunk" then
 			local line = if r.split then (file_pairs[r.path :: string] or {})[r.index or 0].hunk else (file_lines[r.path :: string] or {})[r.index or 0]
 			if not line then
@@ -638,17 +568,16 @@ end
 
 export type Panel = ListProps & {
 	filter: State<string>,
-	lead: Node?,
 	extra: (string | () -> string)?,
 }
 
 function M.panel(props: Panel): Node
 	local totals = ui.computed(function(): { files: number, folders: number, add: number, del: number }
-		return M.totals(files_of(props.files))
+		return Changes.totals(files_of(props.files))
 	end)
 	local function all(): string
 		local t = totals:get()
-		local args = { count = M.count(t.files), n = t.files, folders = tostring(t.folders) }
+		local args = { count = Changes.count(t.files), n = t.files, folders = tostring(t.folders) }
 		return if t.folders > 1 then locale.s("ds.git_changes.files_in_folders", args) else locale.s("ds.git_changes.files", args)
 	end
 	local function what(): string
@@ -662,7 +591,7 @@ function M.panel(props: Panel): Node
 				n += 1
 			end
 		end
-		return locale.s("ds.git_changes.files_match", { n = M.count(n), total = M.count(totals:get().files) })
+		return locale.s("ds.git_changes.files_match", { n = Changes.count(n), total = Changes.count(totals:get().files) })
 	end
 	local head = ui.row {
 		w_full = true,
@@ -672,7 +601,6 @@ function M.panel(props: Panel): Node
 		pr = git.HEAD_END,
 		gap = "$space.2",
 		items = "center",
-		props.lead,
 		FadeText {
 			function(): string
 				local e = props.extra

@@ -11,6 +11,19 @@ INSTALL = runpy.run_path(str(ROOT / 'scripts/install-linux-fork.py'))
 
 
 class ForkPackage(unittest.TestCase):
+    def test_shared_modules_ship_only_where_needed(self):
+        app = ROOT / 'apps/zgx'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            INSTALL['stage_plugins'](root)
+            for line in (app / 'plugins-fork/shared-files.txt').read_text().splitlines():
+                source, *targets = line.split()
+                for target in targets:
+                    module = Path(target) / Path(source).name
+                    self.assertFalse((app / 'plugins-fork' / module).exists(), module)
+                    self.assertEqual((root / 'plugins-builtin' / module).read_bytes(), (app / source).read_bytes())
+            self.assertFalse((root / 'plugins-builtin/pr-review/fork_sdk.luau').exists())
+
     def test_inventory_matches_engine_and_detects_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
