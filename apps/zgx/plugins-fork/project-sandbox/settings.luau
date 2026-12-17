@@ -52,13 +52,7 @@ return function(zeron: any, Model: any)
 			end
 		end)
 		-- While it builds, its progress; otherwise now and then.
-		local tick = 0
-		ui.every(1000, function()
-			tick += 1
-			if m.building_now() or tick % 5 == 0 then
-				m.refresh()
-			end
-		end)
+		ui.every(1000, m.poll)
 
 		-- What the form says, or nil and why not.
 		local function settings(): any?

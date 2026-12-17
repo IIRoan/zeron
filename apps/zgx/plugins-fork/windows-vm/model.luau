@@ -6,28 +6,15 @@
 -- and what `ControlProjectWindowsVm` does with it: start, stop, view (the
 -- viewer window on the project's machine), diagnostics, screenshot (a
 -- `host:` image the host decodes), exec (PowerShell) and launch.
+local Project = require("./fork_project")
+
 return function(zeron: any)
 	local M = {}
 	local models: { [string]: any } = {}
 
-	function M.message(err: any): string
-		return if type(err) == "table" and err.message then tostring(err.message) else tostring(err)
-	end
-
+	M.message = Project.message
 	function M.context(session: string?, project: string?): any?
-		local chat = if session then zeron.context_of("session", session) else nil
-		project = (chat and chat.project) or project
-		local p = if project then zeron.context_of("project", project) else nil
-		if not p or not p.path or not p.device then
-			return nil
-		end
-		return {
-			project = project,
-			name = p.name or "Project",
-			root = p.path,
-			scope = { device = p.device, project = project, cwd = p.path },
-			key = `{p.device}:{project}`,
-		}
+		return Project.context(zeron, session, project)
 	end
 
 	-- A count of seconds as the person says it: "3 h 20 min", "5 min".
@@ -77,38 +64,26 @@ return function(zeron: any)
 			health_at = ui.state(`windows-vm.{key}.health-at`, 0),
 			reading = ui.state(`windows-vm.{key}.reading`, false),
 			ran = ui.state(`windows-vm.{key}.ran`, nil :: any),
-			loading = false,
 			capturing = false,
 		}
 		models[key] = m
-		local clipboard_revision = 0
+		-- A late screenshot or diagnostic must not repopulate a disconnected VM.
+		local revision = 0
+		local function begin(action: string)
+			m.busy:set(action)
+			m.invalidate()
+			m.error:set("")
+		end
 
 		function m.call(method: string, params: any?): any
 			return zeron.workbench(method, context, params or {})
 		end
 
-		function m.refresh()
-			if m.loading or m.busy:peek() == "clipboard" then
-				return
-			end
-			m.loading = true
-			local revision = clipboard_revision
-			m.call("GetProjectWindowsVm", { brief = false }):after(function(reply: any)
-				m.loading = false
-				if revision ~= clipboard_revision then
-					m.refresh()
-					return
-				end
-				m.reply:set(reply)
-			end, function(err: any)
-				m.loading = false
-				if revision ~= clipboard_revision then
-					m.refresh()
-					return
-				end
-				m.error:set(M.message(err))
-			end)
-		end
+		Project.reader(m, function()
+			return m.call("GetProjectWindowsVm", { brief = false })
+		end, function()
+			return m.busy:peek() ~= ""
+		end)
 
 		function m.connected(): boolean
 			local r = m.reply:get()
@@ -119,9 +94,7 @@ return function(zeron: any)
 			if m.busy:peek() ~= "" then
 				return
 			end
-			m.busy:set("clipboard")
-			clipboard_revision += 1
-			m.error:set("")
+			begin("clipboard")
 			zeron.service(context.scope.device):call("clipboard", { enabled = enabled }):after(function(reply: any)
 				local previous = m.reply:peek()
 				if previous then
@@ -157,8 +130,7 @@ return function(zeron: any)
 			if m.busy:peek() ~= "" then
 				return
 			end
-			m.busy:set("save")
-			m.error:set("")
+			begin("save")
 			local params = table.clone(settings)
 			params.enabled = true
 			m.call("SetProjectWindowsVm", params):after(function(reply: any)
@@ -177,11 +149,11 @@ return function(zeron: any)
 			if m.busy:peek() ~= "" then
 				return
 			end
-			m.busy:set("disconnect")
-			m.error:set("")
+			begin("disconnect")
 			m.call("SetProjectWindowsVm", { enabled = false }):after(function(reply: any)
 				m.busy:set("")
 				m.reply:set(reply)
+				revision += 1
 				m.screen:set(nil)
 				m.health:set(nil)
 			end, function(err: any)
@@ -195,8 +167,7 @@ return function(zeron: any)
 			if m.busy:peek() ~= "" then
 				return
 			end
-			m.busy:set(action)
-			m.error:set("")
+			begin(action)
 			m.call("ControlProjectWindowsVm", { action = action, command = command or ui.null }):after(function(reply: any)
 				m.busy:set("")
 				if reply.settings ~= nil or reply.vm ~= nil then
@@ -206,6 +177,8 @@ return function(zeron: any)
 					m.ran:set({ kind = action, command = command or "", result = reply.result })
 				end
 				if action == "stop" then
+					revision += 1
+					m.health:set(nil)
 					m.screen:set(nil)
 				end
 				m.refresh()
@@ -223,14 +196,17 @@ return function(zeron: any)
 				return
 			end
 			m.capturing = true
+			local started = revision
 			m.call("ControlProjectWindowsVm", { action = "screenshot" }):after(function(reply: any)
 				m.capturing = false
+				if started ~= revision then return end
 				m.screen_error:set("")
 				if reply.result and reply.result.src then
 					m.screen:set(reply.result)
 				end
 			end, function(err: any)
 				m.capturing = false
+				if started ~= revision then return end
 				m.screen_error:set(M.message(err))
 			end)
 		end
@@ -243,12 +219,15 @@ return function(zeron: any)
 				return
 			end
 			m.reading:set(true)
+			local started = revision
 			m.call("ControlProjectWindowsVm", { action = "diagnostics" }):after(function(reply: any)
 				m.reading:set(false)
+				if started ~= revision then return end
 				m.health:set(reply.result)
 				m.health_at:set(os.time())
 			end, function(err: any)
 				m.reading:set(false)
+				if started ~= revision then return end
 				m.error:set(M.message(err))
 			end)
 		end

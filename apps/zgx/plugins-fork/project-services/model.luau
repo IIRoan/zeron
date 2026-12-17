@@ -1,4 +1,6 @@
 --!strict
+local Project = require("./fork_project")
+
 return function(zeron: any)
     local M = {}
     local models: {[string]: any} = {}
@@ -9,18 +11,9 @@ return function(zeron: any)
     function M.clone(value: any): any
         return ui.json.decode(ui.json.encode(value))
     end
+    M.message = Project.message
     function M.context(session: string?, project: string?, checkout: string?): any?
-        local chat = if session then zeron.context_of("session", session) else nil
-        project = (chat and chat.project) or project
-        local p = if project then zeron.context_of("project", project) else nil
-        if not p or not p.path or not p.device then return nil end
-        local cwd = (chat and chat.cwd) or p.path
-        return { session = session, project = project, name = p.name or "Project", root = p.path,checkoutPath=checkout,
-            scope = {device = p.device, project = project, cwd = cwd},
-            key = `{p.device}:{project}:{checkout or cwd}:{session or "project"}` }
-    end
-    function M.message(err: any): string
-        return if type(err) == "table" and err.message then tostring(err.message) else tostring(err)
+        return Project.services(zeron, session, project, checkout)
     end
     function M.database(service: any): boolean
         return service.setupPrerequisite ~= nil

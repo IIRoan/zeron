@@ -59,7 +59,7 @@ fn every_fork_plugin_loads_into_the_shell() {
     let broken = std::env::temp_dir().join(format!("zeron-fork-broken-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&broken);
     std::fs::create_dir_all(&broken).unwrap();
-    for name in ["zeron-plugin.json", "zeron.luau", "fork_sdk.luau", "fork_motion.luau", "model.luau", "settings.luau", "view.luau"] {
+    for name in ["zeron-plugin.json", "zeron.luau", "fork_sdk.luau", "fork_motion.luau", "fork_project.luau", "model.luau", "settings.luau", "view.luau"] {
         std::fs::copy(dir().join("project-sandbox").join(name), broken.join(name)).unwrap();
     }
     std::fs::write(broken.join("init.luau"), "local zeron = require(\"./zeron\")(\"project-sandbox\")\nerror(\"boom\")\n").unwrap();
@@ -197,7 +197,7 @@ assert(type(z.workbench) == "function")
 fn the_sandbox_model_reads_its_build_log_as_the_desktop_did() {
     run_luau(
         "sandbox-model",
-        &[("project-sandbox/model.luau", "model.luau")],
+        &[("project-sandbox/model.luau", "model.luau"), ("fork_project.luau", "fork_project.luau")],
         r#"
 local Model = require("./model")({})
 local log = "▸ Checking the devcontainer config\nok\n▸ Building the image (devcontainer build)\nstep 3/9\n"
@@ -216,7 +216,7 @@ assert(Model.tail("", 600) == "")
 fn the_vm_model_says_its_readings_as_the_desktop_did() {
     run_luau(
         "vm-model",
-        &[("windows-vm/model.luau", "model.luau")],
+        &[("windows-vm/model.luau", "model.luau"), ("fork_project.luau", "fork_project.luau")],
         r#"
 local Model = require("./model")({})
 assert(Model.duration(59) == "0 min")
@@ -227,6 +227,70 @@ assert(Model.ran({ exitCode = 0 }) == "Finished · exit code 0")
 assert(Model.ran({ exitCode = 3 }) == "Failed · exit code 3")
 assert(Model.ran({ timedOut = true }) == "Stopped · it ran longer than two minutes")
 assert(Model.ran({}) == "Ended without an exit code")
+"#,
+    );
+}
+
+#[test]
+fn project_models_share_reads_and_reject_late_results() {
+    run_luau(
+        "project-reads",
+        &[
+            ("fork_project.luau", "fork_project.luau"),
+            ("windows-vm/model.luau", "vm.luau"),
+            ("project-services/model.luau", "services.luau"),
+            ("project-sandbox/model.luau", "sandbox.luau"),
+        ],
+        r#"
+local calls = {}
+local z = {
+    context_of = function(kind, id)
+        if kind == "session" then return { project = "p", cwd = "/tree" } end
+        return { name = "Atlas", device = "d", path = "/repo" }
+    end,
+    workbench = function(method, context, params)
+        local key = params.action or method
+        return { after = function(_, yes, no)
+            calls[key] = { yes = yes, no = no, count = (calls[key] and calls[key].count or 0) + 1 }
+        end }
+    end,
+    toast = function() end,
+}
+local vm = require("./vm")(z)
+local sandbox = require("./sandbox")(z)
+local services = require("./services")(z)
+assert(services.context("s").scope.cwd == "/tree")
+assert(services.context("s", nil, "/other").key == "d:p:/other:s")
+assert(vm.context("s").scope.cwd == "/repo" and sandbox.context("s").key == "d:p")
+local v = vm.get(vm.context("s"))
+v.refresh()
+v.capture()
+v.diagnose()
+v.disconnect()
+calls.SetProjectWindowsVm.yes({})
+calls.screenshot.yes({result = {src = "old"}})
+calls.diagnostics.yes({result = {uptime = 1}})
+calls.GetProjectWindowsVm.yes({settings = {}})
+assert(v.reply:peek().settings == nil and not v.screen:peek() and not v.health:peek())
+assert(calls.GetProjectWindowsVm.count == 2)
+calls.GetProjectWindowsVm.yes({})
+v.poll()
+assert(calls.GetProjectWindowsVm.count == 2)
+local s = sandbox.get(sandbox.context("s"))
+s.refresh()
+s.poll()
+assert(calls.GetProjectSandbox.count == 1)
+s.apply(true)
+calls.GetProjectSandbox.no({message = "stale"})
+assert(s.error:peek() == "" and calls.GetProjectSandbox.count == 2)
+calls.SetProjectSandbox.yes({sandbox = {state = "ready"}})
+calls.GetProjectSandbox.yes({})
+assert(s.reply:peek().sandbox.state == "ready")
+calls.GetProjectSandbox.no({message = "offline"})
+assert(s.error:peek() == "offline")
+s.refresh()
+calls.GetProjectSandbox.yes({})
+assert(s.error:peek() == "")
 "#,
     );
 }
@@ -576,7 +640,7 @@ fn running_services_show_checkouts_and_stop_only_the_selected_run() {
             "run":{"serviceId":"db","status":"running","readiness":"ready","terminal":{"id":"db"}}}
     ])));
     let rows=inventory.clone();
-    let files=["fork_sdk.luau","fork_motion.luau","model.luau","running_model.luau","running.luau"];
+    let files=["fork_sdk.luau","fork_motion.luau","fork_project.luau","model.luau","running_model.luau","running.luau"];
     let (mut app,calls)=mount("project-services",&files,"running",move |method,params| {
         if method=="StopActiveProjectService" {
             rows.borrow_mut().as_array_mut().unwrap().retain(|r| r["run"]["terminal"]["id"]!=params["terminalId"]);
@@ -609,7 +673,7 @@ fn running_services_show_checkouts_and_stop_only_the_selected_run() {
     assert_eq!(app.error(),None);
 }
 
-const SANDBOX_FILES: &[&str] = &["fork_sdk.luau", "fork_motion.luau", "model.luau", "settings.luau", "view.luau"];
+const SANDBOX_FILES: &[&str] = &["fork_sdk.luau", "fork_motion.luau", "fork_project.luau", "model.luau", "settings.luau", "view.luau"];
 
 fn sandbox_on() -> serde_json::Value {
     json!({
@@ -705,7 +769,7 @@ fn the_sandbox_settings_refuse_a_relative_config_and_send_what_the_form_says() {
     assert_eq!(sent["shareGithub"], false);
 }
 
-const VM_FILES: &[&str] = &["fork_sdk.luau", "fork_motion.luau", "model.luau", "settings.luau", "view.luau"];
+const VM_FILES: &[&str] = &["fork_sdk.luau", "fork_motion.luau", "fork_project.luau", "model.luau", "settings.luau", "view.luau"];
 
 #[test]
 fn the_vm_tab_offers_to_connect_a_project_that_has_none() {
@@ -1084,7 +1148,7 @@ fn the_muute_preset_saves_what_the_desktop_did() {
     });
     let snapshot = json!({ "defaults": settings, "settings": settings, "hasOverrides": false, "detectedWorkflow": "muute",
         "detectedEnvFiles": [], "databases": [], "appServices": [], "worktrees": [] });
-    let files = ["fork_sdk.luau", "fork_motion.luau", "model.luau", "editor.luau", "worktrees.luau", "ui/dialog.luau"];
+    let files = ["fork_sdk.luau", "fork_motion.luau", "fork_project.luau", "model.luau", "editor.luau", "worktrees.luau", "ui/dialog.luau"];
     let (mut app, calls) = mount("project-services", &files, "setup", move |method, _| match method {
         // (Saving refreshes the project's services.)
         "GetProjectTerminals" => json!({ "config": { "services": [] }, "runs": [], "startups": [] }),

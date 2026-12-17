@@ -30,13 +30,7 @@ return function(zeron: any, Model: any)
 		ui.after(0, function()
 			m.refresh()
 		end)
-		local tick = 0
-		ui.every(1000, function()
-			tick += 1
-			if m.building_now() or tick % 5 == 0 then
-				m.refresh()
-			end
-		end)
+		ui.every(1000, m.poll)
 
 		local function sandbox(): any?
 			local r = m.reply:get()

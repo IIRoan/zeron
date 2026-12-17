@@ -143,7 +143,7 @@ return function(zeron: any, Model: any)
 			end
 		end)
 		ui.every(5000, function()
-			m.refresh()
+			m.poll()
 			local r = m.reply:peek()
 			if r and r.vm and r.vm.state == "running" then
 				m.capture()

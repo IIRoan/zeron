@@ -88,7 +88,7 @@ return function(zeron: any, Model: any)
 				fill(r.settings)
 			end
 		end)
-		ui.every(5000, m.refresh)
+		ui.every(5000, m.poll)
 
 		local function save()
 			problem:set("")
