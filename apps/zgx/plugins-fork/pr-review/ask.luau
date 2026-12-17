@@ -1,12 +1,12 @@
 --!strict
 -- Asking the chat that wrote a pull request's code about it: the chats on
--- its branch (newest first; the chat it was opened from when none is), a
+-- its branch (newest first; a new chat when none exists), a
 -- question sent as you'd send it ("messages.send", always asked) once its
 -- chat is free, and the chat's answer as its turn ends ("turn.finished",
 -- its `reply` with "messages.read"), kept with the words sent in the
 -- plugin's store.
 --
---   ask.chats(branch, from?)   in a build: { { id, title } }, best first
+--   ask.chats(url, checkout)   in a build: { { id, title } }, best first
 --   ask.send(pr, chat, q)      `q`: { question, where?, snippet?, lang? },
 --                              or questions waiting together (`items`, each
 --                              one such, `question` a note to all), or a
@@ -26,23 +26,88 @@ return function(zeron: any, pulls: any)
 	local M = {}
 	local kept = zeron.store("asks", {} :: { any })
 
-	-- (`branch_of(s)`: a session's branch; its record's when not given.)
-	function M.chats(branch: string?, from: string?, branch_of: ((s: any) -> string?)?): { { id: string, title: string } }
-		local out: { { id: string, title: string, updated: number } } = {}
-		local sessions = zeron.sessions()
-		for id, s in sessions do
-			if branch and branch ~= "" and (if branch_of then branch_of(s) else s.branch) == branch then
+	-- Resolve the PR repository before considering branch names. Different
+	-- projects frequently have identically named branches.
+	function M.checkout(pr: any, done: (any) -> ())
+		local repo = pr.headRepo or (not pr.isCrossRepository and string.match(pr.url, "^https://github.com/([^/]+/[^/]+)/pull/"))
+		if not repo or not pr.headRefName or pr.headRefName == "" then
+			done(nil)
+			return
+		end
+		local projects = zeron.projects()
+		local ids = {}
+		for id, project in projects do
+			if project.here and project.path and project.path ~= "" then
+				table.insert(ids, id)
+			end
+		end
+		table.sort(ids)
+		local function try(i: number)
+			local id = ids[i]
+			if not id then
+				done(nil)
+				return
+			end
+			local project = projects[id]
+			local function skip()
+				try(i + 1)
+			end
+			pulls.repositories(project.path):after(function(names: { string })
+				if not names[1] or string.lower(names[1]) ~= string.lower(repo) then
+					skip()
+					return
+				end
+				local opts = { cwd = project.path, timeout = 10 }
+				zeron.run("git", { "worktree", "list", "--porcelain", "-z" }, opts):after(function(r: any)
+					if not r or r.status ~= 0 then
+						skip()
+						return
+					end
+					local path = nil
+					for field in string.gmatch(r.stdout or "", "[^%z]+") do
+						if string.sub(field, 1, 9) == "worktree " then
+							path = string.sub(field, 10)
+						elseif path and field == "branch refs/heads/" .. pr.headRefName then
+							done({ project = id, device = project.device, cwd = path, branch = pr.headRefName })
+							return
+						end
+					end
+					-- No linked checkout. Never switch the user's current branch.
+					done({ project = id, device = project.device, cwd = project.path, prepare = true, branch = pr.headRefName })
+				end, skip)
+			end, skip)
+		end
+		try(1)
+	end
+
+	local created: { [string]: any } = {}
+	local function recent(url: string, checkout: any): any
+		local c = created[url]
+		if c and c.project == checkout.project and c.cwd == checkout.cwd and c.branch == checkout.branch then
+			return c
+		end
+		return nil
+	end
+	local starting: { [string]: boolean } = {}
+	function M.chats(url: string, checkout: any): { any }
+		local out: { any } = {}
+		if not checkout then return out end
+		local last = recent(url, checkout)
+		for id, s in zeron.sessions() do
+			if s.project == checkout.project and s.cwd == checkout.cwd
+				and ((checkout.prepare and last and id == last.id) or (not checkout.prepare and (not s.branch or s.branch == "" or s.branch == checkout.branch))) then
 				table.insert(out, { id = id, title = s.title or id, updated = tonumber(s.updated) or 0 })
 			end
 		end
 		table.sort(out, function(a, b): boolean
 			return a.updated > b.updated
 		end)
-		-- (None on its branch: the chat it was opened from.)
-		if #out == 0 and from and sessions[from] then
-			table.insert(out, { id = from, title = sessions[from].title or from, updated = 0 })
-		end
-		return out :: any
+		return out
+	end
+
+	local function first_prompt(pr: any, checkout: any, prompt: string): string
+		if not checkout.prepare then return prompt end
+		return `Work on PR #{pr.number}, branch {pr.headRefName} at {pr.headRefOid}. Use an isolated worktree for this branch before editing. Do not switch or edit the current checkout. If you cannot verify the PR head, stop and explain.\n\n{prompt}`
 	end
 
 	-- (Written through a copy kept here: the store's set goes round the
@@ -311,14 +376,46 @@ return function(zeron: any, pulls: any)
 
 	-- Asks: kept with the exact words sent (`prompt`), then sent when its
 	-- chat is free. False when the same is already on its way.
-	function M.send(pr: any, chat: string, q: any, done: ((why: string?) -> ())?): boolean
+	function M.send(pr: any, chat: string?, q: any, done: ((why: string?) -> ())?, checkout: any?): boolean
 		local prompt = message(pr, q)
+		if not chat then
+			if starting[pr.url] or not checkout then return false end
+			-- Creation can finish before the session list catches up.
+			local last = recent(pr.url, checkout)
+			if last and not zeron.sessions()[last.id] and os.time() - last.at < 60 then return false end
+			local best = M.chats(pr.url, checkout)[1]
+			if best then chat = best.id end
+		end
 		for _, e in list_now() do
 			if e.chat == chat and e.prompt == prompt and open(e) then
 				return false
 			end
 		end
-		local entry = { id = `{os.time()}-{math.random(1, 1000000)}`, pr = pr.url, chat = chat, question = q.question or "", where = q.where, snippet = q.snippet, lang = q.lang, items = q.items, kind = q.kind, comments = q.comments, checks = q.checks, at = os.time(), prompt = prompt, state = "held" }
+		local entry: any = { id = `{os.time()}-{math.random(1, 1000000)}`, pr = pr.url, chat = chat, question = q.question or "", where = q.where, snippet = q.snippet, lang = q.lang, items = q.items, kind = q.kind, comments = q.comments, checks = q.checks, at = os.time(), prompt = prompt, state = "held" }
+		if not chat then
+			starting[pr.url] = true
+			local function failed(err: any)
+				starting[pr.url] = nil
+				if done then done(zeron.reason(err)) end
+			end
+			zeron.new_chat({ project = checkout.project, device = checkout.device, cwd = checkout.cwd,
+				prompt = first_prompt(pr, checkout, prompt) }):after(function(r: any)
+				if type(r) ~= "table" or type(r.chat) ~= "string" then
+					failed(zeron.s("ask.no_chat"))
+					return
+				end
+				starting[pr.url] = nil
+				created[pr.url] = { id = r.chat, at = os.time(), project = checkout.project, cwd = checkout.cwd, branch = checkout.branch }
+				entry.chat = r.chat
+				entry.state = "sent"
+				entry.sent_at = os.time()
+				local list = table.clone(list_now())
+				table.insert(list, entry)
+				put(list)
+				if done then done(nil) end
+			end, failed)
+			return true
+		end
 		local list = table.clone(list_now())
 		table.insert(list, entry)
 		put(list)
@@ -557,8 +654,8 @@ return function(zeron: any, pulls: any)
 				return false
 			end
 		end
-		local s = zeron.sessions()[o.from] or {}
-		local prompt = ai_prompt(pr)
+		local s = o.checkout or zeron.sessions()[o.from] or {}
+		local prompt = first_prompt(pr, s, ai_prompt(pr))
 		local id = `{os.time()}-{math.random(1, 1000000)}`
 		here[id] = true
 		local list = table.clone(list_now())

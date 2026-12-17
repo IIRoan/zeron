@@ -24,7 +24,7 @@ query($owner: String!, $name: String!, $number: Int!) {
     pullRequest(number: $number) {
       id number title body url state isDraft createdAt reviewDecision additions deletions
       mergeable mergeStateStatus merged mergedAt mergedBy { login } closed closedAt
-      isCrossRepository viewerDidAuthor allCommits: commits { totalCount }
+      headRepository { nameWithOwner } isCrossRepository viewerDidAuthor allCommits: commits { totalCount }
       autoMergeRequest { enabledAt mergeMethod enabledBy { login } }
       author { login avatarUrl(size: 96) } baseRefName headRefName headRefOid baseRefOid
       files(first: 100) { nodes { path additions deletions changeType viewerViewedState } }
@@ -160,6 +160,7 @@ local function shape(pr: any, viewer: string?, repository: any?): any
 		mergedAt = pr.mergedAt,
 		mergedBy = pr.mergedBy,
 		closedAt = pr.closedAt,
+		headRepo = pr.headRepository and pr.headRepository.nameWithOwner,
 		isCrossRepository = pr.isCrossRepository,
 		viewerDidAuthor = pr.viewerDidAuthor,
 		commitCount = pr.allCommits and pr.allCommits.totalCount,

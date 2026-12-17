@@ -267,13 +267,13 @@ local zeron = {
 	end,
 }
 local ask = require("./ask")(zeron)
-local chats = ask.chats("feat/x", "c")
+local checkout = { project = "p", cwd = "/project", branch = "feat/x" }
+local sessions = zeron.sessions()
+for _, s in sessions do s.project = "p" s.cwd = "/project" end
+sessions.other = { project = "other", cwd = "/other", branch = "feat/x" }
+zeron.sessions = function() return sessions end
+local chats = ask.chats("url", checkout)
 assert(#chats == 2 and chats[1].id == "b" and chats[2].id == "a")
-local none = ask.chats("gone", "c")
-assert(#none == 1 and none[1].id == "c")
--- (A chat with no branch recorded goes by the one its checkout is on.)
-local live = ask.chats("feat/y", nil, function(s) return if s.title == "Elsewhere" then "feat/y" else s.branch end)
-assert(#live == 1 and live[1].id == "c")
 local pr ={ url = "https://github.com/o/r/pull/7", number = 7, title = "Add x" }
 ask.send(pr, "b", { question = "Why?", where = "src/x.rs:3–5", snippet = "+let x = 1;", lang = "rs" })
 assert(#sent == 1 and sent[1].chat == "b")
@@ -306,6 +306,71 @@ listeners["turn.finished"]({ chat = "b", outcome = "completed", by = { plugin = 
 local fix = sent[3].text
 assert(string.find(fix, "> **@rev:** Use y\n> please", 1, true) and string.find(fix, "just answer it here", 1, true))
 assert(ask.of(pr.url)[1].reply == "Both answered." and ask.of(pr.url)[2].kind == "fix")
+"#,
+    );
+}
+
+#[test]
+fn pr_review_starts_one_chat_in_the_matching_worktree_and_keeps_the_first_answer() {
+    run_luau(
+        "pr-review-start",
+        &[("pr-review/ask.luau", "ask.luau")],
+        r#"
+local kept, listeners, sessions, made, sent = {}, {}, {}, {}, {}
+local accept, reject
+local function ok(value)
+    return { after = function(_, done) done(value) end }
+end
+local zeron = {
+    store = function()
+        return { get = function() return kept end, peek = function() return kept end,
+            set = function(_, v) kept = v end }
+    end,
+    projects = function() return { p = { here = true, device = "d", path = "/repo" } } end,
+    sessions = function() return sessions end,
+    run = function(program, args, opts)
+        assert(program == "git" and args[1] == "worktree" and opts.cwd == "/repo")
+        return ok({ status = 0, stdout = "worktree /repo\0branch refs/heads/main\0\0worktree /linked tree\0HEAD abc\0branch refs/heads/task/TS-1705\0\0" })
+    end,
+    new_chat = function(args)
+        table.insert(made, args)
+        return { after = function(_, yes, no) accept, reject = yes, no end }
+    end,
+    send_message = function(args) table.insert(sent, args) return ok({}) end,
+    reason = tostring,
+    on = function(event, fn) listeners[event] = fn end,
+}
+local ask = require("./ask")(zeron, { repositories = function() return ok({ "O/R" }) end })
+local pr = { url = "https://github.com/o/r/pull/899", headRefName = "task/TS-1705", number = 899 }
+local found
+ask.checkout(pr, function(c) found = c end)
+assert(found and found.cwd == "/linked tree" and found.project == "p")
+local q = { kind = "checks", checks = { {name = "Translation check"} } }
+local why
+assert(ask.send(pr, nil, q, function(err) why = err end, found))
+assert(not ask.send(pr, nil, q, nil, found))
+assert(#made == 1 and made[1].cwd == found.cwd and made[1].device == "d" and made[1].project == "p")
+assert(string.find(made[1].prompt, "Translation check", 1, true))
+reject("declined")
+assert(why == "declined" and #kept == 0)
+assert(ask.send(pr, nil, q, nil, found))
+accept({chat = "new"})
+assert(not ask.send(pr, nil, q, nil, found) and #made == 2)
+assert(#sent == 0 and kept[1].chat == "new")
+sessions.new = { project = "p", cwd = found.cwd, title = "Checks" }
+listeners["turn.finished"]({chat = "new", by = {plugin = "pr-review"}, outcome = "completed", reply = "Fixed."})
+assert(kept[1].reply == "Fixed.")
+assert(ask.chats(pr.url, found)[1].id == "new")
+assert(ask.send(pr, "new", {question = "How?"}))
+assert(#made == 2 and #sent == 1 and sent[1].chat == "new")
+pr.headRefName = "not-checked-out"
+ask.checkout(pr, function(c) found = c end)
+assert(found.prepare and found.cwd == "/repo" and #ask.chats(pr.url, found) == 0)
+assert(ask.send(pr, nil, q, nil, found))
+assert(string.find(made[3].prompt, "isolated worktree", 1, true))
+pr.headRepo = "other/fork"
+ask.checkout(pr, function(c) found = c end)
+assert(not found)
 "#,
     );
 }
@@ -399,7 +464,10 @@ e = ask.latest(pr.url, "ai_review")
 assert(ask.status(e) == "posted" and e.posted.n == 0 and e.posted.off == 3)
 -- (An answer with no findings in it: said, nothing posted.)
 refuse = false
+choice.from = nil
+choice.checkout = { project = "p", cwd = "/linked tree", device = "d" }
 assert(ask.ai_review(pr, choice))
+assert(made[3].cwd == "/linked tree" and made[3].project == "p")
 listeners["turn.finished"]({ chat = "r3", outcome = "completed", by = { plugin = "pr-review" }, reply = "I couldn't read it." })
 e = ask.latest(pr.url, "ai_review")
 assert(#posted == 3 and ask.status(e) == "post_failed" and e.post_failed == "ai.no_findings")

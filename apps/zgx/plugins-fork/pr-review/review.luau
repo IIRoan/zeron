@@ -457,9 +457,45 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			remember(d)
 		end, function() end)
 
-		local function chats(): { { id: string, title: string } }
+		local checkout = ui.use_state(nil :: any)
+		local locating = ui.use_state(true)
+		local starting = ui.use_state(false)
+		local generation = 0
+		local previous: string? = nil
+		ui.effect(function()
 			local d = pr:get()
-			return ask.chats(d and d.headRefName, from, M.branch_of)
+			if not d then return end
+			-- Session updates share the projects signal. Only repeat Git
+			-- discovery when the PR or local project folders change.
+			local folders = {}
+			for id, project in zeron.projects() do
+				if project.here then table.insert(folders, `{id}:{project.path}`) end
+			end
+			table.sort(folders)
+			local key = `{d.headRepo}:{d.headRefName}:{d.headRefOid}:` .. table.concat(folders, "\0")
+			if previous == key then return end
+			previous = key
+			generation += 1
+			local mine = generation
+			locating:set(true)
+			ask.checkout(d, function(found: any)
+				if generation == mine then
+					checkout:set(found)
+					locating:set(false)
+				end
+			end)
+		end)
+		local function available(): boolean
+			return not locating:get() and checkout:get() ~= nil and not starting:get()
+		end
+		local function hint(): string
+			if locating:get() then return zeron.s("ask.locating") end
+			if starting:get() then return zeron.s("ask.starting") end
+			local found = checkout:get()
+			return if found then zeron.s("ask.none_on_branch", { branch = found.branch }) else zeron.s("ask.no_chat")
+		end
+		local function chats(): { any }
+			return ask.chats(url, checkout:get())
 		end
 		local function chat(): { id: string, title: string }?
 			local list = chats()
@@ -479,25 +515,35 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		-- Asks the chat: the Ask box (with the questions waiting), or Fix.
 		-- (`quiet`: what's asked shows where it was asked, not in the pane:
 		-- the Summary's overview.)
-		local function send(q: any, quiet: boolean?): boolean
+		local function send(q: any, quiet: boolean?, delivered: (() -> ())?): boolean
 			local d, c = pr:peek(), chat()
-			if not d or not c then
-				zeron.toast(zeron.s("ask.no_chat"))
+			if not d or not available() then
+				zeron.toast(hint())
 				return false
 			end
 			note:set(nil)
 			-- (The same already on its way: that one, shown.)
-			local fresh = ask.send(d, c.id, q, function(why: string?)
+			local title = if c then c.title else zeron.s("ask.a_chat")
+			if not c then starting:set(true) end
+			local fresh = ask.send(d, c and c.id, q, function(why: string?)
+				if not c then starting:set(false) end
 				if why then
 					note:set(why)
-				elseif not full then
-					local fixing = q.kind == "fix" or q.kind == "fix_all" or q.kind == "checks" or q.kind == "apply"
-					zeron.toast(zeron.s(if fixing then "ask.fix_sent" else "ask.sent", { chat = c.title }))
+					zeron.toast(why)
+					return
 				end
-			end)
+				if not c and delivered then delivered() end
+				if not full then
+					local fixing = q.kind == "fix" or q.kind == "fix_all" or q.kind == "checks" or q.kind == "apply"
+					zeron.toast(zeron.s(if fixing then "ask.fix_sent" else "ask.sent", { chat = title }))
+				end
+			end, checkout:peek())
 			if not fresh then
-				zeron.toast(zeron.s("ask.already", { chat = c.title }))
+				if not c then starting:set(false) end
+				zeron.toast(zeron.s("ask.already", { chat = title }))
+				return false
 			end
+			if c and delivered then delivered() end
 			if quiet then
 				return true
 			end
@@ -555,7 +601,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 						ui.text {
 							function(): string
 								local c = chat()
-								return if c then zeron.s("overview.ask", { chat = c.title }) else zeron.s("ask.no_chat")
+								return if c then zeron.s("overview.ask", { chat = c.title }) else hint()
 							end,
 							literal = true,
 							wrap = true,
@@ -569,7 +615,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 							tone = "secondary",
 							size = "sm",
 							disabled = function(): boolean
-								return chat() == nil
+								return not available()
 							end,
 							on_click = write,
 							Icon { name = "magic-stick", size = 14 },
@@ -699,8 +745,8 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			end)
 			local function start()
 				local d, c, m = pr:peek(), chat(), chosen()
-				if not d or not c then
-					zeron.toast(zeron.s("ask.no_chat"))
+				if not d or not available() then
+					zeron.toast(hint())
 					return
 				end
 				if not m then
@@ -718,7 +764,8 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					model = string.match(m.value, "^[^/]+/(.+)$") or m.value,
 					effort = if fits then e else nil,
 					label = m.label,
-					from = c.id,
+					from = c and c.id,
+					checkout = checkout:peek(),
 				})
 				if not fresh then
 					zeron.toast(zeron.s("ai.already"))
@@ -815,7 +862,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					tone = "secondary",
 					size = "sm",
 					disabled = function(): boolean
-						return busy() or chat() == nil
+						return busy() or not available()
 					end,
 					on_click = start,
 					Icon { name = "magic-stick", size = 14 },
@@ -833,12 +880,17 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			if string.match(q, "%S") == nil and #items == 0 then
 				return
 			end
-			local sent = send({ question = q, snippet = picked:peek(), items = if #items > 0 then items else nil })
-			if sent then
-				draft:set("")
-				picked:set(nil)
-				set_queue(url, {})
-			end
+			local selection = picked:peek()
+			send({ question = q, snippet = selection, items = if #items > 0 then items else nil }, false, function()
+				if draft:peek() == q then draft:set("") end
+				if picked:peek() == selection then picked:set(nil) end
+				local sent, left = {}, {}
+				for _, item in items do sent[item.id] = true end
+				for _, item in queue_of(url) do
+					if not sent[item.id] then table.insert(left, item) end
+				end
+				set_queue(url, left)
+			end)
 		end
 
 		local hooks = {
@@ -943,11 +995,10 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 				return ui.text {
 					function(): string
 						local c = chat()
-						local d = pr:get()
 						if c then
 							return zeron.s("ask.to", { chat = c.title })
 						end
-						return zeron.s("ask.none_on_branch", { branch = (d and d.headRefName) or "" })
+						return hint()
 					end,
 					literal = true,
 					text_size = "$font.size.sm",
@@ -1075,7 +1126,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		end
 		local function suggested(): Node
 			return ui.show(function(): boolean
-				return string.match(draft:get(), "%S") == nil and picked:get() == nil and #queue_of(url) == 0 and chat() ~= nil
+				return string.match(draft:get(), "%S") == nil and picked:get() == nil and #queue_of(url) == 0 and available()
 			end, ui.presence(function(): string
 				return table.concat(prompts(), "\n")
 			end, function(key: string): Node
@@ -1099,7 +1150,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		local function fix_all(): Node
 			return ui.show(function(): boolean
 				local b = bridge:get()
-				return b ~= nil and b.unresolved() > 0 and chat() ~= nil
+				return b ~= nil and b.unresolved() > 0 and available()
 			end, Button {
 				function(): string
 					local b = bridge:get()
@@ -1154,7 +1205,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 						end,
 						size = "sm",
 						disabled = function(): boolean
-							return chat() == nil or (string.match(draft:get(), "%S") == nil and #queue_of(url) == 0)
+							return not available() or (string.match(draft:get(), "%S") == nil and #queue_of(url) == 0)
 						end,
 						on_click = ask_box,
 					},
