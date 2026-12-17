@@ -89,7 +89,7 @@ local function Session(id: Id?): Node
 		local r = FileLinks.resolve(target, if s then s.cwd else nil)
 		local panel: any = boundary.load("@app/screens/panel")
 		local id = which()
-		if r and not r.outside and panel and panel.open_file and id then
+		if r and panel and panel.open_file and id then
 			(panel.open_file :: any)(id, r.path, route.project:peek(), { line = r.line, column = r.column, end_line = r.end_line })
 		end
 	end

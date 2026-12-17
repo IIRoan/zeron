@@ -22,6 +22,7 @@ mod editor_menu;
 mod errors;
 mod favicons;
 mod files;
+mod reply_gif;
 mod fonts;
 mod github;
 mod haptics;
@@ -658,6 +659,7 @@ fn script_host_at(cx: &mut WindowContext, path: PathBuf, entry: &str) -> ScriptH
         updates::install(&host);
         projects::install(&host);
         files::install(cx, &host);
+        reply_gif::install(&host);
         completion::install(&host);
         tool_details::install(&host);
         appshots::install(cx, &host);

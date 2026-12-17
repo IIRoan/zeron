@@ -72,9 +72,24 @@ local function name_of(e: Entry): string
 	return string.match(e.src, "([^/\\]+)$") or e.src
 end
 
+-- Local GIFs need a header-only query. The normal image loader also
+-- decodes animation frames when asked for their dimensions.
+-- Plugin windows use the same component without the desktop GIF service.
+local has_gif_host, gif_host = pcall(ui.shared, "reply_gif.enabled", false)
+local function deferred(file: string): boolean
+	return string.sub(file, 1, 1) == "/" and string.lower(string.sub(file, -4)) == ".gif" and has_gif_host and gif_host:peek()
+end
+
 local DECODED = ui.state("reply_picture_decoded", {} :: { [string]: { w: number, h: number } })
 local function size_of(file: string?): (number?, number?)
 	if not file or file == "" then
+		return nil, nil
+	end
+	if deferred(file) then
+		local size = ui.call_sync("reply_gif.size", file)
+		if size then
+			return size.w, size.h
+		end
 		return nil, nil
 	end
 	local d = DECODED:get()[file]
@@ -334,8 +349,49 @@ local Frame = ui.component(function(props: FrameProps): Node
 	local function landed(sz: { w: number, h: number })
 		decoded(file(), sz)
 	end
+	-- Keep the real path for copy, reveal and the lightbox. Only the
+	-- visible thumbnail owns a decoded animation.
+	local visible = ui.use_state(false)
+	local hosted = ui.use_state("")
+	local slot: number? = nil
+	local requested = ""
+	local function release()
+		if slot ~= nil then
+			ui.call_sync("reply_gif.release", slot)
+			slot = nil
+		end
+	end
+	ui.on_cleanup(release)
+	ui.effect(function()
+		local path = file()
+		local want = if deferred(path) and visible:get() then path else ""
+		if want == requested then
+			return
+		end
+		release()
+		requested = want
+		hosted:set("")
+		if want == "" then
+			return
+		end
+		local mine = ui.call_sync("reply_gif.reserve", {})
+		slot = mine
+		ui.call("reply_gif.load", { slot = mine, path = want }):after(function(result: any)
+			if mine == slot and requested == want and type(result) == "string" then
+				hosted:set(result)
+			end
+		end, function(err: any)
+			if mine == slot and requested == want then
+				broke(err)
+			end
+		end)
+	end)
+	local function display(): string
+		local path = file()
+		return if deferred(path) then hosted:get() else path
+	end
 	local alpha = Motion.tween(ui.computed(function(): number
-		return if ready() then 1 else 0
+		return if display() ~= "" then 1 else 0
 	end), { duration = 200, ease = Motion.EASE })
 	local picture = ui.presence(function(): string
 		return props.crop().crop
@@ -347,7 +403,7 @@ local Frame = ui.component(function(props: FrameProps): Node
 				overflow = "hidden",
 				fade = { 0, 56 },
 				ui.image {
-					src = file,
+					src = display,
 					aria_hidden = true,
 					on_error = broke,
 					on_load = landed,
@@ -366,7 +422,7 @@ local Frame = ui.component(function(props: FrameProps): Node
 				items = "center",
 				justify = "center",
 				ui.image {
-					src = file,
+					src = display,
 					aria_hidden = true,
 					w = function(): number
 						return props.crop().pw or 0
@@ -380,7 +436,7 @@ local Frame = ui.component(function(props: FrameProps): Node
 				},
 			}
 		end
-		return ui.image { src = file, aria_hidden = true, w_full = true, h_full = true, fit = "cover", on_error = broke, on_load = landed }
+		return ui.image { src = display, aria_hidden = true, w_full = true, h_full = true, fit = "cover", on_error = broke, on_load = landed }
 	end, { w_full = true, h_full = true, opacity = alpha })
 
 	local frame: { [any]: any } = {
@@ -476,6 +532,11 @@ local Frame = ui.component(function(props: FrameProps): Node
 	end
 	for k, v in Lightbox.source(props.group, src, m.R) do
 		frame[k] = v
+	end
+	local track = frame.on_visible
+	frame.on_visible = function(shows: boolean, el: Element)
+		track(shows, el)
+		visible:set(shows)
 	end
 	local open_menu = ui.use_state(false)
 	return ContextMenu {

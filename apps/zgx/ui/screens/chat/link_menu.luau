@@ -39,22 +39,19 @@ return function(open: (target: string) -> (), session: () -> any?): (target: str
 			return {}
 		end
 		local path = r.path
-		if r.outside then
-			return Links.file { path = path }
-		end
 		local here = s ~= nil and (s.device == nil or s.device == sessions.now:peek().here)
 		return Links.file {
 			open = function()
 				open(target)
 			end,
-			reveal = if here and s and cwd
+			reveal = if not r.outside and here and s and cwd
 				then function()
 					files.reveal({ chat = s.id, device = s.device, root = cwd }, path):after(function() end, function()
 						ds.toast.show { title = ui.t("files.workspace.not_revealed", { name = base_name(path), platform = ds.Locale.platform() }), tone = "danger" }
 					end)
 				end
 				else nil,
-			path = if cwd then `{(string.gsub(cwd, "/+$", ""))}/{path}` else path,
+			path = if cwd and not r.outside then `{(string.gsub(cwd, "/+$", ""))}/{path}` else path,
 		}
 	end
 end

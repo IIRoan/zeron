@@ -474,6 +474,9 @@ local function count_of(t: { [string]: any }): number
 end
 
 function M.picture(w: Workspace, document: string, src: string): string?
+	if string.sub(document, 1, 1) == "/" then
+		return nil
+	end
 	local path = M.relative(document, src)
 	if not path or not IMAGE[ext(path)] then
 		return nil
@@ -533,6 +536,9 @@ local function bump(w: Workspace)
 end
 
 local function absolute(w: Workspace, path: string): string?
+	if string.sub(path, 1, 1) == "/" then
+		return path
+	end
 	return if w.target.root then `{w.target.root}/{path}` else nil
 end
 
@@ -617,7 +623,7 @@ end
 
 local function doc_from(w: Workspace, path: string, f: api.File): Doc
 	set_meta(w, path, { hash = f.hash, checkout = f.checkout, encoding = f.encoding, line_ending = f.line_ending, readonly = f.readonly })
-	local d: Doc = { path = path, state = "ready", size = f.size, absolute = absolute(w, path), status = M.git_of(w)[path] :: any }
+	local d: Doc = { path = path, state = "ready", readonly = f.readonly ~= nil, size = f.size, absolute = absolute(w, path), status = M.git_of(w)[path] :: any }
 	if IMAGE[ext(path)] then
 		if f.here and w.target.root then
 			d.image = absolute(w, path)
