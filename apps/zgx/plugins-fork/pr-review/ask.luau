@@ -26,59 +26,7 @@ return function(zeron: any, pulls: any)
 	local M = {}
 	local kept = zeron.store("asks", {} :: { any })
 
-	-- Resolve the PR repository before considering branch names. Different
-	-- projects frequently have identically named branches.
-	function M.checkout(pr: any, done: (any) -> ())
-		local repo = pr.headRepo or (not pr.isCrossRepository and string.match(pr.url, "^https://github.com/([^/]+/[^/]+)/pull/"))
-		if not repo or not pr.headRefName or pr.headRefName == "" then
-			done(nil)
-			return
-		end
-		local projects = zeron.projects()
-		local ids = {}
-		for id, project in projects do
-			if project.here and project.path and project.path ~= "" then
-				table.insert(ids, id)
-			end
-		end
-		table.sort(ids)
-		local function try(i: number)
-			local id = ids[i]
-			if not id then
-				done(nil)
-				return
-			end
-			local project = projects[id]
-			local function skip()
-				try(i + 1)
-			end
-			pulls.repositories(project.path):after(function(names: { string })
-				if not names[1] or string.lower(names[1]) ~= string.lower(repo) then
-					skip()
-					return
-				end
-				local opts = { cwd = project.path, timeout = 10 }
-				zeron.run("git", { "worktree", "list", "--porcelain", "-z" }, opts):after(function(r: any)
-					if not r or r.status ~= 0 then
-						skip()
-						return
-					end
-					local path = nil
-					for field in string.gmatch(r.stdout or "", "[^%z]+") do
-						if string.sub(field, 1, 9) == "worktree " then
-							path = string.sub(field, 10)
-						elseif path and field == "branch refs/heads/" .. pr.headRefName then
-							done({ project = id, device = project.device, cwd = path, branch = pr.headRefName })
-							return
-						end
-					end
-					-- No linked checkout. Never switch the user's current branch.
-					done({ project = id, device = project.device, cwd = project.path, prepare = true, branch = pr.headRefName })
-				end, skip)
-			end, skip)
-		end
-		try(1)
-	end
+	M.checkout = require("./checkout")(zeron, pulls)
 
 	local created: { [string]: any } = {}
 	local function recent(url: string, checkout: any): any

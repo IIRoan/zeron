@@ -295,14 +295,12 @@ assert(s.error:peek() == "")
     );
 }
 
-/// PR Review asks the chat on a pull request's branch (the newest first; the
-/// chat it was opened from when none is), says which pull request and lines,
-/// and keeps the answer of a turn its own message set off, no other.
+/// PR Review asks the newest chat on the branch and keeps its answer.
 #[test]
 fn pr_review_asks_the_chat_on_the_branch_and_keeps_its_answer() {
     run_luau(
         "pr-review-ask",
-        &[("pr-review/ask.luau", "ask.luau")],
+        &[("pr-review/ask.luau", "ask.luau"), ("pr-review/checkout.luau", "checkout.luau")],
         r#"
 local kept, listeners, sent = {}, {}, {}
 local zeron = {
@@ -378,7 +376,7 @@ assert(ask.of(pr.url)[1].reply == "Both answered." and ask.of(pr.url)[2].kind ==
 fn pr_review_starts_one_chat_in_the_matching_worktree_and_keeps_the_first_answer() {
     run_luau(
         "pr-review-start",
-        &[("pr-review/ask.luau", "ask.luau")],
+        &[("pr-review/ask.luau", "ask.luau"), ("pr-review/checkout.luau", "checkout.luau")],
         r#"
 local kept, listeners, sessions, made, sent = {}, {}, {}, {}, {}
 local accept, reject
@@ -404,7 +402,14 @@ local zeron = {
     reason = tostring,
     on = function(event, fn) listeners[event] = fn end,
 }
-local ask = require("./ask")(zeron, { repositories = function() return ok({ "O/R" }) end })
+local pulls = {
+    repositories = function(path)
+        if path == "/repo/lib" then return ok({ "O/Lib" }) end
+        return ok({ "O/R", "O/Lib" })
+    end,
+    submodules = function() return ok({ {repo = "O/Lib", path = "lib"} }) end,
+}
+local ask = require("./ask")(zeron, pulls)
 local pr = { url = "https://github.com/o/r/pull/899", headRefName = "task/TS-1705", number = 899 }
 local found
 ask.checkout(pr, function(c) found = c end)
@@ -435,6 +440,17 @@ assert(string.find(made[3].prompt, "isolated worktree", 1, true))
 pr.headRepo = "other/fork"
 ask.checkout(pr, function(c) found = c end)
 assert(not found)
+pr.headRepo = "o/lib"
+zeron.run = function(_, _, opts)
+    assert(opts.cwd == "/repo/lib")
+    return ok({status = 0, stdout = "worktree /repo/lib\0branch refs/heads/not-checked-out\0\0"})
+end
+ask.checkout(pr, function(c) found = c end)
+assert(found and found.cwd == "/repo/lib" and not found.prepare)
+-- An uninitialized submodule sees the parent Git repository.
+pulls.repositories = function() return ok({ "O/R", "O/Lib" }) end
+ask.checkout(pr, function(c) found = c end)
+assert(not found)
 "#,
     );
 }
@@ -448,7 +464,7 @@ assert(not found)
 fn pr_review_posts_an_ai_review_on_its_lines() {
     run_luau(
         "pr-review-ai",
-        &[("pr-review/ask.luau", "ask.luau")],
+        &[("pr-review/ask.luau", "ask.luau"), ("pr-review/checkout.luau", "checkout.luau")],
         r#"
 local kept, listeners, made, posted = {}, {}, {}, {}
 local refuse = false
