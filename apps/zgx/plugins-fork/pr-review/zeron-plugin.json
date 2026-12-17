@@ -1,0 +1,36 @@
+{
+  "id": "pr-review",
+  "name": "PR Review",
+  "version": "1.0.0",
+  "description": "Review a pull request, draft or not, full screen or beside the chat you're in, as GitHub's review reads, and ask the chat that wrote the code about any of it. Signs in to GitHub with a token of yours, kept until you sign out, so private repositories work.",
+  "icon": "icon.svg",
+  "entry": "init.luau",
+  "permissions": [
+    "ui.add",
+    "sessions.read",
+    "files.read",
+    "pages.add",
+    "panel.tabs",
+    "navigate",
+    "links.open",
+    "network",
+    "commands",
+    "clipboard",
+    "messages.read",
+    "messages.send",
+    "models.read",
+    "notifications"
+  ],
+  "commands": [
+    "git",
+    "curl"
+  ],
+  "network": {
+    "hosts": [
+      "api.github.com",
+      "github.com",
+      "avatars.githubusercontent.com",
+      "*.githubusercontent.com"
+    ]
+  }
+}

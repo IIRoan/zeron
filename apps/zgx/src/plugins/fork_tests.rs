@@ -19,7 +19,7 @@ fn shell_with(items: Vec<Item>, world: World) -> (TestApp, Heard) {
     shell_with_limits(items, world, limits)
 }
 
-const FORK_PLUGINS: &[&str] = &["project-services", "zeron-git", "project-sandbox", "windows-vm", "linux-workbench"];
+const FORK_PLUGINS: &[&str] = &["project-services", "zeron-git", "project-sandbox", "windows-vm", "linux-workbench", "pr-review"];
 
 fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins-fork")
@@ -227,6 +227,182 @@ assert(Model.ran({ exitCode = 0 }) == "Finished · exit code 0")
 assert(Model.ran({ exitCode = 3 }) == "Failed · exit code 3")
 assert(Model.ran({ timedOut = true }) == "Stopped · it ran longer than two minutes")
 assert(Model.ran({}) == "Ended without an exit code")
+"#,
+    );
+}
+
+/// PR Review asks the chat on a pull request's branch (the newest first; the
+/// chat it was opened from when none is), says which pull request and lines,
+/// and keeps the answer of a turn its own message set off, no other.
+#[test]
+fn pr_review_asks_the_chat_on_the_branch_and_keeps_its_answer() {
+    run_luau(
+        "pr-review-ask",
+        &[("pr-review/ask.luau", "ask.luau")],
+        r#"
+local kept, listeners, sent = {}, {}, {}
+local zeron = {
+	store = function(key, default)
+		kept[key] = kept[key] or default
+		return {
+			get = function(_) return kept[key] end,
+			peek = function(_) return kept[key] end,
+			set = function(_, v) kept[key] = v end,
+		}
+	end,
+	sessions = function()
+		return {
+			a = { title = "Older", branch = "feat/x", updated = 1 },
+			b = { title = "Newer", branch = "feat/x", updated = 5 },
+			c = { title = "Elsewhere", branch = "main", updated = 9 },
+		}
+	end,
+	send_message = function(m)
+		table.insert(sent, m)
+		return { after = function(self, ok) ok({ status = "sent" }) return self end }
+	end,
+	on = function(event, fn)
+		listeners[event] = fn
+		return function() end
+	end,
+}
+local ask = require("./ask")(zeron)
+local chats = ask.chats("feat/x", "c")
+assert(#chats == 2 and chats[1].id == "b" and chats[2].id == "a")
+local none = ask.chats("gone", "c")
+assert(#none == 1 and none[1].id == "c")
+-- (A chat with no branch recorded goes by the one its checkout is on.)
+local live = ask.chats("feat/y", nil, function(s) return if s.title == "Elsewhere" then "feat/y" else s.branch end)
+assert(#live == 1 and live[1].id == "c")
+local pr ={ url = "https://github.com/o/r/pull/7", number = 7, title = "Add x" }
+ask.send(pr, "b", { question = "Why?", where = "src/x.rs:3–5", snippet = "+let x = 1;", lang = "rs" })
+assert(#sent == 1 and sent[1].chat == "b")
+local text = sent[1].text
+assert(string.find(text, 'pull request #7 "Add x" (https://github.com/o/r/pull/7)', 1, true))
+assert(string.find(text, "`src/x.rs:3–5`", 1, true) and string.find(text, "```rs\n+let x = 1;\n```", 1, true))
+assert(string.sub(text, -6) == "\n\nWhy?")
+-- (A turn someone else set off isn't the answer.)
+listeners["turn.finished"]({ chat = "b", outcome = "completed", reply = "Not this" })
+assert(ask.of(pr.url)[1].reply == nil)
+listeners["turn.finished"]({ chat = "b", outcome = "completed", by = { plugin = "pr-review" }, reply = "Because." })
+local list = ask.of(pr.url)
+assert(#list == 1 and list[1].reply == "Because." and list[1].outcome == "completed")
+ask.clear(pr.url)
+assert(#ask.of(pr.url) == 0)
+-- (Questions that waited go as one message, numbered, answered in the chat.)
+ask.send(pr, "b", { question = "", items = {
+	{ question = "Real hash?", where = "Dockerfile:1", snippet = "+FROM x", lang = "dockerfile" },
+	{ question = "Why here?", where = "src/x.rs:9" },
+} })
+local batch = sent[2].text
+assert(string.find(batch, "2 questions", 1, true) and string.find(batch, "**1.** `Dockerfile:1`", 1, true))
+assert(string.find(batch, "**2.** `src/x.rs:9`\n\nWhy here?", 1, true) and not string.find(batch, "Also:", 1, true))
+assert(string.find(batch, "don't post, reply to or resolve anything on GitHub", 1, true))
+-- (Fix: the thread quoted, the change or an answer, nothing on GitHub. A
+-- chat has one of ours at a time: it waits for the batch's answer.)
+ask.send(pr, "b", { kind = "fix", where = "src/x.rs:9", comments = { { login = "rev", body = "Use y\nplease" } } })
+assert(sent[3] == nil and ask.status(ask.of(pr.url)[2]) == "held")
+listeners["turn.finished"]({ chat = "b", outcome = "completed", by = { plugin = "pr-review" }, reply = "Both answered." })
+local fix = sent[3].text
+assert(string.find(fix, "> **@rev:** Use y\n> please", 1, true) and string.find(fix, "just answer it here", 1, true))
+assert(ask.of(pr.url)[1].reply == "Both answered." and ask.of(pr.url)[2].kind == "fix")
+"#,
+    );
+}
+
+/// (Fork.) An AI review: the model chosen reviews in a chat of its own, in
+/// the checkout of the chat on the branch, and its findings go on GitHub as
+/// one review: each on its line where the diff has it (new or old side),
+/// the rest in the review's own words; every finding there when GitHub
+/// refuses a line.
+#[test]
+fn pr_review_posts_an_ai_review_on_its_lines() {
+    run_luau(
+        "pr-review-ai",
+        &[("pr-review/ask.luau", "ask.luau")],
+        r#"
+local kept, listeners, made, posted = {}, {}, {}, {}
+local refuse = false
+local function ok(v) return { after = function(self, good) good(v) return self end } end
+local zeron = {
+	store = function(key, default)
+		kept[key] = kept[key] or default
+		return { get = function(_) return kept[key] end, peek = function(_) return kept[key] end, set = function(_, v) kept[key] = v end }
+	end,
+	sessions = function()
+		return { a = { title = "Wrote it", branch = "feat/x", project = "p1", cwd = "/w/feat-x", device = "d1", updated = 1 } }
+	end,
+	on = function(event, fn) listeners[event] = fn return function() end end,
+	s = function(key) return key end,
+	reason = function(e) return tostring(e) end,
+	new_chat = function(o) table.insert(made, o) return ok({ status = "sent", chat = `r{#made}` }) end,
+}
+local DIFF = table.concat({
+	"diff --git a/src/x.rs b/src/x.rs", "index 1..2 100644", "--- a/src/x.rs", "+++ b/src/x.rs",
+	"@@ -10,4 +10,4 @@ fn x() {", " ctx", "-old", "---- gone", "+new", "+added", " ctx2",
+	"diff --git a/new.txt b/new.txt", "new file mode 100644", "--- /dev/null", "+++ b/new.txt",
+	"@@ -0,0 +1,2 @@", "+one", "+two", "",
+}, "\n")
+local pulls = {
+	diff = function(_, _) return ok(DIFF) end,
+	submit_review = function(id, commit, event, body, threads)
+		table.insert(posted, { id = id, commit = commit, event = event, body = body, threads = threads })
+		if refuse and #threads > 0 then
+			return { after = function(self, _, bad) bad("Line could not be resolved") return self end }
+		end
+		return ok({})
+	end,
+}
+local ask = require("./ask")(zeron, pulls)
+-- (Where a comment can stand: the hunk's lines, by side; not the header.)
+local can = ask.commentable(DIFF)
+local x = can["src/x.rs"]
+assert(x.R10 and x.L10 and x.L11 and x.L12 and x.R11 and x.R12 and x.R13 and x.L13)
+assert(not x.R14 and not x.L14 and not x.R9 and can["new.txt"].R2 and not can["new.txt"].L1)
+local pr = { url = "https://github.com/o/r/pull/7", number = 7, title = "Add x", id = "PR_1", headRefName = "feat/x", baseRefName = "main", headRefOid = "h1", baseRefOid = "b1" }
+local choice = { harness = "codex", model = "gpt-x", effort = "high", label = "GPT X", from = "a" }
+assert(ask.ai_review(pr, choice))
+assert(not ask.ai_review(pr, choice), "one at a time")
+local m = made[1]
+assert(#made == 1 and m.harness == "codex" and m.model == "gpt-x" and m.effort == "high")
+assert(m.cwd == "/w/feat-x" and m.project == "p1" and m.device == "d1")
+assert(string.find(m.prompt, "git diff b1...h1", 1, true) and string.find(m.prompt, "o/r", 1, true))
+local e = ask.latest(pr.url, "ai_review")
+assert(e.chat == "r1" and ask.status(e) == "sent" and #ask.of(pr.url) == 0)
+-- (Another's turn there isn't the review.)
+listeners["turn.finished"]({ chat = "r1", outcome = "completed", reply = "Not this" })
+assert(#posted == 0)
+local REPLY = table.concat({
+	"Read the diff.", "```json", "[",
+	'{"path": "src/x.rs", "line": 12, "side": "new", "severity": "bug", "title": "T1", "body": "B1"},',
+	'{"path": "src/x.rs", "line": 12, "side": "old", "severity": "nit", "title": "T2", "body": "B2"},',
+	'{"path": "src/x.rs", "line": 40, "side": "new", "severity": "risk", "title": "T3", "body": "B3"}',
+	"]", "```", "", "Looks fine overall.",
+}, "\n")
+listeners["turn.finished"]({ chat = "r1", outcome = "completed", by = { plugin = "pr-review" }, reply = REPLY })
+assert(#posted == 1)
+local p = posted[1]
+assert(p.id == "PR_1" and p.commit == "h1" and p.event == "COMMENT" and #p.threads == 2)
+assert(p.threads[1].path == "src/x.rs" and p.threads[1].line == 12 and p.threads[1].side == "RIGHT")
+assert(p.threads[2].line == 12 and p.threads[2].side == "LEFT")
+assert(string.find(p.threads[1].body, "**Bug: T1**\n\nB1", 1, true) and string.find(p.threads[1].body, "AI review · GPT X", 1, true))
+assert(string.find(p.body, "Looks fine overall.", 1, true) and string.find(p.body, "**Risk: T3** (`src/x.rs:40`) B3", 1, true))
+e = ask.latest(pr.url, "ai_review")
+assert(ask.status(e) == "posted" and e.posted.n == 2 and e.posted.off == 1)
+-- (GitHub refuses a line: every finding in the review's own words.)
+refuse = true
+assert(ask.ai_review(pr, choice) and made[2] and ask.latest(pr.url, "ai_review").chat == "r2")
+listeners["turn.finished"]({ chat = "r2", outcome = "completed", by = { plugin = "pr-review" }, reply = REPLY })
+assert(#posted == 3 and #posted[3].threads == 0 and string.find(posted[3].body, "Findings:", 1, true))
+assert(string.find(posted[3].body, "(`src/x.rs:12`) B1", 1, true) and string.find(posted[3].body, "(`src/x.rs:40`) B3", 1, true))
+e = ask.latest(pr.url, "ai_review")
+assert(ask.status(e) == "posted" and e.posted.n == 0 and e.posted.off == 3)
+-- (An answer with no findings in it: said, nothing posted.)
+refuse = false
+assert(ask.ai_review(pr, choice))
+listeners["turn.finished"]({ chat = "r3", outcome = "completed", by = { plugin = "pr-review" }, reply = "I couldn't read it." })
+e = ask.latest(pr.url, "ai_review")
+assert(#posted == 3 and ask.status(e) == "post_failed" and e.post_failed == "ai.no_findings")
 "#,
     );
 }
@@ -814,6 +990,12 @@ fn find_in_files_is_the_explorer_s_code_view() {
     // name); the tree's toggle is the directory bar's.
     assert!(app.find("#files-pane >> role:textbox \"Filter files\"").is_none(), "{}", app.tree());
     assert!(!app.shown("file-viewer-head"), "{}", app.tree());
+    // Refresh lists the folder again (Workspace.resync): a file added since
+    // shows. (The shell fixture answers the listing in Luau.)
+    app.click("#fork-files-directory >> role:button \"Refresh\"");
+    app.frames(30);
+    assert_eq!(app.error(), None);
+    assert!(app.find("#file-tree >> role:treeitem \"README.md\"").is_some(), "{}", app.tree());
     app.click("#fork-files-directory >> role:button \"Toggle file tree\"");
     app.frames(60);
     assert_eq!(app.error(), None);

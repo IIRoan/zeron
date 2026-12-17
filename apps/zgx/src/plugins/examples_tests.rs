@@ -294,6 +294,8 @@ pub(super) fn shell_with_limits(items: Vec<Item>, github: World, limits: zgx_scr
                 });
             }
             fake_github(&host, &id, github.clone(), heard.clone());
+            // (Fork.) A plugin that listens for Zeron's events (`zeron.on`) loads too.
+            host.async_action(format!("plugin.{id}.agents"), |_: zgx_script::Value| async { Ok(zgx_script::Value::Nil) });
             plugins.extend(item.plugin());
         }
         host.set_plugins(plugins);

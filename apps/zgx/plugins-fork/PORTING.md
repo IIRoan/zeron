@@ -24,6 +24,7 @@ terminals have their own optional dock; Services never occupies that dock.
 | --- | --- | --- |
 | Tools left; project chats right; remembered widths | `linux-workbench/screens/{shell,page,sidebar,fork_layout,prefs}.luau` | Geometry and restart checks. Preferences use engine-owned plugin storage so new signed plugin paths retain them. |
 | File hierarchy, full checkout path and breadcrumbs | `linux-workbench/screens/files.luau`, `files_pane.luau` | Nested files opened in the real UI; directory and clickable breadcrumbs retained. Wide tree is flush with the editor; narrow tree is an edge drawer. |
+| Files added show at once in a big checkout; a Refresh button | Engine `crates/engine/src/workspace_files.rs` (`WatchPlan::Folders`, Linux); the directory bar's refresh in `linux-workbench/screens/files.luau` | Upstream stops watching a checkout over `MAX_WATCH_DIRS` folders and re-reads it every two minutes, and counts what git ignores (`node_modules`, `target`) towards that limit, so most monorepos qualified. The fork watches only the folders git doesn't ignore, one watch per folder, plus folders made later, as the search index does. It falls back to upstream's re-read only if those alone are over the limit. Refresh lists the folder again and repeats the tree's filter search, which also repeats as the folder changes. |
 | File operations, editor tabs, save/conflict handling and unsaved close guard | Existing zgx workspace/editor, reached through the layout plugin | Reuses the engine workspace protocol; no second file store or editor. |
 | Editor find; content search with case, word, regex, globs, folder and ignored-file controls | Existing zgx editor, a scoped file-viewer adapter, and `linux-workbench/screens/files_search.luau`; bounded `files.search_content` native bridge | Real files, invalid regex, ignored files, include/exclude/folder, and UTF-8 match navigation and focused-editor Ctrl+F checked. |
 | Staged/unstaged/conflict groups, Ctrl/Shift selection, queued staging, partial files, submodules | `zeron-git/{selection,staging,workbench,fork_changes}.luau` | Real index and UI checks; failed queue and conflict-marker regressions. Repository/index sides stay separate. |
@@ -145,6 +146,15 @@ zgx. Engine-side work needs no port: zgx runs the same engine.
 - The host's only additions for the new plugins are two gateway groups
   (`src/plugins/workbench.rs`) and decoding a VM screenshot into a `host:`
   image (`src/plugins/mod.rs`).
+- PR Review adds two more, each a few lines in an upstream file to keep
+  through merges: the `plugin.<id>.selection` action (the window's
+  highlighted text for a plugin allowed `clipboard`; `src/plugins/mod.rs`,
+  named in `OWN_ACTIONS` in `src/plugins/grants.rs`, with `selected` in
+  `src/main.rs` made `pub(crate)`), and
+  `zeron.open { page = "<plugin>/<page>" }` opening a plugin's page
+  (`ui/screens/plugins/init.luau`). Its AI review reads the composer's
+  model list: `chat.catalog` in `SHARED_READ`, granted by `models.read`
+  (`src/plugins/grants.rs`), shown with `@ds/model_picker`.
 - `src/plugins/fork_tests.rs`: every fork plugin loads into the shell (and a
   broken one is caught), the SDK copies match, the ports and models read
   the engine's replies, and the Sandbox and Windows VM tabs are driven

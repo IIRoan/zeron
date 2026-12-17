@@ -2752,8 +2752,8 @@ impl Inner {
         if let (Some(message), Some(plugins)) = (problem, self.plugins.get()) {
             plugins.agents().observe_problem(chat_id, message);
         }
-        if let (AgentEvent::Done { result: Some(reply), .. }, Some(plugins)) = (event, self.plugins.get()) {
-            plugins.agents().observe_reply(chat_id, reply);
+        if let Some(plugins) = self.plugins.get() {
+            plugins.agents().observe_event(chat_id, event);
         }
         if let Some(hub) = lock(&self.hubs).get(chat_id) {
             let _ = hub.send(JournaledEvent {

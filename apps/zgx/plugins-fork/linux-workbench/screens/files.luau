@@ -264,8 +264,13 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		Workspace.open(v, a)
 	end)
 	local query = ui.debounced(w.filter, 160)
+	-- (Asked again as the folder changes, or its refresh is pressed: a file
+	-- added since is found too.)
+	local again = ui.use_state(0)
 	local found = ui.resource(function(): any
 		local q = query:get()
+		again:get()
+		local _ = (api.events:get() :: any)[w.key]
 		if #q < 2 or string.find(q, "/", 1, true) then
 			return nil
 		end
@@ -523,6 +528,10 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			ds.FadeText {w.target.root or w.name,grow=1,min_w=0,text_size="$font.size.xs",color="$text.secondary",tooltip=w.target.root or w.name},
 			ds.IconButton {icon="copy",label="Copy directory path",size="sm",on_click=function() ui.clipboard.write(w.target.root or w.name) end},
 			ds.IconButton {icon="magnifer",label="Find in Files",size="sm",on_click=function() Search.show() end},
+			ds.IconButton {icon="refresh",label="Refresh",tooltip="Refresh files",size="sm",on_click=function()
+				Workspace.resync(w)
+				again:set(again:peek()+1)
+			end},
 		},
 		notice(w),
 		ui.presence(function(): string

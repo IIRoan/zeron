@@ -238,6 +238,13 @@ local function run(r: any)
 			route.open_session(to.session)
 		elseif type(to) == "table" and type(to.settings) == "string" and to.settings ~= "account" then
 			route.settings(to.settings)
+		elseif type(to) == "table" and type(to.page) == "string" then
+			-- (Fork: a plugin's page, `{ page = "<plugin>/<page>" }`, as its
+			-- sidebar entry opens it. PR Review opens its review page so.)
+			local plugin, page = string.match(to.page, "^([%w%-]+)/([%w%-_%.]+)$")
+			if plugin and page then
+				route.plugin_page(plugin, page)
+			end
 		end
 	elseif r.kind == "compose" and (type(r.value) == "string" or (type(r.value) == "table" and type(r.value.text) == "string")) then
 		local v = if type(r.value) == "string" then { text = r.value } else r.value

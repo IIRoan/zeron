@@ -635,7 +635,7 @@ impl WorkspaceFiles {
         }
 
         let root = workspace.root.clone();
-        let over_budget = tokio::task::spawn_blocking(move || exceeds_watch_budget(&root))
+        let plan = tokio::task::spawn_blocking(move || watch_plan(&root))
             .await
             .map_err(|error| {
                 WorkspaceFilesError::Io(format!("watch budget worker failed: {error}"))
@@ -643,7 +643,7 @@ impl WorkspaceFiles {
         let candidate = CheckoutWatch::start(
             workspace.checkout_id.clone(),
             workspace.root,
-            over_budget,
+            plan,
             self.inner.cancel.child_token(),
         );
         let subscription = {
@@ -687,14 +687,14 @@ impl CheckoutWatch {
     fn start(
         checkout_id: String,
         root: PathBuf,
-        over_budget: bool,
+        plan: WatchPlan,
         cancel: CancellationToken,
     ) -> Arc<Self> {
         let (changes_tx, _) = broadcast::channel(WATCH_BROADCAST_BUFFER);
         let (event_tx, event_rx) = mpsc::channel(WATCH_EVENT_BUFFER);
         let overflow = Arc::new(AtomicBool::new(false));
         let overflow_notify = Arc::new(Notify::new());
-        let watcher = if over_budget {
+        let watcher = if matches!(plan, WatchPlan::RepairOnly) {
             None
         } else {
             let callback_overflow = overflow.clone();
@@ -722,13 +722,23 @@ impl CheckoutWatch {
             .ok()
             .and_then(|mut watcher| {
                 use notify::Watcher as _;
+                if let WatchPlan::Folders(folders) = &plan {
+                    watcher
+                        .watch(&root, notify::RecursiveMode::NonRecursive)
+                        .ok()?;
+                    for folder in folders {
+                        let _ = watcher.watch(folder, notify::RecursiveMode::NonRecursive);
+                    }
+                    return Some(watcher);
+                }
                 watcher
                     .watch(&root, notify::RecursiveMode::Recursive)
                     .ok()
                     .map(|()| watcher)
             })
         };
-        let repair_only = over_budget || watcher.is_none();
+        let repair_only = watcher.is_none();
+        let folders = matches!(plan, WatchPlan::Folders(_));
         let watch = Arc::new(Self {
             checkout_id,
             root,
@@ -745,6 +755,7 @@ impl CheckoutWatch {
             overflow,
             overflow_notify,
             repair_only,
+            folders,
         ));
         *lock(&watch.task) = Some(task);
         watch
@@ -857,6 +868,7 @@ async fn watch_task(
     overflow: Arc<AtomicBool>,
     overflow_notify: Arc<Notify>,
     repair_only: bool,
+    folders: bool,
 ) {
     let Some(initial) = watch.upgrade() else {
         return;
@@ -920,6 +932,24 @@ async fn watch_task(
                 let event_count = events.len();
                 let (mut resync_required, changes) = normalize_watch_events(&watch.root, events);
                 resync_required |= overflowed;
+                if folders {
+                    let made: Vec<PathBuf> = changes
+                        .iter()
+                        .filter(|change| {
+                            matches!(
+                                change.kind,
+                                WorkspaceFileChangeKind::Created | WorkspaceFileChangeKind::Renamed
+                            )
+                        })
+                        .map(|change| watch.root.join(&change.path))
+                        .collect();
+                    if !made.is_empty() {
+                        let watch = watch.clone();
+                        let _ =
+                            tokio::task::spawn_blocking(move || watch_made_folders(&watch, made))
+                                .await;
+                    }
+                }
                 tracing::trace!(
                     checkout_id = %watch.checkout_id,
                     event_count,
@@ -1057,6 +1087,72 @@ pub(crate) fn is_internal_temp_wire_path(path: &str) -> bool {
     path.rsplit('/')
         .next()
         .is_some_and(|name| name.starts_with(".zeron-save-") && name.ends_with(".tmp"))
+}
+
+/// How a checkout is watched.
+enum WatchPlan {
+    /// The whole tree, by the platform's recursive watch.
+    Recursive,
+    /// (Fork.) These folders, each on its own, and those made later: a tree
+    /// over the budget only by what git ignores (node_modules, target) is
+    /// watched for what is its own, as the search index watches it. (It was
+    /// re-read each WATCH_REPAIR_INTERVAL only, a file added showing minutes
+    /// late.)
+    Folders(Vec<PathBuf>),
+    /// Not watched: re-read each WATCH_REPAIR_INTERVAL.
+    RepairOnly,
+}
+
+fn watch_plan(root: &Path) -> WatchPlan {
+    if !exceeds_watch_budget(root) {
+        return WatchPlan::Recursive;
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(folders) = unignored_folders(root, root) {
+        return WatchPlan::Folders(folders);
+    }
+    WatchPlan::RepairOnly
+}
+
+/// `dir` and the folders under it the tree shows (not what git ignores, nor
+/// .git), or None past MAX_WATCH_DIRS.
+fn unignored_folders(root: &Path, dir: &Path) -> Option<Vec<PathBuf>> {
+    // (Walked from its parent, so `dir`'s own name is held to the rules.)
+    let from = if dir == root { root } else { dir.parent()? };
+    let within = dir.to_path_buf();
+    let mut builder = ignore::WalkBuilder::new(from);
+    builder
+        .hidden(false)
+        .follow_links(false)
+        .filter_entry(move |entry| {
+            entry.file_name() != ".git" && (entry.depth() == 0 || entry.path().starts_with(&within))
+        });
+    let mut folders = Vec::new();
+    for entry in builder.build().flatten() {
+        if entry.path().starts_with(dir) && entry.file_type().is_some_and(|kind| kind.is_dir()) {
+            folders.push(entry.into_path());
+            if folders.len() > MAX_WATCH_DIRS {
+                return None;
+            }
+        }
+    }
+    Some(folders)
+}
+
+/// (Fork.) A folder made in a tree watched folder by folder is watched too,
+/// with those under it, unless git ignores it.
+fn watch_made_folders(watch: &CheckoutWatch, made: Vec<PathBuf>) {
+    use notify::Watcher as _;
+    let folders: Vec<PathBuf> = made
+        .iter()
+        .filter(|path| path.is_dir())
+        .flat_map(|dir| unignored_folders(&watch.root, dir).unwrap_or_default())
+        .collect();
+    if let Some(watcher) = lock(&watch.watcher).as_mut() {
+        for folder in &folders {
+            let _ = watcher.watch(folder, notify::RecursiveMode::NonRecursive);
+        }
+    }
 }
 
 fn exceeds_watch_budget(root: &Path) -> bool {
@@ -3559,7 +3655,7 @@ mod tests {
         let watch = CheckoutWatch::start(
             "checkout".into(),
             root.path().into(),
-            true,
+            WatchPlan::RepairOnly,
             CancellationToken::new(),
         );
         let mut first = watch.subscribe(Weak::new());
@@ -3586,7 +3682,7 @@ mod tests {
         let watch = CheckoutWatch::start(
             "checkout".into(),
             root.path().into(),
-            true,
+            WatchPlan::RepairOnly,
             CancellationToken::new(),
         );
         let mut slow = watch.subscribe(Weak::new());
@@ -3613,7 +3709,7 @@ mod tests {
         let watch = CheckoutWatch::start(
             "checkout".into(),
             canonical,
-            false,
+            WatchPlan::Recursive,
             CancellationToken::new(),
         );
         let owner = Weak::<WorkspaceFilesInner>::new();
@@ -3637,7 +3733,7 @@ mod tests {
         let watch = CheckoutWatch::start(
             "checkout".into(),
             canonical.clone(),
-            false,
+            WatchPlan::Recursive,
             CancellationToken::new(),
         );
         let mut subscription = watch.subscribe(Weak::<WorkspaceFilesInner>::new());
@@ -3666,7 +3762,7 @@ mod tests {
         let watch = CheckoutWatch::start(
             "checkout".into(),
             canonical,
-            false,
+            WatchPlan::Recursive,
             CancellationToken::new(),
         );
         let mut subscription = watch.subscribe(Weak::<WorkspaceFilesInner>::new());
@@ -3707,7 +3803,7 @@ mod tests {
         let watch = CheckoutWatch::start(
             "checkout".into(),
             canonical,
-            false,
+            WatchPlan::Recursive,
             CancellationToken::new(),
         );
         let mut subscription = watch.subscribe(Weak::<WorkspaceFilesInner>::new());
@@ -3745,7 +3841,7 @@ mod tests {
         let watch = CheckoutWatch::start(
             "checkout".into(),
             canonical,
-            false,
+            WatchPlan::Recursive,
             CancellationToken::new(),
         );
         let mut subscription = watch.subscribe(Weak::<WorkspaceFilesInner>::new());
@@ -3771,11 +3867,89 @@ mod tests {
     async fn watch_repair_only_mode_keeps_the_stream_recoverable() {
         let root = tempfile::tempdir().unwrap();
         let canonical = std::fs::canonicalize(root.path()).unwrap();
-        let watch =
-            CheckoutWatch::start("checkout".into(), canonical, true, CancellationToken::new());
+        let watch = CheckoutWatch::start(
+            "checkout".into(),
+            canonical,
+            WatchPlan::RepairOnly,
+            CancellationToken::new(),
+        );
         assert!(lock(&watch.watcher).is_none());
         let mut subscription = watch.subscribe(Weak::<WorkspaceFilesInner>::new());
         assert!(subscription.recv().await.unwrap().resync_required);
+        watch.cancel.cancel();
+    }
+
+    #[tokio::test]
+    #[cfg(target_os = "linux")]
+    async fn a_tree_over_budget_only_by_what_git_ignores_is_watched_live() {
+        async fn changed(subscription: &mut WorkspaceFileSubscription, path: &str) {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+            loop {
+                let batch = tokio::time::timeout_at(deadline, subscription.recv())
+                    .await
+                    .unwrap_or_else(|_| panic!("{path} was never reported"))
+                    .expect("watch closed");
+                if batch.changes.iter().any(|change| change.path == path) {
+                    return;
+                }
+            }
+        }
+        let root = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(root.path()).unwrap();
+        std::fs::create_dir(root.join(".git")).unwrap();
+        std::fs::write(root.join(".gitignore"), "node_modules/\n").unwrap();
+        for n in 0..=MAX_WATCH_DIRS {
+            std::fs::create_dir_all(root.join(format!("node_modules/p{n}"))).unwrap();
+        }
+        std::fs::create_dir_all(root.join("apps/web/public")).unwrap();
+        let plan = watch_plan(&root);
+        let WatchPlan::Folders(folders) = &plan else {
+            panic!("not watched folder by folder");
+        };
+        assert!(folders.contains(&root.join("apps/web/public")));
+        assert!(
+            !folders
+                .iter()
+                .any(|f| f.starts_with(root.join("node_modules")))
+        );
+        assert!(!folders.contains(&root.join(".git")));
+        let watch = CheckoutWatch::start(
+            "checkout".into(),
+            root.clone(),
+            plan,
+            CancellationToken::new(),
+        );
+        let mut subscription = watch.subscribe(Weak::<WorkspaceFilesInner>::new());
+        subscription.recv().await.unwrap();
+
+        // A folder made, then a file put in it, as an agent does.
+        let assets = root.join("apps/web/public/assets");
+        std::fs::create_dir(&assets).unwrap();
+        changed(&mut subscription, "apps/web/public/assets").await;
+        std::fs::write(assets.join("wallpaper.jpg"), b"jpg").unwrap();
+        changed(&mut subscription, "apps/web/public/assets/wallpaper.jpg").await;
+        // A folder git ignores is not watched for what is in it.
+        std::fs::create_dir(root.join("node_modules/fresh")).unwrap();
+        std::fs::write(root.join("apps/after.txt"), b"").unwrap();
+        changed(&mut subscription, "apps/after.txt").await;
+        std::fs::write(root.join("node_modules/fresh/x.js"), b"").unwrap();
+        std::fs::write(root.join("apps/last.txt"), b"").unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            let batch = tokio::time::timeout_at(deadline, subscription.recv())
+                .await
+                .expect("apps/last.txt was never reported")
+                .expect("watch closed");
+            assert!(
+                !batch
+                    .changes
+                    .iter()
+                    .any(|c| c.path.starts_with("node_modules/fresh/"))
+            );
+            if batch.changes.iter().any(|c| c.path == "apps/last.txt") {
+                break;
+            }
+        }
         watch.cancel.cancel();
     }
 }

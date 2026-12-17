@@ -570,6 +570,41 @@ async fn agents_turn_events_need_sessions_read_and_say_how_the_turn_ended() {
     assert_eq!(blind_hit.4["provider"], "claude-code");
 }
 
+// (Fork.) A harness without a `result` (Codex and the rest): the reply is
+// the last message the turn wrote; with one (Claude), the `result`.
+#[tokio::test]
+async fn agents_a_turn_reply_is_its_result_else_its_last_message() {
+    let f = Fixture::new();
+    f.grant("p", &["sessions.read", MESSAGES_READ]);
+    f.agents.listen("p", Target::Service, &[("@0".into(), "turn.finished".into(), json!({}))]);
+    let text = |t: &str| f.agents.observe_event("c1", &AgentEvent::TextDelta { text: t.into() });
+    let done = |result: Option<&str>| {
+        f.agents.observe_event("c1", &AgentEvent::Done { status: DoneStatus::Completed, result: result.map(str::to_owned), error: None, session_id: None });
+    };
+    let turn = |body: &dyn Fn()| {
+        f.agents.observe_sessions(&[session("c1", SessionStatus::Working, None)]);
+        body();
+        f.agents.observe_sessions(&[session("c1", SessionStatus::Idle, Some(DoneStatus::Completed))]);
+    };
+    f.agents.observe_sessions(&[session("c1", SessionStatus::Idle, None)]);
+    turn(&|| {
+        text("I'll check the loop first.\n\n");
+        f.agents.observe_event("c1", &AgentEvent::ToolCall { id: "t1".into(), call: zeron_proto::ToolCall::Exec { command: "rg loop".into() } });
+        text("**1.** No change ");
+        text("needed.");
+        text("\n\n");
+        f.agents.observe_event("c1", &AgentEvent::AssistantMessageCompleted { assistant_message_id: "m1".into() });
+        done(None);
+    });
+    turn(&|| {
+        text("Thinking out loud.");
+        done(Some("The answer."));
+    });
+    tokio::task::yield_now().await;
+    let replies: Vec<Json> = f.told().iter().filter(|t| t.3 == "turn.finished").map(|t| t.4["reply"].clone()).collect();
+    assert_eq!(replies, vec![json!("**1.** No change needed."), json!("The answer.")]);
+}
+
 #[tokio::test]
 async fn agents_a_failing_service_listener_stays_and_its_row_says_so() {
     let f = Fixture::new();

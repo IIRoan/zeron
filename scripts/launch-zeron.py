@@ -91,9 +91,10 @@ if running and not any(arg.startswith('zeron://') for arg in args):
 # The desktop's own variables, without IPC, data or agent overrides another
 # Zeron process (a terminal in it) passed on: the window always opens on the
 # regular profile. (Not XDG_*_HOME: everything the engine starts must see the
-# user's own, or rootless podman sees none of their containers.)
+# user's own, or rootless podman sees none of their containers. XDG_DATA_DIRS
+# lists Flatpak apps: without it a link skips a Flatpak default browser.)
 desktop_keys = {'HOME', 'PATH', 'USER', 'LOGNAME', 'LANG', 'SHELL', 'TERM',
-                'TMPDIR', 'TZ', 'DISPLAY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR',
+                'TMPDIR', 'TZ', 'DISPLAY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR', 'XDG_DATA_DIRS',
                 'DBUS_SESSION_BUS_ADDRESS', 'XDG_CURRENT_DESKTOP',
                 'XDG_SESSION_TYPE', 'XDG_SESSION_DESKTOP', 'XDG_SESSION_ID',
                 'XDG_ACTIVATION_TOKEN', 'DESKTOP_STARTUP_ID', 'GDK_BACKEND',

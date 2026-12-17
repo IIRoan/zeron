@@ -42,7 +42,7 @@ WINDOW_STATE = ['script-state', 'storage', 'localstorage', 'hsts-storage.sqlite'
                 'databases', 'mediakeys', 'project-icons', 'wallpaper-restore']
 # The previous release's local files the services run (not in the repository).
 CARRIED = ['configure-muute-service.py', 'muute-database-service.sh', 'muute-redis.compose.yaml']
-PLUGINS = ['linux-workbench', 'project-services', 'project-sandbox', 'windows-vm', 'zeron-git']
+PLUGINS = ['linux-workbench', 'project-services', 'project-sandbox', 'windows-vm', 'zeron-git', 'pr-review']
 
 
 def sha(path):
