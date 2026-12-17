@@ -39,7 +39,7 @@ pub fn read(
     let ToolCall::Exec { command } = &exchange.call else {
         return Err(ToolOutputError::NotACommand);
     };
-    if zeron_proto::delegation::should_redact_zeron_cli(command) {
+    if zeron_proto::delegation::suppress_command_output(&exchange.call) {
         return Err(ToolOutputError::NotACommand);
     }
     let result = exchange.result.ok_or(ToolOutputError::NotFinished)?;
@@ -327,13 +327,41 @@ mod tests {
     }
 
     #[test]
-    fn zeron_cli_commands_refuse_full_output_reads() {
+    fn zeron_cli_commands_allow_redacted_full_output_reads() {
         let (_dir, journal) = journal(&[
-            exec("t1", r#"zeron tool call send_message '{"chat":"c1","text":"SECRET"}'"#),
-            result("t1", "PRIVATE_OUTPUT", Some(0)),
+            exec("t1", r#"zeron tool call list_devices"#),
+            result(
+                "t1",
+                "ubuntu-xeon online\nAuthorization: Bearer sk-secret-123456\n",
+                Some(0),
+            ),
+        ]);
+        let chunk = read(&journal, "chat-1", "t1", &key_for("t1"), 0).unwrap();
+        assert!(chunk.text.contains("ubuntu-xeon online"), "{}", chunk.text);
+        assert!(!chunk.text.contains("sk-secret-123456"), "{}", chunk.text);
+        assert_eq!(chunk.exit_code, Some(0));
+    }
+
+    #[test]
+    fn zeron_delegation_exec_stays_suppressed_even_when_journal_allowed() {
+        let (_dir, journal) = journal(&[
+            exec(
+                "t1",
+                r#"zeron tool call send_message '{"chat":"c1","message":"private body"}'"#,
+            ),
+            result("t1", "PRIVATE_DELEGATION_RESULT", Some(0)),
+            exec(
+                "t2",
+                r#"bash -c 'zeron tool call create_chat "{\"prompt\":\"secret task\"}"'"#,
+            ),
+            result("t2", "PRIVATE_WRAPPED_RESULT", Some(0)),
         ]);
         assert!(matches!(
             read(&journal, "chat-1", "t1", &key_for("t1"), 0),
+            Err(ToolOutputError::NotACommand)
+        ));
+        assert!(matches!(
+            read(&journal, "chat-1", "t2", &key_for("t2"), 0),
             Err(ToolOutputError::NotACommand)
         ));
     }

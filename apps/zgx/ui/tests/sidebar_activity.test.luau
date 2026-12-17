@@ -138,7 +138,7 @@ test("Activity: the view menu opens its settings, and holds what it stands aside
 	settle(app)
 	local function line(label: string): string
 		for l in app:tree():gmatch("[^\n]+") do
-			if l:find(`"{label}"`, 1, true) and not l:find(" button \"Activity\" 13,", 1, true) then
+			if l:find(`"{label}"`, 1, true) and not l:find(" button \"Activity\" ", 1, true) then
 				return l
 			end
 		end
@@ -220,4 +220,3 @@ test("Activity: a subagent's approval is its parent's, out of the shelf", functi
 	expect(shows(app, "Write the docs")).to_be(true)
 	expect(app:error()).to_be(nil)
 end)
-

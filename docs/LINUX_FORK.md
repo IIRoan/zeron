@@ -116,7 +116,8 @@ upstream releases than replacing entire shared files.
 
 The engine supports `ZERON_REDACT_CLI_TOOLS=0` (`false` or `off` also work).
 Set this in the engine's service environment and restart the engine. Without
-this override, upstream's CLI privacy behavior stays enabled.
+this override, upstream hides delegation commands but shows ordinary CLI calls.
+Use `ZERON_REDACT_CLI_TOOLS=1` to hide all recognized Zeron CLI calls.
 
 With the override, Zeron CLI commands and their ordinary output appear in the
 transcript just like other shell commands. Unmatched CLI dispatches no longer
