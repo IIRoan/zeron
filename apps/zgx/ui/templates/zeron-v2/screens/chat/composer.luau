@@ -335,6 +335,7 @@ local function Composer(): Node
 				for _, m in store.catalog:peek().models do
 					if m.value == patch.model then
 						patch.harness = m.harness
+						break
 					end
 				end
 			end
@@ -432,6 +433,7 @@ local function Composer(): Node
 			for _, m in store.catalog:get().models do
 				if m.value == req.model then
 					(req :: any).harness = m.harness
+					break
 				end
 			end
 			if (req :: any).harness == nil then
@@ -579,16 +581,23 @@ local function Composer(): Node
 		end
 		return out
 	end)
+	local function send_error_key(e: any): string
+		local word = if type(e) == "table" then e.message elseif type(e) == "string" then e else nil
+		if word == "too_large" then
+			return "chat.composer.file_too_large"
+		end
+		return "chat.composer.didnt_send"
+	end
 	local function release(chat: string, id: string)
 		local e = Held.remove(chat, id)
 		if not e then
 			return
 		end
-		store.send(e.req :: any):after(function() end, function()
+		store.send(e.req :: any):after(function() end, function(err: any)
 			local back = table.clone(e)
 			back.refused = true
 			Held.add(chat, back)
-			own_notice:set { tone = "danger", key = "chat.composer.didnt_send", dismissable = true }
+			own_notice:set { tone = "danger", key = send_error_key(err), dismissable = true }
 		end)
 	end
 	ui.effect(function()
@@ -625,15 +634,17 @@ local function Composer(): Node
 			for _, d in sessions.devices:get() or {} do
 				if d.id == s.device then
 					host_unreachable, host = d.online == false, d.name
+					break
 				end
 			end
 		end
+		local intent = Draft.has_text(shared.text) or #shared.cargo:get() > 0 or #queue:get() > 0
 		return LinkNotice.of {
 			connection = sessions.connection:get(),
-			cloud = machine.cloud_link(Draft.has_text(shared.text) or #shared.cargo:get() > 0 or #queue:get() > 0),
+			cloud = machine.cloud_link(intent),
 			host_unreachable = host_unreachable,
 			host = host,
-			intent = Draft.has_text(shared.text) or #shared.cargo:get() > 0 or #queue:get() > 0,
+			intent = intent,
 		}
 	end)
 
@@ -785,6 +796,7 @@ local function Composer(): Node
 					for _, m in store.catalog:peek().models do
 						if m.value == pick.model then
 							req.harness = m.harness
+							break
 						end
 					end
 					if not req.harness then
@@ -804,7 +816,7 @@ local function Composer(): Node
 						end
 					end
 				end, function(e: any)
-					own_notice:set { tone = "danger", key = "chat.composer.didnt_send", dismissable = true }
+					own_notice:set { tone = "danger", key = send_error_key(e), dismissable = true }
 					if shared.text:peek() == "" then
 						ComposerAtoms.apply(shared.text, shared.atoms, if #raw_atoms > 0 then raw_draft else text_out, raw_atoms)
 					end
@@ -861,6 +873,7 @@ local function Composer(): Node
 		for _, m in store.catalog:peek().models do
 			if m.value == req.model then
 				req.harness = m.harness
+				break
 			end
 		end
 		if where.blocked:peek() then
@@ -872,6 +885,16 @@ local function Composer(): Node
 			if shared.text:peek() == "" then
 				ComposerAtoms.apply(shared.text, shared.atoms, if #raw_atoms > 0 then raw_draft else text_out, raw_atoms)
 			end
+			shared.restore_cargo_of("", carried)
+		end
+		local function first_send_failed(chat_id: string, e: any)
+			if session_id:peek() == chat_id then
+				own_notice:set { tone = "danger", key = send_error_key(e), dismissable = true }
+				if shared.text:peek() == "" then
+					ComposerAtoms.apply(shared.text, shared.atoms, if #raw_atoms > 0 then raw_draft else text_out, raw_atoms)
+				end
+			end
+			shared.restore_cargo_of(chat_id, carried)
 		end
 		if plan.cloud then
 			warm.stop()
@@ -896,7 +919,9 @@ local function Composer(): Node
 					req.cwd = if type(cwd) == "string" and cwd ~= "" then cwd else nil
 					reach:set(nil)
 					store.created(chat_id)
-					store.send(req):after(function() end, function(_e: any) end)
+					store.send(req):after(function() end, function(e: any)
+						first_send_failed(chat_id, e)
+					end)
 				end, function(e: any)
 					local why = if type(e) == "table" and type(e.message) == "string" and string.find(e.message, " ", 1, true)
 						then e.message
@@ -947,7 +972,9 @@ local function Composer(): Node
 				store.open(id)
 				slide_to = id
 				route.open_session(id)
-				store.send(req):after(function() end, function(_e: any) end)
+				store.send(req):after(function() end, function(e: any)
+					first_send_failed(id, e)
+				end)
 			end, function(e: any)
 				if warmed then
 					store.unwarm(warmed)
@@ -984,42 +1011,55 @@ local function Composer(): Node
 			for _, ref in list or {} do
 				if ref.current then
 					live_branch:set { key = key, name = ref.name }
+					break
 				end
 			end
 		end, function() end)
 	end)
 	local accounts = shared.model_accounts(run_device)
-	local function branch_fixed(): ds.ComposerFixed?
+	local branch_fixed_state = ui.computed(function(): ds.ComposerFixed?
 		local s = open()
 		if not s then
 			return nil
 		end
 		local path: string?, project: string? = nil, nil
-		for _, p in sessions.projects:get() do
-			if p.id == s.project then
-				path, project = p.path, p.name
+		if s.project then
+			for _, p in sessions.projects:get() do
+				if p.id == s.project then
+					path, project = p.path, p.name
+					break
+				end
 			end
 		end
 		local lb = live_branch:get()
 		local name = if lb.key:sub(1, #s.id + 1) == `{s.id}|` then lb.name else (s :: any).branch
+		local dev = (s :: any).device
 		local on: string? = nil
-		for _, d in sessions.devices:get() do
-			if d.id == (s :: any).device then
-				on = d.name
+		if dev then
+			for _, d in sessions.devices:get() do
+				if d.id == dev then
+					on = d.name
+					break
+				end
 			end
 		end
-		local machine = if cloud.on_device((s :: any).device) then cloud.session_for(s.id, (s :: any).device) else nil
+		local is_cloud = cloud.on_device(dev)
+		local machine = if is_cloud then cloud.session_for(s.id, dev) else nil
+		local look = if project and s.project then route.look(s.project) else nil
 		return {
 			device = on,
 			name = name,
-			cloud = cloud.on_device((s :: any).device),
+			cloud = is_cloud,
 			reach = if machine then machine.reach else nil,
 			worktree = path ~= nil and s.cwd ~= nil and s.cwd ~= path,
 			project = project,
-			hue = if project and s.project then (route.look(s.project) or { hue = route.hue(s.project) }).hue else nil,
-			src = if project and s.project then (route.look(s.project) or {}).src else nil,
-			emoji = if project and s.project then (route.look(s.project) or {}).emoji else nil,
+			hue = if project and s.project then (if look then look.hue else route.hue(s.project)) else nil,
+			src = if look then look.src else nil,
+			emoji = if look then look.emoji else nil,
 		}
+	end)
+	local function branch_fixed(): ds.ComposerFixed?
+		return branch_fixed_state:get()
 	end
 
 	local dictation = Dictation.bind(shared.text, function(): string
@@ -1218,6 +1258,7 @@ local function Composer(): Node
 						for _, w in outbox:peek() or {} do
 							if w.id == sent then
 								message = w.message
+								break
 							end
 						end
 						store.remove_held(chat, sent, message):after(function() end, function()

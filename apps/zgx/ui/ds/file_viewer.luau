@@ -31,6 +31,7 @@ export type Doc = {
 	status: Status?,
 	error: string?,
 	absolute: string?,
+	readonly: boolean?,
 	conflict: boolean?,
 	deleted: boolean?,
 }
@@ -372,8 +373,11 @@ local function image_view(doc: Doc, zoom_label: State<string>, commands: { [stri
 			pointer_events = "none",
 			on_resize = function(size)
 				if size.w > 0 and size.h > 0 then
-					natural:set({ w = size.w, h = size.h })
-					ui.after(0, relayout)
+					local prev = natural:peek()
+					if not prev or math.abs(prev.w - size.w) >= 0.5 or math.abs(prev.h - size.h) >= 0.5 then
+						natural:set({ w = size.w, h = size.h })
+						ui.after(0, relayout)
+					end
 				end
 			end,
 		}
@@ -874,6 +878,7 @@ local function component(props: Props): Node
 								ui.presence(status, function(st: string): Node
 									return ui.text {
 										if SAID[st] then locale.t(SAID[st]) else st,
+										literal = true,
 										shrink = 0,
 										text_size = "$font.size.xs",
 										color = if st == "ignored" then "$text.tertiary" else `$zeron.git.{st}`,
@@ -908,6 +913,7 @@ local function component(props: Props): Node
 					ui.show(nested, folders(path, "$font.size.md", true, 8)),
 					ui.text {
 						name,
+						literal = true,
 						ref = words,
 						shrink = 0,
 						ml = function(): any
@@ -1343,14 +1349,15 @@ local function component(props: Props): Node
 		},
 	})
 
-	local function code(language: string?, path: string): Node
+	local function code(language: string?, file: Doc): Node
+		local path = file.path
 		return CodeEditor {
 			value = text,
 			saved = base,
 			dirty = dirty,
 			commands = editor_commands,
 			language = language,
-			readonly = readonly,
+			readonly = readonly or file.readonly == true,
 			wrap = wrap,
 			find_open = find_open,
 			status = true,
@@ -1359,7 +1366,7 @@ local function component(props: Props): Node
 			on_add_block = props.on_add_block,
 			on_block_moved = props.on_block_moved,
 			on_save = function(t: string)
-				if props.on_save then
+				if not readonly and not file.readonly and props.on_save then
 					props.on_save(path, t)
 				end
 			end,
@@ -1474,7 +1481,7 @@ local function component(props: Props): Node
 			return image_view(doc_, zoom_label, image_commands)
 		end
 		local language = Syntax.language(doc_.path)
-		if readonly and (doc_.text or "") == "" then
+		if (readonly or doc_.readonly) and (doc_.text or "") == "" then
 			return notice("document", function(): string
 				return locale.s("ds.file_viewer.empty.title", { name = name })
 			end, function(): string
@@ -1508,7 +1515,7 @@ local function component(props: Props): Node
 										(props.on_link :: any)(doc_.path, target)
 									end
 									else nil,
-								task = if readonly
+								task = if readonly or doc_.readonly
 									then nil
 									else function(k: number, done: boolean)
 										text:set(tick_task(text:peek(), k, done))
@@ -1517,7 +1524,7 @@ local function component(props: Props): Node
 						},
 					} }
 				end
-				return code("markdown", doc_.path)
+				return code("markdown", doc_)
 			end, {
 				w_full = true,
 				h_full = true,
@@ -1526,7 +1533,7 @@ local function component(props: Props): Node
 				mode = "wait",
 			})
 		end
-		return code(language, doc_.path)
+		return code(language, doc_)
 	end, {
 		w_full = true,
 		grow = 1,

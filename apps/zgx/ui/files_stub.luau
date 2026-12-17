@@ -162,6 +162,9 @@ stub.list = function(target: api.Target, dir: string): any
 end
 stub.read = function(target: api.Target, path: string): any
 	note(`read:{path}`)
+	if path == "/tmp/review.md" then
+		return settle({ checkout = "", path = path, text = "# Review notes\n\n- [ ] Check it\n\n![shot](shot.png)", readonly = "outsideWorkspace", encoding = "utf8" })
+	end
 	local text = disk[root_of(target) .. path]
 	if not text then
 		return settle(nil, "file not found")

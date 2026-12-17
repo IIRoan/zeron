@@ -4,6 +4,28 @@
   "fork_repository": "IIRoan/zeron",
   "releases": [
     {
+      "version": "0.3.32",
+      "upstream_commit": "1906fc32ea497adc0d5d9bae9ab5c1d977c615ea",
+      "upstream_url": "https://github.com/zeronsh/zeron/releases/tag/v0.3.32",
+      "published_at": "2026-12-13T20:38:34Z",
+      "notes_source": "github_release",
+      "upstream_notes": "## What's Changed\n* fix(chat): prevent crashes and OOMs when attaching large files by @wingleeio in https://github.com/zeronsh/zeron/pull/1853\n* Zeron 0.3.32 by @wingleeio in https://github.com/zeronsh/zeron/pull/1854\n\n\n**Full Changelog**: https://github.com/zeronsh/zeron/compare/v0.3.31...v0.3.32",
+      "fork_changes": [
+        "Open absolute chat links read-only and decode visible GIFs off the UI thread"
+      ],
+      "fork_through_commit": "d3dc8e371c6a9074d835012f6f3424012b186c8c"
+    },
+    {
+      "version": "0.3.31",
+      "upstream_commit": "6bf020697405799d85e5d44721bdaa998d3c4dcb",
+      "upstream_url": "https://github.com/zeronsh/zeron/releases/tag/v0.3.31",
+      "published_at": "2026-12-13T00:06:34Z",
+      "notes_source": "github_release",
+      "upstream_notes": "## What's Changed\n* feat(zgx): pick sidebar sessions one by one with Cmd/Ctrl-click by @jsgrrchg in https://github.com/zeronsh/zeron/pull/1830\n* fix(engine): keep waiting chats in Working via unstarvable heartbeats and ParkedWait fixes by @wingleeio in https://github.com/zeronsh/zeron/pull/1832\n* Zeron 0.3.31 by @wingleeio in https://github.com/zeronsh/zeron/pull/1847\n\n\n**Full Changelog**: https://github.com/zeronsh/zeron/compare/v0.3.30...v0.3.31",
+      "fork_changes": [],
+      "fork_through_commit": "d3dc8e371c6a9074d835012f6f3424012b186c8c"
+    },
+    {
       "version": "0.3.24",
       "upstream_commit": "1de55727419f8fc711294afc12012978d213e1b5",
       "upstream_url": "https://github.com/zeronsh/zeron/releases/tag/v0.3.24",
@@ -236,36 +258,6 @@
       "upstream_notes": "## What's Changed\n* Cloud: per-account caps on awake machines and chats by @wingleeio in https://github.com/zeronsh/zeron/pull/1069\n* Vault: keep the canary tests offline by @alexandre-vl in https://github.com/zeronsh/zeron/pull/993\n* Codex view_image shows in the chat, and the Browser says where local files open by @alexandre-vl in https://github.com/zeronsh/zeron/pull/1012\n* Claude subagents: forward a foreground subagent's text and thinking by @alexandre-vl in https://github.com/zeronsh/zeron/pull/1042\n* Messages an agent sends other chats read as one line naming the recipient (desktop, iOS, Android) by @wingleeio in https://github.com/zeronsh/zeron/pull/1068\n* Sidebar: a session left before its message lands shows its run, not Failed by @alexandre-vl in https://github.com/zeronsh/zeron/pull/1066\n* Claude subagents: count and open only this chat's spawns by @alexandre-vl in https://github.com/zeronsh/zeron/pull/1041\n* Landing: a privacy policy at zeron.sh/privacy by @zeronsh[bot] in https://github.com/zeronsh/zeron/pull/1070\n* Session card: a row click switches sessions while the card is open by @alexandre-vl in https://github.com/zeronsh/zeron/pull/1065\n* Fork: settle the running subagent chips a fork copies by @alexandre-vl in https://github.com/zeronsh/zeron/pull/1045\n* Tooltips on the icon-only buttons that had none by @alexandre-vl in https://github.com/zeronsh/zeron/pull/1048\n* Claude subagents: give a typed /skill's fork a chip and a tab by @alexandre-vl in https://github.com/zeronsh/zeron/pull/1043\n* Sidebar: start a new chat from a \"No project\" group by @alexandre-vl in https://github.com/zeronsh/zeron/pull/996\n* Cursor shim tests: give a shim's first frame time for node to start by @alexandre-vl in https://github.com/zeronsh/zeron/pull/1051\n* Compact mode: stop clipping subagent cards in the tool fold by @alexandre-vl in https://github.com/zeronsh/zeron/pull/1025\n* macOS browser: clicks outside the page take the keyboard back by @alexandre-vl in https://github.com/zeronsh/zeron/pull/997\n* Providers: a switch to turn native subagents off by @alexandre-vl in https://github.com/zeronsh/zeron/pull/1046\n* Questions: show what was answered, and close one without answering by @alexandre-vl in https://github.com/zeronsh/zeron/pull/1022\n* Claude subagents: fill a typed fork's tab while the CLI holds it by @alexandre-vl in https://github.com/zeronsh/zeron/pull/1044\n* Remote chats: show the sync, not an outage, while a room catches up by @alexandre-vl in https://github.com/zeronsh/zeron/pull/1038\n* Agents can show local images in chat: show_image, and Markdown images in replies by @alexandre-vl in https://github.com/zeronsh/zeron/pull/1036\n* Provider sign-ins get past the preview room's device limit by @zeronsh[bot] in https://github.com/zeronsh/zeron/pull/1060\n* Settings search: find any setting from the sidebar, with ⌘F by @alexandre-vl in https://github.com/zeronsh/zeron/pull/1018\n* Shortcuts on non-US Mac layouts: bound where macOS puts them (AZERTY ⌘1 is ⌘&) by @alexandre-vl in https://github.com/zeronsh/zeron/pull/1013\n* Browser element annotations by @Master0fFate in https://github.com/zeronsh/zeron/pull/814\n* Linux browser: WPE WebKit at the display's rate, frames shared with GPUI as dma-bufs by @alexandre-vl in https://github.com/zeronsh/zeron/pull/1039\n* Smooth scrolling: mouse-wheel notches glide like Chrome's, with a setting by @alexandre-vl in https://github.com/zeronsh/zeron/pull/1005\n* Render Markdown in user messages and the rail's preview card by @zeronsh[bot] in https://github.com/zeronsh/zeron/pull/1067\n\n\n**Full Changelog**: https://github.com/zeronsh/zeron/compare/v0.2.126...v0.2.127",
       "fork_changes": [],
       "fork_through_commit": "b305b531906945ad5bbfe26699e25eaaefc5349f"
-    },
-    {
-      "version": "0.2.114",
-      "upstream_commit": "2e8f02ec2dfc521a20a5c43fcdbf4fae2381853a",
-      "upstream_url": "https://github.com/zeronsh/zeron/releases/tag/v0.2.114",
-      "published_at": "2026-10-18T16:34:39Z",
-      "notes_source": "github_release",
-      "upstream_notes": "## What's Changed\n* OpenCode v2: answer the question tool's session forms by @jakoritarleite in https://github.com/zeronsh/zeron/pull/833\n* fix: send cursor model defaults for plus subscriptions by @laurentcodes in https://github.com/zeronsh/zeron/pull/920\n* Reorder sidebar sections by dragging their header by @jsgrrchg in https://github.com/zeronsh/zeron/pull/909\n* Sidebar: show a session hover card beside each chat row by @jsgrrchg in https://github.com/zeronsh/zeron/pull/903\n* Session card: side chats and subagents  by @jsgrrchg in https://github.com/zeronsh/zeron/pull/895\n* Render LaTeX math in messages with zatex by @SinaKhalili in https://github.com/zeronsh/zeron/pull/912\n\n## New Contributors\n* @jakoritarleite made their first contribution in https://github.com/zeronsh/zeron/pull/833\n\n**Full Changelog**: https://github.com/zeronsh/zeron/compare/v0.2.113...v0.2.114",
-      "fork_changes": [
-        "Add per-service context menu controls",
-        "Redesign project settings with shared deferred motion",
-        "Polish Linux workbench and remove stale documentation",
-        "Show Claude skills that fork into subagents as named, linked agent cards, and clear their running count when the skill finishes.",
-        "Stop the session-list progress animation when an agent finishes, even if it leaves a background server or watcher running."
-      ],
-      "fork_through_commit": "69332009f27bc2cd04731cec2794c00b47e55b56"
-    },
-    {
-      "version": "0.2.113",
-      "upstream_commit": "6ac8859998909bc5afd55838afb0635c281f31c3",
-      "upstream_url": "https://github.com/zeronsh/zeron/releases/tag/v0.2.113",
-      "published_at": "2026-10-15T01:37:51Z",
-      "notes_source": "github_release",
-      "upstream_notes": "## What's Changed\n* Session card: show beside a roomy transcript, float over a tight one by @jsgrrchg in https://github.com/zeronsh/zeron/pull/867\n* Composer: show usage reset times on hover by @iamnishanth in https://github.com/zeronsh/zeron/pull/873\n* Persist embedded browser sessions across tabs and app restarts by @jsgrrchg in https://github.com/zeronsh/zeron/pull/573\n* Open pull requests in side panes beside the board and the chat by @jsgrrchg in https://github.com/zeronsh/zeron/pull/866\n* Overscroll bounce effect for the transcript, sidebar and file tree at their ends by @jsgrrchg in https://github.com/zeronsh/zeron/pull/821\n* Select several entries in the file tree by @jsgrrchg in https://github.com/zeronsh/zeron/pull/774\n* Add per-device custom worktree locations by @jsgrrchg in https://github.com/zeronsh/zeron/pull/530\n* Show harness icons in idle right sidebar chat tabs by @jsgrrchg in https://github.com/zeronsh/zeron/pull/725\n* Add sidebar toggle for Archived section by @wintergraham in https://github.com/zeronsh/zeron/pull/901\n* Cmd+K: fix Recent Files flicker by @Sushants-Git in https://github.com/zeronsh/zeron/pull/890\n* Settings: delete every archived session at once by @jdrly in https://github.com/zeronsh/zeron/pull/861\n* Native visuals: agents show interactive Luau visuals rendered by GPUI by @wingleeio in https://github.com/zeronsh/zeron/pull/900\n\n## New Contributors\n* @iamnishanth made their first contribution in https://github.com/zeronsh/zeron/pull/873\n* @Sushants-Git made their first contribution in https://github.com/zeronsh/zeron/pull/890\n* @jdrly made their first contribution in https://github.com/zeronsh/zeron/pull/861\n\n**Full Changelog**: https://github.com/zeronsh/zeron/compare/v0.2.112...v0.2.113",
-      "fork_changes": [
-        "Custom worktree locations retain project environment setup, lifecycle commands, and safe branch cleanup.",
-        "Persistent browser sessions use the Linux WebKitGTK helper with the system runtime libraries.",
-        "Keep the Linux workbench layout and menu hover feedback alongside upstream pull-request panes and file selection."
-      ],
-      "fork_through_commit": "c6941f292f5a887053bf5664ec2238e478d8177b"
     }
   ]
 }

@@ -78,30 +78,62 @@ impl Catalog {
         force: bool,
         timeout: Duration,
         context: K,
-        mut discover: F,
+        discover: F,
     ) -> Result<ModelCatalog, HarnessError>
     where
         F: FnMut() -> Fut,
         Fut: Future<Output = Result<Vec<Model>, HarnessError>>,
         K: Fn() -> Result<[u8; 32], HarnessError>,
     {
-        let requested_at = Instant::now();
-        let mut state = self.state.lock().await;
         let key = context()?;
+        self.get_with_timeout_async(
+            force,
+            timeout,
+            key,
+            || std::future::ready(context()),
+            discover,
+        )
+        .await
+    }
+
+    pub(crate) async fn get_with_timeout_async<F, Fut, K, KFut>(
+        &self,
+        force: bool,
+        timeout: Duration,
+        key: [u8; 32],
+        recheck: K,
+        mut discover: F,
+    ) -> Result<ModelCatalog, HarnessError>
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = Result<Vec<Model>, HarnessError>>,
+        K: Fn() -> KFut,
+        KFut: Future<Output = Result<[u8; 32], HarnessError>>,
+    {
+        let requested_at = Instant::now();
+        let waited = self.state.try_lock().is_err();
+        let mut state = self.state.lock().await;
+        let prechecked = waited || state.context.is_some();
+        if prechecked && !matches!(recheck().await, Ok(next) if next == key) {
+            return Err(HarnessError::Protocol(
+                "Harness credentials changed during model discovery; retry".into(),
+            ));
+        }
+        if state.context == Some(key)
+            && (state.completed_at.is_some_and(|at| at >= requested_at)
+                || (!force && state.retry_at.is_some_and(|at| Instant::now() < at)))
+        {
+            return cached(&state).map(|models| ModelCatalog {
+                models,
+                source: "cache",
+            });
+        }
         if state.context != Some(key) {
             *state = State {
                 context: Some(key),
                 ..State::default()
             };
             self.update_snapshot(&state);
-        }
-        if state.completed_at.is_some_and(|at| at >= requested_at)
-            || (!force && state.retry_at.is_some_and(|at| Instant::now() < at))
-        {
-            return cached(&state).map(|models| ModelCatalog {
-                models,
-                source: "cache",
-            });
         }
         let refresh = async {
             let mut error = CatalogFailure {
@@ -136,7 +168,7 @@ impl Catalog {
                     message: "Harness model discovery timed out".into(),
                 })
             });
-        if context()? != key {
+        if !matches!(recheck().await, Ok(next) if next == key) {
             *state = State::default();
             self.update_snapshot(&state);
             return Err(HarnessError::Protocol(

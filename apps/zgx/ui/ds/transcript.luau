@@ -420,14 +420,37 @@ local function seed_of(id: string): number
 	return n
 end
 
+-- (`step`: said as a setup step's tool row, `summary` its group's line.)
+export type TurnLine = { text: string, spinner: boolean?, step: string?, summary: string? }
+
+-- The line said in a working word's place: a ring while it's still on its
+-- way, then its words, in the working word's quiet ink.
+local function turn_line(line: () -> TurnLine?): Node
+	return ui.row {
+		gap = "$space.2",
+		items = "center",
+		role = "status",
+		ui.show(function(): boolean
+			local l = line()
+			return l ~= nil and l.spinner == true
+		end, status.StatusIcon { kind = "working", size = 14 }),
+		ui.text {
+			function(): string
+				local l = line()
+				return if l then l.text else ""
+			end,
+			text_size = "$font.size.sm",
+			line_height = "$font.line.sm",
+			color = "$text.tertiary",
+		},
+	}
+end
+
 -- Under a person's newest prompt while its reply hasn't begun, in that
 -- reply's place: "Sending…" while it is on its way, then the turn's working
 -- word and clock, as Zeron's working trailer (transcript.rs); not
 -- delivered, a line to send it again. The reply's own row takes over once
 -- it comes.
--- (Declared ahead: the waiting line below says a turn's state with it, and a
--- local function is only in scope after its own line.)
-local turn_line: (line: () -> TurnLine?) -> Node
 local function waiting_line(row: State<Message>, on_retry: ((id: string) -> ())?, turn_state: ((m: Message, sending: boolean) -> TurnLine?)?): Node
 	local function said(): TurnLine?
 		local m = row:get()
@@ -531,31 +554,10 @@ local function track(id: string): (block: Ref) -> () -> ()
 	end
 end
 
-export type TurnLine = { text: string, spinner: boolean?, step: string?, summary: string? }
-
--- The line said in a working word's place: a ring while it's still on its
--- way, then its words, in the working word's quiet ink.
-function turn_line(line: () -> TurnLine?): Node
-	return ui.row {
-		gap = "$space.2",
-		items = "center",
-		role = "status",
-		ui.show(function(): boolean
-			local l = line()
-			return l ~= nil and l.spinner == true
-		end, status.StatusIcon { kind = "working", size = 14 }),
-		ui.text {
-			function(): string
-				local l = line()
-				return if l then l.text else ""
-			end,
-			text_size = "$font.size.sm",
-			line_height = "$font.line.sm",
-			color = "$text.tertiary",
-		},
-	}
-end
-
+-- Where a reply's words are windowed: the transcript's list and its scroll
+-- (Markdown's `window`), so a long reply builds only what's near the view.
+-- (And the pictures its replies show: Props' `pictures`.)
+-- (`at_end`: whether the list rests at its end, the end then what it holds.)
 type View = {
 	turn_state: ((m: Message, sending: boolean) -> TurnLine?)?,
 	view: Ref,
@@ -587,10 +589,10 @@ local function thought_of(m: Message, now: () -> Message, draft: State<Draft>?):
 	}
 end
 
-local RUN = 32
-local RUN_MOST = 64
-local RUN_OVERSCAN = 600
-local LONG_REPLY = 48
+local RUN = 8
+local RUN_MOST = 8
+local RUN_OVERSCAN = 800
+local LONG_REPLY = 12
 local OPENING_VIEW = 1000
 local KEPT_RUNS = 8192
 local function kept_runs<T>(): { get: (string) -> T?, set: (string, T) -> () }
@@ -673,7 +675,7 @@ local function aside_blocks(id: string): { Block }
 	return if ok and type(list) == "table" then list else {}
 end
 
-local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, draft: State<Draft>?, view: View?, aside: boolean?): Node
+local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, draft: State<Draft>?, view: View?, aside: boolean?, sub_key: string?): Node
 	local function block(b: Block, brow: State<Block>): Node
 		if b.kind == "tools" or b.kind == "work" then
 			return Activity {
@@ -791,7 +793,7 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 			return aside_blocks(m.id)
 		end
 	end
-	if not view or (not aside and #(m.blocks or {}) <= LONG_REPLY and not m.streaming) then
+	if not view or (not aside and not sub_key and #(m.blocks or {}) <= LONG_REPLY and not m.streaming) then
 		return ui.each(ui.computed(list), function(b: Block, _i: number, brow: State<Block>): Node
 			return block(b, brow)
 		end, { key = key, w_full = true, gap = "$space.3" })
@@ -870,15 +872,19 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 		end
 		made = now_made
 		reach = {}
-		local list_el = w.view:peek()
-		local opening = (if list_el and list_el.height and list_el.height > 0 then list_el.height else OPENING_VIEW) + RUN_OVERSCAN
-		local h = 0
-		for i = #out, 1, -1 do
-			if h > opening then
-				break
+		local fill_end = not sub_key or (w.at_end ~= nil and w.at_end:peek() == true)
+		if fill_end then
+			local list_el = w.view:peek()
+			local opening = (if list_el and list_el.height and list_el.height > 0 then list_el.height else OPENING_VIEW) + RUN_OVERSCAN
+			local h = 0
+			for i = #out, 1, -1 do
+				if h > opening then
+					break
+				end
+				reach[out[i].key] = true
+				local rk = if sub_key then `{m.id}:sub:{out[i].key}` else `{m.id}:{out[i].key}`
+				h += RUN_HEIGHTS.get(rk) or guess_of(out[i])
 			end
-			reach[out[i].key] = true
-			h += RUN_HEIGHTS.get(`{m.id}:{out[i].key}`) or guess_of(out[i])
 		end
 		return out
 	end)
@@ -896,13 +902,18 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 		end
 	end)
 	return ui.each(runs, function(run: Run, _i: number, row: State<any>): Node
-		local k = `{m.id}:{run.key}`
+		local k = if sub_key then `{m.id}:sub:{run.key}` else `{m.id}:{run.key}`
 		local was_near = RUN_NEAR.get(k)
 		local near = ui.use_state(was_near == true or reach[run.key] == true)
 		local held = ui.use_state(RUN_HEIGHTS.get(k) or guess_of(run))
 		local r = ui.ref()
 		local returning = false
 		local seen: boolean? = nil
+		local flips = 0
+		local flip_reset = false
+		local latched = ui.use_state(false)
+		local latched_off, latched_vw, latched_vh = 0, 0, 0
+		local viewport_moved = false
 		local function judge()
 			if seen == nil then
 				return
@@ -922,7 +933,47 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 					end
 				end
 			end
-			local shows = live or holds or seen :: boolean
+			local raw_shows = live or holds or seen :: boolean
+			local shows = raw_shows
+			if near:peek() ~= shows then
+				flips += 1
+				if not flip_reset then
+					flip_reset = true
+					ui.after(0, function()
+						flips = 0
+						flip_reset = false
+						if latched:peek() then
+							local recheck = viewport_moved
+							viewport_moved = false
+							latched_off = w.offset:peek()
+							latched_vw = w.view.width or 0
+							latched_vh = w.view.height or 0
+							if recheck and seen == false then
+								latched:set(false)
+								judge()
+							end
+						else
+							viewport_moved = false
+						end
+					end)
+				end
+				if flips >= 6 then
+					shows = true
+					if not raw_shows then
+						latched_off = w.offset:peek()
+						latched_vw = w.view.width or 0
+						latched_vh = w.view.height or 0
+						viewport_moved = false
+						if not latched:peek() then
+							latched:set(true)
+						end
+					end
+				end
+			end
+			if raw_shows and latched:peek() then
+				viewport_moved = false
+				latched:set(false)
+			end
 			if RUN_NEAR.get(k) ~= shows then
 				RUN_NEAR.set(k, shows)
 			end
@@ -931,10 +982,32 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 				near:set(shows)
 			end
 		end
+		ui.effect(function()
+			if not latched:get() then
+				return
+			end
+			local off = w.offset:get()
+			local vw, vh = w.view.width or 0, w.view.height or 0
+			local resized = math.abs(vw - latched_vw) >= 0.5 or math.abs(vh - latched_vh) >= 0.5
+			local scrolled = math.abs(off - latched_off) >= 0.5
+			if resized or scrolled then
+				if flips == 0 then
+					viewport_moved = false
+					latched:set(false)
+					judge()
+				elseif resized then
+					viewport_moved = true
+				end
+			end
+		end)
 		local Blocks = ui.component(function(_: {}): Node
+			if aside then
+				return blocks_of(function(): { Block }
+					return blocks_in(row:get())
+				end, m, now, draft, view, false, run.key)
+			end
 			return ui.each(ui.computed(function(): { Block }
-				local r = row:get()
-				return if aside then blocks_in(r) else r.blocks
+				return row:get().blocks
 			end), function(b: Block, _j: number, brow: State<Block>): Node
 				return block(b, brow)
 			end, { key = key, w_full = true, gap = "$space.3" })
@@ -970,7 +1043,7 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 					return
 				end
 				held:set(size.h)
-				if not back or (w.at_end and w.at_end:peek()) then
+				if aside or not back or (w.at_end and w.at_end:peek()) then
 					return
 				end
 				local el, list_el = r:peek(), w.view:peek()
@@ -1212,7 +1285,7 @@ local function Transcript(props: Props): Node
 	local sized = ui.state(`transcript_sized{kept}`, 0)
 	local function size_row(id: string, h: number)
 		local was = sizes[id]
-		if was == h then
+		if was ~= nil and math.abs(was - h) < 0.5 then
 			return
 		end
 		if was then
@@ -2121,7 +2194,10 @@ local function Transcript(props: Props): Node
 				on_resize = if mine
 					then function(size: { w: number, h: number })
 						if index:peek() >= count:peek() - 1 then
-							pin:set { id = m.id, h = size.h }
+							local prev = pin:peek()
+							if prev.id ~= m.id or math.abs(prev.h - size.h) >= 0.5 then
+								pin:set { id = m.id, h = size.h }
+							end
 						end
 					end
 					else nil,
@@ -2377,8 +2453,15 @@ local function Transcript(props: Props): Node
 			absolute = true,
 			left = 0,
 			right = 0,
-			bottom = foot,
-			pb = ui.raw(6, "Zeron's: the pill floats six above the composer"),
+			bottom = function(): number
+				local f = foot()
+				return if f > 0 then f + 2 else 0
+			end,
+			pt = ui.raw(36, "room above the floating pill for its drop shadow when clipped above the composer"),
+			pb = function(): number
+				return ui.raw(if foot() > 0 then 4 else 6, "Zeron's: the pill floats six above the composer")
+			end,
+			overflow = "hidden",
 			justify = "center",
 			pointer_events = "none",
 			x = motion.spring(ui.computed(function(): number

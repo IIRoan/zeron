@@ -376,6 +376,16 @@ test("a picture on another device shows from its bytes, read from there", functi
 	expect(app:has('role:img "away.png"')).to_be(false)
 end)
 
+test("a Markdown preview outside the workspace opens read-only by absolute path", function()
+	local app = open_pane()
+	app:set_state("view1.active", "/tmp/review.md")
+	expect(app:wait('"Review notes"', { timeout_ms = 5000 })).to_be(true)
+	expect(calls(app)).to_contain("read:/tmp/review.md")
+	expect(calls(app)).never.to_contain("image:")
+	expect(app:has('role:checkbox "Done"')).to_be(false)
+	expect(app:error()).to_be_nil()
+end)
+
 test("a Markdown preview shows its pictures, read from the device, and follows links to files", function()
 	local app = open_pane()
 	app:set_state("test_files_away", true)

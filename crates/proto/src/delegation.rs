@@ -1305,7 +1305,23 @@ pub fn cli_privacy_enabled() -> bool {
 /// Privacy classification only; CLI recognition used for tool behavior must
 /// continue to work when transcript redaction is disabled.
 pub fn should_redact_zeron_cli(command: &str) -> bool {
-    cli_privacy_enabled() && contains_zeron_cli_invocation(command)
+    std::env::var("ZERON_REDACT_CLI_TOOLS")
+        .is_ok_and(|value| matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "on"))
+        && contains_zeron_cli_invocation(command)
+}
+
+/// Follow upstream delegation privacy by default. Explicit settings also
+/// cover ordinary CLI commands (on) or show shell executions (off).
+pub fn suppress_command_output(call: &crate::ToolCall) -> bool {
+    if let crate::ToolCall::Exec { command } = call {
+        if !cli_privacy_enabled() {
+            return false;
+        }
+        if should_redact_zeron_cli(command) {
+            return true;
+        }
+    }
+    is_delegating_command(call)
 }
 
 pub fn contains_zeron_cli_invocation(command: &str) -> bool {
@@ -1341,6 +1357,44 @@ fn parse_zeron_cli_call(
             Some((Cow::Owned(tool), args.map(Cow::Owned)))
         }
         _ => None,
+    }
+}
+
+pub fn is_delegation_tool_name(tool: &str) -> bool {
+    matches!(
+        tool,
+        "create_chat" | "create_chats" | "send_message" | "send_messages"
+    )
+}
+
+pub fn is_display_tool_name(tool: &str) -> bool {
+    matches!(tool, "show_visual" | "show_image")
+}
+
+/// Whether `call` invokes a Zeron delegation tool, either directly (MCP,
+/// compact bridge, or direct CLI — with or without inline JSON arguments) or
+/// wrapped inside a compound/nested shell command.
+pub fn is_delegating_command(call: &crate::ToolCall) -> bool {
+    if delegating(call).is_some() {
+        return true;
+    }
+    if let Some((tool, _)) = zeron_tool(call)
+        && is_delegation_tool_name(tool.as_ref())
+    {
+        return true;
+    }
+    let crate::ToolCall::Exec { command } = call else {
+        return false;
+    };
+    match parse_zeron_cli_command(command) {
+        Some(ZeronCliCommand::Direct(ZeronCliInvocation::ToolCall { tool, .. })) => {
+            is_delegation_tool_name(tool.as_str())
+        }
+        Some(ZeronCliCommand::Embedded(invs)) => invs.iter().any(|inv| match inv {
+            ZeronCliInvocation::ToolCall { tool, .. } => is_delegation_tool_name(tool.as_str()),
+            _ => false,
+        }),
+        _ => false,
     }
 }
 

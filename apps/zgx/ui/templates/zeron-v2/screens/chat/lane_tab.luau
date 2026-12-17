@@ -603,10 +603,13 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 					quotes:set(said_quotes)
 				end)
 				Shared.restore_cargo_of(chat, chips)
-				local why = if type(err) == "table" and err.message then tostring(err.message) else nil
+				local why = if type(err) == "table" and err.message then tostring(err.message) elseif type(err) == "string" then err else nil
 				notice:set({
 					tone = "danger",
-					text = if is_unsent and why then why else locale.s("chat.lane_tab.didnt_send"),
+					text = if why == "too_large"
+						then locale.s("chat.lane_tab.file_too_large")
+						elseif is_unsent and why then why
+						else locale.s("chat.lane_tab.didnt_send"),
 					dismissable = true,
 				})
 			end
@@ -780,7 +783,7 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 		local r = FileLinks.resolve(target, if s then s.cwd else nil)
 		local panel: any = boundary.load("@app/screens/panel")
 		local home = home_session()
-		if r and not r.outside and panel and panel.open_file and home then
+		if r and panel and panel.open_file and home then
 			(panel.open_file :: any)(home, r.path, route.project:peek(), { line = r.line, column = r.column, end_line = r.end_line })
 		end
 	end

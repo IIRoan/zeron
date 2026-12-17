@@ -47,3 +47,37 @@ fn a_gif_in_a_reply_and_its_lightbox_plays() {
     assert!(after > before, "the lightbox's picture carries the animation ({before} → {after})");
     assert_eq!(app.error(), None);
 }
+
+#[test]
+fn absolute_gif_in_a_reply_loads_and_releases_its_animation() {
+    use zgx_script::Value;
+    let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+    let file = ui.join("assets/pictures/blink.gif");
+    let mut app = TestApp::new(|runtime| {
+        let host = ScriptHost::new(runtime, ui.join("reply_pictures_fixture.luau"));
+        crate::reply_gif::install(&host);
+        host
+    });
+    app.ui.scene.borrow_mut().resize(1000., 800.);
+    app.frames(5);
+    let root = app.ui.scene.borrow().root();
+    let messages = serde_json::json!([{
+        "id": "reply", "role": "assistant", "text": "", "blocks": [{
+            "id": "tray", "kind": "images", "images": [
+                {"id": "one", "path": file, "name": "local.gif"}
+            ]
+        }]
+    }]);
+    let set = |app: &TestApp, json: &str| {
+        app.host.set_state("fixture_messages_v3", Value::from_json(json).unwrap()).unwrap();
+    };
+    set(&app, "[]");
+    app.frames(30);
+    assert_eq!(animated_under(&app, root), 0);
+    set(&app, &messages.to_string());
+    assert!(app.wait_until(|app| animated_under(app, root) == 1), "{:?}", app.error());
+    set(&app, "[]");
+    app.frames(30);
+    assert_eq!(animated_under(&app, root), 0);
+    assert_eq!(app.error(), None);
+}

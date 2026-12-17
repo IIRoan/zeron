@@ -1852,7 +1852,7 @@ ui.command {
 			copy = "Look at chat.rs please",
 		}
 		local reply = "The fix is in [the parser](src/parse.rs#L12) and [the host](/work/atlas/src/main.rs:40). "
-			.. "Not [this one](/etc/hosts.conf), nor [the docs](https://example.com/a.rs). "
+			.. "Not [this one](/tmp/review-abc123/changes.md), nor [the docs](https://example.com/a.rs). "
 			.. "PR: **https://github.com/zeronsh/example/pull/1**."
 		store.messages:push {
 			id = "la1",

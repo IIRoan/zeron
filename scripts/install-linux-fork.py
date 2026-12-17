@@ -4,7 +4,7 @@
 
 Build these from this commit first:
   apps/zgx:  cargo build --release --features beta          (the app)
-  root:      cargo build --release -p zeron --bin zeron-engine
+  root:      ZERON_LINUX_FORK_BUNDLE=1 cargo build --release -p zeron --bin zeron-engine
              cargo build --release -p zeron-rpc --bin zeron-remote
              scripts/build-sandbox-helper.sh                (zeron-sandbox)
 and take the app's native source manifest at build time (apps/zgx/src's
@@ -66,6 +66,52 @@ def clean_env():
     return {k: v for k, v in os.environ.items() if not k.startswith(('ZERON_', 'CLAUDE', 'ANTHROPIC_'))}
 
 
+def stage_plugins(root):
+    shutil.copytree(ROOT / 'apps/zgx/plugins-builtin', root / 'plugins-builtin', ignore=shutil.ignore_patterns('.*'))
+    for folder in (root / 'plugins-builtin').iterdir():
+        if folder.is_dir():
+            shutil.copy2(ROOT / 'apps/zgx/plugins-sdk/zeron.luau', folder / 'zeron.luau')
+    subprocess.run(['python3', str(ROOT / 'apps/zgx/scripts/bundle-fork-plugins.py'), '--resources', str(root), '--apply'],
+                   check=True, stdout=subprocess.DEVNULL)
+
+
+def inventory(directory):
+    return {path.relative_to(directory).as_posix(): sha(path)
+            for path in sorted(directory.rglob('*')) if path.is_file()}
+
+
+def builtin_digest(plugins):
+    # Same canonical encoding as crates/engine/build.rs and package-linux.sh.
+    digest = hashlib.sha256(b'zeron-builtins-v1\n')
+    for plugin, files in sorted(plugins.items()):
+        for path, checksum in sorted(files.items()):
+            for field in (plugin, path, checksum):
+                data = field.encode()
+                digest.update(len(data).to_bytes(8, 'little'))
+                digest.update(data)
+    return digest.hexdigest()
+
+
+def package_manifest(root, version):
+    ui = inventory(root / 'ui')
+    plugins = {p.name: inventory(p) for p in sorted((root / 'plugins-builtin').iterdir()) if p.is_dir()}
+    return dict(engine_version=version, ui=list(ui), ui_sha256=ui,
+                builtins={name: list(files) for name, files in plugins.items()}, builtins_sha256=plugins)
+
+
+def verify_release(root, version, binaries):
+    if any(sha(root / name) != checksum for name, checksum in binaries.items()):
+        raise SystemExit('Packaged binaries differ from the build.')
+    manifest = json.loads((root / 'package-manifest.json').read_text())
+    if manifest != package_manifest(root, version):
+        raise SystemExit('Packaged resources differ from the manifest.')
+    expected = subprocess.check_output([str(root / 'zeron-engine'), '--builtin-plugins-digest'],
+                                       env=clean_env(), text=True).strip()
+    if builtin_digest(manifest['builtins_sha256']) != expected:
+        raise SystemExit('Built-in plugins differ from engine. Rebuild with ZERON_LINUX_FORK_BUNDLE=1.')
+    subprocess.run([str(root / 'zeron'), '--verify-package'], env=clean_env(), check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--app', type=Path, required=True, help='apps/zgx release build (zeron-zgx)')
@@ -124,10 +170,8 @@ def main():
                 shutil.copy2(source, temporary / name)
                 (temporary / name).chmod(0o755)
             shutil.copytree(ROOT / 'apps/zgx/ui', temporary / 'ui', ignore=shutil.ignore_patterns('.zgx', 'tests', '.lock', '.DS_Store'))
-            shutil.copytree(ROOT / 'apps/zgx/plugins-builtin', temporary / 'plugins-builtin', ignore=shutil.ignore_patterns('.zgx', '.DS_Store'))
+            stage_plugins(temporary)
             shutil.copytree(ROOT / 'scripts/winvm', temporary / 'winvm', ignore=shutil.ignore_patterns('__pycache__'))
-            subprocess.run(['python3', str(ROOT / 'apps/zgx/scripts/bundle-fork-plugins.py'), '--resources', str(temporary), '--apply'],
-                           check=True, stdout=subprocess.DEVNULL)
             shutil.copy2(ROOT / 'apps/zgx/plugins-fork/PORTING.md', temporary / 'FORK-PORTING.md')
             for name in ['LICENSE', 'THIRD_PARTY_NOTICES.md']:
                 shutil.copy2(ROOT / name, temporary / name)
@@ -147,12 +191,18 @@ def main():
                             carried_from_previous=[n for n in CARRIED if (temporary / n).exists()],
                             native_features=['beta'], restart_required=['zeron-host.service', 'zeron-remote.service', 'the window'])
             (temporary / 'build.json').write_text(json.dumps(metadata, indent=2) + '\n')
+            shutil.copy2(ROOT / 'dist/zeron.desktop', temporary / 'zeron.desktop')
+            (temporary / 'zgx-package').write_text(version + '\n')
+            (temporary / 'package-manifest.json').write_text(json.dumps(package_manifest(temporary, version)) + '\n')
+            verify_release(temporary, version, binaries)
             os.rename(temporary, release)
         finally:
             if temporary.exists():
                 shutil.rmtree(temporary)
     elif json.loads((release / 'build.json').read_text())['binaries'] != binaries:
         raise SystemExit('Existing immutable release differs; left untouched.')
+    else:
+        verify_release(release, version, binaries)
     if not args.apply:
         print(f'Prepared {release}; nothing else changed. Install it with --apply.')
         return
