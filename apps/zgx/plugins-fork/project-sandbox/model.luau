@@ -9,13 +9,7 @@ local STEP = "▸"
 local Project = require("./fork_project")
 
 return function(zeron: any)
-	local M = {}
-	local models: { [string]: any } = {}
-
-	M.message = Project.message
-	function M.context(session: string?, project: string?): any?
-		return Project.context(zeron, session, project)
-	end
+	local M = Project.environment(zeron)
 
 	-- The build log's steps ("▸ Building the image …"); the last says where
 	-- it is, "▸ Failed: …" that it stopped.
@@ -61,10 +55,7 @@ return function(zeron: any)
 		return text
 	end
 
-	function M.get(context: any): any
-		if models[context.key] then
-			return models[context.key]
-		end
+	function M.create(context: any): any
 		local key = context.key
 		local m: any = {
 			context = context,
@@ -75,7 +66,6 @@ return function(zeron: any)
 			requesting = ui.state(`sandbox.{key}.requesting`, ""),
 			log = ui.state(`sandbox.{key}.log`, false),
 		}
-		models[key] = m
 
 		function m.call(method: string, params: any?): any
 			return zeron.workbench(method, context, params or {})
@@ -147,7 +137,7 @@ return function(zeron: any)
 			end, function(err: any)
 				m.invalidate()
 				m.requesting:set("")
-				m.error:set(M.message(err))
+				m.error:set(Project.message(err))
 				if enabled then
 					zeron.toast(`Sandbox build failed · {context.name}`)
 				end

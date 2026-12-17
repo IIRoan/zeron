@@ -24,9 +24,41 @@ local function resolve(zeron: any, session: string?, project: string?): (any?, a
 	}, chat
 end
 
-function Project.context(zeron: any, session: string?, project: string?): any?
-	local context = resolve(zeron, session, project)
-	return context
+-- One Sandbox or VM model per project, shared by its panel and settings.
+function Project.environment(zeron: any)
+	local models: { [string]: any } = {}
+	local M: any = {}
+	function M.context(session: string?, project: string?): any?
+		local context = resolve(zeron, session, project)
+		return context
+	end
+	function M.get(context: any): any
+		if not models[context.key] then
+			models[context.key] = M.create(context)
+		end
+		return models[context.key]
+	end
+	return M
+end
+
+function Project.panel(Model: any, Pane: any, empty: string)
+	local fm = require("./fork_motion")
+	return ui.component(function(p: any): Node
+		local context = ui.computed(function() return Model.context(p.session, p.project) end)
+		return ui.presence(function()
+			local c = context:get()
+			return if c then c.key else ""
+		end, function(key: string): Node
+			local c = context:peek()
+			if key == "" or not c then
+				return ui.column {
+					w_full = true, p = "$space.4",
+					ui.text { empty, color = "$text.tertiary", text_size = "$font.size.sm" },
+				}
+			end
+			return Pane { context = c, panel = p.panel }
+		end, fm.swap { w_full = true, h_full = true })
+	end)
 end
 
 function Project.services(zeron: any, session: string?, project: string?, checkout: string?): any?

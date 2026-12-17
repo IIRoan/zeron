@@ -68,7 +68,7 @@ b.control("restart", "web")
 check(a.service_busy("web") and a.service_label("web") == "Working…", "an actual service operation must remain visible")
 take("ControlProjectTerminals").ok(snapshot("running", "new"))
 old_poll.ok(snapshot("stopped", "stale"))
-check(Model.run(a.snapshot:peek(), "web").terminal.id == "new", "a stale poll overwrote a newer action from another chat")
+check(a.run("web").terminal.id == "new", "a stale poll overwrote a newer action from another chat")
 take("GetProjectTerminals").ok(snapshot("running", "new"))
 
 a.control("start", "web")
@@ -84,7 +84,7 @@ check(a.error:peek() == "" and b.error:peek() == "", "a cancelled operation surf
 new_start.ok(snapshot("running", "latest"))
 old_stop_poll.ok(snapshot("stopped", "old-stop"))
 take("GetProjectTerminals").ok(snapshot("running", "latest"))
-check(Model.run(b.snapshot:peek(), "web").terminal.id == "latest", "new service state was lost")
+check(b.run("web").terminal.id == "latest", "new service state was lost")
 check(Model.label({status = "restarting", readiness = "ready"}) == "Restarting", "a real restart must not show Ready")
 check(Model.label({status = "exited", exitCode = 0, readiness = "ready"}) == "Ready", "a detached ready database lost its state")
 

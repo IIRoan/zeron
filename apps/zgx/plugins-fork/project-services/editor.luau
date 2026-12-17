@@ -6,7 +6,6 @@ local Checkbox = require("@ds/checkbox")
 local Dialog = require("./ui/dialog")
 local Icon = require("@ds/icon")
 local FadeText = require("@ds/fade_text")
-local Settings = require("@ds/settings")
 local fm = require("./fork_motion")
 
 return function(zeron: any, Model: any)
@@ -24,9 +23,7 @@ return function(zeron: any, Model: any)
         ui.effect(function() p.changed(value:get()) end)
         return Checkbox {value=value,label=p.label}
     end)
-    local Editor: any=nil
-    local Worktrees=require("./worktrees")(zeron,Model,Field,Toggle,function(model: any,done: any): Node return Editor {model=model,kind="services",on_saved=done} end)
-    Editor=ui.component(function(p: any): Node
+    local Editor = ui.component(function(p: any): Node
         local m = p.model
         local open = m.editor
         local mode = ui.use_state("services")
@@ -39,16 +36,13 @@ return function(zeron: any, Model: any)
         local serial = 0
         local loading = 0
         local selected = ui.use_state(m.selected:peek())
-        local function select_current(items: {any})
-            local wanted=m.selected:peek()
-            for _,item in items do if item.id==wanted then selected:set(wanted);return end end
-            selected:set(if items[1] then items[1].id else "")
-        end
-        local function value(): any
-            return draft:peek()
-        end
+        local by_id = ui.computed(function()
+            local rows = {}
+            for _, item in draft:get() do rows[item.id] = item end
+            return rows
+        end)
         local function dirty(): boolean
-            return original:peek() ~= "" and ui.json.encode(value()) ~= original:peek()
+            return original:peek() ~= "" and ui.json.encode(draft:peek()) ~= original:peek()
         end
         local function close()
             if m.saving:peek() then return end
@@ -59,28 +53,30 @@ return function(zeron: any, Model: any)
             local request=loading
             mode:set(kind); error_text:set("")
             original:set("");draft:set({});setup:set(nil)
-            local snapshot = m.snapshot:peek()
-            if kind == "services" then
-                local function services_loaded(result: any)
-                    if request~=loading or not open:peek() then return end
-                    local items = {}
-                    for _,s in result.config.services do if not Model.database(s) then table.insert(items,Model.clone(s)) end end
-                    m.snapshot:set(result)
-                    draft:set(items);select_current(items);original:set(ui.json.encode(items));epoch:add(1)
-                end
-                if snapshot then services_loaded(snapshot)
-                else m.call("GetProjectTerminals"):after(services_loaded,function(e: any)
-                    if request==loading and open:peek() then error_text:set(Model.message(e)) end
-                end) end
-            else
-                local context = if kind == "databases" then Model.context(nil,m.context.project) else m.context
-                zeron.workbench("GetWorktreeSettings",context,{}):after(function(result: any)
-                    if request~=loading or not open:peek() then return end
-                    setup:set(result)
-                    draft:set(Model.clone(result.databases or {}));select_current(draft:peek());original:set(ui.json.encode(draft:peek()))
-                    epoch:add(1)
-                end,function(e: any) error_text:set(Model.message(e)) end)
+            local function failed(e: any)
+                if request == loading and open:peek() then error_text:set(Model.message(e)) end
             end
+            local function loaded(result: any)
+                if request ~= loading or not open:peek() then return end
+                local items = {}
+                if kind == "services" then
+                    m.snapshot:set(result)
+                    for _, service in result.config.services do
+                        if not Model.database(service) then table.insert(items, service) end
+                    end
+                else
+                    setup:set(result)
+                    items = result.databases or {}
+                end
+                draft:set(items)
+                selected:set(m.selected:peek())
+                original:set(ui.json.encode(items))
+                epoch:add(1)
+            end
+            if kind == "databases" then
+                zeron.workbench("GetWorktreeSettings",Model.context(nil,m.context.project),{}):after(loaded,failed)
+            elseif m.snapshot:peek() then loaded(m.snapshot:peek())
+            else m.call("GetProjectTerminals"):after(loaded,failed) end
         end
         local was = false
         ui.effect(function()
@@ -89,24 +85,12 @@ return function(zeron: any, Model: any)
             was = showing
         end)
         local function change(id: string, key: string, value: any)
-            if key=="timeout" then value=tonumber(value) or 0 end
-            local current = draft:peek()
-            local index=nil;for i,item in current do if item.id==id then index=i;break end end
-            if not index then return end
-            if not current[index] then return end
-            local old = if key == "readiness" then current[index].setupPrerequisite and current[index].setupPrerequisite.command
-                elseif key == "timeout" then current[index].setupPrerequisite and current[index].setupPrerequisite.timeoutSeconds
-                else current[index][key]
-            if old == value then return end
-            local next = Model.clone(current)
-            if key == "readiness" then next[index].setupPrerequisite.command = value
-            elseif key == "timeout" then next[index].setupPrerequisite.timeoutSeconds = tonumber(value) or 0
-            else next[index][key] = value end
-            draft:set(next)
+            local items = Model.edit(draft:peek(), id, key, value)
+            if items then draft:set(items) end
         end
         local function add()
             serial += 1
-            local list = Model.clone(draft:peek())
+            local list = table.clone(draft:peek())
             local s: any = {id=`service-{os.time()}-{serial}`,name=if mode:peek()=="databases" then "Database" else "New service",command="",directory="",restartOnFailure=false}
             if mode:peek()=="databases" then s.setupPrerequisite={command="",timeoutSeconds=120}
             -- A new app service starts after nothing until told otherwise.
@@ -123,15 +107,15 @@ return function(zeron: any, Model: any)
                     error_text:set("Shared databases need a readiness command and a positive timeout.");return
                 end
             end
-            local function done() original:set(ui.json.encode(value()));open:set(false);m.refresh();if p.on_saved then p.on_saved() end end
+            local function done() original:set(ui.json.encode(draft:peek()));open:set(false);m.refresh();if p.on_saved then p.on_saved() end end
             if mode:peek()=="services" then
                 local services = {}
-                for _, s in (m.snapshot:peek().config.services) do if Model.database(s) then table.insert(services,Model.clone(s)) end end
+                for _, s in (m.snapshot:peek().config.services) do if Model.database(s) then table.insert(services,s) end end
                 for _, s in draft:peek() do table.insert(services,s) end
-                m.save(services,done)
+                m.save({config = {services = services}},done)
             else
                 if m.busy(nil) then return end
-                local context = if mode:peek()=="databases" then Model.context(nil,m.context.project) else m.context
+                local context = Model.context(nil,m.context.project)
                 local params = {settings = setup:peek().defaults, databases = draft:peek()}
                 m.saving:set(true)
                 zeron.workbench("SaveWorktreeSettings",context,params):after(function(_result: any)
@@ -153,7 +137,7 @@ return function(zeron: any, Model: any)
             local out={};for _,d in databases() do table.insert(out,d.id) end;return out
         end
         local function set_depends(id: string, other: string, on: boolean)
-            local s=nil;for _,x in draft:peek() do if x.id==id then s=x end end
+            local s=by_id:peek()[id]
             if not s then return end
             local list=table.clone(depends(s));local at=table.find(list,other)
             if (at~=nil)==on then return end
@@ -184,12 +168,7 @@ return function(zeron: any, Model: any)
         end
         local function cards(): Node
             local function current(): any?
-                local first=nil
-                for _,service in draft:get() do
-                    first=first or service
-                    if service.id==selected:get() then return service end
-                end
-                return first
+                return by_id:get()[selected:get()] or draft:get()[1]
             end
             return ui.column {w_full=true,gap="$space.4",
                 ui.text {if mode:get()=="databases" then "Shared by every checkout. These commands run in the main project folder."
@@ -201,13 +180,13 @@ return function(zeron: any, Model: any)
                 ui.column {w_full=true,gap="$space.1",
                     ui.each(draft,function(s: any): Node
                         return ui.button {role="tab",label=function()
-                            for _,service in draft:get() do if service.id==s.id then return `Edit {service.name}` end end;return "Edit service"
+                            local row = by_id:get()[s.id]; return if row then `Edit {row.name}` else "Edit service"
                         end,w_full=true,h=42,px="$space.3",gap="$space.2",items="center",justify="start",rounded="$radius.sm",
                             selected=function() local c=current();return c~=nil and c.id==s.id end,
                             bg=function() local c=current();return if c and c.id==s.id then "$zeron.secondary.bg" else "#00000000" end,
                             hover={bg="$hover"},on_click=function() selected:set(s.id) end,
                             Icon {name=if s.setupPrerequisite then "remote-server" else "terminal",size=16,color="$text.tertiary"},
-                            FadeText {function() for _,service in draft:get() do if service.id==s.id then return service.name end end;return "" end,grow=1,text_size="$font.size.sm",weight="$font.weight.medium"},
+                            FadeText {function() local row = by_id:get()[s.id]; return if row then row.name else "" end,grow=1,text_size="$font.size.sm",weight="$font.weight.medium"},
                             Icon {name="alt-arrow-right",size=12,color="$text.tertiary"},
                         }
                     -- (Its rows read their names live: added and removed
@@ -233,7 +212,7 @@ return function(zeron: any, Model: any)
                         } else nil,
                         ui.row {w_full=true,justify="end",pt="$space.2",
                             Button {"Remove service",tone="ghost",size="sm",color="$danger",on_click=function()
-                                local list=Model.clone(draft:peek());for i,item in list do if item.id==s.id then table.remove(list,i);break end end;draft:set(list)
+                                local list=table.clone(draft:peek());for i,item in list do if item.id==s.id then table.remove(list,i);break end end;draft:set(list)
                             end},
                         },
                     }
@@ -245,7 +224,7 @@ return function(zeron: any, Model: any)
                 dismissable=false,on_close=close,
                 foot=ui.row {w_full=true,justify="end",gap="$space.2",
                     Button {"Cancel",tone="secondary",disabled=function() return m.saving:get() end,on_click=close},
-                    if m.context.checkoutPath or m.context.scope.cwd~=m.context.root then Button {"Use project services",tone="secondary",disabled=function() return m.busy(nil) end,on_click=function() m.inherit(function() original:set("");open:set(false) end) end} else nil,
+                    if m.context.checkoutPath or m.context.scope.cwd~=m.context.root then Button {"Use project services",tone="secondary",disabled=function() return m.busy(nil) end,on_click=function() m.save({useProjectServices=true},function() original:set("");open:set(false) end) end} else nil,
                     Button {"Save",busy=m.saving,disabled=function() return m.saving:get() or original:get()=="" end,on_click=save},
                 },
                 ui.column {w_full=true,gap="$space.3",pointer_events=function() return if m.saving:get() then "none" else "auto" end,on_key=function(e: any) if e.key=="Escape" then close();return true end;return false end,
@@ -259,26 +238,6 @@ return function(zeron: any, Model: any)
                 confirm={label="Discard",on_click=function() original:set("");open:set(false) end}},
         }
     end)
-    -- The project's worktree settings (project defaults, then each
-    -- worktree's own), a section of its page in Settings → Projects.
-    local Setup=ui.component(function(p: any): Node
-        local m=p.model
-        local w=Worktrees(m)
-        w.live=true
-        ui.after(0,w.load)
-        local function changed(): boolean
-            w.drafts:get();w.busy:get()
-            -- (A field Save can't keep counts: Save says what's wrong.)
-            return w.dirty() or next(w.invalid:get())~=nil
-        end
-        return Settings.Section {title="Worktrees and services",
-            description="How Zeron prepares this project's checkouts and runs its services. Project defaults apply to every worktree without settings of its own.",
-            ui.column {id="project-setup",w_full=true,gap="$space.3",
-                w.View(),
-                ui.row {w_full=true,justify="end",gap="$space.2",px=Settings.inset(),
-                    Button {"Revert",tone="secondary",size="sm",disabled=function() return not changed() end,on_click=w.revert},
-                    Button {"Save",size="sm",busy=w.busy,disabled=function() return not changed() end,on_click=w.save}},
-            }}
-    end)
+    local Setup = require("./worktrees")(zeron, Model, Field, Toggle, Editor)
     return {Editor=Editor,Setup=Setup}
 end

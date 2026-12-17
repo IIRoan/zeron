@@ -4,7 +4,6 @@ local Icon = require("@ds/icon")
 local IconButton = require("@ds/icon_button").IconButton
 local FadeText = require("@ds/fade_text")
 local Status = require("@ds/status")
-local Dropdown = require("@ds/dropdown")
 local ContextMenu = require("./ui/context_menu")
 local TextField = require("@ds/text_field")
 local fm = require("./fork_motion")
@@ -12,7 +11,7 @@ local Dialog = require("@ds/dialog")
 
 return function(zeron: any, Model: any, Running: any?)
     Running = Running or require("./running")(zeron,Model)
-    local Editor = require("./editor")(zeron,Model).Editor
+    local editors = require("./editor")(zeron,Model)
     local Pane = ui.component(function(p: any): Node
         local m = Model.get(p.context)
         local box = ui.ref()
@@ -27,15 +26,8 @@ return function(zeron: any, Model: any, Running: any?)
         local running_open=ui.use_state(false)
         ui.after(0,function() m.refresh() end)
         ui.every(2000,function() if (box.width or 0)>0 and (box.height or 0)>0 then m.refresh() end end)
-        local function selected_service(): any?
-            local snapshot=m.snapshot:get()
-            for _,service in (snapshot and snapshot.config.services) or {} do
-                if service.id==m.selected:get() then return service end
-            end
-            return nil
-        end
         local function selected_run(): any?
-            return Model.run(m.snapshot:get(),m.selected:get())
+            return m.run(m.selected:get())
         end
         local function edit(kind: string)
             editor_kind:set(kind);m.error:set("");m.editor:set(true)
@@ -43,7 +35,7 @@ return function(zeron: any, Model: any, Running: any?)
         local function service_menu(service: any): {any}
             local id=service.id
             -- Running, or on its way: Stop ends a start too.
-            local running=Model.active(Model.run(m.snapshot:peek(),id)) or Model.startup(m.snapshot:peek(),id)~=nil
+            local running=m.going(id)
             local busy=m.busy(id)
             -- (Its own start still under way: Stop cancels it.)
             local stoppable=m.can_stop(id)
@@ -59,19 +51,10 @@ return function(zeron: any, Model: any, Running: any?)
             }
         end
         local function ink(id: string): string
-            local run=Model.run(m.snapshot:get(),id)
+            local run=m.run(id)
             if run and (run.status=="failed" or run.readiness=="notReady") then return "$danger" end
             if m.service_busy(id) then return "$warning" end
             return if Model.known_up(run) then "$success" else "$text.tertiary"
-        end
-        -- The engine's words while it has any (what a start waits for, a
-        -- readiness check, a retry); "Working…" only while it has none yet.
-        local function state_label(id: string): string
-            return m.service_label(id)
-        end
-        -- Running, or on its way (Stop ends a start too).
-        local function going(id: string, snapshot: any?): boolean
-            return Model.active(Model.run(snapshot,id)) or Model.startup(snapshot,id)~=nil or m.can_stop(id)
         end
         local function dot(id: string): Node
             return ui.div {w=10,h=10,shrink=0,items="center",justify="center",aria_hidden=true,
@@ -84,9 +67,8 @@ return function(zeron: any, Model: any, Running: any?)
             }
         end
         ui.effect(function()
-            local snapshot=m.snapshot:get()
             local id=m.selected:get()
-            local run=Model.run(snapshot,id)
+            local run=m.run(id)
             local key=if run and run.terminal then `{id}:{run.terminal.id}` else ""
             if key==output_key then return end
             output_key=key;terminal:set(nil);output_error:set("")
@@ -134,7 +116,7 @@ return function(zeron: any, Model: any, Running: any?)
                                             dot(service.id),FadeText {service.name,literal=true,grow=1,weight="$font.weight.medium",text_size="$font.size.sm"},
                                             if Model.database(service) then ui.text {"Shared",text_size="$font.size.xs",color="$text.tertiary"} else nil},
                                         ui.row {w_full=true,items="center",gap="$space.2",pl=ui.raw(15,"align status with the service name"),
-                                            ui.text {function() return state_label(service.id) end,color=function() return ink(service.id) end,text_size="$font.size.xs"},
+                                            ui.text {function() return m.service_label(service.id) end,color=function() return ink(service.id) end,text_size="$font.size.xs"},
                                             if wide then FadeText {service.command,literal=true,grow=1,font="$font.mono",text_size="$font.size.xs",color="$text.tertiary"} else nil}}}}
                         end),
                         fm.show(function() return #visible:get()==0 end,ui.text {"No matching services",p="$space.3",wrap=true,color="$text.secondary",text_size="$font.size.sm"})}}}
@@ -144,16 +126,16 @@ return function(zeron: any, Model: any, Running: any?)
                 fm.show(function() local s=m.snapshot:get();return s~=nil and #s.config.services>0 end,
                 ui.row {id="service-output-toolbar",w_full=true,h=42,shrink=0,px="$space.3",gap="$space.2",items="center",border_sides={0,0,1,0},border_color="$border.subtle",
                     Icon {name="terminal",size=14,color="$text.tertiary"},
-                    FadeText {function() local s=selected_service();return if s then s.name else "Output" end,grow=1,weight="$font.weight.medium",text_size="$font.size.sm"},
-                    ui.text {function() return state_label(m.selected:get()) end,text_size="$font.size.xs",color=function() return ink(m.selected:get()) end},
-                    Button {function() return if going(m.selected:get(),m.snapshot:get()) then "Stop" else "Start" end,size="xs",tone="secondary",
+                    FadeText {function() local s=m.selected_service();return if s then s.name else "Output" end,grow=1,weight="$font.weight.medium",text_size="$font.size.sm"},
+                    ui.text {function() return m.service_label(m.selected:get()) end,text_size="$font.size.xs",color=function() return ink(m.selected:get()) end},
+                    Button {function() return if m.going(m.selected:get()) then "Stop" else "Start" end,size="xs",tone="secondary",
                         busy=function() local id=m.selected:get();return m.pending:get()["*"]~=nil or (m.pending:get()[id]~=nil and not m.can_stop(id)) end,
                         disabled=function() local id=m.selected:get();return id=="" or (m.busy(id) and not m.can_stop(id)) end,
-                        on_click=function() local id=m.selected:peek();m.control(if going(id,m.snapshot:peek()) then "stop" else "start",id) end},
+                        on_click=function() local id=m.selected:peek();m.control(if m.going(id) then "stop" else "start",id) end},
                     IconButton {icon="refresh",label="Restart service",size="sm",disabled=function() return m.selected:get()=="" or m.busy(m.selected:get()) end,
                         on_click=function() m.control("restart",m.selected:peek()) end},
                     IconButton {icon="settings",label="Selected service settings",size="sm",disabled=function() return m.selected:get()=="" end,
-                        on_click=function() local s=selected_service();if s then edit(if Model.database(s) then "databases" else "services") end end},
+                        on_click=function() local s=m.selected_service();if s then edit(if Model.database(s) then "databases" else "services") end end},
                 }),
                 -- What the engine says of the run (why it failed, a readiness
                 -- check's answer) above its output, as the old app's line under
@@ -184,8 +166,8 @@ return function(zeron: any, Model: any, Running: any?)
                     end
                     return ui.column {id="service-stopped",w_full=true,grow=1,items="center",justify="center",gap="$space.2",p="$space.4",
                         Icon {name="terminal",size=24,color="$text.tertiary"},
-                        ui.text {function() local s=selected_service();return if s then `{s.name} is stopped` else "Select a service" end,weight="$font.weight.medium"},
-                        ui.text {function() local s=selected_service();return if s then s.command else "" end,font="$font.mono",text_size="$font.size.sm",color="$text.secondary",wrap=true,max_w=480,align="center"},
+                        ui.text {function() local s=m.selected_service();return if s then `{s.name} is stopped` else "Select a service" end,weight="$font.weight.medium"},
+                        ui.text {function() local s=m.selected_service();return if s then s.command else "" end,font="$font.mono",text_size="$font.size.sm",color="$text.secondary",wrap=true,max_w=480,align="center"},
                         ui.text {function() local run=selected_run();return if output_error:get()~="" then output_error:get() elseif run then run.message or (if run.exitCode~=nil then `Exit code {run.exitCode}` else "") else "" end,color="$text.secondary",wrap=true,text_size="$font.size.xs"},
                     }
                 end,fm.swap {w_full=true,grow=1,min_h=0}),
@@ -228,11 +210,11 @@ return function(zeron: any, Model: any, Running: any?)
                 return (if kind=="wide" then ui.row else ui.column) {w_full=true,grow=1,min_h=0,
                     ui.show(function() local s=m.snapshot:get();return s~=nil and #s.config.services>0 end,service_list(kind=="wide")),output()}
             end,{w_full=true,grow=1,min_h=0}),
-            Editor {model=m,kind=function() return editor_kind:get() end},
+            editors.Editor {model=m,kind=function() return editor_kind:get() end},
             Dialog.Sheet {open=running_open,size=640,title="Running services",Running {open=running_open}},
         }
     end)
-    return ui.component(function(p: any): Node
+    local View = ui.component(function(p: any): Node
         local project=ui.persist("services.selected_project","")
         local function chosen(): string?
             if p.project then return p.project end
@@ -241,27 +223,19 @@ return function(zeron: any, Model: any, Running: any?)
             local ids={};for id in list do table.insert(ids,id) end;table.sort(ids)
             return ids[1]
         end
-        ui.effect(function()
-            if p.choose_project then
-                local id=chosen() or ""
-                if project:peek()~=id then project:set(id) end
-            end
-        end)
+        local context = ui.computed(function() return Model.context(p.session,chosen()) end)
         return ui.column {w_full=true,h_full=true,min_h=0,
             -- Services remains independent of the layout's popup styling.
             theme={ ["zeron.menu.tint"]="alpha({zeron.menu.solid}, 1)", ["zeron.menu.blur"]=0,
                 ["menu.bg"]="{zeron.menu.tint}" },
-            if p.choose_project then ui.row {w_full=true,p="$space.2",gap="$space.2",items="center",
-                ui.text {"Project",color="$text.secondary",text_size="$font.size.sm"},
-                Dropdown {value=project,placeholder="Choose a project",items=function()
-                    local items={};for id,record in zeron.projects() do table.insert(items,{value=id,label=record.name or id}) end
-                    table.sort(items,function(a: any,b: any) return a.label<b.label end);return items
-                end},
-            } else nil,
-            ui.presence(function() local c=Model.context(p.session,chosen());return if c then c.key else "" end,function(key: string): Node
+            ui.presence(function()
+                local c = context:get()
+                return if c then c.key else ""
+            end,function(key: string): Node
                 if key=="" then return ui.text {"Choose a project to manage its services.",p="$space.3",wrap=true,color="$text.secondary"} end
-                return Pane {context=Model.context(p.session,chosen())}
+                return Pane {context=context:peek()}
             end,fm.swap {w_full=true,grow=1,min_h=0}),
         }
     end)
+    return View, editors.Setup
 end

@@ -20,14 +20,17 @@ return function(zeron: any, Model: any)
         if loading[id] then return end
         loading[id]=true
         local epoch=epochs[id] or 0
+        local function current(): boolean
+            loading[id]=nil
+            if next(loading)==nil then m.loaded:set(true) end
+            return epoch==(epochs[id] or 0) and valid(context)
+        end
         zeron.workbench("ListActiveProjectServices",context):after(function(rows: any)
-            loading[id]=nil;if next(loading)==nil then m.loaded:set(true) end
-            if valid(context) and epoch==(epochs[id] or 0) then
-                set(m.rows,id,{context=context,services=rows});set(m.errors,id,nil)
-            end
+            if not current() then return end
+            set(m.rows,id,{context=context,services=rows})
+            set(m.errors,id,nil)
         end,function(err: any)
-            loading[id]=nil;if next(loading)==nil then m.loaded:set(true) end
-            if valid(context) and epoch==(epochs[id] or 0) then set(m.errors,id,`{context.name}: {Model.message(err)}`) end
+            if current() then set(m.errors,id,`{context.name}: {Model.message(err)}`) end
         end)
     end
     function m.refresh()
@@ -44,19 +47,21 @@ return function(zeron: any, Model: any)
         end
         if next(projects)==nil then m.loaded:set(true) end
     end
-    function m.groups(): {any}
-        local groups={}
+    -- Counts, live rows and stop actions share one inventory per update.
+    local inventory = ui.computed(function()
+        local groups, by_key, count = {}, {}, 0
         for project,entry in m.rows:get() do
             if not valid(entry.context) then continue end
-            local by_checkout={}
             for _,row in entry.services do
-                local key=`{row.checkoutPath}:{if row.shared then "shared" else "apps"}`
-                local group=by_checkout[key]
+                local key=`{project}:{row.checkoutPath}:{if row.shared then "shared" else "apps"}`
+                local group=by_key[key]
                 if not group then
-                    group={key=`{project}:{key}`,context=entry.context,path=row.checkoutPath,shared=row.shared,rows={}}
-                    by_checkout[key]=group;table.insert(groups,group)
+                    group={key=key,context=entry.context,path=row.checkoutPath,shared=row.shared,rows={},by_terminal={}}
+                    by_key[key]=group;table.insert(groups,group)
                 end
                 table.insert(group.rows,row)
+                group.by_terminal[row.run.terminal.id] = row
+                count += 1
             end
         end
         table.sort(groups,function(a: any,b: any): boolean
@@ -65,10 +70,12 @@ return function(zeron: any, Model: any)
             if a.path~=b.path then return a.path<b.path end
             return a.key<b.key
         end)
-        return groups
-    end
-    function m.count(): number
-        local count=0;for _,g in m.groups() do count+=#g.rows end;return count
+        return {groups=groups, by_key=by_key, count=count}
+    end)
+    function m.groups(): {any} return inventory:get().groups end
+    function m.count(): number return inventory:get().count end
+    function m.group(key: string): any
+        return inventory:get().by_key[key] or {rows={}, by_terminal={}}
     end
     function m.stop(context: any,row: any)
         local terminal=row.run.terminal and row.run.terminal.id

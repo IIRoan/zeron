@@ -415,13 +415,12 @@ return function(zeron: any, pulls: any)
 
 	-- (In a build.) The newest of one kind asked of that pull request.
 	function M.latest(url: string, kind: string): any?
-		local found = nil
-		for _, e in kept:get() or {} do
-			if e.pr == url and e.kind == kind then
-				found = e
-			end
+		local items = kept:get() or {}
+		for i = #items, 1, -1 do
+			local e = items[i]
+			if e.pr == url and e.kind == kind then return e end
 		end
-		return found
+		return nil
 	end
 
 	-- An agent review's findings, from its answer's JSON: each with where
@@ -455,6 +454,25 @@ return function(zeron: any, pulls: any)
 			end
 		end
 		return out
+	end
+
+	-- Index the latest review once. Rendering a diff asks for notes on every line.
+	function M.notes(url: string, dismissed: any)
+		return ui.computed(function()
+			local review = M.latest(url, "review")
+			local gone = dismissed:get() or {}
+			local lines: { [string]: { any } } = {}
+			local count = 0
+			for _, f in (review and M.findings(review.reply)) or {} do
+				f.uid = `{review.id}|{f.id}`
+				if gone[f.uid] then continue end
+				local at = `{f.path}|{f.key}`
+				lines[at] = lines[at] or {}
+				table.insert(lines[at], f)
+				count += 1
+			end
+			return { lines = lines, count = count }
+		end)
 	end
 
 	-- (Fork.) An AI review: a model you choose reads the change in a chat of

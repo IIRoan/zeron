@@ -392,6 +392,25 @@ listeners["turn.finished"]({ chat = "b", outcome = "completed", by = { plugin = 
 local fix = sent[3].text
 assert(string.find(fix, "> **@rev:** Use y\n> please", 1, true) and string.find(fix, "just answer it here", 1, true))
 assert(ask.of(pr.url)[1].reply == "Both answered." and ask.of(pr.url)[2].kind == "fix")
+-- The viewer asks once per diff line. Multiple notes at the same location
+-- stay ordered, and an old-side note is distinct from a new-side note.
+kept.asks = {
+    {id="old", pr=pr.url, kind="review", reply='[{"path":"other","line":2}]'},
+    {id="new", pr=pr.url, kind="review", reply='[{"path":"file","line":2},{"path":"file","line":2},{"path":"file","line":2,"side":"old"}]'},
+}
+local dismissed = ui.state("test.dismissed", {})
+local parsed, parse = 0, ask.findings
+ask.findings = function(reply) parsed += 1; return parse(reply) end
+local notes = ask.notes(pr.url, dismissed)
+for i = 1, 1000 do
+    local matches = notes:get().lines[`file|n{i}`]
+    if i == 2 then assert(#matches == 2) else assert(not matches) end
+end
+assert(parsed == 1 and notes:get().count == 3)
+local lines = notes:get().lines
+assert(lines["file|o2"][1].uid == "new|3:file:2")
+dismissed:set({[lines["file|n2"][1].uid] = true})
+assert(notes:get().count == 2 and notes:get().lines["file|n2"][1].uid == "new|2:file:2")
 "#,
     );
 }
@@ -1238,5 +1257,89 @@ fn the_muute_preset_saves_what_the_desktop_did() {
     assert!(app.wait_until(|_| calls.borrow().iter().filter(|(m, _)| m == "SaveWorktreeSettings").count() == 2), "{}", app.tree());
     let sent = calls.borrow().iter().filter(|(m, _)| m == "SaveWorktreeSettings").nth(1).unwrap().1["settings"].clone();
     assert_eq!(sent["variables"], json!({ "APP_VALUE": "a=c", "NEW": " x" }));
+    assert_eq!(app.error(), None);
+}
+
+#[test]
+fn review_inbox_preserves_chat_priority_and_groups_each_authored_pr_once() {
+    run_luau("review-inbox", &[("pr-review/inbox.luau", "inbox.luau")], r#"
+local inbox = require("./inbox")
+local function group(data)
+    return inbox(data, function(pr) return not pr.hidden end, function(pr) return pr.state or "open" end)
+end
+local live = {url="chat",state="OPEN"}
+local closed = {url="closed",state="MERGED"}
+local hidden = {url="hidden",hidden=true}
+local older = {url="older",updatedAt="2026-01-01"}
+local newer = {url="newer",updatedAt="2026-02-01"}
+local data = {
+    chats={{key="a",s={}}, {key="b",s={}}},
+    prs={a={closed,live,hidden}, b={closed}}, repos={"repo","fork"},
+    open={repo={live,older,newer,{url="red",ci={state="failed"}},{url="draft",isDraft=true,ci={state="failed"}}},
+          fork={newer,{url="changes",reviewDecision="changesRequested"},{url="ready",reviewDecision="approved"}}},
+    asked={live,hidden,{url="request"}}, recent={live,older,hidden,{url="request"}},
+}
+for i=1,7 do table.insert(data.recent,{url=tostring(i)}) end
+local g = group(data)
+assert(#g.open==1 and #g.open[1].prs==2 and #g.done==1)
+assert(#g.review==1 and g.review[1].url=="request")
+assert(#g.waiting==2 and g.waiting[1]==newer and g.waiting[2]==older)
+assert(g.failing[1].url=="red" and g.drafts[1].url=="draft")
+assert(g.changes[1].url=="changes" and g.ready[1].url=="ready")
+assert(#g.recent==5 and g.recent[5].url=="5" and not g.empty)
+assert(group({chats={},prs={},repos={},open={},asked={hidden},recent={hidden}}).empty)
+"#);
+}
+
+#[test]
+fn service_drafts_preserve_snapshots_and_pending_saves() {
+    run_luau("service-drafts", &[
+        ("project-services/model.luau", "model.luau"),
+        ("fork_project.luau", "fork_project.luau"),
+    ], r#"
+local model = require("./model")({})
+local db = {id="db",setupPrerequisite={command="check",timeoutSeconds=120}}
+local app = {id="app",name="Web",dependsOn={"db"}}
+local original = {db, app}
+local sent = model.edit(original, "db", "timeout", "30")
+local next = model.edit(sent, "db", "readiness", "other")
+assert(db.setupPrerequisite.timeoutSeconds==120 and sent[1].setupPrerequisite.timeoutSeconds==30)
+assert(sent[1].setupPrerequisite.command=="check" and next[1].setupPrerequisite.command=="other")
+assert(sent[2]==app and next[2]==app and not model.edit(next,"db","timeout","30"))
+local updated = model.edit(next, "app", "name", "Server")
+assert(updated[2].name=="Server" and app.name=="Web" and updated[2].dependsOn[1]=="db")
+assert(not model.edit(updated,"gone","name","ignored"))
+"#);
+}
+
+#[test]
+fn worktree_database_edits_save_the_selected_fields() {
+    let (mut app, calls) = mount("project-services", "setup", |method, _| match method {
+        "GetProjectTerminals" => json!({"config":{"services":[]}, "runs":[], "startups":[]}),
+        _ => json!({
+            "settings":{"branchPrefix":"keep","envFiles":[{"path":".env","mode":"copy"}]}, "worktrees":[],
+            "databases":[{"id":"db","name":"Postgres","command":"start","directory":"","restartOnFailure":false,
+                "setupPrerequisite":{"command":"check","timeoutSeconds":120}}]
+        }),
+    });
+    app.ui.scene.borrow_mut().resize(800., 1200.);
+    assert!(app.wait_until(|a| shows(a, "Project defaults apply")), "{}", app.tree());
+    app.click("role:tab \"Environment files\"");
+    app.frames(30);
+    app.fill("role:textbox \"Environment file\"", ".env.local");
+    app.click("role:button \"Add env file\"");
+    app.frames(30);
+    app.click("role:tab \"Shared databases\"");
+    app.frames(30);
+    app.fill("role:textbox \"Readiness command\"", "check-db");
+    app.fill("role:textbox \"Readiness timeout (seconds)\"", "45");
+    app.click("role:button \"Save\"");
+    assert!(app.wait_until(|_| calls.borrow().iter().any(|(m, _)| m == "SaveWorktreeSettings")), "{}", app.tree());
+    let sent = calls.borrow().iter().find(|(m, _)| m == "SaveWorktreeSettings").unwrap().1.clone();
+    assert_eq!(sent["settings"]["branchPrefix"], "keep");
+    assert_eq!(sent["settings"]["envFiles"], json!([
+        {"path":".env.local","mode":"copy"}, {"path":".env","mode":"copy"}
+    ]));
+    assert_eq!(sent["databases"][0]["setupPrerequisite"], json!({"command":"check-db","timeoutSeconds":45}));
     assert_eq!(app.error(), None);
 }

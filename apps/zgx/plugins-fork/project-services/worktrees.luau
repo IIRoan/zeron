@@ -1,3 +1,4 @@
+local Settings=require("@ds/settings")
 local Button=require("@ds/button")
 local Dropdown=require("@ds/dropdown")
 local Dialog=require("@ds/dialog").Dialog
@@ -11,23 +12,31 @@ local MUUTE={envFiles={},dependencies="skip",commandsInProject=true,createComman
     setupCommand='bun run worktrees codex-sync --mode setup --source "$ZERON_PROJECT_ROOT" --worktree "$ZERON_CHECKOUT_ROOT"',
     cleanupCommand='bun run worktrees codex-sync --mode cleanup --source "$ZERON_PROJECT_ROOT" --worktree "$ZERON_CHECKOUT_ROOT"'}
 return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
-    return function(m: any): any
+    return ui.component(function(props: any): Node
+        local m=props.model
         local context=Model.context(nil,m.context.project)
         local w={selected=ui.use_state(""),section=ui.use_state("overview"),snapshots=ui.use_state({} :: any),drafts=ui.use_state({} :: any),
             originals={},epoch=ui.use_state(0),error=ui.use_state(""),busy=ui.use_state(false),remove=ui.use_state(false),force=ui.use_state(false),
             log_open=ui.use_state(false),log=ui.use_state(""),requests={},invalid=ui.use_state({} :: any)}
         local function params(key: string): any return if key=="" then {} else {checkoutPath=key} end
         local function call(method: string,p: any): any return zeron.workbench(method,context,p) end
+        local function set_draft(key: string, value: any?)
+            local drafts = table.clone(w.drafts:peek())
+            drafts[key] = value
+            w.drafts:set(drafts)
+        end
         function w.fetch(key: string)
             w.requests[key]=(w.requests[key] or 0)+1;local serial=w.requests[key]
             call("GetWorktreeSettings",params(key)):after(function(snapshot: any)
                 if serial~=w.requests[key] then return end
                 local snapshots=table.clone(w.snapshots:peek());snapshots[key]=snapshot;w.snapshots:set(snapshots)
                 if w.drafts:peek()[key]==nil then
-                    local value={settings=Model.clone(snapshot.settings),databases=Model.clone(snapshot.databases or {})}
-                    local drafts=table.clone(w.drafts:peek());drafts[key]=value;w.drafts:set(drafts);w.originals[key]=ui.json.encode(value);w.epoch:add(1)
+                    local value = {settings=snapshot.settings, databases=snapshot.databases or {}}
+                    w.originals[key] = ui.json.encode(value)
+                    set_draft(key, value)
+                    w.epoch:add(1)
                 end
-            end,function(e: any) w.error:set(Model.message(e)) end)
+            end,function(e: any) if serial==w.requests[key] then w.error:set(Model.message(e)) end end)
         end
         -- Opened from Services in a linked checkout: that checkout's page,
         -- as the old app's open_active_worktree_settings.
@@ -39,23 +48,19 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
                 w.selected:set(wanted);w.section:set("overview");w.fetch(wanted);w.epoch:add(1)
             end end
         end)
-        function w.load()
-            w.snapshots:set({});w.drafts:set({});w.originals={};w.invalid:set({});w.selected:set("");w.error:set("");w.fetch("")
-        end
+        ui.after(0,function() w.fetch("") end)
         ui.every(2000,function()
-            if (m.editor:peek() or w.live) and w.selected:peek()~="" and w.drafts:peek()[w.selected:peek()] then w.fetch(w.selected:peek()) end
+            local key=w.selected:peek()
+            if key~="" and w.drafts:peek()[key] then w.fetch(key) end
         end)
-        function w.value(): any return w.drafts:peek() end
-        function w.dirty(): boolean
-            for key,value in w.drafts:peek() do if ui.json.encode(value)~=w.originals[key] then return true end end
-            return false
-        end
-        function w.change(key: string,value: any)
-            local page=w.selected:peek();local current=w.drafts:peek()[page];if not current then return end
-            -- (An empty field over an unset setting is no change.)
-            if (current.settings[key]==nil and value=="") or ui.json.encode(current.settings[key])==ui.json.encode(value) then return end
-            local drafts=Model.clone(w.drafts:peek());drafts[page].settings[key]=value;w.drafts:set(drafts)
-        end
+        -- Save and Revert affect only the selected checkout. A field that
+        -- cannot be saved still enables Save so it can explain the error.
+        local changed = ui.computed(function(): boolean
+            local key = w.selected:get()
+            local draft = w.drafts:get()[key]
+            return draft ~= nil and not w.busy:get() and
+                (w.invalid:get()[key] ~= nil or ui.json.encode(draft) ~= w.originals[key])
+        end)
         -- A page's field Save can't keep (its message), or nil: Save then
         -- says so rather than saving without it.
         function w.flag(key: string,message: string?)
@@ -63,31 +68,29 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
             local now=table.clone(w.invalid:peek());now[key]=message;w.invalid:set(now)
         end
         -- The page shown back as it was saved.
-        function w.revert()
-            local key=w.selected:peek();local drafts=table.clone(w.drafts:peek());drafts[key]=nil;w.drafts:set(drafts);w.originals[key]=nil
-            w.flag(key,nil);w.error:set("");w.fetch(key);w.epoch:add(1)
+        local function reload(key: string)
+            set_draft(key, nil)
+            w.originals[key]=nil
+            w.flag(key,nil)
+            w.error:set("")
+            w.fetch(key)
+            w.epoch:add(1)
         end
-        -- The Muute preset into this page's draft (see MUUTE).
-        function w.preset()
-            for name,value in MUUTE do w.change(name,if type(value)=="table" then Model.clone(value) else value) end
-            w.error:set("");w.epoch:add(1)
+        local function set_databases(items: {any})
+            set_draft("", {settings=w.drafts:peek()[""].settings, databases=items})
         end
-        local function database(id: string,key: string,value: any)
-            local drafts=Model.clone(w.drafts:peek());local page=w.selected:peek()
-            for _,s in drafts[page].databases do if s.id==id then
-                if key=="readiness" then s.setupPrerequisite.command=value
-                elseif key=="timeout" then s.setupPrerequisite.timeoutSeconds=tonumber(value) or 0 else s[key]=value end
-            end end
-            w.drafts:set(drafts)
+        local function database(id: string, field: string, value: any)
+            local items = Model.edit(w.drafts:peek()[""].databases, id, field, value)
+            if items then set_databases(items) end
         end
         function w.save()
             local key=w.selected:peek();local value=w.drafts:peek()[key];if not value or w.busy:peek() then return end
             if w.invalid:peek()[key] then w.error:set(w.invalid:peek()[key]);return end
-            local sent=Model.clone(value);local p=params(key);p.settings=sent.settings
-            if key=="" then p.databases=sent.databases end
+            local p=params(key);p.settings=value.settings
+            if key=="" then p.databases=value.databases end
             w.busy:set(true);m.saving:set(true);w.error:set("")
             call("SaveWorktreeSettings",p):after(function()
-                w.originals[key]=ui.json.encode(sent);w.busy:set(false);m.saving:set(false);w.fetch(key);m.refresh()
+                w.originals[key]=ui.json.encode(value);w.busy:set(false);m.saving:set(false);w.fetch(key);m.refresh()
             end,function(e: any) w.busy:set(false);m.saving:set(false);w.error:set(Model.message(e)) end)
         end
         local function operation(method: string)
@@ -102,7 +105,7 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
             local key=w.selected:peek();if key=="" then return end
             local p=params(key);p.settings=ui.null;w.busy:set(true)
             call("SaveWorktreeSettings",p):after(function()
-                local drafts=table.clone(w.drafts:peek());drafts[key]=nil;w.drafts:set(drafts);w.originals[key]=nil;w.busy:set(false);w.fetch(key)
+                w.busy:set(false);reload(key)
             end,function(e: any) w.busy:set(false);w.error:set(Model.message(e)) end)
         end
         local function remove()
@@ -124,8 +127,28 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
             local key=w.selected:get();local value=w.drafts:get()[key];local snapshot=w.snapshots:get()[key]
             if not value or not snapshot then return ui.text {"Loading project settings…",color="$text.secondary"} end
             local s=value.settings;local section=w.section:get();local children={}
+            local function change(name: string, value: any)
+                local draft = w.drafts:peek()[key]
+                if not draft then return end
+                local old = draft.settings[name]
+                if old == value or (old == nil and value == "") then return end
+                if type(value) == "table" and ui.json.encode(old) == ui.json.encode(value) then return end
+                local settings = table.clone(draft.settings)
+                settings[name] = value
+                set_draft(key, {settings=settings, databases=draft.databases})
+            end
+            local function preset()
+                local draft = w.drafts:peek()[key]
+                if not draft then return end
+                local settings = table.clone(draft.settings)
+                for name,value in MUUTE do
+                    if settings[name] ~= nil or value ~= "" then settings[name] = value end
+                end
+                set_draft(key, {settings=settings, databases=draft.databases})
+                w.error:set("");w.epoch:add(1)
+            end
             local function field(name: string,label: string,extra: any?)
-                local p=extra or {};p.label=label;p.value=s[name];p.changed=function(v: any) w.change(name,if name=="commandTimeoutSeconds" then tonumber(v) or 0 else v) end
+                local p=extra or {};p.label=label;p.value=s[name];p.changed=function(v: any) change(name,if name=="commandTimeoutSeconds" then tonumber(v) or 0 else v) end
                 table.insert(children,Field(p))
             end
             if section=="overview" then
@@ -152,22 +175,30 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
             elseif section=="env" then
                 field("envProfile","Environment profile")
                 table.insert(children,Button {"Add detected env files",size="sm",tone="secondary",on_click=function()
-                    local list=Model.clone(s.envFiles or {});local seen={};for _,e in list do seen[e.path]=true end
+                    local list=table.clone(w.drafts:peek()[key].settings.envFiles or {});local seen={};for _,e in list do seen[e.path]=true end
                     -- (Copies, as the old app and the engine's default.)
-                    for _,path in snapshot.detectedEnvFiles or {} do if not seen[path] then table.insert(list,{path=path,mode="copy"}) end end;w.change("envFiles",list);w.epoch:add(1)
+                    for _,path in snapshot.detectedEnvFiles or {} do if not seen[path] then table.insert(list,{path=path,mode="copy"}) end end;change("envFiles",list);w.epoch:add(1)
                 end})
+                local function edit_file(i: number, field: string, value: string)
+                    local files = w.drafts:peek()[key].settings.envFiles
+                    if not files[i] or files[i][field] == value then return end
+                    local list = table.clone(files)
+                    list[i] = table.clone(files[i])
+                    list[i][field] = value
+                    change("envFiles",list)
+                end
                 for i,e in s.envFiles or {} do
                     table.insert(children,ui.column {w_full=true,gap="$space.2",
-                        Field {label="Environment file",value=e.path,changed=function(v: string) local list=Model.clone(w.drafts:peek()[key].settings.envFiles);list[i].path=v;w.change("envFiles",list) end},
+                        Field {label="Environment file",value=e.path,changed=function(v: string) edit_file(i,"path",v) end},
                         Mode {label="Environment file handling",value=e.mode,items={{value="follow",label="Follow active checkout"},{value="copy",label="Copy once"},{value="link",label="Link"},{value="skip",label="Skip"}},
-                            changed=function(v: string) local list=Model.clone(w.drafts:peek()[key].settings.envFiles);list[i].mode=v;w.change("envFiles",list) end},
-                        Button {"Remove env file",tone="ghost",size="xs",on_click=function() local list=Model.clone(w.drafts:peek()[key].settings.envFiles);table.remove(list,i);w.change("envFiles",list);w.epoch:add(1) end}})
+                            changed=function(v: string) edit_file(i,"mode",v) end},
+                        Button {"Remove env file",tone="ghost",size="xs",on_click=function() local list=table.clone(w.drafts:peek()[key].settings.envFiles);table.remove(list,i);change("envFiles",list);w.epoch:add(1) end}})
                 end
-                table.insert(children,Button {"Add env file",size="sm",tone="secondary",on_click=function() local list=Model.clone(s.envFiles or {});table.insert(list,{path=".env",mode="copy"});w.change("envFiles",list);w.epoch:add(1) end})
+                table.insert(children,Button {"Add env file",size="sm",tone="secondary",on_click=function() local list=table.clone(w.drafts:peek()[key].settings.envFiles or {});table.insert(list,{path=".env",mode="copy"});change("envFiles",list);w.epoch:add(1) end})
             elseif section=="dependencies" then
-                table.insert(children,Mode {label="Dependencies",value=s.dependencies,items={{value="copy",label="Copy node_modules automatically"},{value="install",label="Install dependencies per worktree"},{value="link",label="Share dependency folders"},{value="skip",label="Let my setup command handle dependencies"}},changed=function(v: string) w.change("dependencies",v) end})
+                table.insert(children,Mode {label="Dependencies",value=s.dependencies,items={{value="copy",label="Copy node_modules automatically"},{value="install",label="Install dependencies per worktree"},{value="link",label="Share dependency folders"},{value="skip",label="Let my setup command handle dependencies"}},changed=function(v: string) change("dependencies",v) end})
                 field("installCommand","Install command",{description=snapshot.detectedInstallCommand or "Detected from the lockfile when empty."})
-                table.insert(children,Field {label="Dependency paths (one per line)",multiline=true,value=table.concat(s.dependencyPaths or {},"\n"),changed=function(v: string) local paths={};for path in string.gmatch(v,"[^\r\n]+") do table.insert(paths,path) end;w.change("dependencyPaths",paths) end})
+                table.insert(children,Field {label="Dependency paths (one per line)",multiline=true,value=table.concat(s.dependencyPaths or {},"\n"),changed=function(v: string) local paths={};for path in string.gmatch(v,"[^\r\n]+") do table.insert(paths,path) end;change("dependencyPaths",paths) end})
             elseif section=="workflow" then
                 -- (The engine finds Muute by its codex-sync tool.)
                 if snapshot.detectedWorkflow=="muute" then
@@ -175,16 +206,16 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
                         ui.column {grow=1,min_w=0,gap="$space.1",
                             ui.text {"Muute workflow",weight="$font.weight.medium",text_size="$font.size.sm"},
                             ui.text {"Prepare environment files, ports and databases with codex-sync.",wrap=true,color="$text.tertiary",text_size="$font.size.xs"}},
-                        Button {"Apply preset",size="sm",tone="secondary",label="Apply Muute worktree preset",disabled=w.busy,on_click=w.preset}})
+                        Button {"Apply preset",size="sm",tone="secondary",label="Apply Muute worktree preset",disabled=w.busy,on_click=preset}})
                 end
                 for _,item in {{"createCommand","Create worktree command"},{"setupCommand","Setup command"},{"activateCommand","Activate command"},{"cleanupCommand","Cleanup command"},{"removeCommand","Remove worktree command"}} do field(item[1],item[2],{multiline=true,code=true}) end
-                table.insert(children,Toggle {label="Run setup commands in the main project folder",value=s.commandsInProject,changed=function(v: boolean) w.change("commandsInProject",v) end})
+                table.insert(children,Toggle {label="Run setup commands in the main project folder",value=s.commandsInProject,changed=function(v: boolean) change("commandsInProject",v) end})
                 -- (The old app's "Command variables" tip.)
                 table.insert(children,ui.text {'Use double quotes around variables: "$branchname" (Git branch), "$worktreename" (folder name), "$worktreepath" (worktree path), "$projectroot" (main project path).',
                     literal=true,wrap=true,color="$text.tertiary",text_size="$font.size.xs"})
             elseif section=="advanced" then
                 field("commandTimeoutSeconds","Command timeout (seconds)")
-                table.insert(children,Mode {label="Service groups",value=s.serviceMode,items={{value="followActive",label="One active service group"},{value="parallel",label="A group per worktree"}},changed=function(v: string) w.change("serviceMode",v) end})
+                table.insert(children,Mode {label="Service groups",value=s.serviceMode,items={{value="followActive",label="One active service group"},{value="parallel",label="A group per worktree"}},changed=function(v: string) change("serviceMode",v) end})
                 local variables={};for k,v in s.variables or {} do table.insert(variables,`{k}={v}`) end;table.sort(variables)
                 table.insert(children,Field {label="Variables (NAME=value, one per line)",multiline=true,value=table.concat(variables,"\n"),changed=function(v: string)
                     -- (A line Save can't keep stops Save, as the old app's did.)
@@ -198,7 +229,7 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
                             vars[k]=x
                         end
                     end end
-                    w.flag(key,bad);w.change("variables",vars)
+                    w.flag(key,bad);change("variables",vars)
                 end})
             elseif section=="databases" then
                 if key~="" then table.insert(children,ui.text {"Shared databases are configured on Project defaults.",color="$text.secondary",wrap=true})
@@ -211,10 +242,10 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
                             Toggle {label="Restart database on failure",value=db.restartOnFailure,changed=function(v: boolean) database(db.id,"restartOnFailure",v) end},
                             Field {label="Readiness command",value=db.setupPrerequisite.command,changed=function(v: string) database(db.id,"readiness",v) end},
                             Field {label="Readiness timeout (seconds)",value=db.setupPrerequisite.timeoutSeconds,changed=function(v: string) database(db.id,"timeout",v) end},
-                            Button {"Remove database",size="xs",tone="ghost",on_click=function() local d=Model.clone(w.drafts:peek());for i,x in d[key].databases do if x.id==db.id then table.remove(d[key].databases,i);break end end;w.drafts:set(d);w.epoch:add(1) end}})
+                            Button {"Remove database",size="xs",tone="ghost",on_click=function() local d=table.clone(w.drafts:peek()[key].databases);for i,x in d do if x.id==db.id then table.remove(d,i);break end end;set_databases(d);w.epoch:add(1) end}})
                     end
                     table.insert(children,Button {"Add database",size="sm",on_click=function()
-                        local d=Model.clone(w.drafts:peek());table.insert(d[key].databases,{id=`database-{os.time()}-{#d[key].databases+1}`,name="Database",command="",directory="",restartOnFailure=false,setupPrerequisite={command="",timeoutSeconds=120}});w.drafts:set(d);w.epoch:add(1)
+                        local d=table.clone(w.drafts:peek()[key].databases);table.insert(d,{id=`database-{os.time()}-{#d+1}`,name="Database",command="",directory="",restartOnFailure=false,setupPrerequisite={command="",timeoutSeconds=120}});set_databases(d);w.epoch:add(1)
                     end})
                 end
             elseif section=="services" then
@@ -230,12 +261,14 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
                         w.busy:set(false);w.fetch(key);m.refresh()
                     end,function(e: any) w.busy:set(false);w.error:set(Model.message(e)) end)
                 end}) end
-                table.insert(children,ServiceEditor(services,function() w.fetch(key) end))
+                table.insert(children,ServiceEditor {model=services,kind="services",on_saved=function() w.fetch(key) end})
             end
             return ui.column {w_full=true,gap="$space.3",table.unpack(children)}
         end
-        function w.View(): Node
-            return ui.column {w_full=true,gap="$space.3",
+        local function disabled() return not changed:get() end
+        return Settings.Section {title="Worktrees and services",
+            description="How Zeron prepares this project's checkouts and runs its services. Project defaults apply to every worktree without settings of its own.",
+            ui.column {id="project-setup",w_full=true,gap="$space.3",
                 Dropdown {value=w.selected,label="Worktree settings page",width=440,items=function()
                     local list={{value="",label="Project defaults"}};local root=w.snapshots:get()[""]
                     for _,entry in (root and root.worktrees) or {} do if entry.path~=context.root then table.insert(list,{value=entry.path,label=`{entry.branch} — {entry.path}`}) end end;return list
@@ -249,12 +282,13 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
                             hover={bg="$hover"},on_click=function() w.section:set(item[1]) end,
                             ui.text {item[2],text_size="$font.size.sm"}}
                     end)},
-                    ui.presence(function() return `{w.selected:get()}:{w.section:get()}:{w.epoch:get()}` end,function() return form() end,fm.swap {grow=1,min_w=0})},
+                    ui.presence(function() return `{w.selected:get()}:{w.section:get()}:{w.epoch:get()}` end,form,fm.swap {grow=1,min_w=0})},
                 Dialog {open=w.remove,title="Remove worktree?",tone="danger",body="Services stop first, then the saved cleanup workflow runs. The Git branch and archived conversation history are kept.",
                     confirm={label="Remove worktree",on_click=remove},Checkbox {value=w.force,label="Discard uncommitted changes"}},
                 Dialog {open=w.log_open,title="Worktree setup log",size="lg",ui.scroll {w_full=true,h=360,ui.text {function() return w.log:get() end,font="$font.mono",wrap=true,text_size="$font.size.sm"}}},
-            }
-        end
-        return w
-    end
+                ui.row {w_full=true,justify="end",gap="$space.2",px=Settings.inset(),
+                    Button {"Revert",tone="secondary",size="sm",disabled=disabled,on_click=function() reload(w.selected:peek()) end},
+                    Button {"Save",size="sm",busy=w.busy,disabled=disabled,on_click=w.save}},
+            }}
+    end)
 end

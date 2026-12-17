@@ -1892,67 +1892,66 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			end
 			-- (PR Review) The chat's own review of the change: each finding
 			-- on its line, to fix, ask about, put in your review or dismiss.
-			if review and review.findings then
-				for _, f in review.findings() do
-					if f.path == path and f.key == key then
-						local where = `{path}:{f.line}`
-						local lang = string.match(path, "%.(%w+)$")
-						local said_as = if f.title ~= "" then `**{f.title}**\n\n{f.body}` else f.body
-						table.insert(out, {
-							kind = `note:{f.uid}`,
-							build = function(ctx: git.BlockCtx): Node
-								return ui.div {
-									class = "github-thread",
-									w_full = true,
-									Inline.Note {
-										inset = ctx.inset,
-										joined = ctx.joined,
-										from = T.s("review.note_from", { severity = T.s(`review.severity.{f.severity}`) }),
-										body = said_as,
-										actions = {
-											{
-												label = T.s("review.fix"),
-												primary = true,
-												on_click = function()
-													review.fix({ where = where, snippet = code_at(path, key), lang = lang, comments = { { login = "agent review", body = said_as } } })
-													review.dismiss(f.uid)
-												end,
-											},
-											{
-												label = T.s("review.note_ask"),
-												on_click = function()
-													review.queue({ question = T.s("review.note_question", { title = if f.title ~= "" then f.title else f.body }), where = where, snippet = code_at(path, key), lang = lang })
-												end,
-											},
-											{
-												label = T.s("review.note_add"),
-												on_click = function()
-													add_draft({
-														path = path,
-														key = key,
-														line = f.line,
-														side = if string.sub(key, 1, 1) == "o" then "LEFT" else "RIGHT",
-														where = where,
-														body = said_as,
-													})
-													review.dismiss(f.uid)
-												end,
-											},
-											{
-												label = T.s("review.note_dismiss"),
-												on_click = function()
-													review.dismiss(f.uid)
-												end,
-											},
+			local at = `{path}|{key}`
+			local notes = review and review.notes and review.notes:get().lines[at]
+			if notes then
+				for _, f in notes do
+					local where = `{path}:{f.line}`
+					local lang = string.match(path, "%.(%w+)$")
+					local said_as = if f.title ~= "" then `**{f.title}**\n\n{f.body}` else f.body
+					table.insert(out, {
+						kind = `note:{f.uid}`,
+						build = function(ctx: git.BlockCtx): Node
+							return ui.div {
+								class = "github-thread",
+								w_full = true,
+								Inline.Note {
+									inset = ctx.inset,
+									joined = ctx.joined,
+									from = T.s("review.note_from", { severity = T.s(`review.severity.{f.severity}`) }),
+									body = said_as,
+									actions = {
+										{
+											label = T.s("review.fix"),
+											primary = true,
+											on_click = function()
+												review.fix({ where = where, snippet = code_at(path, key), lang = lang, comments = { { login = "agent review", body = said_as } } })
+												review.dismiss(f.uid)
+											end,
+										},
+										{
+											label = T.s("review.note_ask"),
+											on_click = function()
+												review.queue({ question = T.s("review.note_question", { title = if f.title ~= "" then f.title else f.body }), where = where, snippet = code_at(path, key), lang = lang })
+											end,
+										},
+										{
+											label = T.s("review.note_add"),
+											on_click = function()
+												add_draft({
+													path = path,
+													key = key,
+													line = f.line,
+													side = if string.sub(key, 1, 1) == "o" then "LEFT" else "RIGHT",
+													where = where,
+													body = said_as,
+												})
+												review.dismiss(f.uid)
+											end,
+										},
+										{
+											label = T.s("review.note_dismiss"),
+											on_click = function()
+												review.dismiss(f.uid)
+											end,
 										},
 									},
-								}
-							end,
-						})
-					end
+								},
+							}
+						end,
+					})
 				end
 			end
-			local at = `{path}|{key}`
 			if composing:get() == at then
 				local number = tonumber(string.sub(key, 2)) :: number
 				local side = if string.sub(key, 1, 1) == "o" then "LEFT" else "RIGHT"
@@ -2737,7 +2736,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 						if state == "done"
 							then ui.text {
 								function(): string
-									return T.s("review.notes", { n = #review.findings() })
+									return T.s("review.notes", { n = review.notes:get().count })
 								end,
 								text_size = "$font.size.sm",
 								color = "$text.tertiary",

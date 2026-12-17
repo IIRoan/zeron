@@ -9,13 +9,7 @@
 local Project = require("./fork_project")
 
 return function(zeron: any)
-	local M = {}
-	local models: { [string]: any } = {}
-
-	M.message = Project.message
-	function M.context(session: string?, project: string?): any?
-		return Project.context(zeron, session, project)
-	end
+	local M = Project.environment(zeron)
 
 	-- A count of seconds as the person says it: "3 h 20 min", "5 min".
 	function M.duration(seconds: number?): string
@@ -46,10 +40,7 @@ return function(zeron: any)
 		return `Failed · exit code {result.exitCode}`
 	end
 
-	function M.get(context: any): any
-		if models[context.key] then
-			return models[context.key]
-		end
+	function M.create(context: any): any
 		local key = context.key
 		local m: any = {
 			context = context,
@@ -66,13 +57,30 @@ return function(zeron: any)
 			ran = ui.state(`windows-vm.{key}.ran`, nil :: any),
 			capturing = false,
 		}
-		models[key] = m
 		-- A late screenshot or diagnostic must not repopulate a disconnected VM.
 		local revision = 0
-		local function begin(action: string)
+		local function clear_session()
+			revision += 1
+			m.screen:set(nil)
+			m.health:set(nil)
+		end
+
+		local function begin(action: string): boolean
+			if m.busy:peek() ~= "" then return false end
 			m.busy:set(action)
 			m.invalidate()
 			m.error:set("")
+			return true
+		end
+
+		local function failed(err: any)
+			m.busy:set("")
+			m.error:set(Project.message(err))
+		end
+
+		local function refresh_after_error(err: any)
+			failed(err)
+			m.refresh()
 		end
 
 		function m.call(method: string, params: any?): any
@@ -91,10 +99,7 @@ return function(zeron: any)
 		end
 
 		function m.share_clipboard(enabled: boolean)
-			if m.busy:peek() ~= "" then
-				return
-			end
-			begin("clipboard")
+			if not begin("clipboard") then return end
 			zeron.service(context.scope.device):call("clipboard", { enabled = enabled }):after(function(reply: any)
 				local previous = m.reply:peek()
 				if previous then
@@ -105,11 +110,7 @@ return function(zeron: any)
 				end
 				m.busy:set("")
 				m.refresh()
-			end, function(err: any)
-				m.busy:set("")
-				m.error:set(M.message(err))
-				m.refresh()
-			end)
+			end, refresh_after_error)
 		end
 
 		-- The VM's state: "none" (not this project's), "checking",
@@ -126,48 +127,28 @@ return function(zeron: any)
 			return tostring(r.vm.state or "unavailable")
 		end
 
-		function m.save(settings: any, done: (() -> ())?)
-			if m.busy:peek() ~= "" then
-				return
-			end
-			begin("save")
-			local params = table.clone(settings)
-			params.enabled = true
+		local function configure(params: any, done: (() -> ())?)
+			if not begin(if params.enabled then "save" else "disconnect") then return end
 			m.call("SetProjectWindowsVm", params):after(function(reply: any)
 				m.busy:set("")
 				m.reply:set(reply)
-				if done then
-					done()
-				end
-			end, function(err: any)
-				m.busy:set("")
-				m.error:set(M.message(err))
-			end)
+				if done then done() end
+			end, failed)
+		end
+
+		function m.save(settings: any, done: (() -> ())?)
+			local params = table.clone(settings)
+			params.enabled = true
+			configure(params, done)
 		end
 
 		function m.disconnect()
-			if m.busy:peek() ~= "" then
-				return
-			end
-			begin("disconnect")
-			m.call("SetProjectWindowsVm", { enabled = false }):after(function(reply: any)
-				m.busy:set("")
-				m.reply:set(reply)
-				revision += 1
-				m.screen:set(nil)
-				m.health:set(nil)
-			end, function(err: any)
-				m.busy:set("")
-				m.error:set(M.message(err))
-			end)
+			configure({ enabled = false }, clear_session)
 		end
 
 		-- start, stop, view, exec, launch: one at a time.
 		function m.control(action: string, command: string?)
-			if m.busy:peek() ~= "" then
-				return
-			end
-			begin(action)
+			if not begin(action) then return end
 			m.call("ControlProjectWindowsVm", { action = action, command = command or ui.null }):after(function(reply: any)
 				m.busy:set("")
 				if reply.settings ~= nil or reply.vm ~= nil then
@@ -176,17 +157,9 @@ return function(zeron: any)
 				if action == "exec" or action == "launch" then
 					m.ran:set({ kind = action, command = command or "", result = reply.result })
 				end
-				if action == "stop" then
-					revision += 1
-					m.health:set(nil)
-					m.screen:set(nil)
-				end
+				if action == "stop" then clear_session() end
 				m.refresh()
-			end, function(err: any)
-				m.busy:set("")
-				m.error:set(M.message(err))
-				m.refresh()
-			end)
+			end, refresh_after_error)
 		end
 
 		-- The screen now: the host keeps the picture (`host:` src), replaced
@@ -207,7 +180,7 @@ return function(zeron: any)
 			end, function(err: any)
 				m.capturing = false
 				if started ~= revision then return end
-				m.screen_error:set(M.message(err))
+				m.screen_error:set(Project.message(err))
 			end)
 		end
 
@@ -228,7 +201,7 @@ return function(zeron: any)
 			end, function(err: any)
 				m.reading:set(false)
 				if started ~= revision then return end
-				m.error:set(M.message(err))
+				m.error:set(Project.message(err))
 			end)
 		end
 
