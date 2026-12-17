@@ -1170,10 +1170,20 @@ impl AgentAccounts {
     }
 
     async fn revive_claude_slot(&self, slot: Slot) -> Result<Slot, EngineError> {
-        let fresh_for = slot
-            .credentials
-            .get("claudeAiOauth")
-            .and_then(|oauth| oauth.get("expiresAt"))
+        let oauth = &slot.credentials["claudeAiOauth"];
+        // Claude Code leaves the slot in place when it ends a login.
+        // Never replace a live login with an empty one.
+        if ["accessToken", "refreshToken"]
+            .iter()
+            .all(|key| oauth[*key].as_str().is_none_or(str::is_empty))
+        {
+            return Err(EngineError::Other(format!(
+                "The saved Claude login for {} is signed out. Sign in again before switching.",
+                slot.profile.email
+            )));
+        }
+        let fresh_for = oauth
+            .get("expiresAt")
             .and_then(|v| v.as_i64())
             .filter(|ms| *ms > 0)
             .map(|ms| ms - now_ms());

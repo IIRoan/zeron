@@ -1037,7 +1037,7 @@ async fn bundled_plugin_off_choice_survives_engine_restart_before_app_registrati
     let shipped = f.data.join("app-plugins");
     std::fs::create_dir_all(&shipped).unwrap();
     write_plugin(&shipped, "git", serde_json::json!({ "permissions": ["ui.add"] }), None);
-    call(&f.plugins, methods::SET_BUILTIN_PLUGINS, serde_json::json!({ "dir": shipped })).await.unwrap();
+    call(&f.plugins, methods::SET_BUILTIN_PLUGINS, serde_json::json!({ "dir": shipped, "dev": true })).await.unwrap();
     call(&f.plugins, methods::SET_PLUGIN_OFF, serde_json::json!({ "id": "git", "off": true })).await.unwrap();
     call(&f.plugins, methods::NEW_PLUGIN, serde_json::json!({ "id": "removed-own", "name": "Mine" })).await.unwrap();
     std::fs::remove_dir_all(f.plugins.plugins_dir().join("removed-own")).unwrap();
@@ -1046,7 +1046,7 @@ async fn bundled_plugin_off_choice_survives_engine_restart_before_app_registrati
     // A scan/watch can run before the desktop supplies its app directory.
     assert!(call(&restarted, methods::LIST_PLUGINS, serde_json::json!({})).await.unwrap()["plugins"].as_array().unwrap().is_empty());
     assert!(!lock(&restarted.inner.state).own.contains("removed-own"));
-    call(&restarted, methods::SET_BUILTIN_PLUGINS, serde_json::json!({ "dir": shipped })).await.unwrap();
+    call(&restarted, methods::SET_BUILTIN_PLUGINS, serde_json::json!({ "dir": shipped, "dev": true })).await.unwrap();
     assert_eq!(item(&restarted, "git").await["status"], "off");
 
     // Once registration is complete, genuinely removed choices still go.
