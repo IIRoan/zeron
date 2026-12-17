@@ -31,17 +31,7 @@ class SyncTests(unittest.TestCase):
         self.git(self.repo, "tag", "v1")
         fork_lines = LINES.copy()
         fork_lines[1] = "line 2, the fork's\n"
-        self.write({"apps/zgx/plugins-fork/fork_project.luau": "project\n",
-                    "apps/zgx/plugins-fork/zeron-git/ui/context_menu.luau": "menu\n",
-                    "apps/zgx/plugins-fork/project-services/ui/context_menu.luau": "menu\n",
-                    **{f"apps/zgx/plugins-fork/{plugin}/fork_project.luau": "project\n"
-                       for plugin in ("project-services", "project-sandbox", "windows-vm")},
-                    "apps/zgx/plugins-fork/fork_sdk.luau": "fork sdk\n",
-                    "apps/zgx/plugins-fork/fork_motion.luau": "motion\n",
-                    "apps/zgx/plugins-fork/plug/zeron.luau": "sdk 1\n",
-                    "apps/zgx/plugins-fork/plug/fork_sdk.luau": "fork sdk\n",
-                    "apps/zgx/plugins-fork/plug/ui/fork_motion.luau": "motion\n",
-                    "apps/zgx/plugins-fork/plug/shell.luau": "".join(fork_lines),
+        self.write({"apps/zgx/plugins-fork/plug/shell.luau": "".join(fork_lines),
                     "apps/zgx/plugins-fork/plug/menu.luau":
                         'local Icon = require("@ds/icon")\n' + "".join(fork_lines),
                     "apps/zgx/plugins-fork/upstream-copies.txt":
@@ -88,20 +78,6 @@ class SyncTests(unittest.TestCase):
     def fork_file(self, name):
         return (self.repo / "apps/zgx/plugins-fork" / name).read_text()
 
-    def test_shared_files_are_checked_and_refreshed(self):
-        self.write({"apps/zgx/plugins-fork/zeron-git/ui/context_menu.luau": "new menu\n",
-                    "apps/zgx/plugins-fork/fork_project.luau": "new project\n"})
-        result = self.sync("--check")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("project-services/ui/context_menu.luau", result.stdout)
-        self.assertEqual(self.fork_file("project-services/ui/context_menu.luau"), "menu\n")
-        result = self.sync()
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertEqual(self.fork_file("project-services/ui/context_menu.luau"), "new menu\n")
-        for plugin in ("project-services", "project-sandbox", "windows-vm"):
-            self.assertEqual(self.fork_file(f"{plugin}/fork_project.luau"), "new project\n")
-        self.assertEqual(self.sync("--check").returncode, 0)
-
     def test_upstream_change_is_merged_into_the_copies_and_rerun_is_a_noop(self):
         v2 = self.release(8, "line 9, upstream's\n", sdk="sdk 2\n")
         result = self.sync("--to", v2)
@@ -112,7 +88,7 @@ class SyncTests(unittest.TestCase):
         menu = self.fork_file("plug/menu.luau")
         self.assertIn('require("@ds/text")', menu)
         self.assertNotIn("@self/", menu)
-        self.assertEqual(self.fork_file("plug/zeron.luau"), "sdk 2\n")
+        self.assertFalse((self.repo / "apps/zgx/plugins-fork/plug/zeron.luau").exists())
         self.assertIn(v2, self.fork_file("upstream-copies.txt"))
         self.assertNotIn(self.v1, self.fork_file("upstream-copies.txt"))
         self.assertEqual(self.git(self.repo, "diff", "--name-only"), "")  # all staged

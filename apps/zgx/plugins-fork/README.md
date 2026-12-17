@@ -21,10 +21,15 @@ implementation); agents use the same through MCP (`service_*`, `sandbox_*`,
 
 ## The SDK and the fork's addition
 
-A plugin that uses the SDK carries `zeron.luau`, a byte-for-byte copy of
-upstream's `plugins-sdk/zeron.luau`. Plugins using the fork API also carry
-`fork_sdk.luau`, a copy of
-`plugins-fork/fork_sdk.luau` (`src/plugins/fork_tests.rs` checks both):
+Each shared module has one source file. Each row of `shared-files.txt`
+names that file relative to `apps/zgx`, then the plugin directories where
+it ships. The release bundler copies the files into independent snapshots.
+The engine hashes the same files at their destination paths. The shell
+tests use those snapshots too.
+
+For local plugin development, run the bundler below with a fresh resources
+directory and load the plugin from its `plugins-builtin/` directory.
+Plugins that use the fork API load both SDK modules together.
 
 ```lua
 local zeron = require("./fork_sdk")(require("./zeron")("my-plugin"), "my-plugin")
@@ -43,14 +48,12 @@ snapshots belong to a checkout, while editor state belongs to a session.
 
 Edit `zeron-git/ui/context_menu.luau` for the Wayland menu used by Git and
 Services. Only Git's copy participates in the upstream three-way merge.
-Run `python3 scripts/sync-zgx-fork.py` from the repository root to update
-and stage the plugin copies. Use `--check` to verify them without writing.
+Run `python3 scripts/tests/test_fork_package.py` from the repository root
+to check the staged files against the engine inventory.
 
 ## Motion
 
-Each plugin except PR Review carries `fork_motion.luau`, a copy of
-`plugins-fork/fork_motion.luau` (Linux Workbench's in its `ui/`; the same
-test checks them). Whatever moves content uses it, so it moves as Zeron's
+Each plugin except PR Review carries `fork_motion.luau`. Whatever moves content uses it, so it moves as Zeron's
 own lists and panels do (`@ds/motion`'s pace and ease, and Reduce motion):
 
 - `fm.each(list, key, build, opts)`: a keyed list whose rows slide to new

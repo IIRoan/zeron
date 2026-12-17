@@ -17,6 +17,7 @@ fn mount(script: &str, shared: bool) -> (tempfile::TempDir, TestApp) {
     for theme in std::fs::read_dir(ui.join("ds/themes")).unwrap().flatten() {
         std::fs::copy(theme.path(), themes.join(theme.file_name())).unwrap();
     }
+    std::fs::copy(project.join("plugins-fork/fork_project.luau"), root.path().join("fork_project.luau")).unwrap();
     std::fs::copy(project.join("plugins-fork/project-sandbox/model.luau"), root.path().join("sandbox.luau")).unwrap();
     for name in ["git_changes.luau", "context_menu.luau"] {
         std::fs::copy(project.join("plugins-fork/zeron-git/ui").join(name), root.path().join(name)).unwrap();

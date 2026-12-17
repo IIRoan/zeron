@@ -102,8 +102,7 @@ if ! $from_run && ! $trial; then
   fi
   git add -- docs/releases/changelog.json
 fi
-# The app (apps/zgx): git leaves its plugins' copies of upstream files, their SDK
-# copies and its zgx fork as they were; carry the release into them too.
+# Carry upstream changes into the app's customized plugin files and zgx fork.
 beta_ok=true
 sync=(python3 scripts/sync-zgx-fork.py --to "$target")
 if [[ -d apps/zgx/plugins-fork ]]; then

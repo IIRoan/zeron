@@ -10,8 +10,6 @@ scripts/update-upstream.sh runs this after merging a release:
   commit. A conflict is left as git leaves one: markers in the file and its
   three versions in the index, so git status lists it and git commit waits
   for `git add` (`git checkout -m <file>` starts it over).
-* Shared plugin files are refreshed from apps/zgx/plugins-sdk and
-  apps/zgx/plugins-fork.
 * If upstream's zgx pin in apps/zgx/Cargo.toml isn't in the zgx fork's
   commit, the fork's branch is rebased onto it (the old commit kept as
   backup/<branch>-<commit>), Cargo.toml's [patch] takes the new commit and
@@ -33,16 +31,6 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "apps/zgx"
 FORK = APP / "plugins-fork"
 MANIFEST = FORK / "upstream-copies.txt"
-SDK = {"zeron.luau": APP / "plugins-sdk/zeron.luau",
-       "fork_sdk.luau": FORK / "fork_sdk.luau",
-       "fork_motion.luau": FORK / "fork_motion.luau"}
-# Only the canonical menu participates in upstream merges. These copies
-# travel inside independent plugin bundles, just like the SDK.
-SHARED = {
-    "zeron-git/ui/context_menu.luau": ["project-services/ui/context_menu.luau"],
-    "fork_project.luau": [f"{plugin}/fork_project.luau"
-                          for plugin in ("project-services", "project-sandbox", "windows-vm")],
-}
 MARKER = re.compile(rb"^(<{7}|>{7}) ", re.M)
 
 
@@ -139,32 +127,6 @@ def sync_copies(to, report):
         lines[index] = lines[index][:lines[index].rindex(base)] + to
     MANIFEST.write_text("\n".join(lines) + "\n")
     git("add", "--", rel(MANIFEST), *map(rel, clean))
-
-
-def shared_files():
-    for name, canonical in SDK.items():
-        yield canonical, sorted(FORK.glob(f"*/**/{name}"))
-    for source, targets in SHARED.items():
-        yield FORK / source, [FORK / target for target in targets]
-
-
-def refresh_shared(report):
-    changed = []
-    for canonical, copies in shared_files():
-        if not canonical.is_file():
-            report["problems"].append(f"{rel(canonical)}: missing shared file")
-            continue
-        data = canonical.read_bytes()
-        if MARKER.search(data):
-            report["problems"].append(f"{rel(canonical)} has conflict markers: resolve it, then run this again")
-            continue
-        for copy in copies:
-            if not copy.is_file() or copy.read_bytes() != data:
-                copy.write_bytes(data)
-                changed.append(copy)
-    if changed:
-        git("add", "--", *map(rel, changed))
-        report["sdk"] = [str(p.relative_to(FORK)) for p in changed]
 
 
 def zgx_patch(report):
@@ -315,14 +277,6 @@ def refresh_lock(report):
 
 
 def check(report):
-    for canonical, copies in shared_files():
-        if not canonical.is_file():
-            report["problems"].append(f"{rel(canonical)}: missing shared file")
-            continue
-        data = canonical.read_bytes()
-        for copy in copies:
-            if not copy.is_file() or copy.read_bytes() != data:
-                report["problems"].append(f"{rel(copy)}: out of sync with {rel(canonical)}")
     for _, copy, upstream, base in entries():
         path = FORK / copy
         if not re.fullmatch(r"[0-9a-f]{40}", base) or upstream_file(base, upstream) is None:
@@ -347,7 +301,7 @@ def check(report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--to", help="the upstream commit just merged (a tag, branch or SHA); "
-                                     "without it, only the shared plugin files and the zgx fork are synced")
+                                     "without it, only the zgx fork is synced")
     parser.add_argument("--zgx-branch", default="zeron-fork", help="the zgx fork's branch (default: zeron-fork)")
     parser.add_argument("--check", action="store_true", help="only verify")
     args = parser.parse_args()
@@ -359,15 +313,12 @@ def main():
             to = git("rev-parse", "--verify", f"{args.to}^{{commit}}")
             sync_copies(to, report)
             print(f"Fork plugin copies: synced to upstream {describe(to)} ({to[:12]})")
-        refresh_shared(report)
         lock = APP / "Cargo.lock"
         if sync_zgx(args.zgx_branch, report) or (lock.exists() and unmerged(lock)
                                                   and not unmerged(APP / "Cargo.toml")):
             refresh_lock(report)
     for copy in report["merged"]:
         print(f"  merged upstream's changes: {copy}")
-    if report.get("sdk"):
-        print("  Shared plugin files refreshed: " + ", ".join(report["sdk"]))
     for key in ("zgx", "zgx_commits", "lock"):
         if report.get(key):
             print(f"  {report[key]}" if key != "zgx_commits" else f"  fork commits carried:\n{report[key]}")

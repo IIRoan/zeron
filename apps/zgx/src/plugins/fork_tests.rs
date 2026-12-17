@@ -25,9 +25,27 @@ fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins-fork")
 }
 
+/// Exercise the same self-contained snapshots the installer ships. Each
+/// test thread owns its temporary resources until its last window closes.
+fn bundled(id: &str) -> PathBuf {
+    thread_local! {
+        static RESOURCES: tempfile::TempDir = {
+            let root = tempfile::tempdir().unwrap();
+            let result = std::process::Command::new("python3")
+                .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/bundle-fork-plugins.py"))
+                .args(["--apply", "--resources"])
+                .arg(root.path())
+                .output().unwrap();
+            assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+            root
+        };
+    }
+    RESOURCES.with(|root| root.path().join("plugins-builtin").join(id))
+}
+
 /// A fork plugin as the bridge lists a bundled one.
 fn fork(id: &str) -> Item {
-    let dir = dir().join(id);
+    let dir = bundled(id);
     let manifest: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("zeron-plugin.json")).unwrap()).unwrap();
     Item {
@@ -56,18 +74,14 @@ fn every_fork_plugin_loads_into_the_shell() {
         assert!(said.is_empty(), "{id} reported problems: {said:?}");
     }
     // (One that fails as it loads is told: this test would see it.)
-    let broken = std::env::temp_dir().join(format!("zeron-fork-broken-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&broken);
-    std::fs::create_dir_all(&broken).unwrap();
-    for name in ["zeron-plugin.json", "zeron.luau", "fork_sdk.luau", "fork_motion.luau", "fork_project.luau", "model.luau", "settings.luau", "view.luau"] {
-        std::fs::copy(dir().join("project-sandbox").join(name), broken.join(name)).unwrap();
-    }
+    let broken = tempfile::tempdir().unwrap();
+    let broken = broken.path();
+    std::fs::copy(bundled("project-sandbox").join("zeron.luau"), broken.join("zeron.luau")).unwrap();
     std::fs::write(broken.join("init.luau"), "local zeron = require(\"./zeron\")(\"project-sandbox\")\nerror(\"boom\")\n").unwrap();
     let mut item = fork("project-sandbox");
     item.json["snapshot"] = json!(broken);
     let said = problems(vec![item]);
     assert!(said.iter().any(|(_, words)| words.contains("boom")), "a broken plugin wasn't told: {said:?}");
-    let _ = std::fs::remove_dir_all(broken);
 }
 
 /// The Linux Workbench replaces eight of Zeron's screens with the fork's
@@ -120,33 +134,6 @@ fn chat_usage_keeps_project_identity_and_shows_delegation_details() {
     assert!(shows(&mut app, "Atlas · docs"), "{}", app.tree());
     assert!(shows(&mut app, "Check the code samples"), "{}", app.tree());
     assert_eq!(app.error(), None);
-}
-
-/// Independent packages carry only the shared modules they use.
-/// Refresh the copies with scripts/sync-zgx-fork.py.
-#[test]
-fn fork_plugins_carry_the_sdk_and_its_fork_addition() {
-    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins-sdk/zeron.luau");
-    let check = |copy: &Path, source: &Path| {
-        assert!(std::fs::read(copy).unwrap() == std::fs::read(source).unwrap(), "stale {}", copy.display());
-    };
-    for id in FORK_PLUGINS {
-        let plugin = dir().join(id);
-        if *id == "linux-workbench" {
-            check(&plugin.join("ui/fork_motion.luau"), &dir().join("fork_motion.luau"));
-            continue;
-        }
-        check(&plugin.join("zeron.luau"), &sdk);
-        if *id != "pr-review" {
-            for name in ["fork_sdk.luau", "fork_motion.luau"] {
-                check(&plugin.join(name), &dir().join(name));
-            }
-        }
-        if matches!(*id, "windows-vm" | "project-services" | "project-sandbox") {
-            check(&plugin.join("fork_project.luau"), &dir().join("fork_project.luau"));
-        }
-    }
-    check(&dir().join("project-services/ui/context_menu.luau"), &dir().join("zeron-git/ui/context_menu.luau"));
 }
 
 /// `script` run in a window of its own, the named fork files beside it: it
@@ -575,17 +562,10 @@ type Calls = std::rc::Rc<std::cell::RefCell<Vec<(String, serde_json::Value)>>>;
 /// `zeron.open` among them, as "open").
 fn mount(
     plugin: &str,
-    files: &[&str],
     view: &str,
     reply: impl Fn(&str, &serde_json::Value) -> serde_json::Value + 'static,
 ) -> (TestApp, Calls) {
-    let root = std::env::temp_dir().join(format!("zeron-fork-view-{plugin}-{}-{}", std::process::id(), rand_suffix()));
-    std::fs::create_dir_all(&root).unwrap();
-    for name in files {
-        // (A file in a folder of its own, as project-services' ui/dialog.luau.)
-        std::fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
-        std::fs::copy(dir().join(plugin).join(name), root.join(name)).unwrap();
-    }
+    let root = bundled(plugin);
     let entry = root.join("app.luau");
     std::fs::write(
         &entry,
@@ -667,8 +647,7 @@ fn running_services_show_checkouts_and_stop_only_the_selected_run() {
             "run":{"serviceId":"db","status":"running","readiness":"ready","terminal":{"id":"db"}}}
     ])));
     let rows=inventory.clone();
-    let files=["fork_sdk.luau","fork_motion.luau","fork_project.luau","model.luau","running_model.luau","running.luau"];
-    let (mut app,calls)=mount("project-services",&files,"running",move |method,params| {
+    let (mut app,calls)=mount("project-services","running",move |method,params| {
         if method=="StopActiveProjectService" {
             rows.borrow_mut().as_array_mut().unwrap().retain(|r| r["run"]["terminal"]["id"]!=params["terminalId"]);
         }
@@ -700,8 +679,6 @@ fn running_services_show_checkouts_and_stop_only_the_selected_run() {
     assert_eq!(app.error(),None);
 }
 
-const SANDBOX_FILES: &[&str] = &["fork_sdk.luau", "fork_motion.luau", "fork_project.luau", "model.luau", "settings.luau", "view.luau"];
-
 fn sandbox_on() -> serde_json::Value {
     json!({
         "available": true,
@@ -718,7 +695,7 @@ fn sandbox_on() -> serde_json::Value {
 
 #[test]
 fn the_sandbox_tab_says_off_and_offers_to_set_it_up() {
-    let (mut app, calls) = mount("project-sandbox", SANDBOX_FILES, "view", |method, _| match method {
+    let (mut app, calls) = mount("project-sandbox", "view", |method, _| match method {
         "GetProjectSandbox" => json!({ "available": true, "sandbox": null, "build": { "running": false, "log": "" },
             "suggestedConfig": "/work/atlas/.devcontainer/devcontainer.json" }),
         _ => json!({}),
@@ -738,7 +715,7 @@ fn the_sandbox_tab_says_off_and_offers_to_set_it_up() {
 
 #[test]
 fn the_sandbox_tab_shows_its_container_and_rebuilds_only_when_asked_twice() {
-    let (mut app, calls) = mount("project-sandbox", SANDBOX_FILES, "view", |method, params| match method {
+    let (mut app, calls) = mount("project-sandbox", "view", |method, params| match method {
         "GetProjectSandbox" => sandbox_on(),
         "SetProjectSandbox" => {
             assert_eq!(params["enabled"], true);
@@ -769,7 +746,7 @@ fn the_sandbox_tab_shows_its_container_and_rebuilds_only_when_asked_twice() {
 
 #[test]
 fn the_sandbox_settings_refuse_a_relative_config_and_send_what_the_form_says() {
-    let (mut app, calls) = mount("project-sandbox", SANDBOX_FILES, "settings", |method, _| match method {
+    let (mut app, calls) = mount("project-sandbox", "settings", |method, _| match method {
         "GetProjectSandbox" => json!({ "available": true, "sandbox": null, "build": { "running": false, "log": "" },
             "suggestedConfig": "/work/atlas/.devcontainer/devcontainer.json" }),
         "SetProjectSandbox" => sandbox_on(),
@@ -796,11 +773,9 @@ fn the_sandbox_settings_refuse_a_relative_config_and_send_what_the_form_says() {
     assert_eq!(sent["shareGithub"], false);
 }
 
-const VM_FILES: &[&str] = &["fork_sdk.luau", "fork_motion.luau", "fork_project.luau", "model.luau", "settings.luau", "view.luau"];
-
 #[test]
 fn the_vm_tab_offers_to_connect_a_project_that_has_none() {
-    let (mut app, calls) = mount("windows-vm", VM_FILES, "view", |method, _| match method {
+    let (mut app, calls) = mount("windows-vm", "view", |method, _| match method {
         "GetProjectWindowsVm" => json!({ "available": true, "settings": null, "vm": null, "result": null }),
         _ => json!({}),
     });
@@ -814,7 +789,7 @@ fn the_vm_tab_offers_to_connect_a_project_that_has_none() {
 
 #[test]
 fn the_vm_settings_connect_the_ports_the_form_says() {
-    let (mut app, calls) = mount("windows-vm", VM_FILES, "settings", |method, _| match method {
+    let (mut app, calls) = mount("windows-vm", "settings", |method, _| match method {
         "GetProjectWindowsVm" => json!({ "available": true, "settings": null, "vm": null, "result": null }),
         "SetProjectWindowsVm" => json!({ "available": true, "settings": { "root": "/work/atlas", "toVm": [3000], "fromVm": [], "viewer": true, "startWith": ["web"], "autoPorts": true },
             "vm": { "state": "stopped" }, "result": null }),
@@ -839,7 +814,7 @@ fn the_vm_settings_connect_the_ports_the_form_says() {
 
 #[test]
 fn the_vm_tab_shows_a_running_vm_and_runs_a_command_in_it() {
-    let (mut app, calls) = mount("windows-vm", VM_FILES, "view", |method, params| match method {
+    let (mut app, calls) = mount("windows-vm", "view", |method, params| match method {
         "GetProjectWindowsVm" => json!({
             "available": true,
             "settings": { "root": "/work/atlas", "toVm": [3000], "fromVm": [8080], "viewer": true, "startWith": [], "autoPorts": true },
@@ -1183,8 +1158,7 @@ fn the_muute_preset_saves_what_the_desktop_did() {
     });
     let snapshot = json!({ "defaults": settings, "settings": settings, "hasOverrides": false, "detectedWorkflow": "muute",
         "detectedEnvFiles": [], "databases": [], "appServices": [], "worktrees": [] });
-    let files = ["fork_sdk.luau", "fork_motion.luau", "fork_project.luau", "model.luau", "editor.luau", "worktrees.luau", "ui/dialog.luau"];
-    let (mut app, calls) = mount("project-services", &files, "setup", move |method, _| match method {
+    let (mut app, calls) = mount("project-services", "setup", move |method, _| match method {
         // (Saving refreshes the project's services.)
         "GetProjectTerminals" => json!({ "config": { "services": [] }, "runs": [], "startups": [] }),
         _ => snapshot.clone(),

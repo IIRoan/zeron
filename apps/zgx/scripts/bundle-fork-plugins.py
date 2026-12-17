@@ -25,6 +25,17 @@ def main():
     args = parser.parse_args()
     source = Path(__file__).resolve().parents[1] / 'plugins-fork'
     file_icons = source.parent / 'ui/assets/icons/files'
+    shared = {}
+    for line in (source / 'shared-files.txt').read_text().splitlines():
+        src, *targets = line.split()
+        path = source.parent / src
+        if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(source.parent):
+            raise SystemExit(f'Invalid shared module: {src}')
+        for target in targets:
+            plugin, _, folder = target.partition('/')
+            if not (source / plugin / 'zeron-plugin.json').is_file() or folder not in ('', 'ui'):
+                raise SystemExit(f'Invalid plugin destination: {target}')
+            shared.setdefault(plugin, {})[str(Path(folder) / path.name)] = path
     planned = []
     for folder in sorted(source.iterdir()):
         manifest = folder / 'zeron-plugin.json'
@@ -35,6 +46,11 @@ def main():
             raise SystemExit(f'Plugin id differs from its folder: {folder.name}')
         destination = args.resources / 'plugins-builtin' / plugin['id']
         expected = files(folder)
+        modules = shared.get(plugin['id'], {})
+        for name, path in modules.items():
+            if name in expected:
+                raise SystemExit(f'Remove duplicate shared file: {folder / name}')
+            expected[name] = hashlib.sha256(path.read_bytes()).hexdigest()
         # Shared FileIcon modules run in the plugin's VM: their relative
         # SVG paths must exist inside its snapshot, alongside its scripts.
         if plugin['id'] == 'zeron-git':
@@ -45,6 +61,8 @@ def main():
         planned.append({'id': plugin['id'], 'name': plugin['name'], 'copy': changed})
         if args.apply and changed:
             shutil.copytree(folder, destination)
+            for name, path in modules.items():
+                shutil.copy2(path, destination / name)
             if plugin['id'] == 'zeron-git':
                 shutil.copytree(file_icons, destination / 'assets/icons/files')
     print(json.dumps({'applied': args.apply, 'plugins': planned,

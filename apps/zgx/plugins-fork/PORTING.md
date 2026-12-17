@@ -156,7 +156,7 @@ zgx. Engine-side work needs no port: zgx runs the same engine.
   model list: `chat.catalog` in `SHARED_READ`, granted by `models.read`
   (`src/plugins/grants.rs`), shown with `@ds/model_picker`.
 - `src/plugins/fork_tests.rs`: every fork plugin loads into the shell (and a
-  broken one is caught), the SDK copies match, the ports and models read
+  broken one is caught), the ports and models read
   the engine's replies, and the Sandbox and Windows VM tabs are driven
   against the engine's reply shapes.
 - Linux Workbench's seven screen overrides and its copies of `ds/sidebar`,
@@ -224,10 +224,10 @@ the beta's copies alone:
   copies and their commits are listed in `upstream-copies.txt`: Linux
   Workbench's screen overrides and its `ds/` copies, Zeron Git's copy of
   the stock Git plugin and of `ds/git`, `ds/git_changes` and
-  `ds/context_menu`, and Project Services' `ds/context_menu` and
-  `ds/dialog`. Each line's commit moves to the release.
-- The plugins' SDK copies (`zeron.luau`, `fork_sdk.luau`,
-  `fork_motion.luau`) are refreshed.
+  `ds/context_menu`, and Project Services' `ds/dialog`. Each line's commit
+  moves to the release.
+- Shared modules such as the SDK and the Git context menu are distributed
+  at packaging time according to `shared-files.txt`.
 - If upstream moved its zgx pin, the zgx fork (branch `zeron-fork` of
   `~/Documents/zgx`) is rebased onto the new pin. The old commit stays as
   `backup/zeron-fork-<commit>`, and `Cargo.toml`'s

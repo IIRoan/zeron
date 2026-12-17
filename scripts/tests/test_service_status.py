@@ -24,6 +24,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='zeron-service-status-') as temporary:
         folder = Path(temporary)
         for source, name in [
+            ('apps/zgx/plugins-fork/fork_project.luau', 'fork_project.luau'),
             ('apps/zgx/plugins-fork/project-services/model.luau', 'model.luau'),
             ('apps/zgx/plugins-fork/project-services/running_model.luau', 'running_model.luau'),
             ('apps/zgx/plugins-fork/linux-workbench/screens/setup_wait.luau', 'setup_wait.luau'),
