@@ -83,9 +83,9 @@ fn strip_part(chat_id: &str, part: &mut MessagePart) -> Option<SidecarPayload> {
     let is_zeron_cli = matches!(
         call,
         zeron_proto::ToolCall::Exec { command }
-            if zeron_proto::delegation::contains_zeron_cli_invocation(command)
+            if zeron_proto::delegation::should_redact_zeron_cli(command)
     );
-    if *privacy_suppressed || is_zeron_cli {
+    if zeron_proto::delegation::cli_privacy_enabled() && (*privacy_suppressed || is_zeron_cli) {
         *privacy_suppressed = true;
         *call = if is_zeron_cli {
             sanitize_tool_call(call)

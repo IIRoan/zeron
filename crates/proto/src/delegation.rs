@@ -1294,6 +1294,20 @@ fn parse_zeron_cli_command_inner(command: &str, depth: u8) -> Option<ZeronCliCom
     ))
 }
 
+/// Whether CLI tool calls are hidden from the synced transcript. Set
+/// `ZERON_REDACT_CLI_TOOLS=0` on the engine to show commands and output.
+/// Credential filtering of command output remains independent of this policy.
+pub fn cli_privacy_enabled() -> bool {
+    !std::env::var("ZERON_REDACT_CLI_TOOLS")
+        .is_ok_and(|value| matches!(value.to_ascii_lowercase().as_str(), "0" | "false" | "off"))
+}
+
+/// Privacy classification only; CLI recognition used for tool behavior must
+/// continue to work when transcript redaction is disabled.
+pub fn should_redact_zeron_cli(command: &str) -> bool {
+    cli_privacy_enabled() && contains_zeron_cli_invocation(command)
+}
+
 pub fn contains_zeron_cli_invocation(command: &str) -> bool {
     parse_zeron_cli_command(command).is_some()
 }

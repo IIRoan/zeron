@@ -439,6 +439,66 @@ impl RunJournal {
         self.tool_exchange_impl(chat_id, tool_id, Some(execution_key))
     }
 
+    /// One pass for transcript restoration; avoid rereading a long journal for
+    /// every suppressed command. Match both provider id and execution identity.
+    pub(crate) fn tool_exchanges_for_keys(
+        &self,
+        chat_id: &str,
+        wanted: &std::collections::HashSet<(String, String)>,
+    ) -> Result<HashMap<(String, String), ToolExchange>, JournalError> {
+        let mut exchanges: HashMap<(String, String), ToolExchange> = HashMap::new();
+        if wanted.is_empty() {
+            return Ok(exchanges);
+        }
+        let path = self.path_for(chat_id)?;
+        self.flush(chat_id);
+        let file = match File::open(&path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(exchanges),
+            Err(err) => return Err(err.into()),
+        };
+        for line in BufReader::new(file).lines() {
+            let line = line?;
+            if !line.contains("\"execution_key\"") {
+                continue;
+            }
+            let Some(parsed) = parse_journal_line(&path, &line) else {
+                continue;
+            };
+            let Some(key) = parsed.execution_key else {
+                continue;
+            };
+            let mut event = parsed.event;
+            while let AgentEvent::Subagent { event: child, .. } = event {
+                event = *child;
+            }
+            match event {
+                AgentEvent::ToolCall { id, call }
+                    if wanted.contains(&(id.clone(), key.clone())) =>
+                {
+                    exchanges.insert((id, key), ToolExchange { call, result: None });
+                }
+                AgentEvent::ToolResult {
+                    id,
+                    output,
+                    exit_code,
+                    is_error,
+                    ..
+                } => {
+                    if let Some(exchange) = exchanges.get_mut(&(id, key)) {
+                        exchange.result = Some(ToolResultRecord {
+                            output,
+                            exit_code,
+                            is_error,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(exchanges)
+    }
+
     fn tool_exchange_impl(
         &self,
         chat_id: &str,

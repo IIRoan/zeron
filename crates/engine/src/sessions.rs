@@ -943,9 +943,12 @@ impl SessionsEngine {
                     privacy_suppressed,
                     execution_key,
                     ..
-                } if id == tool_id => {
-                    Some((call, *resolved, *privacy_suppressed, execution_key.clone()))
-                }
+                } if id == tool_id => Some((
+                    call,
+                    *resolved,
+                    *privacy_suppressed && zeron_proto::delegation::cli_privacy_enabled(),
+                    execution_key.clone(),
+                )),
                 _ => None,
             })
             .collect();
@@ -4265,9 +4268,10 @@ fn format_history_prompt(
                         let is_zeron_cli = matches!(
                             call,
                             zeron_proto::ToolCall::Exec { command }
-                                if zeron_proto::delegation::contains_zeron_cli_invocation(command)
+                                if zeron_proto::delegation::should_redact_zeron_cli(command)
                         );
-                        let suppress = *privacy_suppressed || is_zeron_cli;
+                        let suppress = zeron_proto::delegation::cli_privacy_enabled()
+                            && (*privacy_suppressed || is_zeron_cli);
                         let sanitized = if suppress
                             && !is_zeron_cli
                             && matches!(call, zeron_proto::ToolCall::Exec { .. })
@@ -5052,7 +5056,7 @@ impl ExecCliCorrelator {
         chat_id: &str,
     ) -> DispatchObservation {
         let mut out = DispatchObservation::default();
-        if drained.is_empty() {
+        if drained.is_empty() || !zeron_proto::delegation::cli_privacy_enabled() {
             return out;
         }
         let mut pending_decisions = Vec::new();
@@ -5211,7 +5215,7 @@ impl ExecCliCorrelator {
         journal: &RunJournal,
         chat_id: &str,
     ) -> DispatchObservation {
-        let is_recognized_cli = zeron_proto::delegation::contains_zeron_cli_invocation(command);
+        let is_recognized_cli = zeron_proto::delegation::should_redact_zeron_cli(command);
         self.open_execs.insert(
             execution_key.to_owned(),
             OpenExec {
@@ -5317,7 +5321,7 @@ impl ExecCliCorrelator {
                 execution_key,
                 crate::run_journal::ToolOutputDecision::Suppressed,
             );
-        } else if !cli_grant_active {
+        } else if !cli_grant_active || !zeron_proto::delegation::cli_privacy_enabled() {
             self.queue_decision(
                 &mut pending_decisions,
                 execution_key,
@@ -5362,7 +5366,7 @@ impl ExecCliCorrelator {
                 let zeron_proto::ToolCall::Exec { command } = call else {
                     unreachable!();
                 };
-                let is_cli = zeron_proto::delegation::contains_zeron_cli_invocation(command);
+                let is_cli = zeron_proto::delegation::should_redact_zeron_cli(command);
                 self.open_execs.insert(
                     exec_key.to_owned(),
                     OpenExec {
@@ -5466,7 +5470,7 @@ impl ExecCliCorrelator {
                             true,
                         );
                     }
-                } else if !cli_grant_active {
+                } else if !cli_grant_active || !zeron_proto::delegation::cli_privacy_enabled() {
                     self.queue_decision(
                         &mut pending_decisions,
                         &exec_key,
@@ -5694,7 +5698,7 @@ fn apply_authenticated_dispatches(
                 command: format!("{} [redacted]", labels.join("; ")),
             };
         } else if let zeron_proto::ToolCall::Exec { command } = call {
-            if !zeron_proto::delegation::contains_zeron_cli_invocation(command) {
+            if !zeron_proto::delegation::should_redact_zeron_cli(command) {
                 *call = zeron_proto::ToolCall::Exec {
                     command: "zeron [redacted]".into(),
                 };
@@ -5744,10 +5748,12 @@ fn render_parts_with_policy(
                 let is_zeron_cli = matches!(
                     call,
                     zeron_proto::ToolCall::Exec { command }
-                        if zeron_proto::delegation::contains_zeron_cli_invocation(command)
+                        if zeron_proto::delegation::should_redact_zeron_cli(command)
                 );
-                let suppress = *privacy_suppressed || is_zeron_cli;
-                let withhold_exec = withhold_unresolved_execs
+                let suppress = zeron_proto::delegation::cli_privacy_enabled()
+                    && (*privacy_suppressed || is_zeron_cli);
+                let withhold_exec = zeron_proto::delegation::cli_privacy_enabled()
+                    && withhold_unresolved_execs
                     && !suppress
                     && matches!(call, zeron_proto::ToolCall::Exec { .. });
                 let sanitized = if suppress
@@ -10180,6 +10186,105 @@ mod tests {
         assert!(!prompt.contains("OPAQUE_HISTORY_OUT"), "{prompt}");
         assert!(prompt.contains("zeron tool call send_message [redacted]"), "{prompt}");
         assert!(prompt.contains("zeron [redacted]"), "{prompt}");
+    }
+
+    #[test]
+    fn cli_privacy_opt_out_keeps_commands_after_ambiguous_dispatches() {
+        if std::env::var_os("ZERON_VISIBILITY_TEST_CHILD").is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "sessions::tests::cli_privacy_opt_out_keeps_commands_after_ambiguous_dispatches", "--nocapture"])
+                .env("ZERON_REDACT_CLI_TOOLS", "0")
+                .env("ZERON_VISIBILITY_TEST_CHILD", "1")
+                .status().unwrap();
+            assert!(status.success());
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let journal = RunJournal::open(dir.path()).unwrap();
+        let mut correlator = ExecCliCorrelator::for_grant(Some(42));
+        let mut folded = Vec::new();
+        let mut no_subs = Vec::new();
+        for (index, command) in ["cargo test", "zeron tool call whoami"].iter().enumerate() {
+            let id = format!("exec-{index}");
+            let event = AgentEvent::ToolCall {
+                id: id.clone(),
+                call: zeron_proto::ToolCall::Exec {
+                    command: (*command).into(),
+                },
+            };
+            let key = correlator.key_for_event("chat", &event).unwrap();
+            journal
+                .append_with_execution_key("chat", &event, Some(&key))
+                .unwrap();
+            fold_event_into_parts(&mut folded, &event);
+            stamp_execution_key(&mut folded, &id, &key);
+            correlator.on_exec_open(
+                "chat",
+                &id,
+                &key,
+                command,
+                DrainedCliDispatches {
+                    dispatches: vec![],
+                    overflowed: true,
+                },
+                &mut folded,
+                &mut no_subs,
+                &journal,
+                "chat",
+            );
+            let result = AgentEvent::ToolResult {
+                id: id.clone(),
+                is_error: false,
+                output: Some("ordinary output".into()),
+                diff: None,
+                preview_paths: vec![],
+                image_payloads: vec![],
+                exit_code: Some(0),
+            };
+            journal
+                .append_with_execution_key("chat", &result, Some(&key))
+                .unwrap();
+            fold_event_into_parts(&mut folded, &result);
+            correlator.on_exec_close(
+                "chat",
+                &id,
+                &key,
+                true,
+                DrainedCliDispatches::default(),
+                &mut folded,
+                &mut no_subs,
+                &journal,
+                "chat",
+            );
+            assert_eq!(
+                journal.tool_output_decision("chat", &key).unwrap(),
+                Some(crate::run_journal::ToolOutputDecision::Allowed)
+            );
+            let chunk = crate::tool_output::read(&journal, "chat", &id, &key, 0).unwrap();
+            assert_eq!(chunk.text, "ordinary output");
+        }
+        correlator.observe_dispatches(
+            DrainedCliDispatches {
+                dispatches: vec![],
+                overflowed: true,
+            },
+            &mut folded,
+            &mut no_subs,
+            &journal,
+            "chat",
+        );
+        for part in render_parts_with_policy(&folded, true) {
+            assert!(matches!(
+                part,
+                MessagePart::Tool {
+                    privacy_suppressed: false,
+                    resolved: true,
+                    output: Some(_),
+                    exit_code: Some(0),
+                    ..
+                }
+            ));
+        }
     }
 
     #[tokio::test]
