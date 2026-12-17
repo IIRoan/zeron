@@ -1,5 +1,5 @@
 --!strict
--- Shared by project tools. Each plugin gets a private copy at sync time.
+-- Shared by project tools. Each plugin gets a private copy at bundle time.
 local Project = {}
 
 function Project.message(err: any): string
