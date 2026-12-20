@@ -109,6 +109,18 @@ fn git_reads_only_the_requested_comparison() {
 }
 
 #[test]
+fn reopened_git_comparison_lists_the_new_files_and_shows_their_diff() {
+    let mut app = run_fork_script("reopen");
+    assert!(shows(&mut app, "branch.txt"), "{}", app.tree());
+    app.click("#close-tab");
+    assert!(app.wait_until(|a| a.find("#open-tab").is_some()), "{}", app.tree());
+    app.click("#open-tab");
+    assert!(app.wait_until(|a| shows(a, "turn.txt") && shows(a, "diff.binary")), "{}", app.tree());
+    assert!(!shows(&mut app, "branch.txt"), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+#[test]
 fn fork_selection_ranges_mixed_sides_and_staging_follow_focus() {
     assert_eq!(run_fork_script("selection").text("passed"), "passed");
 }

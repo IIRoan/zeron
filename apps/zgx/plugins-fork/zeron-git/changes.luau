@@ -163,9 +163,18 @@ return function(zeron: any, Repo: any, words: any)
 			}
 		end, { w_full = true })
 
-		local function files(): { Repo.File }
-			return m.files:get()
-		end
+		-- The chat model survives tab closure. Each mounted comparison owns its file lookups.
+		local files = ui.computed(function(): { Repo.File }
+			local changes = m.changes:get()
+			return Repo.to_files(if changes then changes.files else nil)
+		end)
+		local by_path = ui.computed(function(): { [string]: Repo.File }
+			local map: { [string]: Repo.File } = {}
+			for _, f in files:get() do
+				map[f.path] = f
+			end
+			return map
+		end)
 
 		local function lines_of(f: Repo.File): { any }?
 			local d = m.diff_of(f)
@@ -248,7 +257,7 @@ return function(zeron: any, Repo: any, words: any)
 					lo, hi = math.min(lo, n), math.max(hi, n)
 				end
 			end
-			local f = m.by_path:peek()[path]
+			local f = by_path:peek()[path]
 			local file = if old and f and f.old then f.old else path
 			return file, lo, hi, if old then "L" else "R"
 		end
@@ -320,7 +329,7 @@ return function(zeron: any, Repo: any, words: any)
 				ranges = true,
 				marks = marks,
 				id = "git-changes-list",
-				files = files,
+				files = function() return files:get() end,
 				filter = filter,
 				extra = function(): string
 					local c = m.changes:get()
@@ -345,10 +354,10 @@ return function(zeron: any, Repo: any, words: any)
 		local function diff_card(): Node
 			return ui.presence(function(): string
 				local c = chosen:get()
-				local f = m.by_path:get()[c]
+				local f = by_path:get()[c]
 				return if f then `{c}@{f.rev or ""}` else ""
 			end, function(key: string): Node
-				local f = m.by_path:peek()[chosen:peek()]
+				local f = by_path:peek()[chosen:peek()]
 				if key == "" or not f then
 					return EmptyState { icon = "document", title = zeron.s("diff.pick_title"), body = zeron.s("diff.pick_body"), size = "sm", fill = true }
 				end
@@ -421,8 +430,8 @@ return function(zeron: any, Repo: any, words: any)
 			if not wide then
 				return panel(true)
 			end
-			if chosen:peek() == "" or not m.by_path:peek()[chosen:peek()] then
-				local first = m.files:peek()[1]
+			if chosen:peek() == "" or not by_path:peek()[chosen:peek()] then
+				local first = files:peek()[1]
 				if first then
 					chosen:set(first.path)
 				end
