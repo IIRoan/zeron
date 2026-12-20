@@ -45,17 +45,18 @@ return function(zeron: any)
             scope = {snapshot = ui.state(`services.{scope_key}.snapshot`, nil :: any),
                 activating = ui.state(`services.{scope_key}.activating`, false),
                 epoch = 0, operations = {}, poll_errors = {}}
-            -- Every service row reads the same checkout snapshot.
-            scope.index = ui.computed(function()
-                local snapshot = scope.snapshot:get()
+            -- A checkout outlives the effect or pane that first opens it. Index the snapshot each caller reads.
+            function scope.index(snapshot: any)
+                if scope.cached and scope.cached.snapshot == snapshot then return scope.cached end
                 local runs, startups, services = {}, {}, {}
                 if snapshot then
                     for _, run in snapshot.runs or {} do runs[run.serviceId] = run end
                     for _, item in snapshot.startups or {} do startups[item.serviceId] = item.message or "Starting…" end
                     for _, service in snapshot.config.services do services[service.id] = service end
                 end
-                return {runs=runs, startups=startups, services=services}
-            end)
+                scope.cached = {snapshot=snapshot, runs=runs, startups=startups, services=services}
+                return scope.cached
+            end
             scopes[scope_key] = scope
         end
         local m: any = { context = context, snapshot = scope.snapshot, activating = scope.activating,
@@ -81,18 +82,19 @@ return function(zeron: any)
             return next(pending) ~= nil
         end
         function m.run(id: string): any?
-            return scope.index:get().runs[id]
+            return scope.index(m.snapshot:get()).runs[id]
         end
         function m.selected_service(): any?
-            return scope.index:get().services[m.selected:get()]
+            return scope.index(m.snapshot:get()).services[m.selected:get()]
         end
         function m.going(id: string): boolean
-            return M.active(m.run(id)) or scope.index:get().startups[id] ~= nil or m.can_stop(id)
+            local index = scope.index(m.snapshot:get())
+            return M.active(index.runs[id]) or index.startups[id] ~= nil or m.can_stop(id)
         end
         local function accept(snapshot: any)
             for _, clear in scope.poll_errors do clear() end
             m.snapshot:set(snapshot)
-            if not scope.index:peek().services[m.selected:peek()] then
+            if not scope.index(m.snapshot:peek()).services[m.selected:peek()] then
                 local first = snapshot.config.services[1]
                 m.selected:set(if first then first.id else "")
             end
@@ -148,17 +150,19 @@ return function(zeron: any)
         end
         function m.service_busy(id: string): boolean
             local pending = m.pending:get()
-            local run = m.run(id)
+            local index = scope.index(m.snapshot:get())
+            local run = index.runs[id]
             if pending[id] or pending["*"] or (run and (run.status == "restarting" or run.readiness == "checking")) then return true end
             if M.known_up(run) and (m.activating:get() or run.readiness == "ready") then return false end
-            return scope.index:get().startups[id] ~= nil
+            return index.startups[id] ~= nil
         end
         function m.service_label(id: string): string
-            local run = m.run(id)
+            local index = scope.index(m.snapshot:get())
+            local run = index.runs[id]
             local pending = m.pending:get()
             if not pending[id] and not pending["*"] and M.known_up(run)
                 and (m.activating:get() or run.readiness == "ready") then return M.label(run) end
-            local said = scope.index:get().startups[id]
+            local said = index.startups[id]
             if said then return said end
             if (pending[id] or pending["*"]) and not (run and (run.status == "restarting" or run.readiness == "checking")) then return "Working…" end
             return M.label(run)
