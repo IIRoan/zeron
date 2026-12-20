@@ -142,18 +142,6 @@ return function(zeron: any)
 			return zeron.service(device):call(method, a, { timeout = timeout or 60 })
 		end
 
-		m.files = ui.computed(function(): { File }
-			local changes = m.changes:get()
-			return M.to_files(if changes then changes.files else nil)
-		end)
-		m.by_path = ui.computed(function(): { [string]: File }
-			local map: { [string]: File } = {}
-			for _, f in m.files:get() do
-				map[f.path] = f
-			end
-			return map
-		end)
-
 		function m.load_changes()
 			-- The native checkout read already supplies the working tree.
 			local scope, base = m.scope:peek(), m.base:peek()

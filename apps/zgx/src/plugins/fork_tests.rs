@@ -109,6 +109,18 @@ fn git_reads_only_the_requested_comparison() {
 }
 
 #[test]
+fn reopened_git_comparison_lists_the_new_files_and_shows_their_diff() {
+    let mut app = run_fork_script("reopen");
+    assert!(shows(&mut app, "branch.txt"), "{}", app.tree());
+    app.click("#close-tab");
+    assert!(app.wait_until(|a| a.find("#open-tab").is_some()), "{}", app.tree());
+    app.click("#open-tab");
+    assert!(app.wait_until(|a| shows(a, "turn.txt") && shows(a, "diff.binary")), "{}", app.tree());
+    assert!(!shows(&mut app, "branch.txt"), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+#[test]
 fn fork_selection_ranges_mixed_sides_and_staging_follow_focus() {
     assert_eq!(run_fork_script("selection").text("passed"), "passed");
 }
@@ -653,6 +665,17 @@ elseif "{view}" == "setup" then
 	shown = ui.scroll {{ w_full = true, h_full = true, Setup {{ model = Model.get(Model.context(nil, "p1")) }} }}
 elseif "{view}" == "running" then
 	shown = ui.scroll {{ w_full = true, h_full = true, require("./running")(zeron, Model) {{}} }}
+elseif "{view}" == "services" then
+	local View = require("./view")(zeron, Model)
+	local open = ui.state("test.services.open", false)
+	-- The foreground chat can create the checkout model in an effect before the pane opens.
+	ui.effect(function()
+		if not open:get() then Model.get(Model.context("chat", "p1")) end
+	end)
+	shown = ui.presence(function() return if open:get() then "services" else "chat" end, function(route)
+		if route == "services" then return View {{ project = "p1" }} end
+		return ui.button {{ id = "open-services", on_click = function() open:set(true) end, ui.text {{ "Open services" }} }}
+	end, {{ w_full = true, h_full = true }})
 else
 	shown = require("./view")(zeron, Model) {{ project = "p1" }}
 end
@@ -694,6 +717,34 @@ fn rand_suffix() -> u64 {
 
 fn shows(app: &mut TestApp, words: &str) -> bool {
     app.texts().iter().any(|t| t.contains(words))
+}
+
+#[test]
+fn service_rows_follow_the_checkout_after_the_creating_effect_ends() {
+    let (mut app, calls) = mount("project-services", "services", |method, _| match method {
+        "GetProjectTerminals" => json!({
+            "config": {"services": [
+                {"id":"web", "name":"Frontend", "command":"dev"},
+                {"id":"api", "name":"Backend", "command":"serve"}
+            ]},
+            "runs": [
+                {"serviceId":"web", "status":"running"},
+                {"serviceId":"api", "status":"failed", "message":"Build failed"}
+            ],
+            "startups": []
+        }),
+        _ => panic!("unexpected service request: {method}"),
+    });
+    app.ui.scene.borrow_mut().resize(900., 650.);
+    app.click("#open-services");
+    assert!(app.wait_until(|a| shows(a, "1/2 running")), "{}", app.tree());
+    assert!(app.wait_until(|a| a.texts().iter().any(|t| t == "Running") && shows(a, "Failed")), "{}", app.tree());
+    assert!(app.find("role:button \"Stop\"").is_some(), "{}", app.tree());
+    app.click("role:tab \"Backend\"");
+    assert!(app.wait_until(|a| shows(a, "Build failed")), "{}", app.tree());
+    assert!(app.find("role:button \"Start\"").is_some());
+    assert!(calls.borrow().iter().all(|(m, _)| m == "GetProjectTerminals"));
+    assert_eq!(app.error(), None);
 }
 
 #[test]
