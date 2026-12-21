@@ -57,6 +57,13 @@ impl EngineRpc {
                             && !crate::workspace_host::direct_shared_kind(&op.kind)
                     })
                 {
+                    let kinds: std::collections::BTreeSet<_> =
+                        ops.iter().map(|op| op.kind.as_str()).collect();
+                    tracing::warn!(
+                        ?kinds,
+                        count = ops.len(),
+                        "refused a paired phone's registry write"
+                    );
                     return Err(RpcError::BadParams("invalid direct registry batch".into()));
                 }
                 // A direct connection controls this instance only; never publish a

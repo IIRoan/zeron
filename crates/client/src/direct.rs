@@ -216,12 +216,30 @@ impl Direct {
         let batches = inner.workspace.mutate(|doc| doc.take_pushable());
         for batch in batches {
             changed = true;
-            let result = timed_call(
-                &rpc,
-                methods::DIRECT_REGISTRY_PUSH,
-                json!({"ops": batch.ops}),
+            let result = match tokio::time::timeout(
+                TIMEOUT,
+                rpc.call(methods::DIRECT_REGISTRY_PUSH, json!({"ops": batch.ops})),
             )
-            .await?;
+            .await
+            {
+                Err(_) => {
+                    return Err(ClientError::HostUnavailable(
+                        "Instance did not respond".into(),
+                    ));
+                }
+                // The instance refused this batch for good (a row kind or owner it
+                // does not accept). A retry fails the same way, so drop it: the
+                // sends queued below must never wait behind a refused write.
+                Ok(Err(zeron_rpc::RpcError::Failed(reason)))
+                    if reason.starts_with("bad params: ") =>
+                {
+                    inner
+                        .workspace
+                        .mutate(|doc| doc.reject_batch(&batch.batch, &reason));
+                    continue;
+                }
+                Ok(result) => result.map_err(rpc_error)?,
+            };
             let rows = serde_json::from_value(result["rows"].clone())
                 .map_err(|e| ClientError::HostError(e.to_string()))?;
             inner.workspace.mutate(|doc| {
