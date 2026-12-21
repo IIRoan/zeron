@@ -383,11 +383,37 @@ async fn direct_mobile_send_flow(desktop_created: bool, slow_history: bool, refu
         !handle.snapshot().entries.is_empty()
     })
     .await;
+    // Judge the delivery by the transcript: the host's command list can hold
+    // fewer rows than commands it ran, so its length is no count of runs.
+    let delivered = || {
+        let entries = host_doc.doc().read_entries().unwrap();
+        let has = |e: &zeron_doc::SessionMessageEntry, needle: &str| {
+            e.parts.iter().any(|part| {
+                matches!(part, zeron_doc::MessagePart::Text { text, .. } if text.contains(needle))
+            })
+        };
+        let sent = entries
+            .iter()
+            .filter(|e| e.role == zeron_doc::MessageRole::User && has(e, "deliver after restart"))
+            .count();
+        let replies = entries
+            .iter()
+            .filter(|e| {
+                e.role == zeron_doc::MessageRole::Assistant && has(e, "reply from the instance")
+            })
+            .count();
+        (sent, replies)
+    };
     until("offline send delivered once after restart", || {
-        host_doc.doc().read_commands().unwrap().len() == 2
-            && handle.composer().pending_sends.is_empty()
+        delivered() == (1, 2) && handle.composer().pending_sends.is_empty()
     })
     .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        delivered(),
+        (1, 2),
+        "the offline send must run exactly once"
+    );
     let id = store.devices().unwrap().remove(0).id;
     store.revoke(&id).unwrap();
     until("revoked connection", || {
