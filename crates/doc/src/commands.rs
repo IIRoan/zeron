@@ -144,6 +144,23 @@ pub fn evaluate_command(
     CommandDisposition::Execute
 }
 
+/// Whether an interrupt aimed at `turn_id` (the last entry its sender saw) is
+/// for a turn that is over: only when a newer user message has started another
+/// turn since. Any entry of the turn under way counts as that turn, since the
+/// agent keeps adding entries while the sender's copy catches up.
+pub fn turn_is_past<M: std::ops::Deref<Target = crate::SessionMessageEntry>>(
+    messages: &[M],
+    turn_id: &str,
+) -> bool {
+    let start = messages
+        .iter()
+        .rposition(|m| m.role == crate::MessageRole::User);
+    messages
+        .iter()
+        .position(|m| m.id == turn_id)
+        .is_some_and(|at| start.is_some_and(|start| at < start))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,5 +357,35 @@ mod tests {
             system_instructions: None,
             disable_native_subagents: false,
         }
+    }
+
+    #[test]
+    fn an_interrupt_aimed_at_any_entry_of_the_running_turn_is_current() {
+        let msg = |id: &str, role: crate::MessageRole| {
+            std::sync::Arc::new(crate::SessionMessageEntry {
+                id: id.into(),
+                role,
+                parts: vec![],
+                created_at: 1,
+                device_id: "host".into(),
+                status: None,
+                continuation_of: None,
+                duration_ms: None,
+            })
+        };
+        use crate::MessageRole::{Assistant, User};
+        let messages = vec![
+            msg("u1", User),
+            msg("a1", Assistant),
+            msg("u2", User),
+            msg("a2", Assistant),
+        ];
+        // The phone saw the turn's own message before the agent's first entry.
+        assert!(!turn_is_past(&messages, "u2"));
+        assert!(!turn_is_past(&messages, "a2"));
+        // Aimed at the turn before: a newer message has started another turn.
+        assert!(turn_is_past(&messages, "a1"));
+        assert!(turn_is_past(&messages, "u1"));
+        assert!(!turn_is_past(&messages, "unknown"));
     }
 }
