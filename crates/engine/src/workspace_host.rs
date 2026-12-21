@@ -168,6 +168,16 @@ pub(crate) fn load_registry(store: &DocsStore, device_id: &str) -> Result<Option
     Ok(Some(doc))
 }
 
+/// Registry rows no device owns (the owner's sidebar and project looks): a
+/// direct phone reads and writes them as they are. A row kind missing here
+/// makes the phone's whole write batch refused, and its sync loop with it.
+pub(crate) fn direct_shared_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "preferences" | "sidebarPins" | "sidebarLocations" | "sidebarSections" | "repositoryLooks"
+    )
+}
+
 pub type PeerAliveHook = Arc<dyn Fn(&str) + Send + Sync>;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -627,8 +637,10 @@ impl WorkspaceHost {
         Ok(())
     }
 
+    /// Sorted, so the same rows always serialize (and hash) the same.
     pub(crate) fn direct_rows(&self) -> Vec<zeron_doc::registry::RegistryRow> {
-        self.read(|doc| doc.direct_rows())
+        let mut rows: Vec<_> = self
+            .read(|doc| doc.direct_rows())
             .into_iter()
             .filter(|row| match row.kind.as_str() {
                 "devices" => row.id == self.inner.config.device_id,
@@ -636,10 +648,11 @@ impl WorkspaceHost {
                     row.fields.get("deviceId").and_then(|v| v.as_str())
                         == Some(self.inner.config.device_id.as_str())
                 }
-                "preferences" | "sidebarPins" => true,
-                _ => false,
+                kind => direct_shared_kind(kind),
             })
-            .collect()
+            .collect();
+        rows.sort_by(|a, b| (&a.kind, &a.id).cmp(&(&b.kind, &b.id)));
+        rows
     }
 
     pub(crate) fn direct_push(

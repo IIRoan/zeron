@@ -1,5 +1,5 @@
 //! Real engine + authenticated gateway + Rust mobile client, without an edge.
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     sync::{
         Arc,
@@ -24,17 +24,49 @@ async fn until(label: &str, mut predicate: impl FnMut() -> bool) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn direct_mobile_pair_create_send_stream_restart_and_revoke() {
-    direct_mobile_send_flow(false, false).await;
+    direct_mobile_send_flow(false, false, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn direct_mobile_sends_to_desktop_chat_after_hydration_and_restart() {
-    direct_mobile_send_flow(true, false).await;
+    direct_mobile_send_flow(true, false, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn direct_mobile_slow_history_does_not_block_sends_or_presence() {
-    direct_mobile_send_flow(true, true).await;
+    direct_mobile_send_flow(true, true, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn direct_mobile_refused_registry_write_does_not_block_sends() {
+    direct_mobile_send_flow(false, false, true).await;
+}
+
+/// A host that refuses the phone's sidebar writes for good, as one without
+/// those row kinds did: the refused batch must not hold back any send.
+struct RefusesSidebarWrites(Arc<dyn zeron_rpc::RpcService>);
+#[async_trait::async_trait]
+impl zeron_rpc::RpcService for RefusesSidebarWrites {
+    async fn handle(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<zeron_rpc::RpcReply, zeron_rpc::RpcError> {
+        if method == zeron_rpc::methods::DIRECT_REGISTRY_PUSH
+            && params["ops"].as_array().is_some_and(|ops| {
+                ops.iter().any(|op| {
+                    op["kind"]
+                        .as_str()
+                        .is_some_and(|k| k.starts_with("sidebar"))
+                })
+            })
+        {
+            return Err(zeron_rpc::RpcError::BadParams(
+                "invalid direct registry batch".into(),
+            ));
+        }
+        self.0.handle(method, params).await
+    }
 }
 
 // Every connection has a slow downstream, like a constrained cellular link.
@@ -77,7 +109,7 @@ async fn slow_downstream_proxy(
     (address, task)
 }
 
-async fn direct_mobile_send_flow(desktop_created: bool, slow_history: bool) {
+async fn direct_mobile_send_flow(desktop_created: bool, slow_history: bool, refusing_host: bool) {
     let dir = tempfile::tempdir().unwrap();
     let registry = HarnessRegistry::new();
     registry.register(Arc::new(MockHarness {
@@ -147,7 +179,12 @@ async fn direct_mobile_send_flow(desktop_created: bool, slow_history: bool) {
     let ipc = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let ipc_url = format!("ws://{}", ipc.local_addr().unwrap());
     let token = zeron_rpc::ipc_auth::issue_token(&dir.path().join("engine")).unwrap();
-    let ipc_task = tokio::spawn(zeron_rpc::serve_ws_listener(ipc, core.rpc_service(), token));
+    let service: Arc<dyn zeron_rpc::RpcService> = if refusing_host {
+        Arc::new(RefusesSidebarWrites(core.rpc_service()))
+    } else {
+        core.rpc_service()
+    };
+    let ipc_task = tokio::spawn(zeron_rpc::serve_ws_listener(ipc, service, token));
     let store = zeron_rpc::remote::RemoteStore::open(dir.path().join("gateway")).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -256,6 +293,24 @@ async fn direct_mobile_send_flow(desktop_created: bool, slow_history: bool) {
         core.shutdown().await;
         return;
     }
+    // An unpin writes sidebar rows: the host must take them, or the phone's
+    // sync stalls and every send after it waits on a host it calls offline.
+    until("chat on host", || {
+        core.workspace.chat(&chat).unwrap().is_some()
+    })
+    .await;
+    core.workspace
+        .change_sidebar_pin(&zeron_proto::SidebarPinChange::Pin {
+            session_id: chat.clone(),
+            after: None,
+            before: None,
+        })
+        .unwrap();
+    until("pin on phone", || {
+        phone.workspace().pins_ready && phone.workspace().front.pinned.iter().any(|r| r.id == chat)
+    })
+    .await;
+    phone.unpin_session(&chat).unwrap();
     handle.send(SendRequest::text("hello instance")).unwrap();
     until("reply on phone", || handle.snapshot().entries.iter().any(|entry| entry.parts().iter().any(|part| matches!(part, zeron_doc::MessagePart::Text { text, .. } if text.contains("reply from the instance"))))).await;
     until("send acknowledged", || {
@@ -277,6 +332,18 @@ async fn direct_mobile_send_flow(desktop_created: bool, slow_history: bool) {
         host_doc.doc().read_commands().unwrap().len(),
         1,
         "replayed delivery must not mint another command"
+    );
+    let registry = |revision: Value| {
+        local.call(
+            zeron_rpc::methods::DIRECT_REGISTRY,
+            json!({ "revision": revision }),
+        )
+    };
+    let first = registry(Value::Null).await.unwrap();
+    let again = registry(first["revision"].clone()).await.unwrap();
+    assert!(
+        again["unchanged"] == true || again["revision"] != first["revision"],
+        "a phone holding the current revision must not download every row again"
     );
     gateway.abort();
     let _ = gateway.await;

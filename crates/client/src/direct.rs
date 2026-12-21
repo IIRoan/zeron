@@ -92,6 +92,8 @@ pub(crate) struct Direct {
     connected: AtomicBool,
     failure: Mutex<Option<String>>,
     watches: Mutex<HashSet<String>>,
+    /// The instance's registry revision this device holds; None pulls every row.
+    revision: Mutex<Option<String>>,
 }
 
 impl Direct {
@@ -106,6 +108,7 @@ impl Direct {
             connected: AtomicBool::new(false),
             failure: Mutex::new(None),
             watches: Mutex::new(HashSet::new()),
+            revision: Mutex::new(None),
         })
     }
 
@@ -182,6 +185,7 @@ impl Direct {
                     Err(err) => {
                         direct.connected.store(false, Ordering::Release);
                         *lock(&direct.failure) = Some(err.to_string());
+                        *lock(&direct.revision) = None;
                         *direct.connection.lock().await = None;
                         inner.workspace.replace_presence(Default::default());
                         inner.workspace.mutate(|doc| doc.mark_disconnected());
@@ -199,26 +203,54 @@ impl Direct {
     async fn synchronize(self: &Arc<Self>, inner: &Arc<ClientInner>) -> Result<()> {
         let rpc = self.client().await?;
         let live = inner.live().ok_or(ClientError::Closed)?;
-        let reply = timed_call(&rpc, methods::DIRECT_REGISTRY, json!({})).await?;
-        let rows = serde_json::from_value(reply["rows"].clone())
-            .map_err(|e| ClientError::HostError(format!("Invalid workspace: {e}")))?;
-        inner.workspace.mutate(|doc| doc.replace_direct_rows(rows));
+        let known = lock(&self.revision).clone();
+        let reply = timed_call(&rpc, methods::DIRECT_REGISTRY, json!({"revision": known})).await?;
+        // Unchanged rows: skip the download, the re-parse and the snapshot write.
+        let mut changed = reply["unchanged"] != json!(true);
+        if changed {
+            let rows = serde_json::from_value(reply["rows"].clone())
+                .map_err(|e| ClientError::HostError(format!("Invalid workspace: {e}")))?;
+            inner.workspace.mutate(|doc| doc.replace_direct_rows(rows));
+            *lock(&self.revision) = reply["revision"].as_str().map(Into::into);
+        }
         let batches = inner.workspace.mutate(|doc| doc.take_pushable());
         for batch in batches {
-            let result = timed_call(
-                &rpc,
-                methods::DIRECT_REGISTRY_PUSH,
-                json!({"ops": batch.ops}),
+            changed = true;
+            let result = match tokio::time::timeout(
+                TIMEOUT,
+                rpc.call(methods::DIRECT_REGISTRY_PUSH, json!({"ops": batch.ops})),
             )
-            .await?;
+            .await
+            {
+                Err(_) => {
+                    return Err(ClientError::HostUnavailable(
+                        "Instance did not respond".into(),
+                    ));
+                }
+                // The instance refused this batch for good (a row kind or owner it
+                // does not accept). A retry fails the same way, so drop it: the
+                // sends queued below must never wait behind a refused write.
+                Ok(Err(zeron_rpc::RpcError::Failed(reason)))
+                    if reason.starts_with("bad params: ") =>
+                {
+                    inner
+                        .workspace
+                        .mutate(|doc| doc.reject_batch(&batch.batch, &reason));
+                    continue;
+                }
+                Ok(result) => result.map_err(rpc_error)?,
+            };
             let rows = serde_json::from_value(result["rows"].clone())
                 .map_err(|e| ClientError::HostError(e.to_string()))?;
             inner.workspace.mutate(|doc| {
                 doc.ack_batch(&batch.batch, 0);
                 doc.replace_direct_rows(rows);
             });
+            *lock(&self.revision) = result["revision"].as_str().map(Into::into);
         }
-        live.persist_registry(inner)?;
+        if changed {
+            live.persist_registry(inner)?;
+        }
         inner.synced.store(true, Ordering::Release);
         inner
             .workspace
