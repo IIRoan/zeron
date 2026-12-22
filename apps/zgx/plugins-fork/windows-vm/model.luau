@@ -11,6 +11,18 @@ local Project = require("./fork_project")
 return function(zeron: any)
 	local M = Project.environment(zeron)
 
+	-- What an action still running is doing.
+	M.BUSY = {
+		save = "Saving…",
+		disconnect = "Disconnecting…",
+		clipboard = "Saving clipboard sharing…",
+		start = "Connecting this project's ports (starting the VM first if it is stopped)…",
+		stop = "Shutting Windows down…",
+		view = "Opening the viewer…",
+		exec = "Running the command…",
+		launch = "Starting it on the desktop…",
+	}
+
 	-- A count of seconds as the person says it: "3 h 20 min", "5 min".
 	function M.duration(seconds: number?): string
 		local s = math.floor(seconds or 0)
@@ -59,6 +71,8 @@ return function(zeron: any)
 		}
 		-- A late screenshot or diagnostic must not repopulate a disconnected VM.
 		local revision = 0
+		local runs = 0
+		local captured_at = -math.huge
 		local function clear_session()
 			revision += 1
 			m.screen:set(nil)
@@ -131,7 +145,7 @@ return function(zeron: any)
 			if not begin(if params.enabled then "save" else "disconnect") then return end
 			m.call("SetProjectWindowsVm", params):after(function(reply: any)
 				m.busy:set("")
-				m.reply:set(reply)
+				m.accept(reply)
 				if done then done() end
 			end, failed)
 		end
@@ -151,14 +165,18 @@ return function(zeron: any)
 			if not begin(action) then return end
 			m.call("ControlProjectWindowsVm", { action = action, command = command or ui.null }):after(function(reply: any)
 				m.busy:set("")
-				if reply.settings ~= nil or reply.vm ~= nil then
-					m.reply:set(reply)
+				-- (The reply carries the VM's state: no second `winvm status`.)
+				local whole = reply.settings ~= nil and reply.vm ~= nil
+				if whole then
+					m.accept(reply)
 				end
 				if action == "exec" or action == "launch" then
-					m.ran:set({ kind = action, command = command or "", result = reply.result })
+					-- Numbered: the same command run again shows its new output.
+					runs += 1
+					m.ran:set({ run = runs, kind = action, command = command or "", result = reply.result })
 				end
 				if action == "stop" then clear_session() end
-				m.refresh()
+				if not whole then m.refresh() end
 			end, refresh_after_error)
 		end
 
@@ -169,6 +187,7 @@ return function(zeron: any)
 				return
 			end
 			m.capturing = true
+			captured_at = os.time()
 			local started = revision
 			m.call("ControlProjectWindowsVm", { action = "screenshot" }):after(function(reply: any)
 				m.capturing = false
@@ -182,6 +201,14 @@ return function(zeron: any)
 				if started ~= revision then return end
 				m.screen_error:set(Project.message(err))
 			end)
+		end
+
+		-- For a timer: a picture every five seconds while Windows runs.
+		function m.recapture()
+			local r = m.reply:peek()
+			if r and r.vm and r.vm.state == "running" and os.time() - captured_at >= 5 then
+				m.capture()
+			end
 		end
 
 		-- Windows' health (`winvm diag`): edition, uptime, who's signed in,

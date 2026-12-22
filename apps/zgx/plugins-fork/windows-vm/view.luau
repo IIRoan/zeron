@@ -8,8 +8,11 @@ local Icon = require("@ds/icon")
 local Badge = require("@ds/badge").Badge
 local Tag = require("@ds/badge").Tag
 local fm = require("./fork_motion")
-local Spinner = require("@ds/status").Spinner
 local TextField = require("@ds/text_field")
+local EmptyState = require("@ds/empty_state")
+local Status = require("@ds/status")
+local control = require("@ds/control")
+local Project = require("./fork_project")
 
 local STATES = {
 	none = { "Not connected", "neutral" },
@@ -82,10 +85,17 @@ return function(zeron: any, Model: any)
 			gap = "$space.1",
 			ui.button {
 				w_full = true,
+				h = 28,
+				px = "$space.2",
+				justify = "start",
 				items = "center",
 				gap = "$space.2",
-				py = 2,
+				rounded = "$radius.md",
+				bg = "#00000000",
+				hover = { bg = "$hover" },
+				focus = control.ring,
 				label = p.title,
+				expanded = open,
 				on_click = function()
 					open:set(not open:peek())
 				end,
@@ -96,7 +106,7 @@ return function(zeron: any, Model: any)
 					size = 12,
 					color = "$text.tertiary",
 				},
-				ui.text { p.title, grow = 1, text_size = "$font.size.sm" },
+				ui.text { p.title, grow = 1, align = "start", text_size = "$font.size.sm" },
 				ui.text {
 					function()
 						local n = #p.items()
@@ -108,8 +118,8 @@ return function(zeron: any, Model: any)
 			},
 			fm.show(open, ui.column {
 				w_full = true,
-				gap = 2,
-				pl = "$space.5",
+				pl = ui.raw(28, "under the title, past the chevron"),
+				pb = "$space.1",
 				ui.text {
 					function()
 						return table.concat(p.items(), "\n")
@@ -127,11 +137,13 @@ return function(zeron: any, Model: any)
 	local Pane = ui.component(function(p: any): Node
 		local m = Model.get(p.context)
 		local command = ui.use_state("")
+		local box = ui.ref()
 		ui.after(0, function()
 			m.refresh()
 		end)
 		-- Running: its screen and health at once, then the screen every few
-		-- seconds (the health is read again on asking).
+		-- seconds while someone can see it (each picture starts `winvm` on the
+		-- project's machine); the health is read again on asking.
 		ui.effect(function()
 			if m.state() == "running" then
 				if not m.screen:peek() then
@@ -142,11 +154,10 @@ return function(zeron: any, Model: any)
 				end
 			end
 		end)
-		ui.every(5000, function()
-			m.poll()
-			local r = m.reply:peek()
-			if r and r.vm and r.vm.state == "running" then
-				m.capture()
+		ui.every(1000, function()
+			if Project.showing(zeron, box) then
+				m.poll()
+				m.recapture()
 			end
 		end)
 
@@ -187,23 +198,19 @@ return function(zeron: any, Model: any)
 				end
 				return state
 			end, function(kind: string): Node
-				local frame = {
-					w_full = true,
-					min_h = 180,
-					rounded = "$radius.lg",
-					bg = "$surface.sunken",
-					items = "center",
-					justify = "center",
-					gap = "$space.2",
-				}
-				local function say(icon: string, text: () -> string, action: Node?): Node
-					local box: any = table.clone(frame)
-					table.insert(box, Icon { name = icon :: any, size = 22, color = "$text.tertiary" })
-					table.insert(box, ui.text { text, color = "$text.secondary", text_size = "$font.size.sm", wrap = true })
-					if action then
-						table.insert(box, action)
-					end
-					return ui.column(box)
+				local function say(icon: string, title: string | () -> string, body: (string | () -> string)?, action: Node?): Node
+					return ui.column {
+						w_full = true,
+						min_h = 180,
+						px = "$space.4",
+						pb = if action then "$space.5" else nil,
+						rounded = "$radius.lg",
+						bg = "$surface.sunken",
+						items = "center",
+						justify = "center",
+						EmptyState { icon = icon :: any, size = "sm", title = title, body = body },
+						action,
+					}
 				end
 				if kind == "picture" then
 					return ui.button {
@@ -230,17 +237,12 @@ return function(zeron: any, Model: any)
 					}
 				elseif kind == "capturing" then
 					return say("monitor", function()
-						local e = m.screen_error:get()
-						return if e ~= "" then e else "Capturing the screen…"
-					end)
+						return if m.screen_error:get() ~= "" then "No picture of the screen" else "Capturing the screen…"
+					end, m.screen_error)
 				elseif kind == "starting" then
-					return say("monitor", function()
-						return "Windows is starting…"
-					end)
+					return say("monitor", "Windows is starting…")
 				elseif kind == "stopped" then
-					return say("monitor", function()
-						return "Windows is off"
-					end, Button {
+					return say("monitor", "Windows is off", "Start it here, or an agent starts it when it needs it.", Button {
 						"Start VM",
 						tone = "secondary",
 						size = "sm",
@@ -250,7 +252,7 @@ return function(zeron: any, Model: any)
 						end,
 					})
 				elseif kind == "none" then
-					return say("monitor", function()
+					return say("monitor", "No Windows VM", function()
 						local r = m.reply:get()
 						if r and not r.available then
 							return "The Windows VM isn't set up on this machine yet (scripts/winvm)."
@@ -265,11 +267,9 @@ return function(zeron: any, Model: any)
 						end,
 					})
 				elseif kind == "checking" then
-					return say("monitor", function()
-						return "Checking the VM…"
-					end)
+					return say("monitor", "Checking the VM…")
 				end
-				return say("danger-triangle", function()
+				return say("danger-triangle", "Windows VM unavailable", function()
 					local e = vm().error
 					return if e and e ~= "" then e else "The VM can't be used on this machine yet."
 				end)
@@ -427,14 +427,14 @@ return function(zeron: any, Model: any)
 				},
 				ui.presence(function()
 					local ran = m.ran:get()
-					return if ran then `{ran.kind}:{ran.command}:{tostring(ran.result and ran.result.exitCode)}` else ""
+					return if ran then tostring(ran.run) else ""
 				end, function(key: string): Node
 					local ran = m.ran:peek()
 					if key == "" or not ran then
 						return ui.div {}
 					end
 					if ran.kind == "launch" then
-						return ui.text { `Started on the Windows desktop: {ran.command}…`, color = "$text.secondary", text_size = "$font.size.sm", wrap = true }
+						return ui.text { `Started on the Windows desktop: {ran.command}…`, literal = true, color = "$text.secondary", text_size = "$font.size.sm", wrap = true }
 					end
 					local result = ran.result or {}
 					local out = table.concat({ result.stdout or "", result.stderr or "" }, "")
@@ -446,11 +446,11 @@ return function(zeron: any, Model: any)
 							w_full = true,
 							gap = "$space.2",
 							items = "center",
-							ui.div { w = 8, h = 8, rounded = 4, bg = if ok then "$success" else "$danger" },
-							ui.text { `{Model.ran(result)} · {ran.command}`, grow = 1, text_size = "$font.size.sm" },
-							Button {
-								"Copy",
-								tone = "ghost",
+							ui.div { w = 8, h = 8, shrink = 0, rounded = "$radius.full", bg = if ok then "$success" else "$danger" },
+							ui.text { `{Model.ran(result)} · {ran.command}`, literal = true, grow = 1, min_w = 0, wrap = true, text_size = "$font.size.sm" },
+							IconButton {
+								icon = "copy",
+								label = "Copy output",
 								size = "sm",
 								on_click = function()
 									ui.clipboard.write(out)
@@ -460,11 +460,13 @@ return function(zeron: any, Model: any)
 						ui.scroll {
 							w_full = true,
 							max_h = 220,
-							p = "$space.2",
+							p = "$space.3",
 							rounded = "$radius.md",
 							bg = "$surface.sunken",
 							ui.text {
 								if out == "" then "It printed nothing." else out,
+								-- (As printed: a `{` in JSON or PowerShell isn't a template.)
+								literal = true,
 								font = "$font.mono",
 								text_size = "$font.size.xs",
 								wrap = true,
@@ -498,7 +500,11 @@ return function(zeron: any, Model: any)
 							if m.reading:get() then
 								return "Reading Windows' health…"
 							end
-							return if at == 0 then "No reading yet." else `Read {Model.duration(os.time() - at)} ago`
+							if at == 0 then
+								return "No reading yet."
+							end
+							local age = Status.since(at)
+							return if age < 60 then "Read just now" else `Read {Model.duration(age)} ago`
 						end,
 						grow = 1,
 						color = "$text.tertiary",
@@ -527,6 +533,7 @@ return function(zeron: any, Model: any)
 		end
 
 		return ui.scroll {
+			ref = box,
 			w_full = true,
 			h_full = true,
 			ui.column {
@@ -564,21 +571,10 @@ return function(zeron: any, Model: any)
 					local s = m.state()
 					return s == "running" or s == "starting"
 				end, machine()),
-				fm.show(busy, ui.row {
-					gap = "$space.2",
-					items = "center",
-					Spinner { size = 14 },
-					ui.text {
-						function()
-							local words = { start = "Connecting ports…", stop = "Shutting Windows down…", view = "Opening the viewer…", exec = "Running…", launch = "Starting it…", save = "Saving…", disconnect = "Disconnecting…" }
-							return (words :: any)[m.busy:get()] or "Working…"
-						end,
-						text_size = "$font.size.sm",
-					},
-				}),
-				fm.show(function()
-					return m.error:get() ~= ""
-				end, ui.text { m.error, literal = true, wrap = true, color = "$danger", text_size = "$font.size.sm" }),
+				fm.show(busy, Project.loading(function()
+					return (Model.BUSY :: any)[m.busy:get()] or "Working…"
+				end)),
+				Project.problem(function() return m.error:get() end),
 				fm.show(function()
 					return m.state() == "running"
 				end, run()),
@@ -589,5 +585,5 @@ return function(zeron: any, Model: any)
 		}
 	end)
 
-	return require("./fork_project").panel(Model, Pane, "Open a chat in a project to see its Windows VM.")
+	return Project.panel(Model, Pane, "monitor", "Open a chat in a project to see its Windows VM.")
 end

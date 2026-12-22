@@ -7,17 +7,8 @@ local Button = require("@ds/button")
 local TextField = require("@ds/text_field")
 local Switch = require("@ds/switch")
 local Settings = require("@ds/settings")
-local Spinner = require("@ds/status").Spinner
+local Project = require("./fork_project")
 local fm = require("./fork_motion")
-
-local BUSY = {
-	save = "Saving…",
-	disconnect = "Disconnecting…",
-	start = "Connecting this project's ports (starting the VM first if it is stopped)…",
-	stop = "Shutting Windows down…",
-	view = "Opening the viewer…",
-	clipboard = "Saving clipboard sharing…",
-}
 
 return function(zeron: any, Model: any)
 	-- What the VM is to this project now, in a line.
@@ -62,6 +53,7 @@ return function(zeron: any, Model: any)
 		local viewer = ui.use_state(true)
 		local clipboard = ui.use_state(true)
 		local problem = ui.use_state("")
+		local box = ui.ref()
 		-- Filled once the reply comes (and after a save answers), never
 		-- under the person's typing.
 		local filled = false
@@ -88,7 +80,7 @@ return function(zeron: any, Model: any)
 				fill(r.settings)
 			end
 		end)
-		ui.every(5000, m.poll)
+		ui.every(1000, function() if Project.showing(zeron, box) then m.poll() end end)
 
 		local function save()
 			problem:set("")
@@ -138,6 +130,7 @@ return function(zeron: any, Model: any)
 			description = "Give this project a Windows machine. Agents use it through their tools (vm_exec, vm_screenshot, …), starting it when they need it.",
 			ui.column {
 				id = "windows-vm-settings",
+				ref = box,
 				w_full = true,
 				gap = "$space.3",
 				ui.text {
@@ -176,30 +169,12 @@ return function(zeron: any, Model: any)
 					field("Start with services", start_with, "None", "Services of this project that start the VM when they start (their names)."),
 					switch("Open the viewer when the VM starts", viewer, "Windows' screen in a window of its own on this machine."),
 				},
-				fm.show(busy, ui.row {
-					px = Settings.inset(),
-					gap = "$space.2",
-					items = "center",
-					Spinner { size = 14 },
-					ui.text {
-						function()
-							return (BUSY :: any)[m.busy:get()] or "Working…"
-						end,
-						wrap = true,
-						text_size = "$font.size.sm",
-					},
-				}),
-				fm.show(function()
-					return problem:get() ~= "" or m.error:get() ~= ""
-				end, ui.text {
-					function()
-						return if problem:get() ~= "" then problem:get() else m.error:get()
-					end,
-					px = Settings.inset(),
-					color = "$danger",
-					wrap = true,
-					text_size = "$font.size.sm",
-				}),
+				fm.show(busy, ui.div { w_full = true, px = Settings.inset(), Project.loading(function()
+					return (Model.BUSY :: any)[m.busy:get()] or "Working…"
+				end) }),
+				Project.problem(function()
+					return if problem:get() ~= "" then problem:get() else m.error:get()
+				end),
 				ui.row {
 					w_full = true,
 					px = Settings.inset(),

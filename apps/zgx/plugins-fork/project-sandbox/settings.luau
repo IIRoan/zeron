@@ -8,7 +8,7 @@ local Button = require("@ds/button")
 local TextField = require("@ds/text_field")
 local Switch = require("@ds/switch")
 local Settings = require("@ds/settings")
-local Spinner = require("@ds/status").Spinner
+local Project = require("./fork_project")
 local fm = require("./fork_motion")
 
 local function trim(text: string): string
@@ -26,6 +26,7 @@ return function(zeron: any, Model: any)
 		local share_github = ui.use_state(false)
 		local sign_commits = ui.use_state(false)
 		local problem = ui.use_state("")
+		local box = ui.ref()
 		-- The form is filled once the reply comes (and after an apply
 		-- answers), never under the person's typing.
 		local filled = false
@@ -52,7 +53,7 @@ return function(zeron: any, Model: any)
 			end
 		end)
 		-- While it builds, its progress; otherwise now and then.
-		ui.every(1000, m.poll)
+		ui.every(1000, function() if Project.showing(zeron, box) then m.poll() end end)
 
 		-- What the form says, or nil and why not.
 		local function settings(): any?
@@ -133,6 +134,7 @@ return function(zeron: any, Model: any)
 			description = "Run this project's agents, services and terminals in a container built from its devcontainer.",
 			ui.column {
 				id = "sandbox-settings",
+				ref = box,
 				w_full = true,
 				gap = "$space.3",
 				ui.text { status, px = Settings.inset(), wrap = true, color = "$text.secondary", text_size = "$font.size.sm" },
@@ -148,7 +150,7 @@ return function(zeron: any, Model: any)
 					w_full = true,
 					px = Settings.inset(),
 					gap = "$space.1",
-					ui.row { gap = "$space.2", items = "center", Spinner { size = 14 }, ui.text { busy_text, text_size = "$font.size.sm" } },
+					Project.loading(busy_text),
 					ui.text {
 						function()
 							local r = m.reply:get()
@@ -178,17 +180,9 @@ return function(zeron: any, Model: any)
 						selectable = true,
 					},
 				}),
-				fm.show(function()
-					return problem:get() ~= "" or m.error:get() ~= ""
-				end, ui.text {
-					function()
-						return if problem:get() ~= "" then problem:get() else m.error:get()
-					end,
-					px = Settings.inset(),
-					color = "$danger",
-					wrap = true,
-					text_size = "$font.size.sm",
-				}),
+				Project.problem(function()
+					return if problem:get() ~= "" then problem:get() else m.error:get()
+				end),
 				ui.row {
 					w_full = true,
 					px = Settings.inset(),

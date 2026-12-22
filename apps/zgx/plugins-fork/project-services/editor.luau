@@ -3,17 +3,27 @@ local Button = require("@ds/button")
 local TextField = require("@ds/text_field")
 local TextArea = require("@ds/text_area")
 local Checkbox = require("@ds/checkbox")
+local Switch = require("@ds/switch")
+local Settings = require("@ds/settings")
 local Dialog = require("./ui/dialog")
 local Icon = require("@ds/icon")
 local FadeText = require("@ds/fade_text")
+local EmptyState = require("@ds/empty_state")
+local Project = require("./fork_project")
 local fm = require("./fork_motion")
 
 return function(zeron: any, Model: any)
+    -- `row`: a row of a settings card (worktrees.luau), its label the row's.
     local Field = ui.component(function(p: any): Node
         local value = ui.use_state(tostring(p.value or ""))
         ui.effect(function() p.changed(value:get()) end)
+        if p.row then
+            local control = if p.multiline then TextArea {value=value,name=p.label,rows=2,max_rows=8,mono=p.code,w_full=true}
+                else TextField {value=value,name=p.label,placeholder=p.placeholder or "",w_full=true,trailing=p.trail}
+            return Settings.Row {label=p.label,description=p.description,stacked=true,control=control}
+        end
         return ui.column {gap="$space.1", w_full=true,
-            if p.multiline then TextArea {value=value,label=p.label,rows=3,max_rows=8}
+            if p.multiline then TextArea {value=value,label=p.label,rows=3,max_rows=8,mono=p.code,w_full=true}
             else TextField {value=value,label=p.label,placeholder=p.placeholder or "",w_full=true,font=if p.code then "$font.mono" else "$font.sans"},
             if p.description then ui.text {p.description,literal=true,wrap=true,color="$text.tertiary",text_size="$font.size.xs"} else nil,
         }
@@ -21,6 +31,7 @@ return function(zeron: any, Model: any)
     local Toggle = ui.component(function(p: any): Node
         local value = ui.use_state(p.value == true)
         ui.effect(function() p.changed(value:get()) end)
+        if p.row then return Settings.Row {label=p.label,control=Switch {value=value,label=p.label}} end
         return Checkbox {value=value,label=p.label}
     end)
     local Editor = ui.component(function(p: any): Node
@@ -179,23 +190,20 @@ return function(zeron: any, Model: any)
                 },
                 ui.column {w_full=true,gap="$space.1",
                     ui.each(draft,function(s: any): Node
-                        return ui.button {role="tab",label=function()
+                        return Project.choice(function() local c=current();return c~=nil and c.id==s.id end,{label=function()
                             local row = by_id:get()[s.id]; return if row then `Edit {row.name}` else "Edit service"
-                        end,w_full=true,h=42,px="$space.3",gap="$space.2",items="center",justify="start",rounded="$radius.sm",
-                            selected=function() local c=current();return c~=nil and c.id==s.id end,
-                            bg=function() local c=current();return if c and c.id==s.id then "$zeron.secondary.bg" else "#00000000" end,
-                            hover={bg="$hover"},on_click=function() selected:set(s.id) end,
+                        end,h=32,px="$space.2",gap="$space.2",on_click=function() selected:set(s.id) end,
                             Icon {name=if s.setupPrerequisite then "remote-server" else "terminal",size=16,color="$text.tertiary"},
                             FadeText {function() local row = by_id:get()[s.id]; return if row then row.name else "" end,grow=1,text_size="$font.size.sm",weight="$font.weight.medium"},
                             Icon {name="alt-arrow-right",size=12,color="$text.tertiary"},
-                        }
+                        })
                     -- (Its rows read their names live: added and removed
                     -- ones slide the rest into place.)
                     end,fm.rows {key=function(s: any) return s.id end}),
-                    fm.show(function() return #draft:get()==0 end,ui.column {w_full=true,py="$space.5",gap="$space.2",items="center",
-                        Icon {name="terminal",size=24,color="$text.tertiary"},
-                        ui.text {if mode:get()=="databases" then "No shared databases yet" else "No app services yet",color="$text.secondary",text_size="$font.size.sm"},
-                    }),
+                    -- (Not while they load, or after they couldn't.)
+                    fm.show(function() return original:get()~="" and #draft:get()==0 end,EmptyState {size="sm",
+                        icon=if mode:peek()=="databases" then "remote-server" else "terminal",
+                        title=if mode:peek()=="databases" then "No shared databases yet" else "No app services yet"}),
                 },
                 ui.presence(function() local c=current();return if c then `{epoch:get()}:{c.id}` else "" end,function(key: string): Node
                     local s=current();if key=="" or not s then return ui.div {} end
@@ -231,7 +239,7 @@ return function(zeron: any, Model: any)
                     ui.presence(function() return `{mode:get()}:{epoch:get()}` end,function(): Node
                         return cards()
                     end,fm.swap {w_full=true}),
-                    fm.show(function() return error_text:get()~="" or m.error:get()~="" end,ui.text {function() return if error_text:get()~="" then error_text:get() else m.error:get() end,color="$danger",wrap=true}),
+                    Project.problem(function() return if error_text:get()~="" then error_text:get() else m.error:get() end),
                 },
             },
             Dialog.Dialog {open=discard,title="Discard unsaved changes?",body="Your changes haven't been saved.",tone="danger",cancel="Keep editing",

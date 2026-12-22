@@ -122,7 +122,7 @@ return function(zeron: any)
 			m.call("SetProjectSandbox", params):after(function(reply: any)
 				m.invalidate()
 				m.requesting:set("")
-				m.reply:set(reply)
+				m.accept(reply)
 				if not enabled then
 					zeron.toast(`Sandbox off · {context.name}`)
 				elseif M.failed(reply.build) then

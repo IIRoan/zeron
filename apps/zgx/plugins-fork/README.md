@@ -46,6 +46,13 @@ and Windows VM also use its reader to share polling between settings and
 the panel. Services keeps its own polling because pending operations and
 snapshots belong to a checkout, while editor state belongs to a session.
 
+The same file holds what those three plugins' views share, so they look and
+behave alike: `Project.showing(zeron, box)` (every view's timers ask it: a
+closed panel keeps its tab built, and a hidden one must not start `winvm` or
+`podman`), `Project.problem(said, edge?)` (an error as Zeron's own callout),
+`Project.loading(text)` and `Project.choice(on, props)` (a picked row in the
+settings nav's look). Empty states use `@ds/empty_state`.
+
 Edit `zeron-git/ui/context_menu.luau` for the Wayland menu used by Git and
 Services. Only Git's copy participates in the upstream three-way merge.
 Run `python3 scripts/tests/test_fork_package.py` from the repository root

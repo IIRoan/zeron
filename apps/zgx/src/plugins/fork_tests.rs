@@ -10,6 +10,11 @@ use zgx_script::{ScriptHost, testing::TestApp};
 use super::Item;
 use super::examples_tests::{World, Heard, shell_with_limits};
 
+/// Project Services, Project Sandbox and Windows VM: what they show and when
+/// they read the engine.
+#[path = "fork_project_tests.rs"]
+mod project;
+
 fn shell_with(items: Vec<Item>, world: World) -> (TestApp, Heard) {
     // The Linux app allows two seconds to load its full shell
     // (main.rs::script_host_at). Keep these full-shell fixtures aligned;
@@ -651,9 +656,12 @@ local fake = {{
 		end
 		return {{ id = id }}
 	end,
+	window = function() return {{ shown = true, active = true }} end,
 	toast = function(text) ui.invoke("test.toast", text) end,
 	open = function(to) ui.invoke("test.open", to) end,
 }}
+-- (The app's own, @ds/tokens: a row without it has no height to click.)
+ui.theme.tokens {{ zeron = {{ menu = {{ row = 28 }} }} }}
 local zeron = require("./fork_sdk")(fake, "{plugin}")
 local Model = require("./model")(zeron)
 local shown
@@ -679,7 +687,8 @@ elseif "{view}" == "services" then
 else
 	shown = require("./view")(zeron, Model) {{ project = "p1" }}
 end
-return ui.div {{ w_full = true, h_full = true, shown }}
+-- (`test.hidden`: as the panel keeps its tab, built, while it's closed.)
+return ui.div {{ w_full = true, h_full = true, hidden = ui.state("test.hidden", false), shown }}
 "#
         ),
     )
@@ -700,7 +709,13 @@ return ui.div {{ w_full = true, h_full = true, shown }}
             let method = asked["method"].as_str().unwrap_or_default().to_string();
             calls.borrow_mut().push((method.clone(), asked["params"].clone()));
             let answer = reply(&method, &asked["params"]);
-            async move { Ok(super::json_value(&answer)) }
+            // (`refused`: the call's error, not its reply.)
+            async move {
+                match answer["refused"].as_str() {
+                    Some(why) => Err(why.to_string()),
+                    None => Ok(super::json_value(&answer)),
+                }
+            }
         });
         host
     });

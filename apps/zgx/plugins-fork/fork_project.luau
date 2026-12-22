@@ -41,7 +41,57 @@ function Project.environment(zeron: any)
 	return M
 end
 
-function Project.panel(Model: any, Pane: any, empty: string)
+-- Whether the person can see `box` now. A closed panel keeps its tab built
+-- (hidden, with no size) and a hidden window keeps every tab, so a view's
+-- timers ask this before they read the engine or start a process.
+function Project.showing(zeron: any, box: any): boolean
+	return zeron.window(true).shown and (box.width or 0) > 0 and (box.height or 0) > 0
+end
+
+-- What went wrong, as Zeron's own views say it: the first line, then the
+-- rest (a build's last lines). `edge`: a strip across a pane, not a card.
+function Project.problem(said: () -> string, edge: boolean?): Node
+	local fm = require("./fork_motion")
+	local Callout = require("@ds/banner").Callout
+	local last = ""
+	return fm.show(function() return said() ~= "" end, ui.presence(function()
+		-- (Kept while it fades.)
+		local now = said()
+		if now ~= "" then last = now end
+		return last
+	end, function(text: string): Node
+		local first, rest = string.match(text, "^([^\n]*)\n+(.*%S)")
+		return Callout {
+			tone = "danger",
+			title = first or text,
+			body = rest,
+			edge = edge,
+		}
+	end, { w_full = true }))
+end
+
+-- A row picked from a list or a page's sections, as Zeron's settings draw
+-- theirs. `row` is a ui.button's props.
+function Project.choice(on: () -> boolean, row: any): Node
+	row.role, row.w_full, row.items, row.justify = "tab", true, "center", "start"
+	row.rounded = "$radius.md"
+	row.selected = on
+	row.bg = function() return if on() then "$zeron.selected.flat.bg" else "#00000000" end
+	row.color = function() return if on() then "$text.primary" else "$text.secondary" end
+	row.hover = { color = "$text.primary" }
+	row.focus = { outline = "$zeron.focus.width", outline_color = "$zeron.focus.ring", outline_offset = -2 }
+	return ui.button(row)
+end
+
+function Project.loading(text: string | () -> string): Node
+	return ui.row {
+		gap = "$space.2", items = "center",
+		require("@ds/status").Spinner { size = 14 },
+		ui.text { text, literal = true, grow = 1, min_w = 0, wrap = true, color = "$text.secondary", text_size = "$font.size.sm" },
+	}
+end
+
+function Project.panel(Model: any, Pane: any, icon: string, empty: string)
 	local fm = require("./fork_motion")
 	return ui.component(function(p: any): Node
 		local context = ui.computed(function() return Model.context(p.session, p.project) end)
@@ -51,10 +101,7 @@ function Project.panel(Model: any, Pane: any, empty: string)
 		end, function(key: string): Node
 			local c = context:peek()
 			if key == "" or not c then
-				return ui.column {
-					w_full = true, p = "$space.4",
-					ui.text { empty, color = "$text.tertiary", text_size = "$font.size.sm" },
-				}
+				return require("@ds/empty_state") { icon = icon :: any, size = "sm", fill = true, title = "No project open", body = empty }
 			end
 			return Pane { context = c, panel = p.panel }
 		end, fm.swap { w_full = true, h_full = true })
@@ -81,6 +128,12 @@ function Project.reader(m: any, read: () -> any, blocked: (() -> boolean)?)
 	function m.invalidate()
 		revision += 1
 		last = nil
+	end
+
+	-- A reply an action brought back with it: as good as a read just made.
+	function m.accept(reply: any)
+		m.reply:set(reply)
+		last = os.time()
 	end
 
 	function m.refresh()
