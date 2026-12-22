@@ -789,8 +789,19 @@ function steps.fails()
     world.pulls.pr(world.pr.url):after(function() failed:set("resolved") end, function(why) failed:set(tostring(why)) end)
 end
 function steps.failed() assert(failed:peek() == "GitHub is away", failed:peek()) end
+function steps.mid_push()
+    world.fail.files = nil
+    world.hold.files = true
+    failed:set("")
+    world.pulls.pr(world.pr.url):after(function() failed:set("resolved") end, function() failed:set("rejected") end)
+end
+function steps.release_page()
+    world.pr.headRefOid = "new-head"
+    world.held.files()
+end
+function steps.rejected() assert(failed:peek() == "rejected", failed:peek()) end
 "#, 1000.);
-    for name in ["read", "counted", "fails", "failed"] {
+    for name in ["read", "counted", "fails", "failed", "mid_push", "release_page", "rejected"] {
         step(&mut app, name);
     }
 }

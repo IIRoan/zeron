@@ -52,6 +52,7 @@ query($owner: String!, $name: String!, $number: Int!) {
 local FILES = [[
 query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+    headRefOid baseRefOid
     files(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { path additions deletions changeType viewerViewedState } }
   } }
 }]]
@@ -317,15 +318,24 @@ return function(zeron: any, auth: any)
 					-- leave files unreviewed without a word.)
 					local files = table.clone(nodes(pr.files))
 					local function more(info: any, page: number)
-						if not (info and info.hasNextPage) or page > FILE_PAGES then
+						if not (info and info.hasNextPage) then
 							pr.files = { nodes = files }
 							whole()
 							return
 						end
+						if page > FILE_PAGES or not info.endCursor then
+							reject(zeron.s("pulls.incomplete"))
+							return
+						end
 						gh.graphql(FILES, { owner = owner, name = name, number = number, after = info.endCursor }):after(function(next_page: any)
 							local at = next_page.repository and next_page.repository.pullRequest
-							table.move(nodes(at and at.files), 1, #nodes(at and at.files), #files + 1, files)
-							more(at and at.files and at.files.pageInfo, page + 1)
+							if not at or not at.files or not at.files.pageInfo or at.headRefOid ~= pr.headRefOid or at.baseRefOid ~= pr.baseRefOid then
+								reject(zeron.s("pulls.incomplete"))
+								return
+							end
+							local batch = nodes(at.files)
+							table.move(batch, 1, #batch, #files + 1, files)
+							more(at.files.pageInfo, page + 1)
 						end, reject)
 					end
 					more(pr.files and pr.files.pageInfo, 2)

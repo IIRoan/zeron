@@ -260,6 +260,7 @@
     "said_no": "GitHub said no."
   },
   "pulls": {
+    "incomplete": "Couldn’t load a consistent list of changed files. Refresh the pull request.",
     "not_pr": "That isn't a pull request on GitHub.",
     "not_found": "GitHub can't find this pull request, or your account can't see it.",
     "not_merged": "GitHub didn't merge it.",

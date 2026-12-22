@@ -44,7 +44,7 @@ return function(zeron: any, auth: any)
 				pr.files = paged(world.pr.files, nil)
 				return { viewer = { login = "ada" }, repository = { viewerPermission = "WRITE", pullRequest = pr } }
 			elseif name == "files" then
-				return { repository = { pullRequest = { files = paged(world.pr.files, v.after) } } }
+				return { repository = { pullRequest = { headRefOid = world.pr.headRefOid, baseRefOid = world.pr.baseRefOid, files = paged(world.pr.files, v.after) } } }
 			elseif name == "search" then
 				local found = world.search(v.q)
 				return { search = { nodes = found, issueCount = #found, pageInfo = { hasNextPage = false } } }
