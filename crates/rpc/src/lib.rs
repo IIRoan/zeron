@@ -156,6 +156,7 @@ pub mod methods {
     pub const CREATE_WORKSPACE_ENTRY: &str = "CreateWorkspaceEntry";
     pub const WRITE_WORKSPACE_FILE: &str = "WriteWorkspaceFile";
     pub const WATCH_WORKSPACE_FILES: &str = "WatchWorkspaceFiles";
+    pub const CREATE_CHAT_WORKTREE: &str = "CreateChatWorktree";
     pub const CREATE_WORKTREE: &str = "CreateWorktree";
     pub const DELETE_WORKTREE: &str = "DeleteWorktree";
     pub const LIST_PROJECT_ACTIONS: &str = "ListProjectActions";
@@ -488,6 +489,7 @@ pub fn agent_allowed(method: &str) -> bool {
             // The calling chat's project worktree settings; the engine
             // checks the chat's access before saving workflow commands.
             | methods::GET_CHAT_WORKTREE_SETTINGS
+            | methods::CREATE_CHAT_WORKTREE
             | methods::EDIT_CHAT_WORKTREE_SETTINGS
             // Project sandboxes: read by any agent; set up only by a
             // full-access chat that isn't in one (it could run
@@ -1174,6 +1176,7 @@ mod tests {
             methods::CONTROL_CHAT_SERVICE,
             methods::EDIT_CHAT_SERVICE,
             methods::GET_CHAT_WORKTREE_SETTINGS,
+            methods::CREATE_CHAT_WORKTREE,
             methods::EDIT_CHAT_WORKTREE_SETTINGS,
             methods::GET_SANDBOXES,
             methods::SET_SANDBOX,

@@ -8,7 +8,7 @@ use zeron_proto::{
 };
 use zeron_rpc::{Caller, RpcError, RpcReply, methods, parse_params};
 
-use super::{EngineRpc, ProjectTerminalsParams};
+use super::{CreateWorktreeParams, EngineRpc, ProjectTerminalsParams};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -478,6 +478,30 @@ impl EngineRpc {
             )));
         }
         Ok(())
+    }
+
+    pub(super) fn chat_worktree_create_params(
+        &self,
+        params: Value,
+    ) -> Result<CreateWorktreeParams, RpcError> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Request {
+            chat_id: String,
+            base: String,
+        }
+        let Request { chat_id, base } = parse_params(params)?;
+        let target = self.chat_service_target(chat_id.clone())?;
+        self.require_full_access(&chat_id, "Creating a worktree")?;
+        if base.trim().is_empty() || base.starts_with('-') || base.chars().any(char::is_control) {
+            return Err(RpcError::BadParams("Expected a Git base ref".into()));
+        }
+        let space = self.local_project_action_space(&target.space_id)?;
+        Ok(CreateWorktreeParams {
+            repo_path: space.path,
+            branch: base,
+            space_id: Some(target.space_id),
+        })
     }
 
     /// The calling chat's worktree settings: the project defaults and, from
