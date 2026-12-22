@@ -711,28 +711,22 @@ mod tests {
             Arc::new(crate::events::NullListener),
         )
         .unwrap();
-        let chat = phone
-            .create_session(crate::NewSession {
-                target: crate::SessionTarget::Projectless {
-                    device_id: "host".into(),
-                },
-                config: None,
-                branch: None,
-                cwd: None,
-                title: None,
-            })
-            .unwrap();
+        let chat = String::from("reopened");
+        let session = || {
+            let doc = zeron_doc::SessionDoc::from_doc(loro::LoroDoc::new());
+            SessionCore::new(&chat, &phone.inner, doc, 0)
+        };
         let direct = phone.inner.live().unwrap().self_hosted.clone().unwrap();
         let watched = |core: &Arc<SessionCore>| {
             lock(&direct.watches)
                 .get(&chat)
                 .is_some_and(|w| w.ptr_eq(&Arc::downgrade(core)))
         };
-        let first = phone.open_session(&chat).unwrap();
-        assert!(watched(&first.core));
+        let first = session();
+        direct.watch_session(&phone.inner, &first);
+        assert!(watched(&first));
         // As after eviction, with the first stream still winding down.
-        let doc = zeron_doc::SessionDoc::from_doc(loro::LoroDoc::new());
-        let second = SessionCore::new(&chat, &phone.inner, doc, 0);
+        let second = session();
         direct.watch_session(&phone.inner, &second);
         assert!(watched(&second), "the reopened chat would never update");
         phone.shutdown();
