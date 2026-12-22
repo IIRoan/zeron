@@ -24,49 +24,385 @@ async fn until(label: &str, mut predicate: impl FnMut() -> bool) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn direct_mobile_pair_create_send_stream_restart_and_revoke() {
-    direct_mobile_send_flow(false, false, false).await;
+    direct_mobile_send_flow(false, false, None).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn direct_mobile_sends_to_desktop_chat_after_hydration_and_restart() {
-    direct_mobile_send_flow(true, false, false).await;
+    direct_mobile_send_flow(true, false, None).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn direct_mobile_slow_history_does_not_block_sends_or_presence() {
-    direct_mobile_send_flow(true, true, false).await;
+    direct_mobile_send_flow(true, true, None).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn direct_mobile_refused_registry_write_does_not_block_sends() {
-    direct_mobile_send_flow(false, false, true).await;
+    direct_mobile_send_flow(false, false, Some(RefusesSidebarWrites)).await;
 }
 
-/// A host that refuses the phone's sidebar writes for good, as one without
-/// those row kinds did: the refused batch must not hold back any send.
-struct RefusesSidebarWrites(Arc<dyn zeron_rpc::RpcService>);
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn direct_mobile_works_with_an_older_engine() {
+    direct_mobile_send_flow(true, false, Some(OlderEngine)).await;
+}
+
+/// The engine as a phone sees it, with one thing about it changed.
+#[derive(Clone)]
+enum HostQuirk {
+    /// Refuses the phone's sidebar writes for good, as one without those row
+    /// kinds did: the refused batch must not hold back any send.
+    RefusesSidebarWrites,
+    /// Knows nothing of partial registry answers or resumed transcripts.
+    OlderEngine,
+    /// Refuses one chat, and counts the times the others are streamed.
+    RefusesChat(&'static str, Arc<AtomicUsize>),
+}
+use HostQuirk::*;
+
+struct QuirkyHost(Arc<dyn zeron_rpc::RpcService>, HostQuirk);
 #[async_trait::async_trait]
-impl zeron_rpc::RpcService for RefusesSidebarWrites {
+impl zeron_rpc::RpcService for QuirkyHost {
     async fn handle(
         &self,
         method: &str,
-        params: Value,
+        mut params: Value,
     ) -> Result<zeron_rpc::RpcReply, zeron_rpc::RpcError> {
-        if method == zeron_rpc::methods::DIRECT_REGISTRY_PUSH
-            && params["ops"].as_array().is_some_and(|ops| {
-                ops.iter().any(|op| {
-                    op["kind"]
-                        .as_str()
-                        .is_some_and(|k| k.starts_with("sidebar"))
-                })
-            })
-        {
+        use zeron_rpc::methods::*;
+        let sidebar = |op: &Value| {
+            op["kind"]
+                .as_str()
+                .is_some_and(|k| k.starts_with("sidebar"))
+        };
+        let refused = match &self.1 {
+            RefusesSidebarWrites => {
+                method == DIRECT_REGISTRY_PUSH
+                    && params["ops"]
+                        .as_array()
+                        .is_some_and(|ops| ops.iter().any(sidebar))
+            }
+            OlderEngine => {
+                if let Some(params) = params.as_object_mut() {
+                    params.retain(|key, _| !matches!(key.as_str(), "delta" | "since" | "base64"));
+                }
+                false
+            }
+            RefusesChat(chat, streams) => {
+                let refused = params["chatId"] == *chat;
+                if method == DIRECT_SESSION && !refused {
+                    streams.fetch_add(1, Ordering::Relaxed);
+                }
+                refused
+            }
+        };
+        if refused {
             return Err(zeron_rpc::RpcError::BadParams(
-                "invalid direct registry batch".into(),
+                "refused by the test host".into(),
             ));
         }
         self.0.handle(method, params).await
     }
+}
+
+fn message(id: &str, text: String, device_id: &str) -> zeron_doc::SessionMessageEntry {
+    zeron_doc::SessionMessageEntry {
+        id: id.into(),
+        role: zeron_doc::MessageRole::User,
+        parts: vec![zeron_doc::MessagePart::Text {
+            id: format!("{id}-text"),
+            text,
+        }],
+        created_at: 1,
+        device_id: device_id.into(),
+        status: None,
+        continuation_of: None,
+        duration_ms: None,
+    }
+}
+
+/// Text no encoding makes smaller, so its size on the wire is known.
+fn incompressible(bytes: usize) -> String {
+    let mut state = 1u32;
+    (0..bytes)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            char::from(b'!' + (state % 90) as u8)
+        })
+        .collect()
+}
+
+/// A phone paired with a real engine through the real gateway.
+struct Paired {
+    dir: tempfile::TempDir,
+    core: EngineCore,
+    phone: Client,
+    transferred: Arc<AtomicUsize>,
+    freeze: tokio::sync::watch::Sender<u32>,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl Paired {
+    async fn start(chats: &[&str], quirk: Option<HostQuirk>) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = dir.path().join("engine");
+        let registry = HarnessRegistry::new();
+        registry.register(Arc::new(MockHarness {
+            script: vec![
+                AgentEvent::TextDelta {
+                    text: "reply from the instance".into(),
+                },
+                AgentEvent::Done {
+                    status: DoneStatus::Completed,
+                    result: None,
+                    error: None,
+                    session_id: Some("mock-direct".into()),
+                },
+            ],
+        }));
+        let core =
+            EngineCore::assemble(&engine, Arc::new(registry), HarnessId::Mock, None).unwrap();
+        for chat in chats {
+            let cwd = Some(dir.path().to_string_lossy().into_owned());
+            core.workspace
+                .create_chat(chat, None, Some(&core.device_id), None, cwd)
+                .unwrap();
+        }
+        let ipc = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ipc_url = format!("ws://{}", ipc.local_addr().unwrap());
+        let token = zeron_rpc::ipc_auth::issue_token(&engine).unwrap();
+        let mut service: Arc<dyn zeron_rpc::RpcService> = core.rpc_service();
+        if let Some(quirk) = quirk {
+            service = Arc::new(QuirkyHost(service, quirk));
+        }
+        let ipc = tokio::spawn(zeron_rpc::serve_ws_listener(ipc, service, token));
+        let store = zeron_rpc::remote::RemoteStore::open(dir.path().join("gateway")).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let transferred = Arc::new(AtomicUsize::new(0));
+        let freeze = tokio::sync::watch::Sender::new(0);
+        let (address, proxy) = freezing_proxy(
+            listener.local_addr().unwrap(),
+            transferred.clone(),
+            freeze.clone(),
+        )
+        .await;
+        let url = format!("http://{address}");
+        let key = store.pairing_key().unwrap();
+        let gateway = tokio::spawn(async move {
+            let _ = zeron_rpc::remote::serve_with_data_dir(listener, ipc_url, store, Some(engine))
+                .await;
+        });
+        let credentials = zeron_client::direct::pair(&url, &key, "Phone")
+            .await
+            .unwrap();
+        let phone = Client::new(
+            ClientConfig::new(&url, dir.path().join("phone")),
+            credentials,
+            Arc::new(zeron_client::events::NullListener),
+        )
+        .unwrap();
+        until("chats on phone", || {
+            chats
+                .iter()
+                .all(|chat| phone.workspace().session(chat).is_some())
+        })
+        .await;
+        Self {
+            dir,
+            core,
+            phone,
+            transferred,
+            freeze,
+            tasks: vec![ipc, gateway, proxy],
+        }
+    }
+
+    /// Existing connections go silent without closing, as when a phone changes
+    /// networks; new ones work.
+    fn silence_open_connections(&self) {
+        self.freeze.send_modify(|n| *n += 1);
+    }
+
+    async fn stop(self) {
+        self.phone.shutdown();
+        self.tasks.iter().for_each(|task| task.abort());
+        self.core.shutdown().await;
+        drop(self.dir);
+    }
+}
+
+async fn freezing_proxy(
+    upstream: std::net::SocketAddr,
+    transferred: Arc<AtomicUsize>,
+    freeze: tokio::sync::watch::Sender<u32>,
+) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        let mut connections = tokio::task::JoinSet::new();
+        while let Ok((mut phone, _)) = listener.accept().await {
+            let (transferred, mut frozen) = (transferred.clone(), freeze.subscribe());
+            connections.spawn(async move {
+                let mut host = tokio::net::TcpStream::connect(upstream).await.unwrap();
+                let (mut up, mut down) = ([0; 16384], [0; 16384]);
+                loop {
+                    tokio::select! {
+                        biased;
+                        _ = frozen.changed() => std::future::pending::<()>().await,
+                        n = phone.read(&mut up) => match n {
+                            Ok(n) if n > 0 => if host.write_all(&up[..n]).await.is_err() { return },
+                            _ => return,
+                        },
+                        n = host.read(&mut down) => match n {
+                            Ok(n) if n > 0 => {
+                                transferred.fetch_add(n, Ordering::Relaxed);
+                                if phone.write_all(&down[..n]).await.is_err() { return }
+                            }
+                            _ => return,
+                        },
+                    }
+                }
+            });
+        }
+    });
+    (address, task)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn direct_mobile_silent_connections_recover_without_downloading_history_again() {
+    const HISTORY: usize = 1024 * 1024;
+    let host = Paired::start(&["chat"], None).await;
+    let host_doc = host.core.doc_host.open("chat").unwrap();
+    let push = |id: &str, text: String| {
+        host_doc
+            .doc()
+            .push_message(&message(id, text, &host.core.device_id))
+            .unwrap();
+    };
+    push("history", incompressible(HISTORY));
+    let session = host.phone.open_session("chat").unwrap();
+    let shown = |id: &str| {
+        session
+            .snapshot()
+            .entries
+            .iter()
+            .any(|entry| entry.id == id)
+    };
+    until("history on phone", || shown("history")).await;
+    let first = host.transferred.load(Ordering::Relaxed);
+    println!("first download of a {HISTORY} byte transcript: {first} bytes");
+    assert!(first > HISTORY && first < HISTORY * 3 / 2, "{first}");
+
+    // The phone reports the new network...
+    host.silence_open_connections();
+    host.phone.network_path_changed();
+    push("after-switch", "after switching networks".into());
+    let at = std::time::Instant::now();
+    until("chat live after a network switch", || shown("after-switch")).await;
+    println!("live after a reported network switch: {:?}", at.elapsed());
+    assert!(at.elapsed() < Duration::from_secs(9), "{:?}", at.elapsed());
+
+    // ...or nothing does, and only the missing answers tell.
+    host.silence_open_connections();
+    push("after-silence", "after a silent loss".into());
+    let at = std::time::Instant::now();
+    until("chat live after a silent loss", || shown("after-silence")).await;
+    println!("live after an unreported loss: {:?}", at.elapsed());
+    let resumed = host.transferred.load(Ordering::Relaxed) - first;
+    println!("downloaded by both recoveries: {resumed} bytes");
+    assert!(
+        resumed < 100 * 1024,
+        "the transcript was downloaded again: {resumed}"
+    );
+    host.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn direct_mobile_one_refused_chat_does_not_disturb_the_others() {
+    let streams = Arc::new(AtomicUsize::new(0));
+    let quirk = RefusesChat("bad", streams.clone());
+    let host = Paired::start(&["bad", "good"], Some(quirk)).await;
+    let bad = host.phone.open_session("bad").unwrap();
+    let good = host.phone.open_session("good").unwrap();
+    bad.send(SendRequest::text("never taken")).unwrap();
+    // Several passes with the refused message first in the queue.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    good.send(SendRequest::text("hello")).unwrap();
+    until("reply in the good chat", || {
+        good.snapshot().entries.iter().any(|entry| {
+            entry.role() == zeron_doc::MessageRole::Assistant && !entry.parts().is_empty()
+        }) && good.composer().pending_sends.is_empty()
+    })
+    .await;
+    assert!(good.composer().host.online);
+    assert!(matches!(
+        host.phone.connectivity().state,
+        zeron_client::ConnectivityState::Connected
+    ));
+    assert_eq!(
+        bad.composer().pending_sends.len(),
+        1,
+        "the refused message is kept"
+    );
+    assert_eq!(
+        streams.load(Ordering::Relaxed),
+        1,
+        "the good chat's stream was restarted"
+    );
+    host.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn direct_registry_answers_with_only_what_changed() {
+    let ids: Vec<String> = (0..400).map(|n| format!("chat-{n}")).collect();
+    let host = Paired::start(&ids.iter().map(String::as_str).collect::<Vec<_>>(), None).await;
+    let local = zeron_rpc::memory_client(host.core.rpc_service());
+    let ask = |params: Value| local.call(zeron_rpc::methods::DIRECT_REGISTRY, params);
+    let whole = ask(json!({})).await.unwrap();
+    let known = whole["revision"].clone();
+    let same = ask(json!({"revision": known, "delta": true}))
+        .await
+        .unwrap();
+    assert_eq!((&same["unchanged"], same.get("rows")), (&json!(true), None));
+    host.core
+        .workspace
+        .rename_chat("chat-7", "Renamed")
+        .unwrap();
+    let delta = ask(json!({"revision": known, "delta": true}))
+        .await
+        .unwrap();
+    assert_eq!(delta["changed"].as_array().unwrap().len(), 1, "{delta}");
+    assert_eq!(delta["changed"][0]["id"], "chat-7");
+    let size = |value: &Value| value.to_string().len();
+    println!(
+        "registry of 400 chats: {} bytes; one renamed: {}",
+        size(&whole),
+        size(&delta)
+    );
+    assert!(size(&delta) * 50 < size(&whole));
+    // A phone that doesn't ask for changes, or names a revision no longer
+    // kept, gets every row.
+    for params in [
+        json!({"revision": known}),
+        json!({"revision": "gone", "delta": true}),
+    ] {
+        let reply = ask(params).await.unwrap();
+        assert_eq!(
+            reply["rows"].as_array().unwrap().len(),
+            whole["rows"].as_array().unwrap().len()
+        );
+        assert_eq!(reply["revision"], delta["revision"]);
+    }
+    until("rename on phone", || {
+        host.phone
+            .workspace()
+            .session("chat-7")
+            .is_some_and(|row| row.title == "Renamed")
+    })
+    .await;
+    host.stop().await;
 }
 
 // Every connection has a slow downstream, like a constrained cellular link.
@@ -109,7 +445,11 @@ async fn slow_downstream_proxy(
     (address, task)
 }
 
-async fn direct_mobile_send_flow(desktop_created: bool, slow_history: bool, refusing_host: bool) {
+async fn direct_mobile_send_flow(
+    desktop_created: bool,
+    slow_history: bool,
+    quirk: Option<HostQuirk>,
+) {
     let dir = tempfile::tempdir().unwrap();
     let registry = HarnessRegistry::new();
     registry.register(Arc::new(MockHarness {
@@ -147,43 +487,25 @@ async fn direct_mobile_send_flow(desktop_created: bool, slow_history: bool, refu
             .open(existing_chat)
             .unwrap()
             .doc()
-            .push_message(&zeron_doc::SessionMessageEntry {
-                id: "desktop-history".into(),
-                role: zeron_doc::MessageRole::User,
-                parts: vec![zeron_doc::MessagePart::Text {
-                    id: "desktop-text".into(),
-                    text: if slow_history {
-                        // Deterministic incompressible text keeps the download in
-                        // flight beyond the 12-second control request deadline.
-                        let mut state = 1u32;
-                        (0..2 * 1024 * 1024)
-                            .map(|_| {
-                                state ^= state << 13;
-                                state ^= state >> 17;
-                                state ^= state << 5;
-                                char::from(b'!' + (state % 90) as u8)
-                            })
-                            .collect()
-                    } else {
-                        "desktop history".into()
-                    },
-                }],
-                created_at: 1,
-                device_id: core.device_id.clone(),
-                status: None,
-                continuation_of: None,
-                duration_ms: None,
-            })
+            .push_message(&message(
+                "desktop-history",
+                // Keeps the download in flight beyond the 12-second control deadline.
+                if slow_history {
+                    incompressible(5 * 1024 * 1024)
+                } else {
+                    "desktop history".into()
+                },
+                &core.device_id,
+            ))
             .unwrap();
     }
     let ipc = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let ipc_url = format!("ws://{}", ipc.local_addr().unwrap());
     let token = zeron_rpc::ipc_auth::issue_token(&dir.path().join("engine")).unwrap();
-    let service: Arc<dyn zeron_rpc::RpcService> = if refusing_host {
-        Arc::new(RefusesSidebarWrites(core.rpc_service()))
-    } else {
-        core.rpc_service()
-    };
+    let mut service: Arc<dyn zeron_rpc::RpcService> = core.rpc_service();
+    if let Some(quirk) = quirk {
+        service = Arc::new(QuirkyHost(service, quirk));
+    }
     let ipc_task = tokio::spawn(zeron_rpc::serve_ws_listener(ipc, service, token));
     let store = zeron_rpc::remote::RemoteStore::open(dir.path().join("gateway")).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

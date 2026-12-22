@@ -1,12 +1,12 @@
 import UIKit
 
 /// Native pairing keeps keys out of URLs, logs and UserDefaults.
-final class ConnectInstanceViewController: UIViewController {
+final class ConnectInstanceViewController: UIViewController, UITextFieldDelegate {
     private let app: AppModel
     private let address = UITextField()
     private let key = UITextField()
     private let status = UILabel()
-    private let connect = UIButton(type: .system)
+    private lazy var connect = CloudUI.primaryButton("Connect") { [weak self] in self?.pair() }
     private var task: Task<Void, Never>?
 
     init(app: AppModel) { self.app = app; super.init(nibName: nil, bundle: nil) }
@@ -36,8 +36,17 @@ final class ConnectInstanceViewController: UIViewController {
         key.isSecureTextEntry = true
         key.accessibilityLabel = "Pairing key"
         key.accessibilityIdentifier = "instance-key"
+        address.returnKeyType = .next
+        key.returnKeyType = .go
         for field in [address, key] {
-            field.borderStyle = .roundedRect
+            field.delegate = self
+            field.font = Fonts.ui(.sans, 16)
+            field.textColor = Palette.text
+            field.backgroundColor = Palette.chip.withAlphaComponent(0.6)
+            field.layer.cornerRadius = 12
+            field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 12, height: 1))
+            field.leftViewMode = .always
+            field.heightAnchor.constraint(equalToConstant: 44).isActive = true
             field.autocapitalizationType = .none
             field.autocorrectionType = .no
             field.spellCheckingType = .no
@@ -48,17 +57,17 @@ final class ConnectInstanceViewController: UIViewController {
         explanation.textColor = Palette.secondary
         explanation.numberOfLines = 0
         status.numberOfLines = 0
+        status.isHidden = true
+        status.accessibilityIdentifier = "instance-status"
         status.textColor = Palette.danger
         status.font = Fonts.ui(.sans, 14)
-        var style = UIButton.Configuration.filled()
-        style.title = "Connect"
-        style.cornerStyle = .capsule
-        connect.configuration = style
         connect.accessibilityIdentifier = "pair-instance"
-        connect.addAction(UIAction { [weak self] _ in self?.pair() }, for: .touchUpInside)
         let stack = UIStackView(arrangedSubviews: [explanation, address, key, status, connect])
         stack.axis = .vertical
-        stack.spacing = 20
+        stack.spacing = 12
+        stack.setCustomSpacing(20, after: explanation)
+        stack.setCustomSpacing(20, after: key)
+        stack.setCustomSpacing(20, after: status)
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -68,14 +77,26 @@ final class ConnectInstanceViewController: UIViewController {
         ])
     }
 
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        if textField === address { key.becomeFirstResponder() } else { pair() }
+        return false
+    }
+
+    /// An empty line would still take its spacing, so it is hidden instead.
+    private func show(_ problem: String?) {
+        status.text = problem
+        status.isHidden = problem == nil
+        if let problem { UIAccessibility.post(notification: .announcement, argument: problem) }
+    }
+
     private func pair() {
         guard task == nil else { return }
         let endpoint = address.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let code = key.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !endpoint.isEmpty, !code.isEmpty else { status.text = "Enter the instance address and pairing key."; return }
+        guard !endpoint.isEmpty, !code.isEmpty else { return show("Enter the instance address and pairing key.") }
         connect.isEnabled = false
         connect.configuration?.showsActivityIndicator = true
-        status.text = nil
+        show(nil)
         // Pairing changes the application's root; finish only if this screen is
         // still active. Cancellation must not sign in after the user dismisses.
         task = Task { @MainActor [weak self] in
@@ -85,7 +106,7 @@ final class ConnectInstanceViewController: UIViewController {
                 try await self.app.connectInstance(endpoint: endpoint, key: code)
                 if !Task.isCancelled { self.key.text = nil; self.dismiss(animated: true) }
             } catch {
-                if !Task.isCancelled { self.status.text = "Could not connect: \(error)" }
+                if !Task.isCancelled { self.show(CloudStore.message(error)) }
             }
         }
     }
