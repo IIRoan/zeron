@@ -106,8 +106,12 @@ return function(zeron: any,m: any,problem: any)
         if #w.queue>0 then return end
         if w.loading then w.again=true;return end
         w.loading=true
+        local asked=os.clock()
+        -- (A slow checkout's timer waits, so reading it is a small part of the time.)
+        local function answered() local now=os.clock();w.poll_at=now+(now-asked)*5 end
         local context=w.context();local repository=w.repository:peek();local epoch=w.epoch
         zeron.workbench("GetCheckoutChanges",context,{}):after(function(result: any)
+          answered()
           local function read()
             w.loading=false
             if epoch==w.epoch then
@@ -127,11 +131,14 @@ return function(zeron: any,m: any,problem: any)
           local n=0;for _,r in result.repositories or {} do n+=#(r.files or {}) end
           if n>500 then ui.after(0,read) else read() end
         end,function(e: any)
+            answered()
             w.loading=false
             if epoch==w.epoch then w.verified:set(false);w.error:set(problem(e).words) end
             if w.again or epoch~=w.epoch then w.again=false;w.refresh() end
         end)
     end
+    -- The timer's read. What Git's watcher hears, and what you press, reads at once.
+    function w.poll() if os.clock()>=(w.poll_at or 0) then w.refresh() end end
     -- The engine's commits (parentShas, authorName, authorEmail, authoredAt
     -- in ISO 8601) in History's shape, which a commit's tab opens with.
     local function seconds(iso: string?): number

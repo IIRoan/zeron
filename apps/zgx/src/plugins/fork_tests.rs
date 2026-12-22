@@ -630,6 +630,288 @@ assert(#posted == 3 and ask.status(e) == "post_failed" and e.post_failed == "ai.
     );
 }
 
+/// A plugin's words by their dotted names, as the plugin host hands them on.
+fn flat(prefix: &str, words: &serde_json::Value, out: &mut serde_json::Map<String, serde_json::Value>) {
+    for (key, value) in words.as_object().unwrap() {
+        let key = format!("{prefix}{key}");
+        if value.is_object() { flat(&format!("{key}."), value, out) } else { out.insert(key, value.clone()); }
+    }
+}
+
+/// The design system's themes beside a test's script, which `setup` reads.
+fn lend_themes(root: &Path) {
+    let to = root.join("ds/themes");
+    std::fs::create_dir_all(&to).unwrap();
+    for theme in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/ds/themes")).unwrap().flatten() {
+        std::fs::copy(theme.path(), to.join(theme.file_name())).unwrap();
+    }
+}
+
+/// PR Review as it ships, over tests/pr-review's GitHub and computer.
+/// `script` sets `world` up first and may add to `steps`, which [`step`]
+/// runs while the page is open. SQL is run by the plugins' own SQLite.
+fn review_app(script: &str, width: f32) -> TestApp {
+    let root = tempfile::tempdir().unwrap();
+    let from = bundled("pr-review");
+    for file in std::fs::read_dir(&from).unwrap().flatten().filter(|f| f.path().is_file()) {
+        std::fs::copy(file.path(), root.path().join(file.file_name())).unwrap();
+    }
+    std::fs::rename(root.path().join("github.luau"), root.path().join("github_real.luau")).unwrap();
+    let ui_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+    for file in std::fs::read_dir(ui_dir.join("../tests/pr-review")).unwrap().flatten() {
+        std::fs::copy(file.path(), root.path().join(file.file_name())).unwrap();
+    }
+    lend_themes(root.path());
+    let mut words = serde_json::Map::new();
+    flat("", &serde_json::from_str(&std::fs::read_to_string(from.join("locales/en.json")).unwrap()).unwrap(), &mut words);
+    std::fs::write(root.path().join("catalog.luau"), format!("return ui.json.decode([==[{}]==])", serde_json::Value::Object(words))).unwrap();
+    let entry = root.path().join("test.luau");
+    std::fs::write(&entry, format!(r#"
+local world = require("./world")
+local steps: {{ [string]: () -> () }} = {{}}
+{script}
+local step = ui.state("test.step", "")
+ui.effect(function()
+    local name = step:get()
+    if name ~= "" then assert(steps[name], name)() end
+end)
+return require("./app")
+"#)).unwrap();
+    let mut app = TestApp::new(move |runtime| {
+        let host = super::lend_design_system(ScriptHost::new(runtime, &entry), &ui_dir.join("app.luau"));
+        // (Nobody's picture is fetched.)
+        host.fetcher(|_: zgx_script::Request| async { Ok(zgx_script::Response { status: 404, headers: Vec::new(), body: Vec::new() }) });
+        // (The function owns the fixture's folder: it lives as long as the app.)
+        host.function("fixture.db", move |asked: zgx_script::Value| {
+            super::json_value(&super::db::call(&root.path().join("db.sqlite"), &super::value_json(&asked)).unwrap())
+        });
+        host
+    });
+    app.ui.scene.borrow_mut().resize(width, 900.);
+    app.frames(30);
+    assert_eq!(app.error(), None, "{}", app.tree());
+    app
+}
+
+/// Run one of the script's `steps`, and let what it changed be drawn.
+fn step(app: &mut TestApp, name: &str) {
+    app.host.set_state("test.step", super::json_value(&json!(name))).unwrap();
+    app.frames(30);
+    assert_eq!(app.error(), None, "{name}: {}", app.tree());
+}
+
+#[test]
+fn pr_review_follows_a_push_and_keeps_what_it_showed_when_github_is_away() {
+    let mut app = review_app(r#"
+world.view = "tab"
+world.pr.files[2].viewerViewedState = "VIEWED"
+function steps.push()
+    world.pr = table.clone(world.pr)
+    world.pr.headRefOid = string.rep("b", 40)
+    world.pr.files = { world.file("src/sync/queue.ts", 1), world.file("src/sync/socket.ts"), world.file("src/sync/added.ts") }
+    world.diff = world.patch({ { path = "src/sync/queue.ts", lines = { "new queue line" } }, { path = "src/sync/socket.ts", lines = { "socket again" } }, { path = "src/sync/added.ts", lines = { "added line" } } })
+end
+function steps.asked_twice() assert(world.asked.diff == 2, tostring(world.asked.diff)) end
+function steps.away() world.fail.all = "GitHub is away" end
+function steps.back() world.fail.all = nil end
+"#, 1200.);
+    app.click("role:tab \"Code\"");
+    assert!(app.wait_until(|a| shows(a, "old queue line")), "{}", app.tree());
+    // A file already viewed stays folded.
+    assert!(!shows(&mut app, "socket line"), "{}", app.tree());
+    step(&mut app, "push");
+    app.click("role:button \"Refresh\"");
+    assert!(app.wait_until(|a| shows(a, "new queue line")), "the old diff stayed: {}", app.tree());
+    assert!(!shows(&mut app, "old queue line"), "{}", app.tree());
+    // The push's new file, and the one it took your mark off, stand open.
+    assert!(shows(&mut app, "added line") && shows(&mut app, "socket again"), "{}", app.tree());
+    step(&mut app, "asked_twice");
+
+    step(&mut app, "away");
+    app.click("role:button \"Refresh\"");
+    assert!(app.wait_until(|a| shows(a, "GitHub is away")), "a failed refresh said nothing: {}", app.tree());
+    assert!(shows(&mut app, "new queue line"), "{}", app.tree());
+    step(&mut app, "back");
+    app.click("#pr-review-stale >> role:button \"Try again\"");
+    assert!(app.wait_until(|a| !shows(a, "GitHub is away")), "{}", app.tree());
+    // The same commits: the diff isn't asked for again.
+    step(&mut app, "asked_twice");
+}
+
+#[test]
+fn a_line_comment_goes_to_the_commit_whose_lines_are_shown() {
+    let mut app = review_app(r#"
+world.view = "tab"
+function steps.push()
+    world.pr = table.clone(world.pr)
+    world.pr.headRefOid = string.rep("b", 40)
+    world.hold.diff = true
+end
+function steps.sent()
+    for _, asked in world.log do
+        if asked.name == "POST rest" then
+            assert(asked.detail.body.commit_id == string.rep("a", 40), asked.detail.body.commit_id)
+            return
+        end
+    end
+    error("no comment was sent")
+end
+"#, 1200.);
+    app.click("role:tab \"Code\"");
+    assert!(app.wait_until(|a| shows(a, "old queue line")), "{}", app.tree());
+    // The push is known, its diff still on the way: these are the old lines.
+    step(&mut app, "push");
+    app.click("role:button \"Refresh\"");
+    app.frames(30);
+    app.hover("#pr-review-diff >> .diff-line ~\"old queue line\"");
+    app.frames(10);
+    app.click("role:button \"Comment on line 2\"");
+    app.frames(30);
+    app.fill("role:textbox \"Comment\"", "Bound this");
+    app.click("role:button \"Comment now\"");
+    app.frames(30);
+    step(&mut app, "sent");
+}
+
+#[test]
+fn pr_review_lists_every_file_of_a_large_pull_request() {
+    let mut app = review_app(r#"
+world.pr.files = {}
+for i = 1, 230 do table.insert(world.pr.files, world.file(`src/file_{i}.ts`)) end
+local files = ui.state("test.files", 0)
+local failed = ui.state("test.failed", "")
+function steps.read()
+    world.pulls.pr(world.pr.url):after(function(d) files:set(#d.files) end)
+end
+function steps.counted() assert(files:peek() == 230 and world.asked.files == 2, `{files:peek()} {world.asked.files}`) end
+function steps.fails()
+    world.fail.files = "GitHub is away"
+    world.pulls.pr(world.pr.url):after(function() failed:set("resolved") end, function(why) failed:set(tostring(why)) end)
+end
+function steps.failed() assert(failed:peek() == "GitHub is away", failed:peek()) end
+"#, 1000.);
+    for name in ["read", "counted", "fails", "failed"] {
+        step(&mut app, name);
+    }
+}
+
+const REVIEW_HOME: &str = r#"
+for i = 1, 8 do
+    world.projects[`p{i}`] = { name = `Repo {i}`, path = `/work/r{i}`, here = true }
+    world.remotes[`/work/r{i}`] = `acme/r{i}`
+end
+world.authored = { world.found("acme/r1", 1, "Steady row"), world.found("acme/r2", 2, "Changing row", { ci = "PENDING" }) }
+world.requested = { world.found("acme/r3", 3, "Please look") }
+"#;
+
+#[test]
+fn review_home_asks_once_for_every_repository_and_rebuilds_only_what_changed() {
+    let mut app = review_app(&format!(r#"{REVIEW_HOME}
+function steps.asked_once() assert(world.asked.search == 2, tostring(world.asked.search)) end
+function steps.checks_fail()
+    world.authored = {{ world.authored[1], world.found("acme/r2", 2, "Changing row", {{ ci = "FAILURE" }}) }}
+end
+function steps.watch()
+    world.authored = {{ world.authored[1] }}
+    world.requested = {{}}
+    world.watch()
+    local last = world.log[#world.log]
+    assert(last.name == "search" and last.detail.background, "the watch isn't in the background")
+end
+"#), 900.);
+    assert!(app.wait_until(|a| shows(a, "Steady row") && shows(a, "Changing row") && shows(a, "Please look")), "{}", app.tree());
+    step(&mut app, "asked_once");
+    let steady = app.target(".pr-review-row ~\"Steady row\"").unwrap();
+    assert!(!shows(&mut app, "Checks failing"), "{}", app.tree());
+    step(&mut app, "checks_fail");
+    app.click("role:button \"Refresh\"");
+    assert!(app.wait_until(|a| shows(a, "Checks failing")), "{}", app.tree());
+    assert_eq!(app.target(".pr-review-row ~\"Steady row\"").unwrap(), steady, "an unchanged row was built again");
+    // What the two-minute watch hears is shown without another request.
+    step(&mut app, "watch");
+    assert!(!shows(&mut app, "Please look"), "{}", app.tree());
+    assert!(shows(&mut app, "Steady row"), "{}", app.tree());
+}
+
+#[test]
+fn review_home_says_when_github_fails_and_when_there_is_nothing_to_ask() {
+    let mut app = review_app(&format!("{REVIEW_HOME}\nworld.fail.search = 'GitHub is away'\nfunction steps.back() world.fail.search = nil end"), 900.);
+    assert!(app.wait_until(|a| shows(a, "GitHub is away")), "{}", app.tree());
+    assert!(!shows(&mut app, "No pull requests"), "a failure isn't an empty list: {}", app.tree());
+    step(&mut app, "back");
+    app.click("role:button \"Try again\"");
+    assert!(app.wait_until(|a| shows(a, "Steady row") && !shows(a, "GitHub is away")), "{}", app.tree());
+
+    // No project on GitHub: nothing is asked, and nothing keeps loading.
+    let mut app = review_app("world.projects.p = { name = 'Local', path = '/work/local', here = true }", 900.);
+    assert!(app.wait_until(|a| a.find("role:status").is_none()), "still loading: {}", app.tree());
+}
+
+#[test]
+fn pr_review_keeps_a_bounded_number_of_diffs() {
+    let mut app = review_app(r#"
+local zeron = { s = function(k) return k end, db = {} }
+for _, op in { "exec", "query" } do
+    zeron.db[op] = function(sql, params)
+        local rows = ui.call_sync("fixture.db", { op = op, sql = sql, params = params })
+        return { after = function(self, ok) ok(rows); return self end }
+    end
+end
+local gh = require("./github_real")(zeron, { token = function() return nil end })
+function steps.keep()
+    gh.keep("pr:kept", { title = "Kept" })
+    for i = 1, 60 do gh.keep(`diff:{i}`, `patch {i}`) end
+    local count = ui.call_sync("fixture.db", { op = "query", sql = "SELECT key FROM cache WHERE key LIKE 'diff:%'" })
+    assert(#count == 40, tostring(#count))
+    local function read(key)
+        local found
+        gh.cached(key, function(value) found = value end)
+        return found
+    end
+    assert(read("diff:60") == "patch 60" and read("diff:1") == nil and read("pr:kept").title == "Kept")
+end
+"#, 900.);
+    step(&mut app, "keep");
+}
+
+/// The Git panel's working tree as it ships (tests/zeron-git/working.luau).
+fn working_tree(case: &str) -> TestApp {
+    let root = bundled("zeron-git");
+    lend_themes(&root);
+    let mut words = serde_json::Map::new();
+    flat("", &serde_json::from_str(&std::fs::read_to_string(root.join("locales/en.json")).unwrap()).unwrap(), &mut words);
+    std::fs::write(root.join("catalog.luau"), format!("return ui.json.decode([==[{}]==])", serde_json::Value::Object(words))).unwrap();
+    let mut app = run_fork_script("working");
+    app.host.set_state("working.case", super::json_value(&json!(case))).unwrap();
+    app.frames(30);
+    assert_eq!(app.error(), None, "{}", app.tree());
+    app
+}
+
+#[test]
+fn git_says_what_went_wrong_and_when_nothing_changed() {
+    let mut app = working_tree("clean");
+    assert!(app.find("#git-fork-clean").is_some(), "{}", app.tree());
+    let mut app = working_tree("error");
+    assert!(shows(&mut app, "Remove .git/index.lock"), "{}", app.tree());
+    // The files stay under it, and it can be put away.
+    assert!(shows(&mut app, "queue.ts"), "{}", app.tree());
+    app.click("role:button \"Dismiss\"");
+    app.frames(30);
+    assert!(!shows(&mut app, "Remove .git/index.lock"), "{}", app.tree());
+}
+
+#[test]
+fn git_walks_a_large_selection_once_not_once_a_row() {
+    let mut app = working_tree("many");
+    app.host.set_state("working.select_all", super::json_value(&json!(true))).unwrap();
+    app.frames(10);
+    let walked = |app: &TestApp| app.host.states().iter().find(|(name, _)| name.ends_with("working.walked")).map(|(_, v)| super::value_json(v));
+    let n = walked(&app).unwrap().as_f64().unwrap();
+    assert!((1. ..=12.).contains(&n), "380 rows walked the selection {n} times");
+    assert_eq!(app.error(), None, "{}", app.tree());
+}
+
 type Calls = std::rc::Rc<std::cell::RefCell<Vec<(String, serde_json::Value)>>>;
 
 /// A fork plugin's tab view (`view`), or its section of a project's settings
@@ -1052,11 +1334,7 @@ fn a_sending_prompt_says_what_it_waits_for() {
     let root = std::env::temp_dir().join(format!("zeron-fork-waiting-{}-{}", std::process::id(), rand_suffix()));
     std::fs::create_dir_all(&root).unwrap();
     // (`ds.setup` reads its themes beside the script, as the app's own does.)
-    let themes = root.join("ds/themes");
-    std::fs::create_dir_all(&themes).unwrap();
-    for theme in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/ds/themes")).unwrap().flatten() {
-        std::fs::copy(theme.path(), themes.join(theme.file_name())).unwrap();
-    }
+    lend_themes(&root);
     let entry = root.join("app.luau");
     std::fs::write(
         &entry,
@@ -1144,11 +1422,7 @@ fn a_long_diff_line_scrolls_sideways_to_its_end() {
     for name in ["git_changes.luau", "git.luau", "context_menu.luau"] {
         std::fs::copy(dir().join("zeron-git/ui").join(name), ui_copy.join(name)).unwrap();
     }
-    let themes = root.join("ds/themes");
-    std::fs::create_dir_all(&themes).unwrap();
-    for theme in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/ds/themes")).unwrap().flatten() {
-        std::fs::copy(theme.path(), themes.join(theme.file_name())).unwrap();
-    }
+    lend_themes(&root);
     let entry = root.join("app.luau");
     std::fs::write(
         &entry,
@@ -1340,9 +1614,9 @@ local older = {url="older",updatedAt="2026-01-01"}
 local newer = {url="newer",updatedAt="2026-02-01"}
 local data = {
     chats={{key="a",s={}}, {key="b",s={}}},
-    prs={a={closed,live,hidden}, b={closed}}, repos={"repo","fork"},
-    open={repo={live,older,newer,{url="red",ci={state="failed"}},{url="draft",isDraft=true,ci={state="failed"}}},
-          fork={newer,{url="changes",reviewDecision="changesRequested"},{url="ready",reviewDecision="approved"}}},
+    prs={a={closed,live,hidden}, b={closed}},
+    authored={live,older,newer,{url="red",ci={state="failed"}},{url="draft",isDraft=true,ci={state="failed"}},
+              newer,{url="changes",reviewDecision="changesRequested"},{url="ready",reviewDecision="approved"},hidden},
     asked={live,hidden,{url="request"}}, recent={live,older,hidden,{url="request"}},
 }
 for i=1,7 do table.insert(data.recent,{url=tostring(i)}) end
@@ -1353,7 +1627,7 @@ assert(#g.waiting==2 and g.waiting[1]==newer and g.waiting[2]==older)
 assert(g.failing[1].url=="red" and g.drafts[1].url=="draft")
 assert(g.changes[1].url=="changes" and g.ready[1].url=="ready")
 assert(#g.recent==5 and g.recent[5].url=="5" and not g.empty)
-assert(group({chats={},prs={},repos={},open={},asked={hidden},recent={hidden}}).empty)
+assert(group({chats={},prs={},authored={hidden},asked={hidden},recent={hidden}}).empty)
 "#);
 }
 

@@ -262,16 +262,27 @@ return function(zeron: any, auth: any)
 		end)
 	end
 
+	-- A diff is asked for once per pair of commits, so each push leaves one
+	-- nobody reads again. The latest are kept: a full database (100 MB)
+	-- refuses every write, the lists' and pull requests' too.
+	local KEPT_DIFFS = 40
+	local PRUNE = `DELETE FROM cache WHERE key LIKE 'diff:%' AND key NOT IN (SELECT key FROM cache WHERE key LIKE 'diff:%' ORDER BY at DESC, rowid DESC LIMIT {KEPT_DIFFS})`
+
 	-- The cache: one table, made once; every read and write waits for it.
 	local ready = task(function(resolve, reject)
 		zeron.db.exec("CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, at INTEGER NOT NULL)"):after(function()
 			resolve(true)
+			zeron.db.exec(PRUNE)
 		end, function(err: any)
 			reject(tostring(if type(err) == "table" and err.message then err.message else err))
 		end)
 	end)
 
+	-- (Not diffs: they are large, and whoever shows one holds it already.)
 	local memory: { [string]: { value: any, at: number } } = {}
+	local function is_diff(key: string): boolean
+		return string.sub(key, 1, 5) == "diff:"
+	end
 
 	function M.cached(key: string, ok: (value: any?, at: number?) -> ())
 		local known = memory[key]
@@ -284,7 +295,7 @@ return function(zeron: any, auth: any)
 				local row = type(rows) == "table" and rows[1] or nil
 				if row then
 					local ok_decode, value = pcall(ui.json.decode, row.value)
-					if ok_decode and value ~= nil and not memory[key] then
+					if ok_decode and value ~= nil and not memory[key] and not is_diff(key) then
 						memory[key] = { value = value, at = row.at }
 					end
 					ok(if ok_decode then value else nil, row.at)
@@ -300,9 +311,15 @@ return function(zeron: any, auth: any)
 	end
 
 	function M.keep(key: string, value: any)
-		memory[key] = { value = value, at = os.time() }
+		local diff = is_diff(key)
+		if not diff then
+			memory[key] = { value = value, at = os.time() }
+		end
 		ready:after(function()
 			zeron.db.exec("INSERT OR REPLACE INTO cache (key, value, at) VALUES (?, ?, ?)", { key, ui.json.encode(value), os.time() })
+			if diff then
+				zeron.db.exec(PRUNE)
+			end
 		end)
 	end
 

@@ -10,23 +10,22 @@ local function category(pr: any): string
 	return "waiting"
 end
 
-return function(data: any, visible: (any) -> boolean, state_of: (any) -> string)
+return function(data: any, visible: (any) -> boolean)
 	local groups: any = { open = {}, done = {}, review = {}, recent = {},
 		failing = {}, changes = {}, ready = {}, waiting = {}, drafts = {} }
 	local seen: { [string]: boolean } = {}
 	for _, chat in data.chats do
-		local list, urls, live = {}, {}, false
+		local list, live = {}, false
 		for _, pr in data.prs[chat.key] or {} do
 			seen[pr.url] = true
 			if visible(pr) then
 				table.insert(list, pr)
-				table.insert(urls, `{pr.url}:{state_of(pr)}`)
 				live = live or (pr.state ~= "CLOSED" and pr.state ~= "MERGED")
 			end
 		end
 		if #list > 0 then
 			table.insert(if live then groups.open else groups.done, {
-				id = chat.id, key = `{chat.key}|{table.concat(urls, ",")}`, title = chat.s.title or "", prs = list,
+				id = chat.id, title = chat.s.title or "", prs = list,
 			})
 		end
 	end
@@ -34,12 +33,10 @@ return function(data: any, visible: (any) -> boolean, state_of: (any) -> string)
 		if not seen[pr.url] and visible(pr) then table.insert(groups.review, pr) end
 	end
 	local authored = {}
-	for _, repo in data.repos do
-		for _, pr in data.open[repo] or {} do
-			if not seen[pr.url] then
-				seen[pr.url] = true
-				table.insert(authored, pr)
-			end
+	for _, pr in data.authored do
+		if not seen[pr.url] and visible(pr) then
+			seen[pr.url] = true
+			table.insert(authored, pr)
 		end
 	end
 	table.sort(authored, function(a, b) return (a.updatedAt or "") > (b.updatedAt or "") end)

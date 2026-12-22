@@ -1318,7 +1318,13 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 		-- line a comment is being written on, its words, and what failed.
 		local diffs = ui.use_state(nil :: { [string]: any }?)
 		local diff_failed = ui.use_state(nil :: string?)
-		local asked_diff = false
+		-- (PR Review: the commits the diff was asked between, and the head of
+		-- the one shown. A push while it's open asks for the new one, the old
+		-- staying until it's here.)
+		local asked_diff: string? = nil
+		local shown_head: string? = nil
+		-- (Which diff since it was opened: its rows aren't the last one's.)
+		local shown_rev = 0
 		local chosen = ui.use_state("")
 		local open = ui.use_state({} :: { [string]: boolean })
 		local folded = ui.use_state({} :: { [string]: boolean })
@@ -1340,7 +1346,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 		local focus_writer = false
 		local viewed_now = ui.use_state({} :: { [string]: boolean })
 		local diff_folded = ui.use_state({} :: { [string]: boolean })
-		local opened_all = false
+		local offered: { [string]: boolean } = {}
 		-- (PR Review: the files changed since you last opened it, and whether
 		-- only they show; each file shown whole (its lines, or "loading");
 		-- the thread still open last stepped to (and the one to show once
@@ -1424,6 +1430,9 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 				if not detail:peek() then
 					detail:set(kept)
 					version:set(version:peek() + 1)
+					if review and review.loaded then
+						review.loaded(kept, false)
+					end
 				end
 			end):after(function(d: Detail)
 				release(function(e: any): boolean
@@ -1431,11 +1440,20 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 				end)
 				failed:set(nil)
 				loading:set(false)
+				-- (PR Review: the page around it reads the same pull request.)
+				if review and review.loaded then
+					review.loaded(d, true)
+				end
 				-- (GitHub saying what was kept already redraws nothing: what
 				-- was open a moment ago stays as it stood.)
 				local before = detail:peek()
 				if before and ui.json.encode(before) == ui.json.encode(d) then
 					return
+				end
+				-- (PR Review: a file marked viewed before a push is viewed no
+				-- longer if the push changed it: GitHub's word again.)
+				if before and before.headRefOid ~= d.headRefOid then
+					viewed_now:set({})
 				end
 				detail:set(d)
 				version:set(version:peek() + 1)
@@ -1490,15 +1508,26 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 
 		local function load_diff()
 			local d = detail:peek()
-			if asked_diff or not d then
+			local between = d and `{d.headRefOid or ""}:{d.baseRefOid or ""}`
+			if not d or asked_diff == between then
 				return
 			end
-			asked_diff = true
+			asked_diff = between
 			diff_failed:set(nil)
 			gh.diff(url, { head = d.headRefOid, base = d.baseRefOid }):after(function(text: any)
+				if asked_diff ~= between then
+					return
+				end
+				shown_head = d.headRefOid
+				shown_rev += 1
+				-- (A file shown whole was the old head's.)
+				whole:set({})
 				diffs:set(by_file(if type(text) == "string" then text else ""))
 			end, function(err: any)
-				asked_diff = false
+				if asked_diff ~= between then
+					return
+				end
+				asked_diff = nil
 				diff_failed:set(reason(err))
 			end)
 		end
@@ -1569,6 +1598,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			for _, f in d.files or {} do
 				local seen = known[f.path]
 				local file = Changes.file(f.path, f.status or (if seen then seen.status else "modified"), f.additions or 0, f.deletions or 0)
+				file.rev = if shown_rev > 1 then tostring(shown_rev) else nil
 				if generated(f.path) then
 					file.name = T.s("review.generated_name", { name = file.name })
 					file.title = T.s("review.generated_name", { name = f.path })
@@ -1994,7 +2024,8 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 						path = path,
 						line = number,
 						side = side,
-						commit = (now and now.headRefOid) or "",
+						-- (The commit whose lines these are.)
+						commit = shown_head or (now and now.headRefOid) or "",
 						start_line = if ranged then start_n else nil,
 						start_side = if ranged then start_side else nil,
 					}, text)
@@ -2163,7 +2194,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			end
 			now[path] = "loading"
 			whole:set(now)
-			pulls.contents(url, path, d.headRefOid):after(function(text: string)
+			pulls.contents(url, path, shown_head or d.headRefOid):after(function(text: string)
 				local known = diffs:peek()
 				local entry = known and known[path]
 				local lines = whole_lines((entry and entry.lines) or {}, text)
@@ -2230,6 +2261,31 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 				out[path] = on
 			end
 			return out
+		end)
+		-- (PR Review: at the window's width every file not yet viewed stands
+		-- open in the one diff, those a tool wrote folded; each is opened
+		-- once, so one you fold stays folded. A push's new files, and those it
+		-- takes the mark off, open as they come.)
+		local function open_unviewed(files: { any })
+			local all: { [string]: boolean } = table.clone(open:peek())
+			local marks = viewed_map:peek()
+			for _, f in files do
+				if marks[f.path] then
+					offered[f.path] = nil
+				elseif not offered[f.path] then
+					offered[f.path] = true
+					if not generated(f.path) then
+						all[f.path] = true
+					end
+				end
+			end
+			open:set(all)
+		end
+		ui.effect(function()
+			local d = detail:get()
+			if d and next(offered) ~= nil then
+				open_unviewed(d.files or {})
+			end
 		end)
 		local function set_viewed(path: string, on: boolean)
 			local d = detail:peek()
@@ -2914,24 +2970,17 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 					open:set({ [first.path] = true })
 				end
 			end
-			-- (PR Review: at the window's width every file not yet viewed
-			-- stands open in the one diff, those a tool wrote folded.)
-			if review and split and not opened_all then
-				opened_all = true
-				local all: { [string]: boolean } = table.clone(open:peek())
-				local marks = viewed_map:peek()
-				for _, f in files do
-					if not marks[f.path] and not generated(f.path) then
-						all[f.path] = true
-					end
-				end
-				open:set(all)
+			if review and split and next(offered) == nil then
+				open_unviewed(files)
 			end
 			-- (PR Review: the lists show the files changed since you last
 			-- looked, when that's chosen; a file's row, hovered, shows it
 			-- whole or on GitHub.)
+			-- (The pull request as it is now, not as the tab was built: a
+			-- push adds files, and its diff says what became of each.)
 			local listed = function(): { Changes.File }
-				return shown_files(d)
+				diffs:get()
+				return shown_files(detail:get() or d)
 			end
 			local function trail(f: Changes.File): Node?
 				return ui.row { gap = "$zeron.space.hair", items = "center", whole_button(f), file_link(f.path) }
@@ -4155,6 +4204,9 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 					label = T.s("viewer.refresh"),
 					size = "sm",
 					tone = "quiet",
+					disabled = function(): boolean
+						return loading:get()
+					end,
 					on_click = refresh,
 				},
 				IconButton {
@@ -4323,7 +4375,10 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 					local l = locale:get()
 					-- (PR Review: and the Summary once its stack is known.)
 					local stacked = not code and #stack:get() > 1
-					return `{if code then "code" else version:get()}|{narrow}|{split}|{diffs:get() ~= nil}|{if type(l) == "string" then l else "en"}|{stacked}`
+					-- (PR Review: a push is another page: its header, checks and
+					-- counts are the new head's.)
+					local d = detail:get()
+					return `{if code then `code:{d and d.headRefOid or ""}` else version:get()}|{narrow}|{split}|{diffs:get() ~= nil}|{if type(l) == "string" then l else "en"}|{stacked}`
 				end, function(): Node
 					local d = detail:peek()
 					if not d then
@@ -4373,6 +4428,29 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			return nil
 		end
 
+		-- (PR Review) Read again and GitHub didn't answer: what's shown is
+		-- from before, and says so.
+		local stale = ui.show(function(): boolean
+			return failed:get() ~= nil and detail:get() ~= nil
+		end, ui.div {
+			id = "pr-review-stale",
+			w_full = true,
+			shrink = 0,
+			px = "$space.4",
+			pt = "$space.4",
+			banner.Callout {
+				tone = "warning",
+				title = T.s("review.stale"),
+				body = function(): string
+					return failed:get() or ""
+				end,
+				action = { label = T.s("viewer.try_again"), on_click = refresh },
+				on_dismiss = function()
+					failed:set(nil)
+				end,
+			},
+		})
+
 		return ui.column {
 			class = "github-pr",
 			w_full = true,
@@ -4412,6 +4490,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 					end
 				end)
 			end,
+			stale,
 			ui.presence(function(): string
 				if detail:get() then
 					return "ready"
@@ -4419,7 +4498,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 				return if failed:get() then "failed" else "loading"
 			end, function(key: string): Node
 				return PAGES[key]()
-			end, { w_full = true, h_full = true }),
+			end, { w_full = true, grow = 1, min_h = 0 }),
 			-- The design system's lightbox, for a picture clicked in what was
 			-- said (each plugin's own: it draws over the window).
 			Lightbox.Host(),

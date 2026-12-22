@@ -155,10 +155,20 @@ zgx. Engine-side work needs no port: zgx runs the same engine.
   (`ui/screens/plugins/init.luau`). Its AI review reads the composer's
   model list: `chat.catalog` in `SHARED_READ`, granted by `models.read`
   (`src/plugins/grants.rs`), shown with `@ds/model_picker`.
+- PR Review's `viewer.luau` keeps these over upstream's through merges: the
+  diff is asked for again when the pull request's commits change (`asked_diff`
+  is the pair of commits, not a latch), line comments name the commit whose
+  lines are shown (`shown_head`), and a refresh GitHub didn't answer says so
+  over what's shown. `pulls.luau` reads every page of a pull request's files.
+- PR Review's Home asks GitHub two searches for all its repositories, and
+  the two-minute watch updates the same lists (`review.luau`). Its diffs are
+  kept to the latest 40 in the plugin's database (`github.luau`).
 - `src/plugins/fork_tests.rs`: every fork plugin loads into the shell (and a
   broken one is caught), the ports and models read
   the engine's replies, and the Sandbox and Windows VM tabs are driven
-  against the engine's reply shapes.
+  against the engine's reply shapes. PR Review and Git's working tree run
+  as they ship over `tests/pr-review` and `tests/zeron-git/working.luau`,
+  which answer for GitHub and the engine: nothing is sent.
 - Linux Workbench's seven screen overrides and its copies of `ds/sidebar`,
   `ds/files_pane` and `ds/file_viewer` were taken from upstream at
   `b7218f40` and had gone stale (with a chat open, its panel failed and

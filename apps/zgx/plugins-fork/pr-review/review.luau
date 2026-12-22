@@ -28,6 +28,8 @@ local progress = require("@ds/progress")
 local git = require("@ds/git")
 local Badge = require("@ds/badge")
 local Settings = require("@ds/settings")
+local ListRow = require("@ds/list_row").ListRow
+local skeleton = require("@ds/skeleton")
 local ModelPicker = require("@ds/model_picker")
 
 local inbox = require("./inbox")
@@ -79,6 +81,10 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 	end
 
 	local function remember(d: any)
+		local first = (recent:peek() or {})[1]
+		if first and first.url == d.url and first.title == d.title and first.state == state_of(d) then
+			return
+		end
 		local list = { { url = d.url, number = d.number, title = d.title, state = state_of(d) } }
 		for _, r in recent:peek() or {} do
 			if r.url ~= d.url and #list < MAX_RECENT then
@@ -444,15 +450,6 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 				return lent
 			end,
 		}
-		pulls.pr(url, false, function(d: any)
-			if not pr:peek() then
-				pr:set(d)
-			end
-		end):after(function(d: any)
-			pr:set(d)
-			remember(d)
-		end, function() end)
-
 		local checkout = ui.use_state(nil :: any)
 		local locating = ui.use_state(true)
 		local starting = ui.use_state(false)
@@ -875,6 +872,15 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		end
 
 		local hooks = {
+			-- (The pull request as the viewer read it, and each time it reads
+			-- it again: what's asked of the chat names its head as it is now.
+			-- `fresh`: GitHub's word, not only what was kept.)
+			loaded = function(d: any, fresh: boolean)
+				pr:set(d)
+				if fresh then
+					remember(d)
+				end
+			end,
 			-- (A question under lines: it waits with the others.)
 			queue = function(q: any)
 				local list = table.clone(queue_of(url))
@@ -1397,61 +1403,55 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		local function open()
 			M.open(pr.url, opts.chat)
 		end
-		return ui.row {
-			role = "button",
-			focusable = true,
-			cursor = "pointer",
+		return ListRow {
+			class = "pr-review-row",
 			label = zeron.s("home.pr_label", { number = pr.number, title = pr.title or "", repository = repo, state = zeron.s(`panel_row.state.{state}`) }),
-			w_full = true,
-			gap = "$space.3",
-			items = "center",
-			px = "$space.3",
-			py = "$space.2",
-			rounded = "$radius.md",
-			hover = { bg = "$hover" },
-			focus = control.ring,
 			on_click = open,
-			on_key = on_enter(open),
-			ui.div { shrink = 0, color = `$zeron.pr.{state}`, Icon { name = (STATE_ICON[state] or "pull-request") :: any, size = 16 } },
-			ui.column {
-				grow = 1,
-				min_w = 0,
-				gap = "$zeron.space.hair",
-				ui.text { pr.title or "", literal = true, truncate = true, text_size = "$font.size.md", color = if live then "$text.primary" else "$text.secondary" },
-				ui.text { table.concat(meta, " · "), literal = true, truncate = true, text_size = "$font.size.xs", color = "$text.tertiary" },
+			ui.row {
+				w_full = true,
+				gap = "$space.3",
+				items = "center",
+				px = "$space.4",
+				py = "$space.3",
+				ui.div { shrink = 0, color = `$zeron.pr.{state}`, Icon { name = (STATE_ICON[state] or "pull-request") :: any, size = 16 } },
+				ui.column {
+					grow = 1,
+					min_w = 0,
+					gap = "$zeron.space.hair",
+					ui.text { pr.title or "", literal = true, truncate = true, text_size = "$font.size.md", color = if live then "$text.primary" else "$text.secondary" },
+					ui.text { table.concat(meta, " · "), literal = true, truncate = true, text_size = "$font.size.xs", color = "$text.tertiary" },
+				},
+				if #chips > 0 then ui.row(chips) else nil,
 			},
-			if #chips > 0 then ui.row(chips) else nil,
 		}
 	end
 
-	-- A section of the home: its name and how many, over a card of rows.
-	local function block(title: () -> string, count: (() -> number)?, children: { any }): Node
-		local box: { any } = { w_full = true, p = "$space.1", rounded = "$radius.lg", border = 1, border_color = "$border.subtle" }
-		for _, c in children do
-			table.insert(box, c)
-		end
+	-- What a pull request's row shows, in a word: its key, so a row is built
+	-- again when what it says changes, and only that one.
+	local function row_key(pr: any): string
+		return `{pr.url}:{state_of(pr)}:{pr.title or ""}:{pr.updatedAt or ""}:{pr.reviewDecision or ""}:{pr.ci and pr.ci.state or ""}`
+	end
+
+	-- A section of the home, as Settings has them: its name and how many,
+	-- over what's in it.
+	local function block(title: string, count: (() -> number)?, body: Node): Node
 		return ui.column {
 			w_full = true,
-			gap = "$space.2",
 			pb = "$space.6",
-			ui.row {
-				w_full = true,
-				items = "center",
-				gap = "$space.2",
-				px = "$space.1",
-				Text { title, style = "label", tone = "secondary" },
-				if count
+			Settings.Section {
+				title = title,
+				trail = if count
 					then ui.text {
 						function(): string
 							return tostring(count())
 						end,
 						tabular = true,
-						text_size = "$font.size.xs",
+						text_size = "$font.size.sm",
 						color = "$text.tertiary",
 					}
 					else nil,
+				body,
 			},
-			ui.column(box),
 		}
 	end
 
@@ -1463,12 +1463,11 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			ui.row {
 				w_full = true,
 				items = "center",
-				gap = "$space.2",
-				pl = "$space.3",
-				pr = "$space.1",
+				gap = "$space.3",
+				pl = "$space.4",
+				pr = "$space.3",
 				pt = "$space.2",
-				pb = "$space.1",
-				ui.div { shrink = 0, color = "$text.tertiary", Icon { name = "chat-round-line", size = 14 } },
+				ui.div { w = 16, items = "center", shrink = 0, color = "$text.tertiary", Icon { name = "chat-round-line", size = 14 } },
 				ui.text { if c.title ~= "" then c.title else zeron.s("ask.a_chat"), literal = true, truncate = true, grow = 1, min_w = 0, text_size = "$font.size.sm", weight = "$font.weight.medium", color = "$text.secondary" },
 				Button {
 					zeron.t("ask.open_chat"),
@@ -1520,11 +1519,6 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			now:set(map)
 			saved:set(map)
 		end
-		function box.put(k: string, v: any)
-			local next = table.clone(box.peek())
-			next[k] = v
-			box.replace(next)
-		end
 		return box
 	end
 	local seen_prs = kept_map("home_prs")
@@ -1558,8 +1552,28 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		if #scope == 0 then
 			return
 		end
-		pulls.search(scope, "author:@me"):after(function(mine: { any })
-			pulls.search(scope, "is:open review-requested:@me"):after(function(asked: { any })
+		pulls.search(scope, "author:@me", { background = true }):after(function(mine: { any })
+			pulls.search(scope, "is:open review-requested:@me", { first = 100, background = true }):after(function(asked: { any })
+				-- (Home's lists follow, if it was opened: the change is in the
+				-- latest updated, so nothing more is asked.)
+				local open = seen_open.peek().list
+				if open then
+					local latest: { [string]: boolean } = {}
+					local next_open: { any } = {}
+					for _, pr in mine do
+						latest[pr.url] = true
+						if pr.state == "OPEN" then
+							table.insert(next_open, pr)
+						end
+					end
+					for _, pr in open do
+						if not latest[pr.url] then
+							table.insert(next_open, pr)
+						end
+					end
+					seen_open.replace({ list = next_open })
+					seen_asked.replace({ list = asked })
+				end
 				local before = watched:peek() or {}
 				local now_prs: { [string]: string } = {}
 				local now_asked: { [string]: boolean } = {}
@@ -1603,18 +1617,10 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 	-- Its switch in Home's settings.
 	local NotifySwitch = ui.component(function(_props: {}): Node
 		local on = ui.use_state(notify_on:peek() ~= false)
-		return ui.row {
-			w_full = true,
-			items = "center",
-			gap = "$space.3",
-			ui.column {
-				grow = 1,
-				min_w = 0,
-				gap = "$zeron.space.hair",
-				ui.text { zeron.t("settings.notify"), text_size = "$font.size.sm" },
-				ui.text { zeron.t("settings.notify_body"), wrap = true, text_size = "$font.size.xs", color = "$text.tertiary" },
-			},
-			Switch {
+		return Settings.Row {
+			label = zeron.s("settings.notify"),
+			description = zeron.s("settings.notify_body"),
+			control = Switch {
 				value = on,
 				label = zeron.s("settings.notify"),
 				on_change = function(v: boolean)
@@ -1636,12 +1642,10 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 	-- A repository's switch in Home's settings.
 	local RepoSwitch = ui.component(function(props: { repo: string }): Node
 		local on = ui.use_state(not (hidden:peek() or {})[props.repo])
-		return ui.row {
-			w_full = true,
-			items = "center",
-			gap = "$space.3",
-			ui.text { props.repo, literal = true, text_size = "$font.size.sm", grow = 1, min_w = 0, truncate = true },
-			Switch {
+		return Settings.Row {
+			label = props.repo,
+			truncate = true,
+			control = Switch {
 				value = on,
 				label = zeron.s("settings.show_repo", { repository = props.repo }),
 				on_change = function(v: boolean)
@@ -1665,6 +1669,23 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		local results = ui.use_state(nil :: { any }?)
 		local failed = ui.use_state(nil :: string?)
 		local settings_open = ui.use_state(false)
+		-- (Pressed: asked again now, not in a minute.) Whether every
+		-- project's folder was read, and why GitHub last didn't answer.
+		local asked_again = ui.use_state(0)
+		local scanned = ui.use_state(false)
+		-- (Both outlive the page: an answer can come after it was left.)
+		local refresh_failed = ui.state("pr-review.home_failed", nil :: string?)
+		local asking = ui.state("pr-review.home_asking", 0)
+		local function answered(why: any?)
+			asking:set(asking:peek() - 1)
+			if why ~= nil then
+				refresh_failed:set(tostring(why))
+			end
+		end
+		local function refresh()
+			table.clear(asked_at)
+			asked_again:set(asked_again:peek() + 1)
+		end
 		ui.effect(function()
 			seen_prs.load()
 			seen_open.load()
@@ -1688,6 +1709,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			return { table.unpack(list, 1, math.min(#list, 12)) }
 		end)
 		ui.effect(function()
+			asked_again:get()
 			for _, c in chats:get() do
 				if due(`chat:{c.key}`) then
 					M.prs_of_chat(c.s.cwd, c.branch):after(function(list: { any })
@@ -1731,7 +1753,10 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		local repos = ui.computed(function() return seen_repos.get().list or {} end)
 		ui.effect(function()
 			local paths = folders:get()
-			if paths == "" then return end
+			if paths == "" then
+				scanned:set(true)
+				return
+			end
 			local order = string.split(paths, "\n")
 			-- (In the projects' order, whichever git answers first.)
 			local of: { [string]: { string } } = {}
@@ -1751,6 +1776,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 				if table.concat(out, "\n") ~= table.concat(repos:peek(), "\n") then
 					seen_repos.replace({ list = out })
 				end
+				scanned:set(true)
 			end
 			for _, path in order do
 				pulls.folder(path):after(function(folder: any)
@@ -1769,66 +1795,54 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			return scope
 		end)
 
-		-- Each shown repository's open pull requests that are yours.
+		-- Your open pull requests in the shown repositories, and those that
+		-- ask for your review: a search each, however many repositories.
+		-- (Asked again as a repository is shown or found, too. GitHub not
+		-- answering: what was seen stays.)
 		ui.effect(function()
-			for _, r in visible_repos:get() do
-				if due(`open:{r}`) then
-					local function got(page: any)
-						seen_open.put(r, page.items or {})
-					end
-					-- (GitHub not answering: what was seen stays.)
-					local function refresh()
-						pulls.list(r, { filter = "authored", refresh = true }):after(got, function()
-							if seen_open.peek()[r] == nil then
-								got({ items = {} })
-							end
-						end)
-					end
-					if seen_open.peek()[r] ~= nil then
-						refresh()
-					else
-						pulls.list(r, { filter = "authored", cached = true }):after(function(page: any)
-							got(page)
-							refresh()
-						end, refresh)
-					end
-				end
-			end
-		end)
-		-- One search for all repositories that ask for your review.
-		ui.effect(function()
+			asked_again:get()
 			local scope = visible_repos:get()
-			if #scope > 0 and due("asked") then
-				pulls.search(scope, "is:open review-requested:@me"):after(function(items: { any })
-					seen_asked.replace({ list = items })
-				end, function() end)
+			local key = `search:{table.concat(scope, " ")}`
+			if #scope == 0 or not due(key) then
+				return
+			end
+			refresh_failed:set(nil)
+			for text, kept in { ["is:open author:@me"] = seen_open, ["is:open review-requested:@me"] = seen_asked } do
+				asking:set(asking:peek() + 1)
+				pulls.search(scope, text, { first = 100 }):after(function(items: { any })
+					kept.replace({ list = items })
+					answered()
+				end, function(why: any)
+					asked_at[key] = nil
+					answered(why)
+				end)
 			end
 		end)
+		-- (A chat's rows are built again when its name or what one of them
+		-- says changes.)
+		local function chat_key(c: any): string
+			local parts: { string } = { c.id, c.title }
+			for _, pr in c.prs do
+				table.insert(parts, row_key(pr))
+			end
+			return table.concat(parts, "|")
+		end
 		local groups = ui.computed(function()
 			return inbox({
-				chats = chats:get(), prs = seen_prs.get(), repos = visible_repos:get(), open = seen_open.get(),
+				chats = chats:get(), prs = seen_prs.get(), authored = seen_open.get().list or {},
 				asked = seen_asked.get().list or {}, recent = recent:get() or {},
-			}, function(pr) return shown(repo_of(pr.url)) end, state_of)
+			}, function(pr) return shown(repo_of(pr.url)) end)
 		end)
 		local chats_open = ui.computed(function() return groups:get().open end)
 		local chats_done = ui.computed(function() return groups:get().done end)
 		local function rows_of(list: () -> { any }, o: { who: boolean? }?): Node
-			return ui.presence(function(): string
-				local parts: { string } = {}
-				for _, pr in list() do
-					table.insert(parts, `{pr.url}:{state_of(pr)}:{pr.title or ""}:{pr.updatedAt or ""}:{pr.reviewDecision or ""}:{pr.ci and pr.ci.state or ""}`)
-				end
-				return table.concat(parts, "\n")
-			end, function(): Node
-				local col: { any } = { w_full = true }
-				for _, pr in list() do
-					table.insert(col, pr_row(pr, o))
-				end
-				return ui.column(col)
-			end, { w_full = true })
+			return Settings.Each(ui.computed(list), function(pr: any): Node
+				return pr_row(pr, o)
+			end, { key = row_key })
 		end
+		-- (Nothing seen yet of yours, and still being read or asked for.)
 		local loading = ui.computed(function(): boolean
-			return folders:get() ~= "" and next(seen_open.get()) == nil
+			return seen_open.get().list == nil and refresh_failed:get() == nil and (not scanned:get() or #visible_repos:get() > 0)
 		end)
 
 		-- The field: words are searched for as you type (in the shown
@@ -1906,13 +1920,23 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			end
 			local parts: { string } = { "list" }
 			for _, pr in list do
-				table.insert(parts, `{pr.url}:{pr.state}:{pr.isDraft == true}`)
+				table.insert(parts, row_key(pr))
 			end
 			return table.concat(parts, "\n")
 		end, function(key: string): Node
 			local q = query:peek()
 			if key == "failed" then
-				return ui.text { zeron.s("home.search_failed", { why = failed:peek() or "" }), literal = true, wrap = true, text_size = "$font.size.sm", color = "$danger" }
+				return banner.Callout {
+					tone = "danger",
+					title = zeron.s("home.search_failed"),
+					body = failed:peek() or "",
+					action = {
+						label = zeron.s("viewer.try_again"),
+						on_click = function()
+							search(q)
+						end,
+					},
+				}
 			elseif key == "searching" then
 				return ui.row {
 					gap = "$space.2",
@@ -1926,48 +1950,44 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			if #list == 0 then
 				return EmptyState { icon = "search", title = zeron.s("home.no_results", { q = q }), body = zeron.s("home.no_results_body"), size = "sm" }
 			end
-			return block(function(): string
-				return zeron.s("home.results", { q = q })
-			end, function(): number
+			return block(zeron.s("home.results", { q = q }), function(): number
 				return #list
-			end, { rows_of(function(): { any }
+			end, rows_of(function(): { any }
 				return list
-			end, { who = true }) })
+			end, { who = true }))
 		end, { w_full = true })
 
 		-- Settings: a switch for each repository Home could show.
-		local settings = ui.column {
-			w_full = true,
-			gap = "$space.3",
-			p = "$space.4",
-			rounded = "$radius.lg",
-			border = 1,
-			border_color = "$border.subtle",
-			Text { zeron.t("settings.title"), style = "label", tone = "secondary" },
-			ui.text { zeron.t("settings.body"), wrap = true, text_size = "$font.size.sm", color = "$text.tertiary" },
-			ui.presence(function(): string
-				local all: { string } = table.clone(repos:get())
-				for _, list in seen_prs.get() do
-					for _, pr in list do
-						local r = repo_of(pr.url)
-						if r and not table.find(all, r) then
-							table.insert(all, r)
+		local settings = Settings.Section {
+			title = zeron.s("settings.title"),
+			description = zeron.s("settings.body"),
+			Settings.Group {
+				ui.presence(function(): string
+					local all: { string } = table.clone(repos:get())
+					for _, list in seen_prs.get() do
+						for _, pr in list do
+							local r = repo_of(pr.url)
+							if r and not table.find(all, r) then
+								table.insert(all, r)
+							end
 						end
 					end
-				end
-				return table.concat(all, "\n")
-			end, function(key: string): Node
-				local col: { any } = { w_full = true, gap = "$space.2" }
-				for r in string.gmatch(key, "[^\n]+") do
-					table.insert(col, RepoSwitch { repo = r })
-				end
-				if #col == 0 then
-					table.insert(col, ui.text { zeron.t("settings.none"), text_size = "$font.size.sm", color = "$text.tertiary" })
-				end
-				return ui.column(col)
-			end, { w_full = true }),
-			ui.div { h = 1, w_full = true, bg = "$border.subtle" },
-			NotifySwitch {},
+					return table.concat(all, "\n")
+				end, function(key: string): Node
+					local col: { any } = { w_full = true }
+					for r in string.gmatch(key, "[^\n]+") do
+						if #col > 0 then
+							table.insert(col, Settings.Rule())
+						end
+						table.insert(col, RepoSwitch { repo = r })
+					end
+					if #col == 0 then
+						table.insert(col, ui.text { zeron.t("settings.none"), px = Settings.inset(), py = "$space.3", text_size = "$font.size.sm", color = "$text.tertiary" })
+					end
+					return ui.column(col)
+				end, { w_full = true }),
+				NotifySwitch {},
+			},
 		}
 
 		local function toggle_done()
@@ -1977,19 +1997,15 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			w_full = true,
 			ui.show(function(): boolean
 				return #chats_open:get() > 0 or #chats_done:get() > 0
-			end, block(zeron.t("home.chats"), function(): number
+			end, block(zeron.s("home.chats"), function(): number
 				return #chats_open:get()
-			end, {
-				ui.column {
-					w_full = true,
-					gap = "$space.1",
-					ui.each(chats_open, chat_group, { key = function(c: any): string
-						return c.key
-					end }),
-				},
+			end, ui.column {
+				w_full = true,
+				gap = "$space.1",
+				Settings.Each(chats_open, chat_group, { key = chat_key }),
 				ui.show(function(): boolean
 					return #chats_open:get() == 0
-				end, ui.text { zeron.t("home.no_open_chats"), px = "$space.3", py = "$space.2", text_size = "$font.size.sm", color = "$text.tertiary" }),
+				end, ui.text { zeron.t("home.no_open_chats"), px = Settings.inset(), py = "$space.2", text_size = "$font.size.sm", color = "$text.tertiary" }),
 				ui.show(function(): boolean
 					return #chats_done:get() > 0
 				end, ui.row {
@@ -2004,8 +2020,8 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					end,
 					w_full = true,
 					items = "center",
-					gap = "$space.2",
-					px = "$space.3",
+					gap = "$space.3",
+					px = Settings.inset(),
 					py = "$space.2",
 					rounded = "$radius.md",
 					hover = { bg = "$hover" },
@@ -2032,13 +2048,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 				}),
 				ui.show(function(): boolean
 					return show_done:get() == true and #chats_done:get() > 0
-				end, ui.column {
-					w_full = true,
-					gap = "$space.1",
-					ui.each(chats_done, chat_group, { key = function(c: any): string
-						return c.key
-					end }),
-				}),
+				end, Settings.Each(chats_done, chat_group, { key = chat_key })),
 			})),
 			ui.column((function(): { any }
 				local out: { any } = { w_full = true }
@@ -2046,27 +2056,30 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					local function list() return groups:get()[cat] end
 					table.insert(out, ui.show(function(): boolean
 						return #list() > 0
-					end, block(zeron.t(`home.inbox.{cat}`), function(): number
+					end, block(zeron.s(`home.inbox.{cat}`), function(): number
 						return #list()
-					end, { rows_of(list, if cat == "review" then { who = true } else nil) })))
+					end, rows_of(list, if cat == "review" then { who = true } else nil))))
 				end
 				return out
 			end)()),
 			ui.show(function(): boolean
 				return loading:get()
-			end, ui.row {
-				gap = "$space.2",
-				items = "center",
-				px = "$space.1",
+			end, ui.column {
+				w_full = true,
 				pb = "$space.6",
-				progress.ProgressRing { size = 12, tone = "neutral", label = zeron.s("home.loading") },
-				ui.text { zeron.t("home.loading"), text_size = "$font.size.sm", color = "$text.tertiary" },
+				role = "status",
+				label = zeron.s("home.loading"),
+				git.card(nil, {
+					skeleton.Row { lead = 16, title = 260, line = 180, trail = 48 },
+					skeleton.Row { lead = 16, title = 200, line = 160, trail = 48 },
+					skeleton.Row { lead = 16, title = 240, line = 140, trail = 48 },
+				}),
 			}),
 			ui.show(function(): boolean
 				return #groups:get().recent > 0
-			end, block(zeron.t("home.recent"), nil, { rows_of(function() return groups:get().recent end) })),
+			end, block(zeron.s("home.recent"), nil, rows_of(function() return groups:get().recent end))),
 			ui.show(function(): boolean
-				return not loading:get() and groups:get().empty
+				return not loading:get() and refresh_failed:get() == nil and groups:get().empty
 			end, EmptyState { icon = "pull-request", title = zeron.s("home.empty_title"), body = zeron.s("home.empty_body"), size = "sm" }),
 		}
 
@@ -2093,6 +2106,16 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 						pr = "$space.1",
 					},
 					IconButton {
+						icon = "refresh",
+						label = zeron.s("home.refresh"),
+						size = "sm",
+						tone = "quiet",
+						disabled = function(): boolean
+							return asking:get() > 0
+						end,
+						on_click = refresh,
+					},
+					IconButton {
 						icon = "settings",
 						label = zeron.s("settings.title"),
 						size = "sm",
@@ -2106,6 +2129,16 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					},
 					Button { zeron.t("home.sign_out"), tone = "ghost", size = "sm", on_click = auth.sign_out },
 				},
+				ui.show(function(): boolean
+					return refresh_failed:get() ~= nil
+				end, banner.Callout {
+					tone = "danger",
+					title = zeron.s("home.failed"),
+					body = function(): string
+						return refresh_failed:get() or ""
+					end,
+					action = { label = zeron.s("viewer.try_again"), on_click = refresh },
+				}),
 				ui.show(function(): boolean
 					return settings_open:get()
 				end, settings),

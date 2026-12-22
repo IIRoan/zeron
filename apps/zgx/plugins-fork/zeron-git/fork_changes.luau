@@ -6,6 +6,8 @@ local ContextMenu=require("./ui/context_menu")
 local Dialog=require("@ds/dialog").Dialog
 local Changes=require("./ui/git_changes")
 local FadeText=require("@ds/fade_text")
+local EmptyState=require("@ds/empty_state")
+local banner=require("@ds/banner")
 local FileIcon=require("@ds/file_icons")
 local git=require("./ui/git")
 local Icon=require("@ds/icon")
@@ -79,7 +81,7 @@ return function(zeron: any,Repo: any)
             previous_repository=repository
             ui.after(0,function() selected:set({});chosen:set(nil);anchor:set(nil);w.details:set(nil);m.refresh(true);w.load_details() end)
         end)
-        ui.every(3000,function() if zeron.window().shown and (box.width or 0)>0 and (box.height or 0)>0 then w.refresh() end end)
+        ui.every(3000,function() if zeron.window().shown and (box.width or 0)>0 and (box.height or 0)>0 then w.poll() end end)
         local function rows(): {any}
             local r=w.repo();local groups={conflicts={},staged={},unstaged={}}
             for _,f in (r and r.files) or {} do
@@ -94,11 +96,14 @@ return function(zeron: any,Repo: any)
             -- group; a file in both groups is twice there, the second by
             -- group.)
             local out={};local seen={}
+            local by=sort:get()
             for _,group in {"conflicts","staged","unstaged"} do
                 local files=groups[group]
+                -- (What each is sorted by, made once a file, not once a comparison.)
+                local keys={}
+                for _,f in files do keys[f]=if by=="name" then string.match(f.path,"[^/]+$") elseif by=="status" then f.index .. f.worktree else f.path end
                 table.sort(files,function(a: any,b: any)
-                    local by=sort:get();local aa=if by=="name" then string.match(a.path,"[^/]+$") elseif by=="status" then a.index .. a.worktree else a.path
-                    local bb=if by=="name" then string.match(b.path,"[^/]+$") elseif by=="status" then b.index .. b.worktree else b.path
+                    local aa,bb=keys[a],keys[b]
                     return if aa==bb then a.path<b.path else aa<bb
                 end)
                 if #files>0 then table.insert(out,{key=group,id=`#{group}`,group=group,title=`{string.upper(string.sub(group,1,1))}{string.sub(group,2)} ({#files})`}) end
@@ -128,6 +133,17 @@ return function(zeron: any,Repo: any)
         end)
         local function paths(group: string?,all: boolean?): {string}
             return Selection.paths(w.repo(),selected:get(),group,all)
+        end
+        -- What a row's Stage button is for: the selected files of its group,
+        -- or it alone. Every row's button asks, so the selection is walked
+        -- once a change, not once a row.
+        local selected_paths=ui.computed(function(): any
+            local r,s=w.repo(),selected:get();local out={}
+            for _,group in {"conflicts","staged","unstaged"} do out[group]=Selection.paths(r,s,group) end
+            return out
+        end)
+        local function row_paths(row: any): {string}
+            return if selected:get()[row.key] then selected_paths:get()[row.group] else {row.file.path}
         end
         local function ask(paths: {string},include_staged: boolean,pin: any?)
             if #paths==0 then return end
@@ -321,8 +337,9 @@ return function(zeron: any,Repo: any)
             },
             ui.row {class="git-branch-actions",w_full=true,provide={git_branch=branch_info},
                 zeron.slot("branch",{direction="row",gap="$space.1",items="center"})},
-            fm.show(function() return w.error:get()~="" end,ui.text {function() return w.error:get() end,color="$danger",wrap=true}),
-            fm.show(function() local r=w.repo();return r~=nil and not r.complete end,ui.text {"Repository status is incomplete. Refresh before changing files.",color="$warning",wrap=true}),
+            fm.show(function() return w.error:get()~="" end,banner.Callout {tone="danger",title="Git couldn't finish",body=function() return w.error:get() end,on_dismiss=function() w.error:set("") end}),
+            fm.show(function() local r=w.repo();return r~=nil and not r.complete end,banner.Callout {tone="warning",title="Repository status is incomplete",body="Refresh before changing files.",
+                action={label="Refresh",on_click=function() m.refresh(true) end}}),
             -- A clean tree says so, rather than an empty list and diff (the
             -- one fading into the other).
             ui.presence(function(): string?
@@ -330,9 +347,9 @@ return function(zeron: any,Repo: any)
                 if n==0 then return if w.repo()~=nil then "clean" else nil end
                 return if n>MANY then "many" else "few"
             end,function(kind: string): Node
-                if kind=="clean" then return ui.column {id="git-fork-clean",w_full=true,grow=1,min_h=0,items="center",justify="center",gap="$space.1",
-                    ui.text {"No changes",weight="$font.weight.semibold",color="$text.secondary"},
-                    ui.text {function() local r=w.repo();local s=r and r.git;return if s and s.branch then `{s.branch} matches its last commit.` else "The working tree matches its last commit." end,text_size="$font.size.sm",color="$text.tertiary"},
+                if kind=="clean" then return ui.column {id="git-fork-clean",w_full=true,grow=1,min_h=0,
+                    EmptyState {icon="check-circle",title="No changes",size="sm",fill=true,
+                        body=function() local r=w.repo();local s=r and r.git;return if s and s.branch then `{s.branch} matches its last commit.` else "The working tree matches its last commit." end},
                 } end
                 local function file_row(row: any): Node
                         if not row.file then return ui.row {w_full=true,h=32,items="center",
@@ -358,9 +375,9 @@ return function(zeron: any,Repo: any)
                                 fm.fade(function() return w.staging_pending(row.file.path)~=nil end,
                                     ui.text {function() return if w.staging_pending(row.file.path) then "Staging…" else "Unstaging…" end,text_size="$font.size.xs",color="$text.secondary"}),
                                 IconButton {icon=if row.group=="staged" then "minus" else "plus",size="sm",
-                                    label=function() local n=#Selection.paths(w.repo(),selected:get(),row.group,false,row)
+                                    label=function() local n=#row_paths(row)
                                         return `{if row.group=="staged" then "Unstage" else "Stage"} {if n>1 then `selected changes ({n} files)` else row.file.path}` end,
-                                    disabled=function() return not w.can_stage(Selection.paths(w.repo(),selected:get(),row.group,false,row)) end,
+                                    disabled=function() return not w.can_stage(row_paths(row)) end,
                                     on_click=function() stage_paths(Selection.paths(w.repo(),selected:peek(),row.group,false,row),row.group~="staged") end},
                                 ui.text {letter,w=16,align="center",color=color,font="$font.mono",text_size="$font.size.sm"},
                             },
