@@ -40,13 +40,19 @@ local offered=false;local was=false
         was=showing
     end)
 
+-- The release it shows, the one showing filled.
+local function release(label: string,index: () -> number): Node
+    local function on(): boolean return M.selected:get()==index() end
+    return ds.Button {label,size="sm",selected=on,tone=function() return if on() then "secondary" else "ghost" end,
+        disabled=function() return catalog.releases[index()]==nil end,on_click=function() M.selected:set(index()) end}
+end
+
 M.View=ui.component(function(): Node
     return ds.Dialog {open=M.open,title="What's new",size="lg",cancel="Close",
         ui.column {w_full=true,gap="$space.3",
             ui.row {w_full=true,gap="$space.2",
-                ds.Button {"This update",tone="secondary",size="sm",on_click=function() M.selected:set(current()) end},
-                ds.Button {"Previous release",tone="ghost",size="sm",disabled=function() return catalog.releases[current()+1]==nil end,
-                    on_click=function() M.selected:set(current()+1) end}},
+                release("This update",current),
+                release("Previous release",function() return current()+1 end)},
             ui.presence(function() return M.selected:get() end,function(index: number): Node
                 local r=catalog.releases[index]
                 local changes={"### Linux fork"};for _,s in r.fork_changes do table.insert(changes,`- {s}`) end

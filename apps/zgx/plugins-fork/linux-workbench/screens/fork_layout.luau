@@ -39,48 +39,73 @@ end
 -- a tool 44 high).
 function M.Activity(): Node
     local function panel(): any return require("@app/screens/panel") end
-    local function open_changes()
-        local session=route.session:peek();if not session then return end
-        panel().open_plugin_tab(session,{plugin="zeron-git",kind="git-changes",title="Source control",data={session=session.id}})
+    local state=require("@app/screens/panel/state")
+    local view=require("@app/screens/shell/view");local fit=require("@app/screens/shell/fit")
+    local search=require("./files_search")
+    -- The tab in front of the tools panel, while the panel shows: its tool
+    -- is lit. (Settings stand in the panel's place.)
+    local front=ui.computed(function(): any
+        local chat=route.session:get()
+        if not chat or route.current:get().name=="settings" or not view.files:get() or not fit.current:get().right then return nil end
+        local s=state.of(state.key(chat,nil))
+        for _,tab in s.tabs do if tab.id==s.active then return tab end end
+        return nil
+    end)
+    local function plugin_in_front(id: string): () -> boolean
+        return function() local tab=front:get();return tab~=nil and tab.kind=="plugin" and tab.plugin==id end
     end
-    return ui.column {id="fork-activity",w=44,h_full=true,shrink=0,items="center",gap=0,bg="$zeron.window",border_sides={0,1,0,0},border_color="$border",
+    local function exploring(mode: string): () -> boolean
+        return function() local tab=front:get();return tab~=nil and tab.kind=="files" and search.mode:get()==mode end
+    end
+    -- One tool. `needs`: what it's for, said while no chat is open to use it on.
+    local function tool(icon: string,label: string,needs: string?,on: () -> boolean,run: (chat: any) -> ()): Node
+        -- (A tooltip that is plain words is Zeron's own chip; one that is a
+        -- function is a card. So: a button for each of the two.)
+        local function button(idle: boolean): Node
+            return ds.IconButton {icon=icon,label=label,lit=on,selected=on,disabled=idle,tooltip_side="right",
+                tooltip=if idle then `{label} · open a chat {needs}` else label,
+                on_click=function() run(route.session:peek()) end}
+        end
+        if not needs then return button(false) end
+        return ui.show(function() return route.session:get()~=nil end,button(false),button(true))
+    end
+    local function plugin_tool(plugin: string,kind: string,icon: string,label: string,needs: string?,title: string?): Node
+        return ui.show(function() return M.enabled(plugin) end,tool(icon,label,needs,plugin_in_front(plugin),function(chat: any)
+            if not chat then route.plugin_page(plugin,"running-services");return end
+            panel().open_plugin_tab(chat,{plugin=plugin,kind=kind,title=title or label,data={session=chat.id,project=chat.project}})
+        end))
+    end
+    return ui.column {id="fork-activity",role="toolbar",label="Tools",w=44,h_full=true,shrink=0,items="center",gap=0,bg="$zeron.window",border_sides={0,1,0,0},border_color="$border",
         theme={["zeron.icon_button.md"]=44},
         -- The mark at its top, as tall as the title bar, a hairline under
         -- it (the desktop app's workbench brand).
         ui.div {id="fork-brand",w=44,h=ui.raw(38,"the title bar's line"),shrink=0,items="center",justify="center",
             border_sides={0,0,1,0},border_color="$border",role="img",label="Solace",tooltip="Solace",tooltip_placement={side="right",align="center",offset=6},
             ui.svg {src=`code:{require("../ui/solace_logo")}`,w=26,h=26,tint="$text.primary",aria_hidden=true}},
-        ds.IconButton {icon="folder",label="Explorer",disabled=function() return route.session:get()==nil end,tooltip="Explorer · open a chat to use its checkout",on_click=function() panel().show_files() end},
-        ds.IconButton {icon="magnifer",label="Find in Files",disabled=function() return route.session:get()==nil end,tooltip="Find in Files · open a chat to search its checkout",on_click=function() require("./files_search").show() end},
-        ui.show(function() return M.enabled("zeron-git") end,ds.IconButton {icon="git-branch",label="Source control",disabled=function() return route.session:get()==nil end,tooltip="Source control · open a chat to use its checkout",on_click=open_changes}),
+        tool("folder","Explorer","to use its checkout",exploring("files"),function() search.mode:set("files");panel().show_files() end),
+        tool("magnifer","Find in Files","to search its checkout",exploring("code"),function() search.show() end),
+        plugin_tool("zeron-git","git-changes","git-branch","Source control","to use its checkout"),
         -- A browser tab beside the chat, in one click (the panel's home offers
         -- it too). The globe is the browser's alone: Services wear their grid.
-        ds.IconButton {icon="global",label="Browser",disabled=function() return route.session:get()==nil end,tooltip="Browser · open a chat to browse beside it",on_click=function()
-            local session=route.session:peek();if not session then return end
-            panel().open_url(session,nil)
-        end},
-        ui.show(function() return M.enabled("project-services") end,ds.IconButton {icon="widget",label="Project services",on_click=function()
-            local session=route.session:peek()
-            if not session then route.plugin_page("project-services","running-services");return end
-            panel().open_plugin_tab(session,{plugin="project-services",kind="services",title="Services",data={session=session.id,project=session.project}})
-        end}),
+        tool("global","Browser","to browse beside it",function() local tab=front:get();return tab~=nil and tab.kind=="browser" end,function(chat: any)
+            if chat then panel().open_url(chat,nil) end
+        end),
+        -- (With no chat, the services running anywhere.)
+        plugin_tool("project-services","services","widget","Project services",nil,"Services"),
         -- The project's environment (the Linux fork's Sandbox and Windows VM
         -- plugins): their tabs beside the chat.
-        ui.show(function() return M.enabled("project-sandbox") end,ds.IconButton {icon="shield-check",label="Sandbox",disabled=function() return route.session:get()==nil end,tooltip="Sandbox · open a chat to see its project's sandbox",on_click=function()
-            local session=route.session:peek();if not session then return end
-            panel().open_plugin_tab(session,{plugin="project-sandbox",kind="sandbox",title="Sandbox",data={session=session.id,project=session.project}})
-        end}),
-        ui.show(function() return M.enabled("windows-vm") end,ds.IconButton {icon="monitor",label="Windows VM",disabled=function() return route.session:get()==nil end,tooltip="Windows VM · open a chat to see its project's Windows machine",on_click=function()
-            local session=route.session:peek();if not session then return end
-            panel().open_plugin_tab(session,{plugin="windows-vm",kind="windows-vm",title="Windows VM",data={session=session.id,project=session.project}})
-        end}),
-        ds.IconButton {icon="terminal",label="Shell terminal",disabled=function() return route.session:get()==nil end,tooltip="Shell terminal · open a chat to use its checkout",on_click=M.toggle_terminal},
+        plugin_tool("project-sandbox","sandbox","shield-check","Sandbox","to see its project's sandbox"),
+        plugin_tool("windows-vm","windows-vm","monitor","Windows VM","to see its project's Windows machine"),
+        tool("terminal","Shell terminal","to use its checkout",function() return M.terminal:get() and route.session:get()~=nil end,M.toggle_terminal),
     }
 end
 function M.Dock(props: any): Node
-    local from_y,from_h=0,0;local dragging=false
-    local function limit(): number return math.max(160,(props.room.height or 800)*0.55) end
-    local function height(): number return math.clamp(M.height:get(),160,limit()) end
+    local seam=require("@ds/seam");local LEAST=160
+    local from_y,from_h=0,0;local drag=seam.drag()
+    local dragging=ui.use_state(false);local over=ui.use_state(false)
+    local function limit(): number return math.max(LEAST,(props.room.height or 800)*0.55) end
+    local function height(): number return math.clamp(M.height:get(),LEAST,limit()) end
+    local function size(h: number) M.height:set(math.clamp(h,LEAST,limit())) end
     -- How far open it is, 0 to 1: eased as it opens and closes, as the
     -- shell's own columns are (@ds/motion, at once with motion reduced); a
     -- drag sizes it at once.
@@ -95,14 +120,28 @@ function M.Dock(props: any): Node
     end)
     return ui.show(function() return M.open:get()>0 end,ui.column {
         id="fork-terminal-container",w_full=true,h=function() return height()*M.open:get() end,shrink=0,relative=true,overflow="hidden",
-        ui.div {h=5,w_full=true,cursor="row_resize",bg="$border.subtle",label="Resize terminal",
-            on_press=function(e: any) dragging=true;from_y=e.y;from_h=height() end,
-            on_pointer_move=function(e: any) if dragging then M.height:set(math.clamp(from_h+from_y-e.y,160,limit())) end end,
-            on_release=function() dragging=false end,
-            on_double_click=function() M.height:set(280) end},
+        border_sides={1,0,0,0},border_color="$border.subtle",
         require("./terminal_dock") {expanded=M.terminal},
-        ui.div {absolute=true,top=12,right=8,
-            ds.IconButton {icon="alt-arrow-down",label="Hide terminals",size="sm",on_click=function() M.terminal:set(false) end}},
+        -- Its top edge, dragged or keyed as the panel's is (screens/page).
+        ui.div {id="fork-terminal-edge",absolute=true,left=0,right=0,top=0,h=ui.raw(6,"the edge's reach, clear of the toolbar's buttons"),cursor="row_resize",
+            role="slider",label="Resize terminal",focusable=true,min=LEAST,max=8192,step=16,
+            value=height,value_text=function() return `{math.floor(height())} points tall` end,
+            on_change=size,focus={outline=0,bg="$border.strong"},
+            on_key=function(e: any): boolean
+                if e.key~="ArrowUp" and e.key~="ArrowDown" then return false end
+                size(height()+(if e.shift then 64 else 16)*(if e.key=="ArrowUp" then 1 else -1));return true
+            end,
+            on_hover=function(inside: boolean) over:set(inside) end,
+            on_press=function(e: any)
+                if e.clicks==2 then M.height:set(280);return end
+                from_y,from_h=e.y,height();dragging:set(true)
+            end,
+            on_pointer_move=function(e: any) if dragging:peek() then
+                local want=from_h+from_y-e.y;drag.at(want,LEAST,limit());size(want)
+            end end,
+            on_release=function() dragging:set(false);drag.release() end,
+            ui.div {absolute=true,left=0,right=0,top=0,h=2,pointer_events="none",bg="$border.strong",
+                opacity=seam.lit(function() return over:get() or dragging:get() end,drag)}},
     })
 end
 return M

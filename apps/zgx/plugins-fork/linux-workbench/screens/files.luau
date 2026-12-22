@@ -526,9 +526,9 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 				-- its own, or they go to the bar's corner.)
 				ui.div {relative=true,w=14,h=14,shrink=0,ds.SidebarIcon {open=tree_shown,size=14}}},
 			ds.FadeText {w.target.root or w.name,grow=1,min_w=0,text_size="$font.size.xs",color="$text.secondary",tooltip=w.target.root or w.name},
-			ds.IconButton {icon="copy",label="Copy directory path",size="sm",on_click=function() ui.clipboard.write(w.target.root or w.name) end},
-			ds.IconButton {icon="magnifer",label="Find in Files",size="sm",on_click=function() Search.show() end},
-			ds.IconButton {icon="refresh",label="Refresh",tooltip="Refresh files",size="sm",on_click=function()
+			ds.IconButton {icon="copy",label="Copy directory path",size="sm",tone="quiet",on_click=function() ui.clipboard.write(w.target.root or w.name) end},
+			ds.IconButton {icon="magnifer",label="Find in Files",size="sm",tone="quiet",on_click=function() Search.show() end},
+			ds.IconButton {icon="refresh",label="Refresh",tooltip="Refresh files",size="sm",tone="quiet",on_click=function()
 				Workspace.resync(w)
 				again:set(again:peek()+1)
 			end},

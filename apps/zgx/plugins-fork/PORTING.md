@@ -212,6 +212,17 @@ zgx. Engine-side work needs no port: zgx runs the same engine.
   so any turn state said in words failed the transcript). Drop it when
   upstream fixes the same; `fork_tests` covers it.
 
+- Files outside the checkout (absolute links in a chat) are read-only in
+  Linux Workbench's `ui/file_viewer.luau` too. The fork's own change to
+  `ui/ds/file_viewer.luau` had never reached it: `sync-zgx-fork.py` carries
+  only upstream's changes, and `--check` compares recorded commits. **A fork
+  change to a stock file that `upstream-copies.txt` lists goes into its copy
+  by hand, in the same commit.**
+- The tools rail lights the tool in front (`lit`, read from the panel's
+  active tab), the shell dock its terminal. The flush layout has no gap
+  between cards for upstream's resize light, so the panel's edge and the
+  dock's light the hairline itself (`@ds/seam`).
+
 ## Updating from upstream
 
 This branch carries both apps, and one command takes a stable upstream

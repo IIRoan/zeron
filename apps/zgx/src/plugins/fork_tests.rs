@@ -1494,7 +1494,9 @@ fn find_in_files_is_the_explorer_s_code_view() {
             let answer = json!({ "matches": [
                 { "path": "src/app.ts", "line": 3, "column": 7, "text": "const needle = 1;", "ranges": [{ "from": 6, "to": 12 }] },
                 { "path": "src/app.ts", "line": 9, "column": 1, "text": "needle();", "ranges": [{ "from": 0, "to": 6 }] },
+                { "path": "src/app.ts", "line": 12, "column": 41, "text": "        élan(before_the_match_by_a_long_way, needle);", "ranges": [{ "from": 46, "to": 52 }] },
             ], "truncated": false, "indexing": false });
+            let answer = if v["query"] == "nothing" { json!({ "matches": [], "truncated": false, "indexing": false }) } else { answer };
             async move { Ok(super::json_value(&answer)) }
         });
     }
@@ -1505,7 +1507,12 @@ fn find_in_files_is_the_explorer_s_code_view() {
     // (The panel slides in: settled before it's used.)
     app.frames(240);
     app.type_text("#fork-code-search >> role:textbox \"Search code\"", "needle");
-    assert!(app.wait_until(|a| shows(a, "2 matching lines in 1 file")), "{}", app.tree());
+    assert!(app.wait_until(|a| shows(a, "3 matching lines in 1 file")), "{}", app.tree());
+    // A line starts near its match, not at the indentation before it: the
+    // narrow Explorer showed no match at all.
+    app.target("#fork-code-search >> role:text ~\"by_a_long_way, needle\"").unwrap_or_else(|e| panic!("{e}: {}", app.tree()));
+    let said = app.tree();
+    assert!(said.contains("…") && !said.contains("\"        élan"), "{said}");
     assert!(shows(&mut app, "const needle = 1;") || shows(&mut app, "needle"), "{}", app.tree());
     let sent = asked.borrow().last().unwrap().1.clone();
     assert_eq!(sent["query"], "needle");
@@ -1523,8 +1530,11 @@ fn find_in_files_is_the_explorer_s_code_view() {
     app.frames(30);
     assert!(app.find("#fork-code-search >> role:button \"src/app.ts:3 const needle = 1;\"").is_some(), "{}", app.tree());
     // Aa asks again with the case matched.
-    app.click("#fork-code-search >> role:button \"Match case\"");
+    app.click("#fork-code-search >> role:checkbox \"Match case\"");
     assert!(app.wait_until(|_| asked.borrow().last().unwrap().1["options"]["matchCase"] == true));
+    // Nothing found is said in words.
+    app.fill("#fork-code-search >> role:textbox \"Search code\"", "nothing");
+    assert!(app.wait_until(|a| shows(a, "No matches")), "{}", app.tree());
     // Files: the tree again.
     app.click("#fork-code-search >> role:button \"Search files\"");
     assert!(app.wait_until(|a| a.find("fork-code-search").is_none()), "{}", app.tree());
@@ -1541,6 +1551,101 @@ fn find_in_files_is_the_explorer_s_code_view() {
     app.click("#fork-files-directory >> role:button \"Toggle file tree\"");
     app.frames(60);
     assert_eq!(app.error(), None);
+}
+
+/// The tools rail says which tool is in front, and the shell dock which
+/// terminal: one of its tabs selected, moved by click and by arrow, its
+/// height by its edge's keys.
+#[test]
+fn the_rail_and_the_shell_dock_say_what_is_in_front() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    let selected = |app: &mut TestApp, name: &str| {
+        let node = app.target(name).unwrap_or_else(|e| panic!("{e}: {}", app.tree()));
+        let semantics = app.ui.semantics.borrow();
+        let said = semantics.get(node).unwrap();
+        said.selected.or(said.pressed) == Some(true)
+    };
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Find in Files\"");
+    app.frames(60);
+    assert!(selected(&mut app, "#fork-activity >> role:button \"Find in Files\"") && !selected(&mut app, "#fork-activity >> role:button \"Explorer\""), "{}", app.tree());
+    // Explorer is the tree, from the search too.
+    app.click("#fork-activity >> role:button \"Explorer\"");
+    assert!(app.wait_until(|a| a.find("fork-code-search").is_none()), "{}", app.tree());
+    assert!(selected(&mut app, "#fork-activity >> role:button \"Explorer\"") && !selected(&mut app, "#fork-activity >> role:button \"Find in Files\""), "{}", app.tree());
+
+    app.click("#fork-activity >> role:button \"Shell terminal\"");
+    app.frames(60);
+    assert!(selected(&mut app, "#fork-activity >> role:button \"Shell terminal\""), "{}", app.tree());
+    app.click("#fork-terminal-toolbar >> role:button \"New terminal\"");
+    app.frames(60);
+    assert!(selected(&mut app, "#fork-terminal-toolbar >> role:tab \"Terminal 2\"") && !selected(&mut app, "#fork-terminal-toolbar >> role:tab \"Terminal 1\""), "{}", app.tree());
+    app.click("#fork-terminal-toolbar >> role:tab \"Terminal 1\"");
+    app.frames(30);
+    assert!(selected(&mut app, "#fork-terminal-toolbar >> role:tab \"Terminal 1\""), "{}", app.tree());
+    app.keys("ArrowRight");
+    app.frames(30);
+    assert!(selected(&mut app, "#fork-terminal-toolbar >> role:tab \"Terminal 2\""), "{}", app.tree());
+
+    let height = |app: &mut TestApp| {
+        let node = app.target("fork-terminal-container").unwrap();
+        app.ui.scene.borrow().bounds(node).height
+    };
+    let before = height(&mut app);
+    app.click("#fork-terminal-edge");
+    app.keys("ArrowUp");
+    app.frames(5);
+    assert_eq!(height(&mut app), before + 16., "{}", app.tree());
+    app.click("#fork-terminal-toolbar >> role:button \"Hide terminals\"");
+    app.frames(60);
+    assert!(app.find("fork-terminal-dock").is_none(), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+/// A file outside the checkout (an absolute link in a chat) opens to read:
+/// the Workbench's own file viewer keeps it as Zeron's does.
+#[test]
+fn a_file_outside_the_checkout_is_read_only_in_the_workbench_viewer() {
+    let root = std::env::temp_dir().join(format!("zeron-fork-readonly-{}-{}", std::process::id(), rand_suffix()));
+    std::fs::create_dir_all(root.join("ds/themes")).unwrap();
+    std::fs::copy(dir().join("linux-workbench/ui/file_viewer.luau"), root.join("file_viewer.luau")).unwrap();
+    for theme in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/ds/themes")).unwrap().flatten() {
+        std::fs::copy(theme.path(), root.join("ds/themes").join(theme.file_name())).unwrap();
+    }
+    let entry = root.join("app.luau");
+    std::fs::write(
+        &entry,
+        r#"
+require("@ds").setup()
+local Viewer = require("./file_viewer")
+local saved = ui.state("saved", "")
+local function view(id: string, readonly: boolean): Node
+	return ui.div { id = id, w = 500, h = 200, Viewer {
+		doc = ui.state(id, { path = "notes.txt", state = "ready", readonly = readonly, text = "first line" }),
+		w_full = true, h_full = true,
+		on_save = function(_, text: string) saved:set(`{saved:peek()}{id}={text};`) end,
+	} }
+end
+return ui.column { view("outside", true), view("inside", false), ui.text { id = "saved", saved } }
+"#,
+    )
+    .unwrap();
+    let ui_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+    let mut app = TestApp::new(move |runtime| super::lend_design_system(ScriptHost::new(runtime, entry.clone()), &ui_dir.join("app.luau")));
+    app.ui.scene.borrow_mut().resize(600., 500.);
+    app.frames(30);
+    assert_eq!(app.error(), None, "{}", app.tree());
+    for id in ["outside", "inside"] {
+        app.click(&format!("#{id} >> role:textbox \"notes.txt\""));
+        app.keys("x");
+        app.keys("cmd+s");
+        app.frames(10);
+    }
+    let saved = app.text("saved");
+    assert!(saved.contains("inside=") && !saved.contains("outside="), "{saved}: {}", app.tree());
+    let _ = std::fs::remove_dir_all(root);
 }
 
 /// Project Services' worktree settings: in a Muute checkout (the engine's

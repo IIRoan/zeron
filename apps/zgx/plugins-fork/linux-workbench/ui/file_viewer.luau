@@ -31,6 +31,7 @@ export type Doc = {
 	status: Status?,
 	error: string?,
 	absolute: string?,
+	readonly: boolean?,
 	conflict: boolean?,
 	deleted: boolean?,
 }
@@ -1352,7 +1353,8 @@ local function component(props: Props): Node
 		},
 	})
 
-	local function code(language: string?, path: string): Node
+	local function code(language: string?, file: Doc): Node
+		local path = file.path
 		-- A line asked for, this editor's only once its file is the one
 		-- showing: the editor it replaces stays while it fades (`mode =
 		-- "wait"`), and took the line itself, the new file opening at its top.
@@ -1377,7 +1379,7 @@ local function component(props: Props): Node
 			dirty = dirty,
 			commands = editor_commands,
 			language = language,
-			readonly = readonly,
+			readonly = readonly or file.readonly == true,
 			wrap = wrap,
 			find_open = find_open,
 			status = true,
@@ -1386,7 +1388,7 @@ local function component(props: Props): Node
 			on_add_block = props.on_add_block,
 			on_block_moved = props.on_block_moved,
 			on_save = function(t: string)
-				if props.on_save then
+				if not readonly and not file.readonly and props.on_save then
 					props.on_save(path, t)
 				end
 			end,
@@ -1501,7 +1503,7 @@ local function component(props: Props): Node
 			return image_view(doc_, zoom_label, image_commands)
 		end
 		local language = Syntax.language(doc_.path)
-		if readonly and (doc_.text or "") == "" then
+		if (readonly or doc_.readonly) and (doc_.text or "") == "" then
 			return notice("document", function(): string
 				return locale.s("ds.file_viewer.empty.title", { name = name })
 			end, function(): string
@@ -1535,7 +1537,7 @@ local function component(props: Props): Node
 										(props.on_link :: any)(doc_.path, target)
 									end
 									else nil,
-								task = if readonly
+								task = if readonly or doc_.readonly
 									then nil
 									else function(k: number, done: boolean)
 										text:set(tick_task(text:peek(), k, done))
@@ -1544,7 +1546,7 @@ local function component(props: Props): Node
 						},
 					} }
 				end
-				return code("markdown", doc_.path)
+				return code("markdown", doc_)
 			end, {
 				w_full = true,
 				h_full = true,
@@ -1553,7 +1555,7 @@ local function component(props: Props): Node
 				mode = "wait",
 			})
 		end
-		return code(language, doc_.path)
+		return code(language, doc_)
 	end, {
 		w_full = true,
 		grow = 1,
