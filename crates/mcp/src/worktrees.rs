@@ -62,7 +62,10 @@ pub async fn call(zeron: &Zeron, name: &str, args: Value) -> anyhow::Result<Valu
         .clone();
     let (method, request) = if name == CREATE {
         let base = args.remove("base").context("base is required")?;
-        ensure!(args.is_empty() && base.is_string(), "Pass only a Git base ref");
+        ensure!(
+            args.is_empty() && base.is_string(),
+            "Pass only a Git base ref"
+        );
         (
             methods::CREATE_CHAT_WORKTREE,
             json!({"chatId":chat_id,"base":base}),
@@ -93,7 +96,10 @@ pub async fn call(zeron: &Zeron, name: &str, args: Value) -> anyhow::Result<Valu
     } else {
         zeron_proto::capabilities::CHAT_WORKTREE_SETTINGS_V1
     };
-    ensure!(info.supports(capability), "Update the Zeron daemon to enable worktree tools");
+    ensure!(
+        info.supports(capability),
+        "Update the Zeron daemon to enable worktree tools"
+    );
     if name != GET {
         // A disconnected reply must never repeat a write.
         zeron.call_once(method, request).await

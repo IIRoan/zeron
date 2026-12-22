@@ -942,8 +942,11 @@ async fn agents_read_and_merge_worktree_settings_without_touching_services_or_ot
             .contains("full access")
     );
     assert!(
-        agent.call("worktree_create", json!({"base":"main"})).await
-            .unwrap_err().contains("full access")
+        agent
+            .call("worktree_create", json!({"base":"main"}))
+            .await
+            .unwrap_err()
+            .contains("full access")
     );
     assert_eq!(get(&agent).await["defaults"]["setupCommand"], "");
     f.core.shutdown().await;
@@ -963,11 +966,17 @@ async fn managed_worktree_uses_project_settings_and_rejects_other_chats() {
     assert!(!zeron_rpc::agent_allowed(methods::CREATE_WORKTREE));
     assert!(
         agent_client(&f.core, Some("agent"))
-            .call(methods::CREATE_CHAT_WORKTREE, json!({"chatId":"peer","base":"main"}))
+            .call(
+                methods::CREATE_CHAT_WORKTREE,
+                json!({"chatId":"peer","base":"main"})
+            )
             .await
             .is_err()
     );
-    for args in [json!({"base":"main","repoPath":"/tmp"}), json!({"base":"--detach"})] {
+    for args in [
+        json!({"base":"main","repoPath":"/tmp"}),
+        json!({"base":"--detach"}),
+    ] {
         assert!(agent.call("worktree_create", args).await.is_err());
     }
     let settings = agent
@@ -977,7 +986,10 @@ async fn managed_worktree_uses_project_settings_and_rejects_other_chats() {
         )
         .await
         .unwrap();
-    let result = agent.call("worktree_create", json!({"base":"main"})).await.unwrap();
+    let result = agent
+        .call("worktree_create", json!({"base":"main"}))
+        .await
+        .unwrap();
     assert_eq!(result["projectId"], "project");
     let path = Path::new(result["path"].as_str().unwrap());
     assert!(path.starts_with(settings["worktreeFolder"].as_str().unwrap()));
