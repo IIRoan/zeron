@@ -114,11 +114,12 @@ impl EngineRpc {
                 }
                 // What the phone already holds, so a reconnect sends only what it
                 // missed. Older phones name nothing and get the whole transcript.
+                // An explicit empty vector requests all updates without duplicating
+                // their state in a snapshot. Older clients omit the field.
                 let held = base64_param(&params["since"])?
                     .map(|bytes| loro::VersionVector::decode(&bytes))
                     .transpose()
-                    .map_err(|e| RpcError::BadParams(e.to_string()))?
-                    .filter(|vv| !vv.is_empty());
+                    .map_err(|e| RpcError::BadParams(e.to_string()))?;
                 // A JSON array of numbers is about 3.6 bytes a byte, base64 1.33.
                 let base64 = params["base64"] == true;
                 let notify = Arc::new(tokio::sync::Notify::new());
