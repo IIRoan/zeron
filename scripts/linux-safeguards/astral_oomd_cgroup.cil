@@ -1,0 +1,4 @@
+; systemd 262 uses cgroup.kill for user-owned cgroups. Keep SELinux enforcing
+; while allowing the existing OOM daemon to exercise its configured powers.
+(allow systemd_oomd_t cgroup_t (file (write)))
+(allow systemd_oomd_t self (capability (dac_override)))
