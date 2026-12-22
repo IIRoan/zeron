@@ -7,9 +7,9 @@ Systemd adds the job outcome and peak resource usage on stderr, so a memory or
 time limit is distinguishable from a compiler/linter diagnostic.
 
 ```sh
-zeron-check -- bun run --filter @test-safe/frontend lint
-zeron-check -- bun run --filter @test-safe/ws-client check
-zeron-check --memory 12G --timeout 30min -- bun run --filter @test-safe/frontend check --singleThreaded
+zeron-check -- bun run lint
+zeron-check -- bun run typecheck
+zeron-check --memory 12G --timeout 30min -- bun run typecheck --singleThreaded
 zeron-check --memory 12G --timeout 2h -- cargo build --locked -j 4
 ```
 
@@ -25,7 +25,8 @@ Cargo defaults to four jobs unless the caller already chooses a value.
 Normal completion and timeout stop the complete job cgroup, including children
 that create new process groups or sessions. A pidfd guardian also kills the job
 if its runner is forcibly killed. Agent-owned jobs bind to the Zeron engine's
-service so an engine stop also removes them. Start failures never fall back to
+service while it runs, so an engine stop also removes them; a check never
+starts the engine. Start failures never fall back to
 an unbounded command. These guarantees require this Linux host's cgroup v2,
 pidfd, and systemd user-session support.
 Timeout escalation uses SIGKILL and disables core dumps for these jobs,

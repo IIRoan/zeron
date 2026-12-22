@@ -100,8 +100,12 @@ def main():
         "--property=TimeoutStopFailureMode=kill", "--property=LimitCORE=0",
         "/usr/bin/python3", str(executable), "--exec-file", str(payload),
     ]
-    # An agent-owned check must also end if its engine stops/crashes.
-    if env.get("ZERON_ORIGIN", "").startswith(("chat:", "terminal:")):
+    # An agent-owned check must also end if its engine stops/crashes. BindsTo
+    # also pulls the unit in, so bind only to a running engine: a check must
+    # never start the host (for example while an install has it stopped).
+    if env.get("ZERON_ORIGIN", "").startswith(("chat:", "terminal:")) and subprocess.run(
+        ["/usr/bin/systemctl", "--user", "is-active", "--quiet", "zeron-host.service"], check=False
+    ).returncode == 0:
         invocation.insert(-4, "--property=BindsTo=zeron-host.service")
 
     def interrupted(signum, _frame):
