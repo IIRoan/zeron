@@ -328,6 +328,13 @@ pub fn fallback_models(harness: &str) -> Vec<ModelInfo> {
         ],
         _ => vec![
             model(
+                "claude-opus-5-6",
+                "Opus 5.6",
+                "For complex work and everyday tasks",
+                FULL_LADDER,
+                vec![],
+            ),
+            model(
                 "claude-opus-5-5",
                 "Opus 5.5",
                 "Best for everyday, complex tasks",
@@ -340,6 +347,13 @@ pub fn fallback_models(harness: &str) -> Vec<ModelInfo> {
                 "Most intelligent model for building agents",
                 FULL_LADDER,
                 vec![context_window("200k")],
+            ),
+            model(
+                "claude-sonnet-5-6",
+                "Sonnet 5.6",
+                "Most efficient for simpler tasks",
+                FULL_LADDER,
+                vec![],
             ),
             model(
                 "claude-sonnet-5-5",
@@ -642,6 +656,11 @@ mod tests {
 
     #[test]
     fn labels_resolve_curated_and_unknown_models() {
+        assert_eq!(model_label("claude-code", "claude-opus-5-6"), "Opus 5.6");
+        assert_eq!(
+            model_label("claude-code", "claude-sonnet-5-6"),
+            "Sonnet 5.6"
+        );
         assert_eq!(model_label("claude-code", "claude-opus-5"), "Opus 5");
         assert_eq!(model_label("claude-code", "claude-opus-5[1m]"), "Opus 5");
         assert_eq!(model_label("codex", "gpt-5.6-terra"), "GPT-5.6-Terra");
