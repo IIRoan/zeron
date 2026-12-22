@@ -1,0 +1,7 @@
+[Unit]
+Description=Resource budget for isolated development checks
+
+[Slice]
+MemoryHigh=12G
+MemoryMax=16G
+MemorySwapMax=2G
