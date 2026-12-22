@@ -6,6 +6,7 @@ use zeron_rpc::methods;
 
 use crate::{ToolDef, Zeron};
 
+pub const CREATE: &str = "worktree_create";
 pub const GET: &str = "worktree_settings_get";
 pub const UPDATE: &str = "worktree_settings_update";
 
@@ -32,6 +33,11 @@ pub fn catalog() -> Vec<ToolDef> {
     });
     vec![
         ToolDef {
+            name: CREATE,
+            description: "Create a managed worktree for this chat's project using Zeron's folder, branch prefix and setup workflow. Pass a local base ref such as origin/main. HEAD means the main project folder's HEAD. Check setupError and setupAction before relying on setup. Use the returned projectId as project, path as cwd and branch as branch in create_chat. Requires full access outside read-only or plan mode.",
+            input_schema: json!({"type":"object","properties":{"base":{"type":"string","minLength":1}},"required":["base"],"additionalProperties":false}),
+        },
+        ToolDef {
             name: GET,
             description: "Worktree settings for this chat's project: the project defaults (`defaults`), what this chat's checkout uses (`settings`, and `hasOverrides` when it has its own), what Zeron detected (env files, dependency folders, install command), each worktree's setup state, and the folder new worktrees go in (`worktreeFolder`). `mainFolder` is true when this chat runs in the project's main folder. Services and databases are listed by service_list.",
             input_schema: json!({"type":"object","properties":{},"additionalProperties":false}),
@@ -49,12 +55,19 @@ pub async fn call(zeron: &Zeron, name: &str, args: Value) -> anyhow::Result<Valu
         .origin()
         .chat_id
         .clone()
-        .context("worktree settings tools require a Zeron chat")?;
+        .context("worktree tools require a Zeron chat")?;
     let mut args = args
         .as_object()
-        .context("worktree settings arguments must be an object")?
+        .context("worktree arguments must be an object")?
         .clone();
-    let (method, request) = if name == UPDATE {
+    let (method, request) = if name == CREATE {
+        let base = args.remove("base").context("base is required")?;
+        ensure!(args.is_empty() && base.is_string(), "Pass only a Git base ref");
+        (
+            methods::CREATE_CHAT_WORKTREE,
+            json!({"chatId":chat_id,"base":base}),
+        )
+    } else if name == UPDATE {
         let scope = args.remove("scope").context("scope is required")?;
         let reset = args.remove("reset").unwrap_or(json!(false));
         ensure!(reset.is_boolean(), "reset must be true or false");
@@ -75,12 +88,14 @@ pub async fn call(zeron: &Zeron, name: &str, args: Value) -> anyhow::Result<Valu
     };
     let info: zeron_proto::EngineInfo =
         serde_json::from_value(zeron.call(methods::ENGINE_INFO, json!({})).await?)?;
-    ensure!(
-        info.supports(zeron_proto::capabilities::CHAT_WORKTREE_SETTINGS_V1),
-        "Update the Zeron daemon to enable worktree settings tools"
-    );
-    if name == UPDATE {
-        // A disconnected reply must never save twice.
+    let capability = if name == CREATE {
+        zeron_proto::capabilities::CHAT_WORKTREE_CREATE_V1
+    } else {
+        zeron_proto::capabilities::CHAT_WORKTREE_SETTINGS_V1
+    };
+    ensure!(info.supports(capability), "Update the Zeron daemon to enable worktree tools");
+    if name != GET {
+        // A disconnected reply must never repeat a write.
         zeron.call_once(method, request).await
     } else {
         zeron.call(method, request).await
@@ -132,7 +147,7 @@ mod tests {
     async fn chat_scoped_requests_carry_only_named_changes() {
         let engine = Arc::new(Engine::default());
         let standalone = tools(engine.clone(), None);
-        assert!(!standalone.has(GET) && !standalone.has(UPDATE));
+        assert!(!standalone.has(CREATE) && !standalone.has(GET) && !standalone.has(UPDATE));
         assert!(
             standalone
                 .call(GET, json!({}))
@@ -142,7 +157,7 @@ mod tests {
         );
 
         let agent = tools(engine.clone(), Some("agent"));
-        assert!(agent.has(GET) && agent.has(UPDATE));
+        assert!(agent.has(CREATE) && agent.has(GET) && agent.has(UPDATE));
         for args in [
             json!({"setupCommand":"bun install"}),
             json!({"scope":"project","setupCommand":null}),

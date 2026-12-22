@@ -205,7 +205,7 @@ fn catalog() -> Vec<ToolDef> {
                     "plan": { "type": "boolean", "default": false, "description": "Plan mode: explore and propose a plan before changing anything. Only for harnesses with supportsPlan." },
                     "title": { "type": "string", "description": "Sidebar title. Otherwise the engine titles it from the first exchange." },
                     "branch": { "type": "string", "description": "Branch label to record on the chat." },
-                    "cwd": { "type": "string", "description": "Working directory override (an existing worktree path). Defaults to the project folder." },
+                    "cwd": { "type": "string", "description": "Working directory override (for a new worktree use the path returned by worktree_create). Defaults to the project folder." },
                     "cloud": { "type": "boolean", "default": false, "description": "Run on a Cloud machine of its own (cloning the project's GitHub repository) instead of the project's device. From a Cloud chat, the child clones the same repository; without cloud it shares this machine, unless device or project names another of the person's devices." },
                     "prompt": { "type": "string", "description": "First message to send right away." },
                     "wait": { "type": "boolean", "default": false, "description": "With prompt: block until the first turn finishes and return the reply." },
@@ -1234,7 +1234,7 @@ impl Tools {
         if name.starts_with("browser_") {
             return crate::browser::call(&self.zeron, name, args).await.map_err(|error| format!("{error:#}"));
         }
-        if matches!(name, crate::worktrees::GET | crate::worktrees::UPDATE) {
+        if matches!(name, crate::worktrees::CREATE | crate::worktrees::GET | crate::worktrees::UPDATE) {
             return crate::worktrees::call(&self.zeron, name, args).await.map_err(|error| format!("{error:#}"));
         }
         if matches!(

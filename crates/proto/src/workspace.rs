@@ -19,6 +19,7 @@ pub mod capabilities {
     pub const PROJECT_SERVICE_EDIT_V1: &str = "project-service-edit-v1";
     pub const PROJECT_SERVICE_STARTUP_V1: &str = "project-service-startup-v1";
     /// Chat-scoped agent tools for the project's worktree settings.
+    pub const CHAT_WORKTREE_CREATE_V1: &str = "chat-worktree-create-v1";
     pub const CHAT_WORKTREE_SETTINGS_V1: &str = "chat-worktree-settings-v1";
     /// `GetSandboxes` / `SetSandbox`: project sandboxes over RPC (and MCP).
     pub const PROJECT_SANDBOX_V1: &str = "project-sandbox-v1";
@@ -50,6 +51,7 @@ pub mod capabilities {
         PROJECT_SERVICE_CONTROL_V1,
         PROJECT_SERVICE_EDIT_V1,
         PROJECT_SERVICE_STARTUP_V1,
+        CHAT_WORKTREE_CREATE_V1,
         CHAT_WORKTREE_SETTINGS_V1,
         PROJECT_SANDBOX_V1,
         WINDOWS_VM_V1,
@@ -194,6 +196,7 @@ mod tests {
                     "project-service-control-v1",
                     "project-service-edit-v1",
                     "project-service-startup-v1",
+                    "chat-worktree-create-v1",
                     "chat-worktree-settings-v1",
                     "project-sandbox-v1",
                     "windows-vm-v1",

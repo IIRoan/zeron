@@ -2526,6 +2526,7 @@ fn forward_deadline(method: &str) -> std::time::Duration {
         // saves serialize behind the same handoff. Allow all stages plus
         // filesystem/PTY teardown overhead before timing out a remote reply.
         methods::CREATE_WORKTREE
+        | methods::CREATE_CHAT_WORKTREE
         | methods::DELETE_WORKTREE
         | methods::PREPARE_WORKTREE
         | methods::CONTROL_PROJECT_TERMINALS
@@ -5774,8 +5775,12 @@ impl RpcService for EngineRpc {
                 });
                 Ok(RpcReply::Stream(stream.boxed()))
             }
-            methods::CREATE_WORKTREE => {
-                let p: CreateWorktreeParams = parse_params(params)?;
+            methods::CREATE_WORKTREE | methods::CREATE_CHAT_WORKTREE => {
+                let p: CreateWorktreeParams = if method == methods::CREATE_CHAT_WORKTREE {
+                    self.chat_worktree_create_params(params)?
+                } else {
+                    parse_params(params)?
+                };
                 let setup_space = match p.space_id.as_deref() {
                     Some(space_id) => {
                         let space = self.local_project_action_space(space_id)?;
@@ -5845,6 +5850,12 @@ impl RpcService for EngineRpc {
                             outcome.setup_error = Some(err.to_string());
                         }
                     }
+                }
+                if method == methods::CREATE_CHAT_WORKTREE {
+                    let mut result = serde_json::to_value(&outcome)
+                        .map_err(|e| RpcError::Failed(e.to_string()))?;
+                    result["projectId"] = serde_json::json!(p.space_id);
+                    return Ok(RpcReply::Value(result));
                 }
                 RpcReply::value(&outcome)
             }

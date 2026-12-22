@@ -178,6 +178,14 @@ Add a database with `{"kind":"database","name":"Postgres","command":"…",
 "readinessCommand":"pg_isready","readinessTimeoutSeconds":120}`. Update just its
 check with `service_update {"serviceId":"<listed id>","readinessCommand":"…"}`.
 
+Use `worktree_create {"base":"origin/main"}` to create a worktree in the calling
+chat's project. Choose a locally available ref. Zeron uses its configured folder,
+branch prefix, dependency and setup settings. Check `setupError` and any running
+`setupAction` before starting work. Pass the returned `projectId` as `project`, `path` as `cwd` and
+`branch` as `branch` to `create_chat`. Creation requires full access outside
+plan and read-only modes. If the connection drops, check `worktree_settings_get`
+before retrying to avoid creating a second checkout.
+
 `worktree_settings_get {}` returns the calling chat's project worktree settings:
 the project `defaults`, the `settings` its checkout uses (`hasOverrides` when it
 has its own), detected env files, dependency folders and install command, every
@@ -233,6 +241,7 @@ name (default: the local engine's device).
 | `service_list`, `service_status` | `GetChatServices {chatId}` (origin chat only) |
 | `service_start`, `service_restart`, `service_stop` | `ControlChatService {chatId, serviceId, action}` (origin chat only; mutations are not replayed on reconnect) |
 | `service_add`, `service_update` | `EditChatService {chatId, edit}` (origin chat only; one entry, no reconnect replay) |
+| `worktree_create` | `CreateChatWorktree {chatId, base}` (origin project only, no reconnect replay) |
 | `worktree_settings_get` | `GetChatWorktreeSettings {chatId}` (origin chat only) |
 | `worktree_settings_update` | `EditChatWorktreeSettings {chatId, scope, changes, reset}` (origin chat only; named fields only, no reconnect replay) |
 | `sandbox_status` | `GetSandboxes {chatId}` (origin chat only) |
