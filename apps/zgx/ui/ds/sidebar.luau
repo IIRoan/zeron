@@ -1312,7 +1312,7 @@ return ui.component(function(props: Props): Node
 		}
 		local body = row {
 			class = "session-row",
-			provide = { session = s.id },
+			provide = { session = s.id, sidebar_show_pr = details.pr },
 			ref = card_ref,
 			on_press = if in_flyout
 				then nil
@@ -4547,7 +4547,6 @@ fn layer(input:LayerInput)->vec4<f32> {
 		end
 		if foot then
 			table.insert(feet, ui.column {
-				hook = false,
 				w_full = true,
 				h = SLOT + PAD,
 				shrink = 0,

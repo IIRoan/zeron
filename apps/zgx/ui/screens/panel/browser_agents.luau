@@ -95,22 +95,17 @@ local KEYS = {
 	ArrowLeft = true, ArrowRight = true, ArrowUp = true, ArrowDown = true,
 	Home = true, End = true, PageUp = true, PageDown = true, Space = true,
 }
--- (A PNG of 8 MB, as base64.)
-local MOST_PICTURE = math.ceil(8 * 1024 * 1024 / 3) * 4
 
 -- The page's work, once the tab is checked: what the desktop app's page did.
 local function page_work(r: any, web: any)
 	local c = r.command
 	local action = c.action
 	if action == "screenshot" then
-		web:snapshot(function(png: string?, err: string?)
-			if not png then
-				reply(r.id, nil, `browser_screenshot_failed: {err or "no picture"}`)
-			elseif #png > MOST_PICTURE then
-				reply(r.id, nil, "browser_screenshot_failed: image exceeds 8 MB or could not be encoded")
-			else
-				reply(r.id, { mimeType = "image/png", data = png })
-			end
+		-- (The app makes the PNG of it.)
+		web:snapshot():after(function(picture: any)
+			host("browser_agents.picture", { id = r.id, picture = picture })
+		end, function(err: any)
+			reply(r.id, nil, `browser_screenshot_failed: {if err then err.message else "no picture"}`)
 		end)
 		return
 	end

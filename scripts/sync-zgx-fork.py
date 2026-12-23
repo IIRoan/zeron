@@ -249,12 +249,8 @@ def sync_zgx(branch, report):
     if spare.exists() and checked_out(repo, branch) == spare:
         run("git", "worktree", "remove", spare, cwd=repo)
     cargo = APP / "Cargo.toml"
-    text, out, inside = cargo.read_text().splitlines(keepends=True), [], False
-    for line in text:
-        if line.startswith("["):
-            inside = line.strip() == f'[patch."{url}"]'
-        out.append(line.replace(f'rev = "{fork}"', f'rev = "{new}"') if inside else line)
-    cargo.write_text("".join(out))
+    # (The fork's commit is also in [patch.crates-io], for the Lua it carries.)
+    cargo.write_text(cargo.read_text().replace(f'rev = "{fork}"', f'rev = "{new}"'))
     git("add", "--", rel(cargo))
     report["zgx"] = f"fork rebased onto upstream's pin {pin[:12]}: {fork[:12]} -> {new[:12]} (branch {branch})"
     return True

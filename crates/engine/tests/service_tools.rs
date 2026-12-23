@@ -783,6 +783,8 @@ async fn service_authoring_cannot_override_chat_scope_or_bypass_access_modes() {
                     sandbox,
                     access,
                     plan,
+                    unrecognized_reasoning: None,
+                    unrecognized_sandbox: None,
                 },
             )
             .unwrap();
@@ -927,6 +929,8 @@ async fn agents_read_and_merge_worktree_settings_without_touching_services_or_ot
                 sandbox: SandboxLevel::ReadOnly,
                 access: AccessMode::FullAccess,
                 plan: false,
+                unrecognized_reasoning: None,
+                unrecognized_sandbox: None,
             },
         )
         .unwrap();

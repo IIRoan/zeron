@@ -491,7 +491,7 @@ local List = ui.component(function(props: ListProps): Node
 		}
 	end
 	return ui.div {
-		id = id,
+		id = if props.id then nil else id,
 		w_full = true,
 		grow = 1,
 		min_h = 0,

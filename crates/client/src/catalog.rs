@@ -127,6 +127,15 @@ const FULL_LADDER: &[&str] = &[
     "ultrathink",
 ];
 const CLAUDE_XHIGH: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultrathink"];
+const CODEX_PERSISTENT: &[&str] = &[
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra",
+    "persistent",
+];
 const CODEX_ULTRA: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultra"];
 const CODEX_MAX: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
@@ -149,6 +158,7 @@ pub fn harness_label(id: &str) -> String {
         "grok" => "Grok",
         "hermes" => "Hermes",
         "pi" => "Pi",
+        "omp" => "Oh My Pi",
         "cursor" => "Cursor",
         "opencode" => "OpenCode",
         "antigravity" => "Antigravity",
@@ -229,6 +239,13 @@ pub fn fallback_models(harness: &str) -> Vec<ModelInfo> {
             &["minimal", "low", "medium", "high", "xhigh", "max"],
             vec![],
         )],
+        "omp" => vec![model(
+            "default",
+            "Oh My Pi default",
+            "Runs the model configured in Oh My Pi (`omp` settings)",
+            &["minimal", "low", "medium", "high", "xhigh", "max"],
+            vec![],
+        )],
         "opencode" => vec![
             model(
                 "opencode/big-pickle",
@@ -274,6 +291,13 @@ pub fn fallback_models(harness: &str) -> Vec<ModelInfo> {
                 "GPT-6.1-Sol",
                 "Latest workhorse model for coding and everyday work.",
                 CODEX_ULTRA,
+                service_tier(),
+            ),
+            model(
+                "gpt-6.3-astra",
+                "GPT-6.3-Astra",
+                "Our most capable model for complex coding and professional work.",
+                CODEX_PERSISTENT,
                 service_tier(),
             ),
             model(
@@ -330,16 +354,9 @@ pub fn fallback_models(harness: &str) -> Vec<ModelInfo> {
             model(
                 "claude-opus-5-6",
                 "Opus 5.6",
-                "For complex work and everyday tasks",
-                FULL_LADDER,
-                vec![],
-            ),
-            model(
-                "claude-opus-5-5",
-                "Opus 5.5",
                 "Best for everyday, complex tasks",
                 FULL_LADDER,
-                vec![context_window("200k"), toggle("fastMode", "Fast Mode")],
+                vec![context_window("200k")],
             ),
             model(
                 "claude-fable-5-1",
@@ -351,13 +368,6 @@ pub fn fallback_models(harness: &str) -> Vec<ModelInfo> {
             model(
                 "claude-sonnet-5-6",
                 "Sonnet 5.6",
-                "Most efficient for simpler tasks",
-                FULL_LADDER,
-                vec![],
-            ),
-            model(
-                "claude-sonnet-5-5",
-                "Sonnet 5.5",
                 "Most efficient for simpler tasks",
                 FULL_LADDER,
                 vec![],
@@ -377,9 +387,23 @@ pub fn fallback_models(harness: &str) -> Vec<ModelInfo> {
                 vec![context_window("200k")],
             ),
             model(
+                "claude-opus-5-5",
+                "Opus 5.5",
+                "Previous generation Opus",
+                FULL_LADDER,
+                vec![context_window("200k"), toggle("fastMode", "Fast Mode")],
+            ),
+            model(
+                "claude-sonnet-5-5",
+                "Sonnet 5.5",
+                "Previous generation Sonnet",
+                FULL_LADDER,
+                vec![],
+            ),
+            model(
                 "claude-opus-5",
                 "Opus 5",
-                "Previous generation Opus",
+                "Older generation Opus",
                 FULL_LADDER,
                 vec![],
             ),
@@ -393,7 +417,7 @@ pub fn fallback_models(harness: &str) -> Vec<ModelInfo> {
             model(
                 "claude-sonnet-5",
                 "Sonnet 5",
-                "Previous generation Sonnet",
+                "Older generation Sonnet",
                 CLAUDE_XHIGH,
                 vec![context_window("200k")],
             ),
@@ -704,6 +728,19 @@ mod tests {
     }
 
     #[test]
+    fn opus_and_sonnet_5_6_carry_their_versions_on_the_phone() {
+        let live = vec![
+            model("claude-opus-5-6", "Opus", "x", &[], vec![]),
+            model("claude-sonnet-5-6", "Sonnet", "x", &[], vec![]),
+            model("opus", "Opus", "x", &[], vec![]),
+        ];
+        let out = normalize_models("claude-code", live);
+        let labels: Vec<&str> = out.iter().map(|m| &*m.label).collect();
+        assert_eq!(labels, ["Opus 5.6", "Sonnet 5.6", "Opus 5.6"]);
+        assert_eq!(fallback_models("claude-code")[0].id, "claude-opus-5-6");
+    }
+
+    #[test]
     fn disk_catalog_round_trips() {
         let dir = tempfile::tempdir().unwrap();
         let cache = DiskCatalog::new(dir.path());
@@ -716,5 +753,16 @@ mod tests {
             "gpt-6.1-sol"
         );
         assert!(cache.models("dev/mac", "grok").is_none());
+    }
+
+    #[test]
+    fn codex_fallback_knows_astra_and_its_persistent_level() {
+        assert_eq!(model_label("codex", "gpt-6.3-astra"), "GPT-6.3-Astra");
+        let astra = fallback_models("codex")
+            .into_iter()
+            .find(|m| m.id == "gpt-6.3-astra")
+            .unwrap();
+        assert!(astra.reasoning_levels.iter().any(|l| l == "persistent"));
+        assert_eq!(reasoning_label("persistent"), "Persistent");
     }
 }

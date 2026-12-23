@@ -1,6 +1,7 @@
 -- This Mac's preferences, as Settings sets them, kept across launches: the shipping app's device-local ones (crates/ui settings.rs, ui-settings.json), read by wha
 
 local PrivateText = require("@ds/private_text")
+local host = require("@app/screens/settings/host")
 
 local M = {}
 
@@ -8,7 +9,15 @@ M.send_with = ui.persist("settings_send_with", "enter")
 M.dictation = ui.persist("settings_dictation", false)
 M.dictation_input = ui.persist("settings_dictation_input", "system")
 M.dictation_model = ui.persist("settings_dictation_model", "")
+M.dictation_upgrade = ui.persist("settings_dictation_upgrade", "")
+if M.dictation_model:peek() == "cohere-transcribe-q5" then
+	M.dictation_model:set("cohere-transcribe-2-q6")
+	if M.dictation:peek() then
+		M.dictation_upgrade:set("cohere-transcribe-2-q6")
+	end
+end
 M.dictation_keep = ui.persist("settings_dictation_keep", 300)
+M.dictation_clean = ui.persist("settings_dictation_clean", false)
 M.escape_stops = ui.persist("settings_escape_stops", false)
 M.close_panel_with_last_tab = ui.persist("settings_close_panel_with_last_tab", true)
 M.compact_transcript = ui.persist("settings_compact_transcript", false)
@@ -48,6 +57,11 @@ M.CODE_FONT_SIZES = { 11, 12, 13, 14, 15, 16 }
 
 M.CONVERSATION_WIDTH = { min = 560, max = 1200, step = 20 }
 M.conversation_width = ui.persist("settings_conversation_width", 660)
+
+M.heavier_text = ui.persist("settings_heavier_text", false)
+ui.effect(function()
+	pcall(host.invoke, "appearance.set_heavier_text", M.heavier_text:get())
+end)
 
 M.sounds = ui.persist("settings_sounds", true)
 local each = {

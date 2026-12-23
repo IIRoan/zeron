@@ -13,6 +13,7 @@
 //! shared  browser_agents.requests   [{ id, chat, tab, command, automation? }]
 //! action  browser_agents.tabs(list) [{ tab, chat, title, url?, loading, enabled }]
 //! action  browser_agents.reply      { id, value?, error? }
+//! action  browser_agents.picture    { id, picture }: a screenshot, answered as a PNG
 //! ```
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -25,6 +26,8 @@ use crate::plugins::{json_value, value_json};
 
 /// How long a page has to answer (the engine gives up at 20 s).
 const ANSWER_WITHIN: Duration = Duration::from_secs(18);
+/// The largest PNG answered.
+const MOST_PICTURE: usize = 8 * 1024 * 1024;
 /// The desktop app's page script: snapshot, click's point, fill, select, scroll.
 const AUTOMATION: &str = include_str!("browser_automation.js");
 
@@ -65,6 +68,8 @@ pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
     host.action("browser_agents.tabs", move |list| heard_tabs(&tabs, &list));
     let replies = me.clone();
     host.action("browser_agents.reply", move |answer| answered(&replies, &answer));
+    let pictures = me.clone();
+    host.action("browser_agents.picture", move |answer| pictured(&pictures, &answer));
     let weak = Rc::downgrade(&me);
     crate::engine::get().on_connect(move |rpc| {
         let Some(me) = weak.upgrade() else { return };
@@ -219,6 +224,41 @@ fn answered(me: &Me, answer: &Value) {
         }
     };
     send_reply(me, id.to_owned(), result);
+}
+
+/// A page's picture, made a PNG off the UI thread and answered.
+fn pictured(me: &Me, answer: &Value) {
+    let Some(Value::Str(id)) = answer.field("id") else { return };
+    let Some(request) = take(me, id) else { return };
+    let Some(id) = request["id"].as_str().map(str::to_owned) else { return };
+    let Some(Value::Image(picture)) = answer.field("picture").cloned() else {
+        send_reply(me, id, Err("browser_screenshot_failed: no picture".into()));
+        return;
+    };
+    let me = me.clone();
+    let tasks = me.borrow().tasks.clone();
+    tasks.spawn(async move {
+        let png = crate::pasted::off_thread(move || png_of(picture.width(), picture.height(), picture.pixels())).await;
+        let result = match png {
+            Some(Ok(png)) if png.len() <= MOST_PICTURE => {
+                use base64::Engine as _;
+                Ok(json!({ "mimeType": "image/png", "data": base64::engine::general_purpose::STANDARD.encode(png) }))
+            }
+            _ => Err("browser_screenshot_failed: image exceeds 8 MB or could not be encoded".into()),
+        };
+        send_reply(&me, id, result);
+    });
+}
+
+fn png_of(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, png::EncodingError> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(rgba)?;
+    writer.finish()?;
+    Ok(out)
 }
 
 /// The answer to the engine, the tab list sent again first (as it is then).
