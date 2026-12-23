@@ -1249,8 +1249,27 @@ fn find_in_files_is_the_explorer_s_code_view() {
     app.frames(30);
     assert_eq!(app.error(), None);
     assert!(app.find("#file-tree >> role:treeitem \"README.md\"").is_some(), "{}", app.tree());
+    let tabs = zgx_script::driver::parse(".file-tab").unwrap();
+    let count = |app: &mut TestApp| {
+        app.ui.prepare_frame();
+        zgx_script::driver::find_all(&app.ui, &app.handle, &tabs).unwrap().len()
+    };
+    assert_eq!(count(&mut app), 1);
+    for pick in 0..2 {
+        if pick == 1 {
+            app.click("#fork-activity >> role:button \"Explorer\"");
+            app.frames(60);
+        }
+        app.click("#file-tree >> role:treeitem \"README.md\"");
+        app.frames(60);
+        assert_eq!(app.error(), None);
+        assert_eq!(count(&mut app), 2, "{}", app.tree());
+        assert!(app.find("role:tab \"README.md\"").is_some(), "{}", app.tree());
+        assert!(!app.shown("file-tree"), "{}", app.tree());
+    }
     app.click("#fork-files-directory >> role:button \"Toggle file tree\"");
     app.frames(60);
+    assert!(app.shown("file-tree"), "{}", app.tree());
     assert_eq!(app.error(), None);
 }
 
