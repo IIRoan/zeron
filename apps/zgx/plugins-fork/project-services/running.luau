@@ -50,8 +50,9 @@ return function(zeron: any,Model: any)
                         table.insert(list,{title="Couldn't read every project",body=said(),action={label=Project.again(m).label,on_click=m.refresh}})
                     end
                     return list
-                end,eager=function() return m.stop_error:get()~="" end},
-                Button {"Refresh",tone="ghost",size="xs",on_click=m.refresh},
+                end,eager=function() return m.stop_error:get()~="" or m.refresh_failed~=nil end,
+                    since=function() return if m.stop_error:get()~="" then nil else m.refresh_failed end},
+                Button {"Refresh",tone="ghost",size="xs",on_click=function() m.refresh(true) end},
                 Button {"Stop all",tone="secondary",size="xs",disabled=function() return m.count()==0 or next(m.pending:get())~=nil end,on_click=function() confirming:set(true) end}},
             ui.each(groups,function(g: any): Node
                 return ui.column {id=`running-group-{g.key}`,w_full=true,gap="$space.1",pb="$space.2",

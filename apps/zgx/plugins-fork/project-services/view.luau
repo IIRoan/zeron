@@ -196,10 +196,14 @@ return function(zeron: any, Model: any, Running: any?)
                 ui.text {"Services",weight="$font.weight.semibold",text_size="$font.size.sm"},
                 ui.div {grow=1,min_w=0,ui.show(function() return (box.width or 0)>=520 end,FadeText {p.context.name,literal=true,w_full=true,text_size="$font.size.xs",color="$text.secondary"})},
                 Notice {id="services-problem",items=function()
+                    if m.snapshot:get() and m.error:get() ~= "" and m.error:get() == m.activation_error and not m.asked() then
+                        return {{title="Couldn't start the services",body=m.error:get(),dismiss=function() m.error:set("") end}}
+                    end
                     return if m.snapshot:get() then Project.problem(m,"Couldn't change the services","Couldn't refresh the services") else {}
                 end,
                     -- (The editor over this says its own.)
-                    eager=function() return m.asked() and not m.editor:get() end,since=function() return m.began end},
+                    eager=function() return (m.asked() or m.refresh_failed~=nil) and not m.editor:get() end,
+                    since=function() return if m.asked() then m.began else m.refresh_failed end},
                 ui.show(function() return (box.width or 0)>=650 end,ui.text {function()
                     local snapshot=m.snapshot:get();if not snapshot or #snapshot.config.services==0 then return "" end
                     local active=0;for _,run in snapshot.runs do if Model.active(run) then active+=1 end end
@@ -220,7 +224,7 @@ return function(zeron: any, Model: any, Running: any?)
                         Model.landing:set(if p.context.scope.cwd~=p.context.root then p.context.scope.cwd else "")
                         zeron.open {settings=`project:{p.context.project}`}
                     end},
-                    {label="Refresh",icon="refresh",on_select=function() m.refresh() end},
+                    {label="Refresh",icon="refresh",on_select=function() m.refresh(true) end},
                 } end,
                     IconButton {icon="more-horizontal",label="Service actions",size="sm",on_click=function() actions_open:set(not actions_open:peek()) end},
                 },

@@ -111,12 +111,14 @@ return function(zeron: any)
             local text = m.error:get()
             return text ~= "" and text ~= m.quiet
         end
-        function m.refresh()
+        function m.refresh(manual: boolean?)
+            local pressed = if manual == true then os.time() else nil
             local epoch = scope.epoch
             if scope.reading ~= nil then
                 if scope.reading ~= epoch then scope.again = m end
                 return
             end
+            if pressed then scope.poll_errors[key]() end
             scope.reading = epoch
             local function finish(snapshot: any?, err: any?)
                 scope.reading = nil
@@ -128,6 +130,8 @@ return function(zeron: any)
                     accept(snapshot)
                 else
                     polled = M.message(err)
+                    m.refresh_failed = pressed
+                    m.activation_error = nil
                     m.quiet = polled
                     m.error:set(polled)
                 end
@@ -151,6 +155,8 @@ return function(zeron: any)
                 m.activating:set(false)
                 -- (Choosing a chat did this, not a press on it.)
                 m.quiet = M.message(err)
+                m.refresh_failed = nil
+                m.activation_error = m.quiet
                 m.error:set(m.quiet)
                 m.refresh()
                 done(err)
