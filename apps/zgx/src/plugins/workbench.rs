@@ -56,11 +56,6 @@ pub fn screen_name(plugin: &str, device: &str, project: &str) -> String {
     format!("plugin/{plugin}/windows-vm/{device}/{project}")
 }
 
-pub fn shell_allowed(item: &Item) -> bool {
-    item.may("commands")
-        && item.json["commands"].as_array().into_iter().flatten().any(|p| p == "sh")
-}
-
 fn permitted(item: &Item, kind: Kind) -> bool {
     let program = if kind == Kind::Git { "git" } else { "sh" };
     item.may("sessions.read") && item.may("files.read") && item.may("commands")

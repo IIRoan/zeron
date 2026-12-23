@@ -84,7 +84,7 @@ terminals have their own optional dock; Services never occupies that dock.
 | `faa9a4eb` | WPE helper packaging guard | GPUI Linux package workflow; zgx uses its own WebKitGTK view |
 | `d673397e` | Background commands in sidebar running status | Native sessions bridge with focused regression |
 | `b7218f40` | Browser MCP/CI compatibility | Shared engine/browser protocol and existing CI changes |
-| `cf066992` (its `crates/ui` part) | Agents driving the in-app browser (`browser_*` tools; each tab's bot toggle) | `src/browser_agents.rs` (the engine's browser host, as `shell/browser_control.rs`), `ui/screens/panel/browser_agents.luau` (the pages' side and an out-of-sight stage for tabs no view shows), hooks and the toggle in `ui/screens/panel/browser.luau`, the stage mounted from `linux-workbench/screens/shell.luau`; the desktop app's page script as `src/browser_automation.js`. Screenshots and a person's click, typing and keys need zgx's fork (`~/Documents/zgx`, branch `zeron-fork`: `WebView::snapshot/click/insert_text/press_key`, Luau `web:snapshot/click/type/key`), which `apps/zgx/Cargo.toml` takes. Checked end to end against WebKitGTK (37 checks, the engine's MCP). |
+| `cf066992` (its `crates/ui` part) | Agents driving the in-app browser (`browser_*` tools; each tab's bot toggle) | `src/browser_agents.rs` (the engine's browser host, as `shell/browser_control.rs`), `ui/screens/panel/browser_agents.luau` (the pages' side and an out-of-sight stage for tabs no view shows), hooks and the toggle in `ui/screens/panel/browser.luau`, the stage mounted from `linux-workbench/screens/shell.luau`; the desktop app's page script as `src/browser_automation.js`. A person's click, typing and keys need zgx's fork (`~/Documents/zgx`, branch `zeron-fork`: `WebView::click/insert_text/press_key`, Luau `web:click/type/key`; the screenshot is upstream's `web:snapshot`, made a PNG in `src/browser_agents.rs`), which `apps/zgx/Cargo.toml` takes. Checked end to end against WebKitGTK (37 checks, the engine's MCP). |
 
 ## Native framework differences and validation boundaries
 
@@ -149,12 +149,12 @@ zgx. Engine-side work needs no port: zgx runs the same engine.
 - PR Review adds two more, each a few lines in an upstream file to keep
   through merges: the `plugin.<id>.selection` action (the window's
   highlighted text for a plugin allowed `clipboard`; `src/plugins/mod.rs`,
-  named in `OWN_ACTIONS` in `src/plugins/grants.rs`, with `selected` in
+  named in `OWN_ACTIONS` in `src/plugins/mod.rs`, with `selected` in
   `src/main.rs` made `pub(crate)`), and
   `zeron.open { page = "<plugin>/<page>" }` opening a plugin's page
   (`ui/screens/plugins/init.luau`). Its AI review reads the composer's
-  model list: `chat.catalog` in `SHARED_READ`, granted by `models.read`
-  (`src/plugins/grants.rs`), shown with `@ds/model_picker`.
+  model list: `chat.catalog`, which any plugin reads since v0.3.39,
+  shown with `@ds/model_picker`.
 - PR Review's `viewer.luau` keeps these over upstream's through merges: the
   diff is asked for again when the pull request's commits change (`asked_diff`
   is the pair of commits, not a latch), line comments name the commit whose
@@ -254,7 +254,10 @@ the beta's copies alone:
   `backup/zeron-fork-<commit>`, and `Cargo.toml`'s
   `[patch."https://github.com/zeronsh/zgx"]` and `Cargo.lock` take the new
   commit. Upstream's own zgx lines in `Cargo.toml` are never edited, so
-  they merge cleanly. `build.rs` refuses to build a fork commit that
+  they merge cleanly, except `zgx-mlua` and `zgx-mlua-sys` in
+  `[patch.crates-io]`: a binary links one Lua, so both name the fork's
+  commit. A merge that moves the pin conflicts there: keep the fork's two
+  lines and run the sync again. `build.rs` refuses to build a fork commit that
   doesn't contain upstream's pin, so a stale fork can't build quietly.
 - The Workbench's offline What's new is refreshed from the new release
   notes.

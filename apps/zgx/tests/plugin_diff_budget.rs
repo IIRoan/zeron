@@ -27,7 +27,7 @@ fn mount(script: &str, shared: bool) -> (tempfile::TempDir, TestApp) {
     let mut app = TestApp::new(move |runtime| ScriptHost::new(runtime, &entry)
         .package("ds", ui.join("ds"))
         .i18n(ui.join("locales"), "en")
-        .limits(Limits { call: Duration::from_millis(50), memory: 32 * 1024 * 1024, ..Limits::default() }));
+        .limits(Limits { call: Some(Duration::from_millis(50)), memory: Some(32 * 1024 * 1024), ..Limits::default() }));
     app.frames(5);
     assert_eq!(app.error(), None);
     (root, app)

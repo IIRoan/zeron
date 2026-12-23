@@ -16,12 +16,7 @@ use super::examples_tests::{World, Heard, shell_with_limits};
 mod project;
 
 fn shell_with(items: Vec<Item>, world: World) -> (TestApp, Heard) {
-    // The Linux app allows two seconds to load its full shell
-    // (main.rs::script_host_at). Keep these full-shell fixtures aligned;
-    // handler time budgets remain unchanged.
-    let mut limits=zgx_script::Limits::default();
-    limits.load=limits.load.max(std::time::Duration::from_secs(2));
-    shell_with_limits(items, world, limits)
+    shell_with_limits(items, world, crate::script_limits())
 }
 
 const FORK_PLUGINS: &[&str] = &["project-services", "zeron-git", "project-sandbox", "windows-vm", "linux-workbench", "pr-review"];
