@@ -1,6 +1,7 @@
 //! Direct, authenticated single-instance peers. The gateway authenticates before
 //! forwarding; these methods are also available over the existing local IPC.
 use super::*;
+use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -14,14 +15,12 @@ pub(super) fn handles(method: &str) -> bool {
     )
 }
 
-/// Changes whenever the direct rows do (they arrive sorted, so equal rows hash equal).
-fn revision(rows: &[zeron_doc::registry::RegistryRow]) -> String {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::hash::DefaultHasher::new();
-    serde_json::to_vec(rows)
-        .unwrap_or_default()
-        .hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
+fn base64_param(value: &Value) -> Result<Option<Vec<u8>>, RpcError> {
+    value
+        .as_str()
+        .map(|text| B64.decode(text))
+        .transpose()
+        .map_err(|e| RpcError::BadParams(e.to_string()))
 }
 
 impl EngineRpc {
@@ -32,21 +31,7 @@ impl EngineRpc {
     ) -> Result<RpcReply, RpcError> {
         let failed = |e: String| RpcError::Failed(e);
         match method {
-            methods::DIRECT_REGISTRY => {
-                let rows = self.workspace.direct_rows();
-                let revision = revision(&rows);
-                // A phone polls every second: skip the download when it already has these rows.
-                if params["revision"].as_str() == Some(revision.as_str()) {
-                    return RpcReply::value(&json!({
-                        "protocol": 1, "deviceId": self.doc_host.device_id(),
-                        "revision": revision, "unchanged": true,
-                    }));
-                }
-                RpcReply::value(&json!({
-                    "protocol": 1, "deviceId": self.doc_host.device_id(),
-                    "revision": revision, "rows": rows,
-                }))
-            }
+            methods::DIRECT_REGISTRY => RpcReply::value(&self.workspace.direct_registry(&params)),
             methods::DIRECT_REGISTRY_PUSH => {
                 let ops: Vec<zeron_doc::registry::RowOp> =
                     serde_json::from_value(params["ops"].clone())
@@ -91,8 +76,7 @@ impl EngineRpc {
                 self.workspace
                     .direct_push(ops)
                     .map_err(|e| failed(e.to_string()))?;
-                let rows = self.workspace.direct_rows();
-                RpcReply::value(&json!({"revision": revision(&rows), "rows": rows}))
+                RpcReply::value(&self.workspace.direct_registry(&params))
             }
             methods::DIRECT_SESSION | methods::DIRECT_SESSION_PUSH => {
                 let p: ChatParams = parse_params(params.clone())?;
@@ -120,7 +104,7 @@ impl EngineRpc {
                         .doc()
                         .doc()
                         .import(&bytes)
-                        .map_err(|e| failed(e.to_string()))?;
+                        .map_err(|e| RpcError::BadParams(e.to_string()))?;
                     // ACK only after the outbox is durable; replaying a CRDT update
                     // cannot execute a command twice (host processed-command ledger).
                     self.doc_host
@@ -128,28 +112,41 @@ impl EngineRpc {
                         .map_err(|e| failed(e.to_string()))?;
                     return RpcReply::value(&json!({"ok": true}));
                 }
+                // What the phone already holds, so a reconnect sends only what it
+                // missed. Older phones name nothing and get the whole transcript.
+                // An explicit empty vector requests all updates without duplicating
+                // their state in a snapshot. Older clients omit the field.
+                let held = base64_param(&params["since"])?
+                    .map(|bytes| loro::VersionVector::decode(&bytes))
+                    .transpose()
+                    .map_err(|e| RpcError::BadParams(e.to_string()))?;
+                // A JSON array of numbers is about 3.6 bytes a byte, base64 1.33.
+                let base64 = params["base64"] == true;
                 let notify = Arc::new(tokio::sync::Notify::new());
                 let wake = notify.clone();
                 let subscription = handle.doc().doc().subscribe_root(Arc::new(move |_| {
                     wake.notify_one();
                 }));
                 let stream = futures::stream::unfold(
-                    (handle, notify, subscription, None::<loro::VersionVector>),
-                    |(handle, notify, subscription, previous)| async move {
-                        if previous.is_some() {
+                    (handle, notify, subscription, held, true),
+                    move |(handle, notify, subscription, previous, first)| async move {
+                        if !first {
                             notify.notified().await;
                         }
                         let doc = handle.doc().doc();
                         // Capture the frontier before export. An intervening commit
                         // may be sent twice, which Loro deduplicates, never skipped.
                         let vv = doc.oplog_vv();
-                        let bytes = match previous {
-                            Some(ref vv) => doc.export(loro::ExportMode::updates(vv)),
-                            None => doc.export(loro::ExportMode::Snapshot),
-                        }
-                        .ok()?;
-                        let frame = json!({"update": bytes});
-                        Some((frame, (handle, notify, subscription, Some(vv))))
+                        let bytes = previous
+                            .and_then(|vv| doc.export(loro::ExportMode::updates(&vv)).ok())
+                            .map_or_else(|| doc.export(loro::ExportMode::Snapshot), Ok)
+                            .ok()?;
+                        let frame = if base64 {
+                            json!({"update64": B64.encode(bytes)})
+                        } else {
+                            json!({"update": bytes})
+                        };
+                        Some((frame, (handle, notify, subscription, Some(vv), false)))
                     },
                 );
                 Ok(RpcReply::Stream(stream.boxed()))

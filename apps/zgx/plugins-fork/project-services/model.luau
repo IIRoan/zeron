@@ -106,12 +106,19 @@ return function(zeron: any)
             if polled ~= "" and m.error:peek() == polled then m.error:set("") end
             polled = ""
         end
-        function m.refresh()
+        -- (As fork_project's reader: an action's error, not a poll's.)
+        function m.asked(): boolean
+            local text = m.error:get()
+            return text ~= "" and text ~= m.quiet
+        end
+        function m.refresh(manual: boolean?)
+            local pressed = if manual == true then os.time() else nil
             local epoch = scope.epoch
             if scope.reading ~= nil then
                 if scope.reading ~= epoch then scope.again = m end
                 return
             end
+            if pressed then scope.poll_errors[key]() end
             scope.reading = epoch
             local function finish(snapshot: any?, err: any?)
                 scope.reading = nil
@@ -123,6 +130,9 @@ return function(zeron: any)
                     accept(snapshot)
                 else
                     polled = M.message(err)
+                    m.refresh_failed = pressed
+                    m.activation_error = nil
+                    m.quiet = polled
                     m.error:set(polled)
                 end
             end
@@ -143,7 +153,11 @@ return function(zeron: any)
             end, function(err: any)
                 scope.epoch += 1
                 m.activating:set(false)
-                m.error:set(M.message(err))
+                -- (Choosing a chat did this, not a press on it.)
+                m.quiet = M.message(err)
+                m.refresh_failed = nil
+                m.activation_error = m.quiet
+                m.error:set(m.quiet)
                 m.refresh()
                 done(err)
             end)
@@ -183,6 +197,7 @@ return function(zeron: any)
             local pending = table.clone(m.pending:peek())
             pending[which] = action
             m.pending:set(pending)
+            m.began, m.quiet = os.time(), nil
             m.error:set("")
             local function settled(snapshot: any?, err: any?)
                 -- A stop supersedes its pending start, including any late error.
@@ -203,6 +218,7 @@ return function(zeron: any)
         end
         function m.save(params: any, done: () -> ())
             if m.busy(nil) then return end
+            m.began, m.quiet = os.time(), nil
             m.saving:set(true); scope.epoch += 1; m.error:set("")
             m.call("SaveProjectTerminals", params):after(function(snapshot: any)
                 scope.epoch += 1; accept(snapshot); m.saving:set(false); done()

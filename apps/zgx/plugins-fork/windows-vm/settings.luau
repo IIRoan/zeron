@@ -7,21 +7,17 @@ local Button = require("@ds/button")
 local TextField = require("@ds/text_field")
 local Switch = require("@ds/switch")
 local Settings = require("@ds/settings")
-local Spinner = require("@ds/status").Spinner
+local Project = require("./fork_project")
 local fm = require("./fork_motion")
-
-local BUSY = {
-	save = "Saving…",
-	disconnect = "Disconnecting…",
-	start = "Connecting this project's ports (starting the VM first if it is stopped)…",
-	stop = "Shutting Windows down…",
-	view = "Opening the viewer…",
-	clipboard = "Saving clipboard sharing…",
-}
+local Notice = require("./fork_notice")
 
 return function(zeron: any, Model: any)
 	-- What the VM is to this project now, in a line.
 	local function status(m: any): string
+		local busy = m.busy:get()
+		if busy ~= "" then
+			return (Model.BUSY :: any)[busy] or "Working…"
+		end
 		local r = m.reply:get()
 		if not r then
 			return "Reading the project's Windows VM…"
@@ -45,11 +41,6 @@ return function(zeron: any, Model: any)
 		else
 			line = "Connected · the VM can't be used on this machine yet."
 		end
-		for _, extra in { vm.error, vm.tunnelError } do
-			if extra and extra ~= "" then
-				line ..= ` {extra}`
-			end
-		end
 		return line
 	end
 
@@ -62,6 +53,7 @@ return function(zeron: any, Model: any)
 		local viewer = ui.use_state(true)
 		local clipboard = ui.use_state(true)
 		local problem = ui.use_state("")
+		local box = ui.ref()
 		-- Filled once the reply comes (and after a save answers), never
 		-- under the person's typing.
 		local filled = false
@@ -88,28 +80,31 @@ return function(zeron: any, Model: any)
 				fill(r.settings)
 			end
 		end)
-		ui.every(5000, m.poll)
+		ui.every(1000, function() if Project.showing(zeron, box) then m.poll() end end)
 
 		local function save()
 			problem:set("")
-			local into, into_error = zeron.ports.parse(to_vm:peek())
-			if not into then
-				problem:set(`More ports into the VM: {into_error}`)
-				return
-			end
-			local out, out_error = zeron.ports.parse(from_vm:peek())
-			if not out then
-				problem:set(`Ports from the VM: {out_error}`)
-				return
-			end
-			m.save({
-				autoPorts = auto_ports:peek(),
-				toVm = into,
-				fromVm = out,
-				startWith = zeron.words(start_with:peek()),
-				viewer = viewer:peek(),
-			}, function()
-				filled = false
+			-- (A frame later: the same problem said again opens again.)
+			ui.after(0, function()
+				local into, into_error = zeron.ports.parse(to_vm:peek())
+				if not into then
+					problem:set(`More ports into the VM: {into_error}`)
+					return
+				end
+				local out, out_error = zeron.ports.parse(from_vm:peek())
+				if not out then
+					problem:set(`Ports from the VM: {out_error}`)
+					return
+				end
+				m.save({
+					autoPorts = auto_ports:peek(),
+					toVm = into,
+					fromVm = out,
+					startWith = zeron.words(start_with:peek()),
+					viewer = viewer:peek(),
+				}, function()
+					filled = false
+				end)
 			end)
 		end
 
@@ -138,6 +133,7 @@ return function(zeron: any, Model: any)
 			description = "Give this project a Windows machine. Agents use it through their tools (vm_exec, vm_screenshot, …), starting it when they need it.",
 			ui.column {
 				id = "windows-vm-settings",
+				ref = box,
 				w_full = true,
 				gap = "$space.3",
 				ui.text {
@@ -176,30 +172,6 @@ return function(zeron: any, Model: any)
 					field("Start with services", start_with, "None", "Services of this project that start the VM when they start (their names)."),
 					switch("Open the viewer when the VM starts", viewer, "Windows' screen in a window of its own on this machine."),
 				},
-				fm.show(busy, ui.row {
-					px = Settings.inset(),
-					gap = "$space.2",
-					items = "center",
-					Spinner { size = 14 },
-					ui.text {
-						function()
-							return (BUSY :: any)[m.busy:get()] or "Working…"
-						end,
-						wrap = true,
-						text_size = "$font.size.sm",
-					},
-				}),
-				fm.show(function()
-					return problem:get() ~= "" or m.error:get() ~= ""
-				end, ui.text {
-					function()
-						return if problem:get() ~= "" then problem:get() else m.error:get()
-					end,
-					px = Settings.inset(),
-					color = "$danger",
-					wrap = true,
-					text_size = "$font.size.sm",
-				}),
 				ui.row {
 					w_full = true,
 					px = Settings.inset(),
@@ -208,6 +180,29 @@ return function(zeron: any, Model: any)
 					flex_wrap = true,
 					fm.fade(m.connected, Button { "Disconnect", tone = "ghost", size = "sm", disabled = busy, on_click = m.disconnect }),
 					ui.div { grow = 1 },
+					Notice {
+						id = "windows-vm-settings-problem",
+						items = function()
+							local said = problem:get()
+							if said ~= "" then
+								return { { title = "Check the settings", body = said, dismiss = function() problem:set("") end } }
+							end
+							local out: { any } = Project.problem(m, "Couldn't finish in Windows", "Couldn't read the Windows VM")
+							local r = m.reply:get()
+							local why = r and r.vm and r.vm.error
+							if why and why ~= "" then
+								table.insert(out, { title = "Windows VM unavailable", body = tostring(why) })
+							end
+							table.insert(out, Model.tunnel_problem(m))
+							return out
+						end,
+						eager = function()
+							return problem:get() ~= "" or m.asked()
+						end,
+						since = function()
+							return if problem:get() ~= "" then nil else m.began
+						end,
+					},
 					fm.fade(function()
 						return m.connected() and running()
 					end, ui.row {

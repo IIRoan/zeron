@@ -49,7 +49,7 @@ return function(zeron: any)
                 w.call("GetCheckoutGitDetails",{},captured):after(function(d: any)
                     local stash=d.stashes[1]
                     if stash then w.action({kind=if k=="applyLatestStash" then "applyStash" else "popStash",sha=stash.sha,reinstateStaged=false},captured)
-                    else w.error:set("No stash is available.") end
+                    else w.refuse("No stash is available.") end
                 end,function(e: any) w.error:set(tostring(e)) end);return
             end
             prompt:set(true)

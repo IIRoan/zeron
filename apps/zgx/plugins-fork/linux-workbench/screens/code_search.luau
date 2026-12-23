@@ -9,13 +9,18 @@ local route = require("@app/screens/shell/route")
 local Icon = require("@ds/icon")
 local IconButton = require("@ds/icon_button").IconButton
 local FileIcon = require("@ds/file_icons")
+local ToggleButton = require("@ds/toggle_button")
+local Checkbox = require("@ds/checkbox")
 local S = require("./files_search")
 local fm = require("../ui/fork_motion")
 
-local ROW = 24
+-- (The file tree's row height: they take each other's place.)
+local ROW = 26
+-- Bytes of a line shown before its match, when it starts further in.
+local LEAD = 24
 
 -- A small toggle of the toolbar, lit while on.
-local function toggle(text: string, name: string, on: () -> boolean, flip: () -> (), mono: boolean?): Node
+local function toggle(text: string, name: string, on: () -> boolean, flip: () -> ()): Node
 	return ui.button {
 		label = name,
 		tooltip = name,
@@ -24,19 +29,38 @@ local function toggle(text: string, name: string, on: () -> boolean, flip: () ->
 		px = "$space.2",
 		rounded = "$radius.sm",
 		bg = function(): string
-			return if on() then "$zeron.secondary.hover" else "#00000000"
+			return if on() then "$zeron.selected.flat.bg" else "#00000000"
 		end,
 		hover = { bg = "$hover" },
 		on_click = flip,
 		ui.text {
 			text,
-			font = if mono then "$font.mono" else nil,
 			text_size = "$font.size.xs",
 			color = function(): string
 				return if on() then "$text.primary" else "$text.secondary"
 			end,
 		},
 	}
+end
+
+-- Where a match's line is shown from (a byte, 1-based), and whether words
+-- are left out there: past its indentation, and near its first match, which
+-- a narrow Explorer cut off at the row's end.
+local function starts_at(text: string, ranges: { any }): (number, boolean)
+	local first = #text + 1
+	for _, r in ranges do
+		first = math.min(first, (tonumber(r.from) or 0) + 1)
+	end
+	local from = math.min(#(string.match(text, "^%s*") :: string) + 1, first)
+	if first > #text or first - from <= LEAD then
+		return from, false
+	end
+	from = first - LEAD
+	-- (Never inside a UTF-8 character.)
+	while from < first and bit32.band(string.byte(text, from) :: number, 0xC0) == 0x80 do
+		from += 1
+	end
+	return from, true
 end
 
 -- A match's line with what matched lit (`ranges`: 0-based bytes).
@@ -48,7 +72,10 @@ local function preview(hit: any): Node
 		text_size = "$font.size.xs",
 		color = "$text.secondary",
 	}
-	local at = 1
+	local at, cut = starts_at(text, hit.ranges or {})
+	if cut then
+		table.insert(spans, ui.span { "…", literal = true, color = "$text.tertiary" })
+	end
 	for _, r in hit.ranges or {} do
 		local from, to = (tonumber(r.from) or 0) + 1, tonumber(r.to) or 0
 		if from > at then
@@ -142,6 +169,9 @@ return ui.component(function(props: { head: number?, lead: number? }): Node
 		end
 		return out
 	end)
+	local function filtered(): boolean
+		return S.folder:get() ~= "" or S.include:get() ~= "" or S.exclude:get() ~= ""
+	end
 	local function status(): string
 		if not route.session:get() then
 			return "Open a chat to search its checkout."
@@ -163,6 +193,9 @@ return ui.component(function(props: { head: number?, lead: number? }): Node
 			return "Indexing workspace…"
 		end
 		local lines = #(r.matches or {})
+		if lines == 0 then
+			return if filtered() then "No matches with these filters" else "No matches"
+		end
 		local seen, files = {}, 0
 		for _, m in r.matches or {} do
 			if not seen[m.path] then
@@ -216,10 +249,6 @@ return ui.component(function(props: { head: number?, lead: number? }): Node
 			},
 		}
 	end
-	local filtered = function(): boolean
-		return S.filters_open:get() or S.folder:get() ~= "" or S.include:get() ~= "" or S.exclude:get() ~= "" or S.ignored:get()
-	end
-
 	return ui.column {
 		id = "fork-code-search",
 		w_full = true,
@@ -286,22 +315,12 @@ return ui.component(function(props: { head: number?, lead: number? }): Node
 				return true
 			end, function() end),
 			ui.div { grow = 1 },
-			toggle("Aa", "Match case", function(): boolean
-				return S.match_case:get()
+			ToggleButton { on = S.match_case, text = "Aa", label = "Match case", size = "sm" },
+			ToggleButton { on = S.whole, text = "ab", label = "Match whole word", size = "sm" },
+			ToggleButton { on = S.regex, text = ".*", label = "Use regular expression", size = "sm" },
+			toggle("Filters", "Search details", function(): boolean
+				return S.filters_open:get() or S.ignored:get() or filtered()
 			end, function()
-				S.match_case:set(not S.match_case:peek())
-			end, true),
-			toggle("ab", "Match whole word", function(): boolean
-				return S.whole:get()
-			end, function()
-				S.whole:set(not S.whole:peek())
-			end, true),
-			toggle(".*", "Use regular expression", function(): boolean
-				return S.regex:get()
-			end, function()
-				S.regex:set(not S.regex:peek())
-			end, true),
-			toggle("Filters", "Search details", filtered, function()
 				S.filters_open:set(not S.filters_open:peek())
 			end),
 		},
@@ -318,11 +337,7 @@ return ui.component(function(props: { head: number?, lead: number? }): Node
 			filter_field("Files to include", S.include, "e.g. src/**, *.rs"),
 			filter_field("Files to exclude", S.exclude, "e.g. tests/**"),
 			ui.text { "Comma-separated globs · ./ anchors to workspace", text_size = "$font.size.xs", color = "$text.tertiary" },
-			toggle("Include ignored files", "Include files excluded by ignore rules", function(): boolean
-				return S.ignored:get()
-			end, function()
-				S.ignored:set(not S.ignored:peek())
-			end),
+			Checkbox { value = S.ignored, label = "Include ignored files" },
 		}),
 		-- What was found, and what to do with it.
 		ui.row {
@@ -397,6 +412,7 @@ return ui.component(function(props: { head: number?, lead: number? }): Node
 							gap = ui.raw(5, "the row's chevron, icon and words"),
 							items = "center",
 							justify = "start",
+							bg = "#00000000",
 							hover = { bg = "$hover" },
 							on_click = function()
 								local next = table.clone(collapsed:peek())
@@ -425,6 +441,7 @@ return ui.component(function(props: { head: number?, lead: number? }): Node
 						gap = ui.raw(5, "the line's number and its text"),
 						items = "center",
 						justify = "start",
+						bg = "#00000000",
 						hover = { bg = "$hover" },
 						on_click = function()
 							open(hit)

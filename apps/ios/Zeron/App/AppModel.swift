@@ -729,7 +729,10 @@ final class AppModel {
     }
 
     var accountDetail: String {
-        if let endpoint = directEndpoint { return URL(string: endpoint)?.host ?? "Direct instance" }
+        if let endpoint = directEndpoint {
+            // The only place that can say why, such as a pairing removed on the computer.
+            return connectivity?.lastFailure ?? URL(string: endpoint)?.host ?? "Direct instance"
+        }
         if isDemo { return "Offline demo workspace" }
         let p = AccountProfile.load()
         return [p.name != nil ? p.email : nil, p.orgName].compactMap { $0 }.joined(separator: " · ").nonEmpty ?? "Zeron account"

@@ -87,32 +87,6 @@ if not grouped_once:peek() then
     shared.organize:set({"project"});grouped_once:set(true)
 end
 
--- Scroll probe (for now: "it jumps back a step every few steps"): the
--- list's offset moving back within a moment of moving down is printed
--- (`sidebar-probe:` on the app's stderr), with how often the sidebar was
--- built and the sessions changed. It reads and prints; it writes nothing.
-local probe = { last = 0, at = 0, dir = 0, builds = 0, built_at = 0, sessions_at = 0 }
-ui.effect(function()
-	sessions.now:get()
-	probe.sessions_at = ui.now()
-end)
-ui.effect(function()
-	local offset = shared.offset:get()
-	local t = ui.now()
-	local d = offset - probe.last
-	if d < -0.5 and probe.dir > 0 and t - probe.at < 300 then
-		print(
-			`sidebar-probe: back {math.floor(-d + 0.5)} pt to {math.floor(offset)} ({math.floor(t - probe.at)} ms after a step down);`
-				.. ` sidebar built {probe.builds}x, last {math.floor(t - probe.built_at)} ms ago;`
-				.. ` sessions changed {math.floor(t - probe.sessions_at)} ms ago`
-		)
-	end
-	if math.abs(d) > 0.5 then
-		probe.dir = if d > 0 then 1 else -1
-	end
-	probe.last, probe.at = offset, t
-end)
-
 -- The same, field by field.
 local function same(a: any, b: any): boolean
 	if type(a) ~= "table" or type(b) ~= "table" then
@@ -548,7 +522,7 @@ local function project_filter(): Node
 			shared.project:set(if v == ALL then nil else v)
 		end,
 	}
-	local function items(): { any }
+	local items = ui.computed(function(): { any }
 		local out: { any } = { { value = ALL, label = locale.s("shell.sidebar.project_filter.all_projects"), icon = "folder-with-files" } }
 		-- (A repository once, as the list has it.)
 		local all = sessions.projects:get()
@@ -562,11 +536,11 @@ local function project_filter(): Node
 			end
 		end
 		return out
-	end
+	end)
 	-- What the trigger says: the chosen project's name, or All projects.
 	local function said(): string
 		local now = chosen:get()
-		for _, item in items() do
+		for _, item in items:get() do
 			if item.value == now then
 				return item.label
 			end

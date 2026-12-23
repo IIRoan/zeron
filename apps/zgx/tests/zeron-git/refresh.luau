@@ -53,4 +53,15 @@ assert(calls[start+3].method=="GetCheckoutGitDetails")
 poll.bad("stale poll failed")
 assert(calls[start+4].method=="GetCheckoutChanges","retry the post-fetch status read after a late poll failure")
 assert(race.error:peek()=="","an obsolete poll cannot replace the refresh result")
+-- A checkout slow to read is polled less often; asking for it is not held back.
+local s={id="refresh-slow",status=ui.state("slow.status",nil),acting=ui.state("slow.acting",nil)}
+local slow=require("./workbench")(zeron,s,function(e) return {words=tostring(e)} end)
+local function wait(seconds) local at=os.clock();while os.clock()-at<seconds do end end
+local before=#calls
+slow.poll();assert(#calls==before+1)
+wait(0.02);calls[#calls].ok({repositories={}})
+slow.poll();assert(#calls==before+1,"the timer waits after a slow read")
+slow.refresh();assert(#calls==before+2,"an explicit refresh does not wait")
+calls[#calls].ok({repositories={}})
+wait(0.01);slow.poll();assert(#calls==before+3,"a quick read lets the next poll through")
 return ui.text { id = "passed", "passed" }

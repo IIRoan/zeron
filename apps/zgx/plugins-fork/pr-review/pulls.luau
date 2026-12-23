@@ -27,7 +27,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       headRepository { nameWithOwner } isCrossRepository viewerDidAuthor allCommits: commits { totalCount }
       autoMergeRequest { enabledAt mergeMethod enabledBy { login } }
       author { login avatarUrl(size: 96) } baseRefName headRefName headRefOid baseRefOid
-      files(first: 100) { nodes { path additions deletions changeType viewerViewedState } }
+      files(first: 100) { pageInfo { hasNextPage endCursor } nodes { path additions deletions changeType viewerViewedState } }
       comments(first: 100) { nodes { id author { login avatarUrl(size: 96) } body createdAt url viewerDidAuthor reactionGroups { content viewerHasReacted reactors { totalCount } } } }
       reviews(first: 100) { nodes { author { login avatarUrl(size: 96) } body state submittedAt } }
       reviewThreads(first: 100) {
@@ -47,10 +47,21 @@ query($owner: String!, $name: String!, $number: Int!) {
   }
 }]]
 
+-- (PR Review.) The files past the first hundred, a page at a time; GitHub
+-- lists no more than 3,000.
+local FILES = [[
+query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+    headRefOid baseRefOid
+    files(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { path additions deletions changeType viewerViewedState } }
+  } }
+}]]
+local FILE_PAGES = 30
+
 -- A repository's pull requests, as a search finds them.
 local LIST = [[
-query($q: String!, $after: String) {
-  search(query: $q, type: ISSUE, first: 30, after: $after) {
+query($q: String!, $after: String, $first: Int = 30) {
+  search(query: $q, type: ISSUE, first: $first, after: $after) {
     issueCount
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest {
@@ -298,9 +309,36 @@ return function(zeron: any, auth: any)
 						reject(zeron.s("pulls.not_found"))
 						return
 					end
-					local d = shape(pr, data.viewer and data.viewer.login, data.repository)
-					gh.keep(key, d)
-					resolve(d)
+					local function whole()
+						local d = shape(pr, data.viewer and data.viewer.login, data.repository)
+						gh.keep(key, d)
+						resolve(d)
+					end
+					-- (PR Review: every file, or none: a list cut short would
+					-- leave files unreviewed without a word.)
+					local files = table.clone(nodes(pr.files))
+					local function more(info: any, page: number)
+						if not (info and info.hasNextPage) then
+							pr.files = { nodes = files }
+							whole()
+							return
+						end
+						if page > FILE_PAGES or not info.endCursor then
+							reject(zeron.s("pulls.incomplete"))
+							return
+						end
+						gh.graphql(FILES, { owner = owner, name = name, number = number, after = info.endCursor }):after(function(next_page: any)
+							local at = next_page.repository and next_page.repository.pullRequest
+							if not at or not at.files or not at.files.pageInfo or at.headRefOid ~= pr.headRefOid or at.baseRefOid ~= pr.baseRefOid then
+								reject(zeron.s("pulls.incomplete"))
+								return
+							end
+							local batch = nodes(at.files)
+							table.move(batch, 1, #batch, #files + 1, files)
+							more(at.files.pageInfo, page + 1)
+						end, reject)
+					end
+					more(pr.files and pr.files.pageInfo, 2)
 				end, reject)
 			end
 			if refresh or not kept then
@@ -588,8 +626,9 @@ return function(zeron: any, auth: any)
 	end
 
 	-- (PR Review.) Pull requests of these repositories, anyone's, open or
-	-- not, matching `text` as GitHub's search reads it, newest updates first.
-	function M.search(repositories: { string }, text: string): Gh.Task
+	-- not, matching `text` as GitHub's search reads it, newest updates first:
+	-- `first` of them (30). `background`: nobody is waiting for it.
+	function M.search(repositories: { string }, text: string, opts: { first: number?, background: boolean? }?): Gh.Task
 		return gh.task(function(resolve, reject)
 			if #repositories == 0 then
 				resolve({})
@@ -599,7 +638,7 @@ return function(zeron: any, auth: any)
 			for _, r in repositories do
 				q ..= ` repo:{r}`
 			end
-			gh.graphql(LIST, { q = `{q} {text}` }):after(function(data: any)
+			gh.graphql(LIST, { q = `{q} {text}`, first = opts and opts.first }, { background = opts and opts.background }):after(function(data: any)
 				local items: { any } = {}
 				for _, pr in nodes(data.search) do
 					if pr.number then

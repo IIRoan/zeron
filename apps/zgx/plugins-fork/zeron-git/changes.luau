@@ -5,22 +5,10 @@ local git = require("./ui/git")
 local Button = require("@ds/button")
 local EmptyState = require("@ds/empty_state")
 local progress = require("@ds/progress")
-local banner = require("@ds/banner")
 local Inline = require("@ds/inline_block")
 
 -- Branch and turn comparisons only. The working tree uses fork_changes.
 return function(zeron: any, Repo: any, words: any)
-	local function said_notice(p: any, status: any?, retry: (() -> ())?, dismiss: (() -> ())?): Node
-		local w = words(p, status)
-		return banner.Callout {
-			tone = "danger",
-			title = w.title,
-			body = w.body,
-			action = if retry and w.retry then { label = zeron.s("try_again"), on_click = retry } else nil,
-			on_dismiss = dismiss,
-		}
-	end
-
 	return ui.component(function(props: { model: any, wide: boolean }): Node
 		local m = props.model
 		local wide = props.wide
@@ -121,47 +109,6 @@ return function(zeron: any, Repo: any, words: any)
 				zeron.slot("branch", { direction = "row", gap = "$space.1", items = "center" }),
 			}
 		end
-
-		local state_notice = ui.show(function(): boolean
-			local s = status()
-			return s ~= nil and (s.state ~= nil or (s.conflicts or 0) > 0)
-		end, ui.column { w_full = true, shrink = 0, pb = "$space.3", banner.Callout {
-			tone = "warning",
-			title = function(): string
-				local s = status()
-				if not s then
-					return ""
-				end
-				if (s.conflicts or 0) > 0 then
-					return zeron.s("conflicts.title", { n = s.conflicts })
-				end
-				return zeron.s(`state.{s.state or "merge"}`)
-			end,
-			body = function(): string
-				local s = status()
-				return if s and (s.conflicts or 0) > 0 then zeron.s("conflicts.body") else zeron.s("state.commit_to_finish")
-			end,
-		} })
-		local act_notice = ui.presence(function(): string
-			local a = m.act_problem:get()
-			if not a then
-				return ""
-			end
-			return `{a.what}:{a.problem.code or a.problem.reason}:{a.problem.words}`
-		end, function(key: string): Node
-			if key == "" then
-				return ui.div {}
-			end
-			local a = m.act_problem:peek()
-			return ui.column {
-				w_full = true,
-				shrink = 0,
-				pb = "$space.3",
-				said_notice(a.problem, m.status:peek(), nil, function()
-					m.act_problem:set(nil)
-				end),
-			}
-		end, { w_full = true })
 
 		-- The chat model survives tab closure. Each mounted comparison owns its file lookups.
 		local files = ui.computed(function(): { Repo.File }
@@ -420,10 +367,23 @@ return function(zeron: any, Repo: any, words: any)
 					progress.ProgressRing { size = 18, tone = "neutral", label = zeron.s("loading") },
 				}
 			elseif p == "failed" then
-				return said_notice(m.changes_problem:peek(), m.status:peek(), function()
-					m.changes_problem:set(nil)
-					m.load_changes()
-				end)
+				local said = words(m.changes_problem:peek(), m.status:peek())
+				return EmptyState {
+					icon = "git-branch",
+					title = said.title,
+					body = said.body,
+					size = "sm",
+					action = if said.retry
+						then {
+							label = zeron.s("try_again"),
+							on_click = function()
+								m.changes_problem:set(nil)
+								m.load_changes()
+							end,
+						}
+						else nil,
+					fill = true,
+				}
 			elseif string.sub(p, 1, 6) == "empty:" then
 				return empty(string.sub(p, 7))
 			end
@@ -453,8 +413,6 @@ return function(zeron: any, Repo: any, words: any)
 			grow = 1,
 			min_h = 0,
 			gap = 0,
-			state_notice,
-			act_notice,
 			body,
 			ui.row { id = "git-dock-foot", w_full = true, shrink = 0, pt = "$space.2", justify = "end", gap = "$space.1", items = "center", branch_slot(), sync_node() },
 		}

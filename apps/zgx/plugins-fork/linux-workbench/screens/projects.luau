@@ -35,6 +35,7 @@ local look = require("@app/screens/shell/project_look")
 local files = require("@app/screens/files/api")
 local cloud_projects = require("@app/screens/shell/cloud_projects")
 local route = require("@app/screens/shell/route")
+local fm = require("../ui/fork_motion")
 
 local M = {}
 
@@ -639,10 +640,11 @@ local function list_body(kind: string): Node
 			},
 		}
 	elseif kind == "offline" then
-		return ds.Callout {
-			tone = "danger",
+		return ds.EmptyState {
+			icon = "plug-circle",
 			title = ui.t("settings.projects.offline_title") :: any,
 			body = ui.t("settings.engine.offline") :: any,
+			size = "sm",
 		}
 	elseif kind == "none" then
 		return ds.EmptyState {
@@ -773,7 +775,7 @@ function M.view(): Node
 		return if id ~= "" and project(id) then id else ""
 	end, function(id: string): Node
 		return if id ~= "" then ui.column { w_full = true, items = "center", project_page(id) } else list_view()
-	end, { w_full = true, enter = { opacity = { 0, 1 }, duration = 120 }, exit = { opacity = 0, duration = 60 }, mode = "wait" })
+	end, fm.swap { w_full = true })
 end
 
 return M

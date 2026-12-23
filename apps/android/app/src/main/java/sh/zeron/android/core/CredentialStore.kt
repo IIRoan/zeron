@@ -71,7 +71,8 @@ class CredentialStore(context: Context) {
                 .put("access", credentials.tokens.accessToken)
                 .put("refresh", credentials.tokens.refreshToken)
             is Credentials.Dev -> JSONObject().put("kind", "dev").put("userId", credentials.userId).put("orgId", credentials.orgId)
-            is Credentials.Demo -> return
+            // Pairing with an instance is on iOS only so far.
+            is Credentials.Demo, is Credentials.Direct -> return
         }
         prefs.edit().putString("sealed", seal(json.toString())).remove("credentials").apply()
     }

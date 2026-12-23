@@ -443,6 +443,24 @@ impl RegistryDoc {
         self.generation += 1;
     }
 
+    /// As [`Self::replace_direct_rows`], from only the rows that differ.
+    pub fn merge_direct_rows(&mut self, changed: Vec<RegistryRow>, removed: &[(String, String)]) {
+        for row in changed {
+            self.put_authoritative(row);
+        }
+        for (kind, id) in removed {
+            if let Some(rows) = self.authoritative.get_mut(kind) {
+                rows.remove(id);
+            }
+            self.touch_overlay(kind, id);
+        }
+        if !removed.is_empty() {
+            // A saved delta can't say a row is gone; the next save writes them all.
+            self.unsaved = None;
+        }
+        self.generation += 1;
+    }
+
     /// Trusted direct peers preserve their operation clocks for retry deduplication.
     pub fn accept_direct_ops(&mut self, ops: Vec<RowOp>) {
         self.enqueue_ops(ops);
@@ -2151,5 +2169,26 @@ mod direct_tests {
         phone.accept_direct_ops(vec![op]);
         phone.replace_direct_rows(rows);
         assert!(phone.overlay_row(KIND_CHATS, "chat").is_none());
+    }
+
+    #[test]
+    fn merged_direct_rows_match_a_whole_replacement() {
+        let row = |id: &str, title: &str| RegistryRow {
+            fields: fields([("title", json!(title))]),
+            deleted: false,
+            ..RegistryRow::tombstone(KIND_CHATS, id, encode_hlc(1, 0, "host"))
+        };
+        let mut merged = RegistryDoc::new("phone");
+        merged.replace_direct_rows(vec![row("kept", "a"), row("edited", "a"), row("gone", "a")]);
+        merged.merge_direct_rows(
+            vec![row("edited", "b"), row("new", "c")],
+            &[(KIND_CHATS.into(), "gone".into())],
+        );
+        let mut whole = RegistryDoc::new("phone");
+        whole.replace_direct_rows(vec![row("kept", "a"), row("edited", "b"), row("new", "c")]);
+        for id in ["kept", "edited", "new", "gone"] {
+            assert_eq!(merged.overlay_row(KIND_CHATS, id), whole.overlay_row(KIND_CHATS, id));
+        }
+        assert!(merged.overlay_row(KIND_CHATS, "gone").is_none());
     }
 }

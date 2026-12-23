@@ -115,6 +115,7 @@ return function(zeron: any)
 				return
 			end
 			m.invalidate()
+			m.began, m.quiet = os.time(), nil
 			m.requesting:set(if enabled then "on" else "off")
 			m.error:set("")
 			local params = if settings then table.clone(settings) else {}
@@ -122,7 +123,7 @@ return function(zeron: any)
 			m.call("SetProjectSandbox", params):after(function(reply: any)
 				m.invalidate()
 				m.requesting:set("")
-				m.reply:set(reply)
+				m.accept(reply)
 				if not enabled then
 					zeron.toast(`Sandbox off · {context.name}`)
 				elseif M.failed(reply.build) then

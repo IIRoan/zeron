@@ -130,6 +130,26 @@ checks and outgoing messages. A large history download on a slow mobile link
 must not mark the laptop offline or hold up a send. This fix requires an updated
 iPhone app; pairing and the gateway protocol stay the same.
 
+A phone says what it already holds, and gets only the rest:
+
+- `DirectSession` takes `since` (the transcript's version vector) and `base64`.
+  A reconnect then sends the missed updates, not the whole transcript.
+- `DirectRegistry` and `DirectRegistryPush` take `revision` and `delta`. The
+  engine keeps its last 16 revisions and answers with the `changed` rows and
+  `removed` keys; for an older revision it answers with every row.
+
+Both are optional: an older engine ignores them and sends everything, and an
+older phone doesn't ask. An update of the engine or of the app works alone.
+
+A socket can die without closing when the phone changes networks or sleeps. The
+app replaces both connections after more than eight seconds in the background,
+asks the instance within four seconds after a network change, and otherwise
+notices within twelve. The gateway pings each phone every five seconds and drops
+one that stays silent for 90, so dead sockets can't use up its 32 connections.
+
+A chat the instance refuses keeps its message queued and leaves the other chats'
+messages and streams alone.
+
 The regression suite uses a real engine, WebSocket gateway, mobile Rust client
 and mock harness. Run:
 

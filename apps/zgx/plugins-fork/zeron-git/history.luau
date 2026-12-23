@@ -18,7 +18,6 @@ local Dialog = require("@ds/dialog").Dialog
 local TextField = require("@ds/text_field")
 local people = require("@ds/people")
 local progress = require("@ds/progress")
-local banner = require("@ds/banner")
 local skeleton = require("@ds/skeleton")
 local control = require("@ds/control")
 local graph = require("./graph")
@@ -785,7 +784,7 @@ return function(zeron: any, Repo: any, words: any)
 			end, function(key: string): Node
 				if key == "failed" then
 					local said = words(failed:peek(), model.status:peek())
-					return banner.Callout { tone = "danger", title = said.title, body = said.body }
+					return EmptyState { icon = "git-commit", title = said.title, body = said.body, size = "sm", fill = true }
 				elseif key == "loading" then
 					return ui.column { w_full = true, gap = "$space.2", p = "$space.2", skeleton.Bar { w_full = true, h = 14 }, skeleton.Bar { w = 220, h = 14 }, skeleton.Bar { w = 260, h = 14 } }
 				end
@@ -1220,28 +1219,6 @@ return function(zeron: any, Repo: any, words: any)
 				},
 				ui.div { h = 1, w_full = true, shrink = 0, bg = "$zeron.settings.rule", aria_hidden = true },
 				ui.presence(function(): string
-					local a = model.act_problem:get()
-					return if a and a.what == "fetch" then `{a.problem.reason}:{a.problem.words}` else ""
-				end, function(key: string): Node
-					if key == "" then
-						return ui.div {}
-					end
-					local a = model.act_problem:peek()
-					local said = words(a.problem, model.status:peek())
-					return ui.column {
-						w_full = true,
-						p = "$space.2",
-						banner.Callout {
-							tone = "danger",
-							title = zeron.s("history.fetch_failed"),
-							body = said.body,
-							on_dismiss = function()
-								model.act_problem:set(nil)
-							end,
-						},
-					}
-				end, { w_full = true, shrink = 0 }),
-				ui.presence(function(): string
 					local h = model.history:get()
 					if model.history_problem:get() and not h then
 						return "failed"
@@ -1256,20 +1233,18 @@ return function(zeron: any, Repo: any, words: any)
 				end, function(key: string): Node
 					if key == "failed" then
 						local said = words(model.history_problem:peek(), model.status:peek())
-						return ui.column {
-							w_full = true,
-							p = "$space.3",
-							banner.Callout {
-								tone = "danger",
-								title = said.title,
-								body = said.body,
-								action = {
-									label = zeron.s("try_again"),
-									on_click = function()
-										model.load_history(false)
-									end,
-								},
+						return EmptyState {
+							icon = "git-commit",
+							title = said.title,
+							body = said.body,
+							size = "sm",
+							action = {
+								label = zeron.s("try_again"),
+								on_click = function()
+									model.load_history(false)
+								end,
 							},
+							fill = true,
 						}
 					elseif key == "loading" then
 						local rows: { Node } = {}

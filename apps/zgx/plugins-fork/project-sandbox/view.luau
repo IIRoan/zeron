@@ -1,16 +1,17 @@
 --!strict
 -- The sandbox tab beside a chat: the project's container, what it reaches
 -- and publishes, its build's progress and log, and Rebuild (which asks
--- twice: it stops what runs in the container and takes minutes).
+-- first: it stops what runs in the container and takes minutes).
 local Button = require("@ds/button")
 local IconButton = require("@ds/icon_button").IconButton
 local Icon = require("@ds/icon")
 local Badge = require("@ds/badge").Badge
-local Spinner = require("@ds/status").Spinner
+local EmptyState = require("@ds/empty_state")
+local Dialog = require("@ds/dialog").Dialog
+local Notice = require("./fork_notice")
+local Project = require("./fork_project")
 local fm = require("./fork_motion")
 
--- How long a first press of Rebuild waits for the second.
-local CONFIRM_SECONDS = 6
 local LOG_LINES = 600
 
 return function(zeron: any, Model: any)
@@ -19,18 +20,19 @@ return function(zeron: any, Model: any)
 			w_full = true,
 			gap = "$space.3",
 			items = "start",
-			ui.text { label, w = 120, color = "$text.tertiary", text_size = "$font.size.sm" },
-			ui.text { value, grow = 1, wrap = true, font = "$font.mono", text_size = "$font.size.sm" },
+			ui.text { label, w = 120, shrink = 0, color = "$text.tertiary", text_size = "$font.size.sm" },
+			ui.text { value, grow = 1, min_w = 0, wrap = true, font = "$font.mono", text_size = "$font.size.sm" },
 		}
 	end
 
 	local Pane = ui.component(function(p: any): Node
 		local m = Model.get(p.context)
-		local confirm_until = ui.use_state(0)
+		local confirming = ui.use_state(false)
+		local box = ui.ref()
 		ui.after(0, function()
 			m.refresh()
 		end)
-		ui.every(1000, m.poll)
+		ui.every(1000, function() if Project.showing(zeron, box) then m.poll() end end)
 
 		local function sandbox(): any?
 			local r = m.reply:get()
@@ -44,6 +46,8 @@ return function(zeron: any, Model: any)
 		local function pill(): (string, string)
 			if m.building() then
 				return "Building", "warning"
+			elseif m.reply:get() == nil then
+				return if m.error:get() == "" then "Checking" else "Unavailable", "neutral"
 			end
 			local s = sandbox()
 			if not s then
@@ -58,17 +62,6 @@ return function(zeron: any, Model: any)
 		end
 
 		local function rebuild()
-			local now = os.time()
-			if confirm_until:peek() < now then
-				confirm_until:set(now + CONFIRM_SECONDS)
-				ui.after(CONFIRM_SECONDS * 1000, function()
-					if confirm_until:peek() <= os.time() then
-						confirm_until:set(0)
-					end
-				end)
-				return
-			end
-			confirm_until:set(0)
 			local settings = m.current()
 			if settings then
 				m.apply(true, settings)
@@ -76,35 +69,22 @@ return function(zeron: any, Model: any)
 		end
 
 		local function off(): Node
-			return ui.column {
-				w_full = true,
-				gap = "$space.3",
-				ui.text {
-					function()
-						local r = m.reply:get()
-						if r and not r.available then
-							return "Project sandboxes need Linux and rootless podman on the project's machine."
-						end
-						return "Agents, services and terminals of this project run on this machine. A sandbox runs them in a container built from the project's devcontainer."
-					end,
-					wrap = true,
-					color = "$text.secondary",
-					text_size = "$font.size.sm",
-				},
-				ui.row {
-					Button {
-						"Set up",
-						tone = "secondary",
-						size = "sm",
-						disabled = function()
-							local r = m.reply:get()
-							return r == nil or not r.available
-						end,
+			local r = m.reply:peek()
+			return EmptyState {
+				icon = "shield-check",
+				size = "sm",
+				title = "No sandbox",
+				body = if r and r.available
+					then "Agents, services and terminals of this project run on this machine. A sandbox runs them in a container built from the project's devcontainer."
+					else "Project sandboxes need Linux and rootless podman on the project's machine.",
+				action = if r and r.available
+					then {
+						label = "Set up",
 						on_click = function()
 							zeron.open { settings = `project:{m.context.project}` }
 						end,
-					},
-				},
+					}
+					else nil,
 			}
 		end
 
@@ -140,14 +120,6 @@ return function(zeron: any, Model: any)
 					local files = table.concat((s and s.readOnly) or {}, ", ")
 					return if files == "" then "None" else files
 				end),
-				fm.show(function()
-					return confirm_until:get() > 0
-				end, ui.text {
-					"Rebuilding stops the agents, services and terminals running in the container, and takes minutes. Press Rebuild again to go ahead.",
-					wrap = true,
-					color = "$warning",
-					text_size = "$font.size.sm",
-				}),
 				ui.row {
 					gap = "$space.2",
 					pt = "$space.1",
@@ -165,13 +137,13 @@ return function(zeron: any, Model: any)
 						end,
 					}),
 					Button {
-						function()
-							return if confirm_until:get() > 0 then "Rebuild now" else "Rebuild"
-						end,
+						"Rebuild…",
 						tone = "secondary",
 						size = "sm",
 						disabled = m.building,
-						on_click = rebuild,
+						on_click = function()
+							confirming:set(true)
+						end,
 					},
 					Button {
 						"Settings",
@@ -186,6 +158,7 @@ return function(zeron: any, Model: any)
 		end
 
 		return ui.column {
+			ref = box,
 			w_full = true,
 			h_full = true,
 			gap = "$space.4",
@@ -199,7 +172,30 @@ return function(zeron: any, Model: any)
 					grow = 1,
 					gap = 0,
 					ui.text { "Sandbox", weight = "$font.weight.semibold" },
-					ui.text { m.context.name, literal = true, color = "$text.tertiary", text_size = "$font.size.xs" },
+					-- (While it builds, where it is.)
+					ui.text {
+						function()
+							if not m.building() then
+								return m.context.name
+							end
+							local b = build()
+							return (string.gsub(Model.last_step(b and b.log) or "Starting…", "^▸ ", ""))
+						end,
+						literal = true,
+						truncate = true,
+						color = "$text.tertiary",
+						text_size = "$font.size.xs",
+					},
+				},
+				Notice {
+					id = "sandbox-problem",
+					items = function()
+						return if m.reply:get() then Project.problem(m, "Couldn't change the sandbox", "Couldn't read the sandbox") else {}
+					end,
+					eager = m.asked,
+					since = function()
+						return m.began
+					end,
 				},
 				ui.presence(function()
 					local word, tone = pill()
@@ -219,43 +215,45 @@ return function(zeron: any, Model: any)
 			},
 			ui.presence(function()
 				local r = m.reply:get()
-				return if r == nil then "loading" elseif r.sandbox then "on" else "off"
+				if r == nil then
+					return if m.error:get() == "" then "loading" else "failed"
+				end
+				return if r.sandbox then "on" elseif r.available then "off" else "unavailable"
 			end, function(kind: string): Node
 				if kind == "loading" then
-					return ui.text { "Reading the project's sandbox…", color = "$text.tertiary", text_size = "$font.size.sm" }
+					return Project.loading("Reading the project's sandbox…")
+				elseif kind == "failed" then
+					return Project.unread(m, "shield-check", "Couldn't read the sandbox")
 				end
 				return if kind == "on" then on() else off()
 			end, fm.swap { w_full = true }),
-			fm.show(m.building, ui.row {
-				w_full = true,
-				gap = "$space.2",
-				items = "center",
-				Spinner { size = 14 },
-				ui.text {
-					function()
-						local b = build()
-						return Model.last_step(b and b.log) or "Starting…"
-					end,
-					grow = 1,
-					text_size = "$font.size.sm",
-				},
-			}),
-			fm.show(function()
-				return m.error:get() ~= ""
-			end, ui.text { m.error, literal = true, wrap = true, color = "$danger", text_size = "$font.size.sm" }),
+			Dialog {
+				open = confirming,
+				title = "Rebuild the sandbox?",
+				body = "Rebuilding stops the agents, services and terminals running in the container, and takes minutes.",
+				tone = "danger",
+				size = "sm",
+				confirm = { label = "Rebuild now", on_click = rebuild },
+			},
 			ui.column {
 				w_full = true,
 				grow = 1,
 				min_h = 0,
 				gap = "$space.2",
+				-- (No build yet: nothing to call finished.)
+				hidden = function()
+					local b = build()
+					return not m.building() and (b == nil or (b.log or "") == "")
+				end,
 				ui.row {
 					w_full = true,
 					items = "center",
 					ui.text { "Build log", grow = 1, weight = "$font.weight.medium", text_size = "$font.size.sm" },
 					ui.text {
 						function()
+							-- (The badge says it's building.)
 							if m.building() then
-								return "Building…"
+								return ""
 							end
 							return if Model.failed(build()) then "Failed" else "Finished"
 						end,
@@ -299,5 +297,5 @@ return function(zeron: any, Model: any)
 		}
 	end)
 
-	return require("./fork_project").panel(Model, Pane, "Open a chat in a project to see its sandbox.")
+	return Project.panel(Model, Pane, "shield-check", "Open a chat in a project to see its sandbox.")
 end

@@ -13,6 +13,9 @@ use crate::doc_host::EdgeConfig;
 use crate::http_error::describe_http_error;
 use crate::{EngineError, now_ms};
 
+mod direct;
+pub(crate) use direct::direct_shared_kind;
+
 pub const WORKSPACE_DOC_ID: &str = "workspace2";
 const LEGACY_WORKSPACE_DOC_ID: &str = "workspace";
 pub const DEFAULT_ORG_ID: &str = "dev-org";
@@ -128,6 +131,7 @@ struct WorkspaceHostInner {
     local_unsaved: AtomicBool,
     registry_base: Mutex<Option<RegistryBase>>,
     published: Mutex<Option<PublishedVersions>>,
+    direct_revisions: Mutex<direct::Revisions>,
     #[cfg(test)]
     snapshot_saves: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -166,16 +170,6 @@ pub(crate) fn load_registry(store: &DocsStore, device_id: &str) -> Result<Option
         tracing::warn!("registry deltas stop early; the next save is whole");
     }
     Ok(Some(doc))
-}
-
-/// Registry rows no device owns (the owner's sidebar and project looks): a
-/// direct phone reads and writes them as they are. A row kind missing here
-/// makes the phone's whole write batch refused, and its sync loop with it.
-pub(crate) fn direct_shared_kind(kind: &str) -> bool {
-    matches!(
-        kind,
-        "preferences" | "sidebarPins" | "sidebarLocations" | "sidebarSections" | "repositoryLooks"
-    )
 }
 
 pub type PeerAliveHook = Arc<dyn Fn(&str) + Send + Sync>;
@@ -316,6 +310,7 @@ impl WorkspaceHost {
                 local_unsaved: AtomicBool::new(false),
                 registry_base: Mutex::new(None),
                 published: Mutex::new(None),
+                direct_revisions: Mutex::default(),
                 #[cfg(test)]
                 snapshot_saves: std::sync::atomic::AtomicUsize::new(0),
                 #[cfg(test)]
@@ -634,33 +629,6 @@ impl WorkspaceHost {
         ) {
             self.inner.persist(true)?;
         }
-        Ok(())
-    }
-
-    /// Sorted, so the same rows always serialize (and hash) the same.
-    pub(crate) fn direct_rows(&self) -> Vec<zeron_doc::registry::RegistryRow> {
-        let mut rows: Vec<_> = self
-            .read(|doc| doc.direct_rows())
-            .into_iter()
-            .filter(|row| match row.kind.as_str() {
-                "devices" => row.id == self.inner.config.device_id,
-                "chats" | "spaces" | "sessions" => {
-                    row.fields.get("deviceId").and_then(|v| v.as_str())
-                        == Some(self.inner.config.device_id.as_str())
-                }
-                kind => direct_shared_kind(kind),
-            })
-            .collect();
-        rows.sort_by(|a, b| (&a.kind, &a.id).cmp(&(&b.kind, &b.id)));
-        rows
-    }
-
-    pub(crate) fn direct_push(
-        &self,
-        ops: Vec<zeron_doc::registry::RowOp>,
-    ) -> Result<(), EngineError> {
-        self.mutate(|doc| doc.accept_direct_ops(ops));
-        self.inner.persist(false)?;
         Ok(())
     }
 

@@ -1744,6 +1744,9 @@ impl Client {
 
     pub fn network_path_changed(&self) {
         if let Some(live) = self.inner.live() {
+            if let Some(direct) = &live.self_hosted {
+                direct.recheck(false);
+            }
             if let Some(direct) = live.direct() {
                 direct.network_changed();
             }
@@ -1779,6 +1782,9 @@ impl Client {
         }
         self.inner.terminals_wake.notify_waiters();
         if let Some(live) = self.inner.live() {
+            if let Some(direct) = &live.self_hosted {
+                direct.recheck(away >= SUSPENSION_CUTS_SOCKETS);
+            }
             live.kick();
             live.probe_health();
             self.kick_rooms();

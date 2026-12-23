@@ -85,12 +85,12 @@ final class SignInViewController: UIViewController {
         top.alignment = .center
         top.spacing = 12
         top.setCustomSpacing(26, after: mark)
-        let direct = CloudUI.primaryButton("Connect to My Instance") { [weak self] in
+        let direct = CloudUI.secondaryButton("Connect to My Instance") { [weak self] in
             guard let self else { return }
             self.present(UINavigationController(rootViewController: ConnectInstanceViewController(app: self.app)), animated: true)
         }
         direct.accessibilityIdentifier = "connect-instance"
-        let buttons = UIStackView(arrangedSubviews: [direct, start])
+        let buttons = UIStackView(arrangedSubviews: [start, direct])
         buttons.axis = .vertical
         buttons.spacing = 12
         for v in [top, buttons] {

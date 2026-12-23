@@ -159,6 +159,14 @@ impl RemoteStore {
     }
 }
 
+/// How often a connection's credential is checked again and its phone pinged.
+const CHECK_EVERY: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5_000 });
+/// Checks in a row without a word from the phone before it counts as gone.
+/// Phones that switch networks leave sockets no one closes, and enough of them
+/// would fill the connection limit. The proxy and socket buffers can hold a
+/// ping behind a transcript on a slow link, so this is generous.
+const SILENT_CHECKS: u32 = 18;
+
 struct Gateway {
     engine: Arc<RpcClient>,
     store: RemoteStore,
@@ -297,10 +305,14 @@ pub async fn serve_with_data_dir(
     let mut connections = tokio::task::JoinSet::new();
     loop {
         let accepted = tokio::select! {
-            accepted = listener.accept() => accepted?,
+            accepted = listener.accept() => accepted,
             _ = connections.join_next(), if !connections.is_empty() => continue,
         };
-        let (socket, _) = accepted;
+        // Running out of file handles passes; the gateway must outlive it.
+        let Ok((socket, _)) = accepted else {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            continue;
+        };
         let Ok(permit) = limit.clone().try_acquire_owned() else {
             continue;
         };
@@ -337,23 +349,30 @@ pub async fn serve_with_data_dir(
             let Ok(now) = engine.call(methods::ENGINE_INFO, json!({})).await else { return };
             if json!({"deviceId": now["deviceId"], "workspaceScope": now["workspaceScope"]}) != scope { return; }
             let engine = Arc::new(engine);
-            let service = Arc::new(Gateway { engine, store: store.clone(), instance, device, credential: credential.clone() });
+            let service = Arc::new(Gateway { engine: engine.clone(), store: store.clone(), instance, device, credential: credential.clone() });
             let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<String>(64);
             let (in_tx, in_rx) = tokio::sync::mpsc::channel::<String>(64);
             let task = tokio::spawn(crate::serve_connection(service, out_tx, in_rx));
             let (mut sink, mut source) = socket.split();
-            let mut check_revocation = tokio::time::interval(Duration::from_secs(5));
+            let mut check = tokio::time::interval(CHECK_EVERY);
+            // A long write holds these up; they must not then fire in a burst.
+            check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut silent = 0;
             loop {
                 tokio::select! {
-                    _ = check_revocation.tick() => {
+                    // The phone reconnects to the engine that replaced this one.
+                    _ = engine.closed() => break,
+                    _ = check.tick() => {
                         if let Credential::Device(token) = &credential && !store.authorized(token) { break; }
+                        silent += 1;
+                        if silent > SILENT_CHECKS || sink.send(Message::Ping(Vec::new())).await.is_err() { break; }
                     }
-                    message = source.next() => match message {
+                    message = source.next() => { silent = 0; match message {
                         Some(Ok(Message::Text(text))) => if in_tx.send(text).await.is_err() { break; },
                         Some(Ok(Message::Ping(bytes))) => if sink.send(Message::Pong(bytes)).await.is_err() { break; },
                         Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                         _ => {}
-                    },
+                    } },
                     text = out_rx.recv() => match text {
                         Some(text) => if sink.send(Message::Text(text)).await.is_err() { break; },
                         None => break,
@@ -436,6 +455,67 @@ mod tests {
                 _ => panic!("Gateway forwarded an unauthorized method: {method}"),
             }
         }
+    }
+
+    /// A gateway over a fake engine, with one paired phone's authorization.
+    async fn gateway(dir: &Path) -> (String, String, [tokio::task::JoinHandle<()>; 2]) {
+        let store = RemoteStore::open(dir.into()).unwrap();
+        let ipc = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ipc_url = format!("ws://{}", ipc.local_addr().unwrap());
+        let ipc_dir = dir.join("engine");
+        let token = crate::ipc_auth::issue_token(&ipc_dir).unwrap();
+        let engine = tokio::spawn(crate::serve_ws_listener(ipc, Arc::new(FakeEngine), token));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/rpc", listener.local_addr().unwrap());
+        let (_, token) = store
+            .redeem(&store.pairing_key().unwrap(), "Phone")
+            .unwrap();
+        let server = tokio::spawn(async move {
+            let _ = serve_with_data_dir(listener, ipc_url, store, Some(ipc_dir)).await;
+        });
+        (url, format!("Bearer {token}"), [engine, server])
+    }
+
+    #[tokio::test]
+    async fn a_vanished_phone_is_dropped_and_a_quiet_one_is_kept() {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let dir = tempfile::tempdir().unwrap();
+        let (url, bearer, tasks) = gateway(dir.path()).await;
+        // Listens to a chat where nothing happens; its socket answers pings.
+        let quiet = crate::connect_ws_authorized(&url, Some(&bearer))
+            .await
+            .unwrap();
+        let mut stream = quiet
+            .subscribe_scoped(methods::DIRECT_SESSION, json!({}))
+            .await
+            .unwrap();
+        assert!(stream.recv().await.is_some());
+        // Never reads its socket again, as after a network switch.
+        let mut request = url.into_client_request().unwrap();
+        request
+            .headers_mut()
+            .insert("authorization", bearer.parse().unwrap());
+        let (mut vanished, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        let limit = CHECK_EVERY * (SILENT_CHECKS + 5);
+        tokio::time::sleep(limit).await;
+        let end = async {
+            while let Some(Ok(message)) = vanished.next().await {
+                if message.is_close() {
+                    return;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(1), end)
+            .await
+            .expect("still held open");
+        assert!(quiet.call(methods::LIST_MODELS, json!({})).await.is_ok());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), stream.recv())
+                .await
+                .is_err(),
+            "a quiet stream stays open"
+        );
+        tasks.iter().for_each(|task| task.abort());
     }
 
     #[tokio::test]

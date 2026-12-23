@@ -10,6 +10,7 @@ local Branches=require("./branches")
 local SyncCounts=require("./sync_counts")
 local fm=require("./fork_motion")
 local GroupedMenu = require("./grouped_menu")
+local Problems = require("./problems")
 
 local SCOPES = { "working", "branch", "turn" }
 local SCOPE_ICON: { [string]: string } = { working = "pen", branch = "git-branch", turn = "chat-round-line" }
@@ -134,6 +135,7 @@ return function(zeron: any, Repo: any, words: any)
 		})
 	end
 
+	local problems = Problems(zeron, words)
 	return ui.component(function(props: { tab: any, view: string, panel: any? }): Node
 		-- Restored tabs should not start a checkout watcher for a disabled view.
 		if props.view == "history" and not Repo.HISTORY then
@@ -193,6 +195,7 @@ return function(zeron: any, Repo: any, words: any)
 					base_chip(m, scope_wrapped),
 				}
 				else ui.div {},
+			problems(m, view),
 			-- (Linux fork) The branch takes only the room left over: a long
 			-- name fades instead of pushing the scope and controls.
 			ui.row {

@@ -1021,13 +1021,12 @@ return function(props: Props): Node
 			end,
 			ui.div {
 				absolute = true,
-				left = function(): number
-					return ui.raw(seam.REACH - gap_before:get() / 2, "the gap, in the seam's reach")
-				end,
+				-- (Flush columns leave no gap to light, as upstream's cards do:
+				-- the hairline between them lights, as the chat list's.)
+				left = ui.raw(seam.REACH - 1, "the hairline, in the seam's reach"),
 				top = 0,
 				bottom = 0,
-				w = gap_before,
-				rounded = "$radius.full",
+				w = ui.raw(2, "the hairline, lit"),
 				pointer_events = "none",
 				bg = "$border.strong",
 				opacity = seam.lit(function(): boolean

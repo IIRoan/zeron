@@ -4644,7 +4644,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 					bottom = 0,
 					overflow = "hidden",
 					bg = "$zeron.sidebar.tint",
-					border_sides = { 1, 0, 0, 0 },
+					border_sides = { 0, 0, 0, 1 },
 					border_color = "$border",
 					pt = top_prop,
 					ui.column(body),
@@ -4699,7 +4699,6 @@ fn layer(input:LayerInput)->vec4<f32> {
 			return root
 		end
 		local gap = (ui.theme.get("zeron.inset.gap") :: number?) or 4
-		local card_top = top_prop
 		return ui.div {
 			relative = true,
 			w = card_w,
@@ -4712,15 +4711,15 @@ fn layer(input:LayerInput)->vec4<f32> {
 			ui.div {
 				absolute = true,
 				left = ui.raw(-gap, "the gap beside it"),
-				top = card_top,
-				bottom = 5,
+				top = 0,
+				bottom = 0,
 				w = gap,
 				rounded = "$radius.full",
 				pointer_events = "none",
 				bg = "$border.strong",
 				opacity = edge_lit,
 			},
-			edge_handle(gap, card_top, 5),
+			edge_handle(gap, 0, 0),
 		}
 	end
 end)

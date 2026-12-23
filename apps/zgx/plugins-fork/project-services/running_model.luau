@@ -4,6 +4,9 @@
 return function(zeron: any, Model: any)
     local m: any = {rows=ui.state("services.running.rows",{} :: any),
         errors=ui.state("services.running.errors",{} :: any),
+        -- A stop that failed, until dismissed or another stop: the next
+        -- read (`errors`) doesn't answer it.
+        stop_error=ui.state("services.running.stop_error",""),
         pending=ui.state("services.running.pending",{} :: any),
         loaded=ui.state("services.running.loaded",false)}
     local loading: {[string]: boolean}={}
@@ -15,9 +18,10 @@ return function(zeron: any, Model: any)
         local current=Model.context(nil,context.project)
         return current~=nil and current.scope.device==context.scope.device and current.root==context.root
     end
-    local function refresh(context: any)
+    local function refresh(context: any, pressed: number?)
         local id=context.project
         if loading[id] then return end
+        if pressed then set(m.errors,id,nil) end
         loading[id]=true
         local epoch=epochs[id] or 0
         local function current(): boolean
@@ -30,10 +34,11 @@ return function(zeron: any, Model: any)
             set(m.rows,id,{context=context,services=rows})
             set(m.errors,id,nil)
         end,function(err: any)
-            if current() then set(m.errors,id,`{context.name}: {Model.message(err)}`) end
+            if current() then m.refresh_failed=pressed;set(m.errors,id,`{context.name}: {Model.message(err)}`) end
         end)
     end
-    function m.refresh()
+    function m.refresh(manual: boolean?)
+        local pressed = if manual == true then os.time() else nil
         local projects=zeron.projects()
         for id in projects do
             local entry=m.rows:peek()[id]
@@ -43,7 +48,7 @@ return function(zeron: any, Model: any)
         for id in m.errors:peek() do if not projects[id] then set(m.errors,id,nil) end end
         for id in projects do
             local context=Model.context(nil,id)
-            if context then refresh(context) end
+            if context then refresh(context,pressed) end
         end
         if next(projects)==nil then m.loaded:set(true) end
     end
@@ -82,7 +87,7 @@ return function(zeron: any, Model: any)
         if not terminal or m.pending:peek()[terminal] then return end
         local id=context.project
         epochs[id]=(epochs[id] or 0)+1
-        set(m.pending,terminal,true);set(m.errors,id,nil)
+        set(m.pending,terminal,true);m.stop_error:set("")
         zeron.workbench("StopActiveProjectService",context,{terminalId=terminal}):after(function(_rows: any)
             epochs[id]=(epochs[id] or 0)+1
             local entry=m.rows:peek()[id]
@@ -97,7 +102,7 @@ return function(zeron: any, Model: any)
             refresh(context)
         end,function(err: any)
             epochs[id]=(epochs[id] or 0)+1
-            set(m.pending,terminal,nil);set(m.errors,id,`{context.name}: {Model.message(err)}`)
+            set(m.pending,terminal,nil);m.stop_error:set(`{context.name}: {Model.message(err)}`)
         end)
     end
     function m.stop_group(group: any)
