@@ -186,6 +186,8 @@ pub(crate) fn mcp_executable() -> Option<PathBuf> {
 
 #[cfg(unix)]
 const UNIX_SHIM_HEADER: &str = "#!/bin/sh\n# zeron-managed-cli-shim\n";
+#[cfg(unix)]
+const GIT_SHIM: &str = include_str!("git-shim.sh");
 #[cfg(any(windows, test))]
 const WINDOWS_CMD_HEADER: &str = "@echo off\r\n@rem zeron-managed-cli-shim\r\n";
 #[cfg(any(windows, test))]
@@ -196,6 +198,82 @@ const WINDOWS_EXE_MARKER_V1_HEADER: &str = "zeron-managed-exe-v1\n";
 pub(crate) fn ensure_cli_shim(data_dir: &Path) -> Option<PathBuf> {
     let exe = mcp_executable()?;
     install_cli_shim_for(data_dir, &exe)
+}
+
+/// Writes one of Zeron's scripts into the shim folder. Replaces only a file it
+/// wrote itself; the caller holds the install lock.
+#[cfg(unix)]
+fn write_unix_shim(bin_dir: &Path, name: &str, content: &str) -> bool {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    let shim = bin_dir.join(name);
+
+    match std::fs::symlink_metadata(&shim) {
+        Ok(meta) => {
+            if !meta.file_type().is_file() {
+                tracing::warn!(
+                    path = %shim.display(),
+                    "refusing to overwrite non-regular file at Zeron CLI shim path"
+                );
+                return false;
+            }
+            let existing = match std::fs::read_to_string(&shim) {
+                Ok(s) => s,
+                Err(err) => {
+                    tracing::warn!(path = %shim.display(), error = %err, "refusing to overwrite unreadable Zeron CLI shim");
+                    return false;
+                }
+            };
+            if !existing.starts_with(UNIX_SHIM_HEADER) {
+                tracing::warn!(
+                    path = %shim.display(),
+                    "refusing to overwrite unrecognized file at Zeron CLI shim path"
+                );
+                return false;
+            }
+            if existing == content {
+                let _ = std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700));
+                return true;
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => {
+            tracing::warn!(path = %shim.display(), error = %err, "could not inspect Zeron CLI shim");
+            return false;
+        }
+    }
+
+    let nonce = uuid::Uuid::new_v4().simple();
+    let tmp = bin_dir.join(format!(".zeron-shim-{}-{nonce}.tmp", std::process::id()));
+    let mut file = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o700)
+        .open(&tmp)
+    {
+        Ok(f) => f,
+        Err(err) => {
+            tracing::warn!(error = %err, "could not create Zeron CLI shim temp file");
+            return false;
+        }
+    };
+    if let Err(err) = file
+        .write_all(content.as_bytes())
+        .and_then(|()| file.sync_all())
+    {
+        drop(file);
+        let _ = std::fs::remove_file(&tmp);
+        tracing::warn!(error = %err, "could not write Zeron CLI shim");
+        return false;
+    }
+    drop(file);
+    if let Err(err) = std::fs::rename(&tmp, &shim) {
+        let _ = std::fs::remove_file(&tmp);
+        tracing::warn!(error = %err, "could not install Zeron CLI shim");
+        return false;
+    }
+    true
 }
 
 fn install_cli_shim_for(data_dir: &Path, exe: &Path) -> Option<PathBuf> {
@@ -237,9 +315,6 @@ fn install_cli_shim_for(data_dir: &Path, exe: &Path) -> Option<PathBuf> {
 
     #[cfg(unix)]
     {
-        use std::io::Write;
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-
         let _install_lock = acquire_shim_install_lock(&bin_dir)?;
 
         let exe_str = exe.to_str()?;
@@ -249,69 +324,12 @@ fn install_cli_shim_for(data_dir: &Path, exe: &Path) -> Option<PathBuf> {
         }
         let escaped = exe_str.replace('\'', "'\\''");
         let content = format!("{UNIX_SHIM_HEADER}exec '{escaped}' \"$@\"\n");
-        let shim = bin_dir.join("zeron");
-
-        match std::fs::symlink_metadata(&shim) {
-            Ok(meta) => {
-                if !meta.file_type().is_file() {
-                    tracing::warn!(
-                        path = %shim.display(),
-                        "refusing to overwrite non-regular file at Zeron CLI shim path"
-                    );
-                    return None;
-                }
-                let existing = match std::fs::read_to_string(&shim) {
-                    Ok(s) => s,
-                    Err(err) => {
-                        tracing::warn!(path = %shim.display(), error = %err, "refusing to overwrite unreadable Zeron CLI shim");
-                        return None;
-                    }
-                };
-                if !existing.starts_with(UNIX_SHIM_HEADER) {
-                    tracing::warn!(
-                        path = %shim.display(),
-                        "refusing to overwrite unrecognized file at Zeron CLI shim path"
-                    );
-                    return None;
-                }
-                if existing == content {
-                    let _ = std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700));
-                    return Some(bin_dir);
-                }
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => {
-                tracing::warn!(path = %shim.display(), error = %err, "could not inspect Zeron CLI shim");
-                return None;
-            }
-        }
-
-        let nonce = uuid::Uuid::new_v4().simple();
-        let tmp = bin_dir.join(format!(".zeron-shim-{}-{nonce}.tmp", std::process::id()));
-        let mut file = match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o700)
-            .open(&tmp)
-        {
-            Ok(f) => f,
-            Err(err) => {
-                tracing::warn!(error = %err, "could not create Zeron CLI shim temp file");
-                return None;
-            }
-        };
-        if let Err(err) = file.write_all(content.as_bytes()).and_then(|()| file.sync_all()) {
-            drop(file);
-            let _ = std::fs::remove_file(&tmp);
-            tracing::warn!(error = %err, "could not write Zeron CLI shim");
+        if !write_unix_shim(&bin_dir, "zeron", &content) {
             return None;
         }
-        drop(file);
-        if let Err(err) = std::fs::rename(&tmp, &shim) {
-            let _ = std::fs::remove_file(&tmp);
-            tracing::warn!(error = %err, "could not install Zeron CLI shim");
-            return None;
-        }
+        // Agents' `git`, first on their PATH. Without it they still have the
+        // instruction to use `worktree_create`.
+        write_unix_shim(&bin_dir, "git", GIT_SHIM);
     }
 
     #[cfg(windows)]
@@ -1732,6 +1750,133 @@ mod tests {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_git_shim_refuses_only_agents_worktrees_in_zeron_projects() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let (project, other) = (base.join("my project"), base.join("other"));
+        let real = std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .unwrap();
+        // Lists the one project, as `zeron tool call list_projects` does, which
+        // also reads arguments from an open stdin: it must not get the agent's.
+        let zeron = base.join("zeron-engine");
+        std::fs::write(
+            &zeron,
+            format!(
+                "#!/bin/sh\nread -r _ && exit 1\n[ \"$*\" = 'tool call list_projects' ] && printf '%s\\n' '      \"path\": \"{}\"'\n",
+                project.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&zeron, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .unwrap();
+        // Two installs, one of them twice on PATH: neither calls the other forever.
+        let first = install_cli_shim_for(&base.join("one"), &zeron).unwrap();
+        let second = install_cli_shim_for(&base.join("two"), &zeron).unwrap();
+        let path = std::env::join_paths(
+            [&first, &second, &first]
+                .into_iter()
+                .cloned()
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        let git = |cwd: &Path, env: &[(&str, &str)], args: &[&str]| {
+            std::process::Command::new(first.join("git"))
+                .args([
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .current_dir(cwd)
+                .stdin(std::fs::File::open(first.join("zeron")).unwrap())
+                .env("PATH", &path)
+                .env_remove("ZERON_RUN_FILE")
+                .env_remove("ZERON_ALLOW_GIT_WORKTREE")
+                .envs(env.iter().copied())
+                .output()
+                .unwrap()
+        };
+        assert_eq!(git(&base, &[], &["--version"]).stdout, real.stdout);
+        for repo in [&project, &other] {
+            std::fs::create_dir(repo).unwrap();
+            assert!(
+                git(repo, &[], &["init", "-q", "-b", "main"])
+                    .status
+                    .success()
+            );
+            let commit = [
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "two  words * \"quoted\"",
+            ];
+            assert!(git(repo, &[], &commit).status.success());
+        }
+        let subject = git(&project, &[], &["log", "-1", "--format=%s"]).stdout;
+        assert_eq!(subject, b"two  words * \"quoted\"\n");
+
+        let agent = [("ZERON_RUN_FILE", "run")];
+        let add = |name: &str| {
+            ["worktree", "add", "-q", "--detach"]
+                .map(str::to_owned)
+                .into_iter()
+                .chain([format!("../{name}")])
+                .collect::<Vec<_>>()
+        };
+        let run = |cwd: &Path, env: &[(&str, &str)], before: &[&str], name: &str| {
+            let add = add(name);
+            let args: Vec<&str> = before
+                .iter()
+                .copied()
+                .chain(add.iter().map(String::as_str))
+                .collect();
+            let output = git(cwd, env, &args);
+            assert_eq!(output.status.success(), base.join(name).exists());
+            (
+                output.status.success(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            )
+        };
+        let (ok, message) = run(&project, &agent, &[], "refused");
+        assert!(!ok && message.contains("worktree_create"), "{message}");
+        // Agents told about the override used it at once.
+        assert!(!message.contains("ZERON_ALLOW"), "{message}");
+        assert!(
+            message.contains(&project.display().to_string()),
+            "{message}"
+        );
+        assert!(!run(&other, &agent, &["-C", "../my project"], "refused").0);
+        // The person, an explicit request, and repositories that aren't projects.
+        assert!(run(&project, &[], &[], "by-person").0);
+        assert!(
+            run(
+                &project,
+                &[agent[0], ("ZERON_ALLOW_GIT_WORKTREE", "1")],
+                &[],
+                "asked-for"
+            )
+            .0
+        );
+        assert!(run(&other, &agent, &[], "elsewhere").0);
+        // Claude Code's own checkout for an isolated subagent.
+        assert!(run(&project, &agent, &[], "my project/.claude/worktrees/agent-1").0);
+        // From a worktree of the project it's still the project.
+        assert!(!run(&base.join("asked-for"), &agent, &[], "refused").0);
+        assert!(
+            git(&project, &agent, &["worktree", "remove", "../asked-for"])
+                .status
+                .success()
+        );
     }
 
     #[cfg(unix)]

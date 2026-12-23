@@ -240,6 +240,9 @@ struct CreateWorktreeParams {
     branch: String,
     #[serde(default)]
     space_id: Option<String>,
+    /// Detached and without setup ([`Repos::create_temporary_worktree`]).
+    #[serde(default)]
+    temporary: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -5777,7 +5780,7 @@ impl RpcService for EngineRpc {
             }
             methods::CREATE_WORKTREE | methods::CREATE_CHAT_WORKTREE => {
                 let p: CreateWorktreeParams = if method == methods::CREATE_CHAT_WORKTREE {
-                    self.chat_worktree_create_params(params)?
+                    self.chat_worktree_create_params(params).await?
                 } else {
                     parse_params(params)?
                 };
@@ -5794,15 +5797,19 @@ impl RpcService for EngineRpc {
                                 "Worktree repository does not match project space".into(),
                             ));
                         }
-                        Some((space, space_root))
+                        (!p.temporary).then_some((space, space_root))
                     }
                     None => None,
                 };
-                let worktree = self
-                    .repos
-                    .create_worktree(std::path::Path::new(&p.repo_path), &p.branch)
-                    .await
-                    .map_err(|e| RpcError::Failed(e.to_string()))?;
+                let repo_path = std::path::Path::new(&p.repo_path);
+                let worktree = if p.temporary {
+                    self.repos
+                        .create_temporary_worktree(repo_path, &p.branch)
+                        .await
+                } else {
+                    self.repos.create_worktree(repo_path, &p.branch).await
+                }
+                .map_err(|e| RpcError::Failed(e.to_string()))?;
                 let mut outcome = CreateWorktreeOutcome {
                     worktree,
                     setup_action: None,

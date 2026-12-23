@@ -1242,14 +1242,26 @@ impl Repos {
         Ok(out.trim().to_string())
     }
 
-    pub async fn create_worktree(
+    /// The commit `rev` names in one checkout (`HEAD` differs per worktree).
+    pub async fn commit_in(&self, checkout: &Path, rev: &str) -> Result<String, EngineError> {
+        self.git(
+            &[
+                "rev-parse",
+                "--verify",
+                "--end-of-options",
+                &format!("{rev}^{{commit}}"),
+            ],
+            Some(checkout),
+        )
+        .await
+    }
+
+    /// An unused worktree name and the managed folder it goes in.
+    async fn allocate_worktree(
         &self,
         repo_path: &Path,
-        branch: &str,
-    ) -> Result<Worktree, EngineError> {
-        let settings = self.inner.worktree_settings.defaults(repo_path)?;
-        let settings = crate::worktree_settings::normalize(settings)?;
-        let prefix = settings.branch_prefix.clone();
+        prefix: &str,
+    ) -> Result<(PathBuf, String), EngineError> {
         let repo_name = repo_path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -1306,10 +1318,46 @@ impl Repos {
         }
         let name =
             name.ok_or_else(|| EngineError::Other("Could not allocate a worktree name".into()))?;
-        let path = base.join(&name);
         #[cfg(windows)]
-        validate_windows_worktree_path(&path.to_string_lossy())?;
+        validate_windows_worktree_path(&base.join(&name).to_string_lossy())?;
         std::fs::create_dir_all(&base)?;
+        Ok((base, name))
+    }
+
+    /// A checkout of `base` for a build or a look: in the managed folder, on no
+    /// branch, and without the project's setup or saved worktree settings.
+    pub async fn create_temporary_worktree(
+        &self,
+        repo_path: &Path,
+        base: &str,
+    ) -> Result<Worktree, EngineError> {
+        let (folder, name) = self.allocate_worktree(repo_path, "").await?;
+        let path = folder.join(&name);
+        self.git(
+            &["worktree", "add", "--detach", &path.to_string_lossy(), base],
+            Some(repo_path),
+        )
+        .await?;
+        let checkout = self.checkout_identity(&path).await?;
+        Ok(Worktree {
+            repo_path: repo_path.to_string_lossy().to_string(),
+            path: path.to_string_lossy().to_string(),
+            branch: String::new(),
+            name,
+            checkout_id: Some(checkout.id),
+        })
+    }
+
+    pub async fn create_worktree(
+        &self,
+        repo_path: &Path,
+        branch: &str,
+    ) -> Result<Worktree, EngineError> {
+        let settings = self.inner.worktree_settings.defaults(repo_path)?;
+        let settings = crate::worktree_settings::normalize(settings)?;
+        let prefix = settings.branch_prefix.clone();
+        let (base, name) = self.allocate_worktree(repo_path, &prefix).await?;
+        let path = base.join(&name);
         let branch_name = format!("{prefix}{name}");
         if settings.create_command.trim().is_empty() {
             #[cfg(windows)]

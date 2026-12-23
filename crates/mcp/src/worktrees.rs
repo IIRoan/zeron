@@ -34,8 +34,12 @@ pub fn catalog() -> Vec<ToolDef> {
     vec![
         ToolDef {
             name: CREATE,
-            description: "Create a managed worktree for this chat's project using Zeron's folder, branch prefix and setup workflow. Pass a local base ref such as origin/main. HEAD means the main project folder's HEAD. Check setupError and setupAction before relying on setup. Use the returned projectId as project, path as cwd and branch as branch in create_chat. Requires full access outside read-only or plan mode.",
-            input_schema: json!({"type":"object","properties":{"base":{"type":"string","minLength":1}},"required":["base"],"additionalProperties":false}),
+            description: "Create a managed worktree for this chat's project using Zeron's folder, branch prefix and setup workflow. Use it instead of `git worktree add` or cloning the project. Pass a local base ref such as origin/main; HEAD is this chat's own checkout. temporary makes a quick checkout to build, compare or review: no branch and no setup; run `git worktree remove` on its path when done. project picks another project on this device. Check setupError and setupAction before relying on setup. Use the returned projectId as project, path as cwd and branch as branch in create_chat. Requires full access outside read-only or plan mode.",
+            input_schema: json!({"type":"object","properties":{
+                "base":{"type":"string","minLength":1,"description":"Local base ref, e.g. origin/main. HEAD is this chat's checkout, or another project's main folder."},
+                "temporary":{"type":"boolean","description":"A detached checkout without a branch, dependencies or setup."},
+                "project":{"type":"string","minLength":1,"description":"Another project's id, name or path. Defaults to this chat's project."}
+            },"required":["base"],"additionalProperties":false}),
         },
         ToolDef {
             name: GET,
@@ -62,14 +66,25 @@ pub async fn call(zeron: &Zeron, name: &str, args: Value) -> anyhow::Result<Valu
         .clone();
     let (method, request) = if name == CREATE {
         let base = args.remove("base").context("base is required")?;
+        let temporary = args.remove("temporary").unwrap_or(json!(false));
+        let project = args.remove("project");
         ensure!(
-            args.is_empty() && base.is_string(),
-            "Pass only a Git base ref"
+            args.is_empty() && base.is_string() && temporary.is_boolean(),
+            "Pass a Git base ref, and optionally temporary (true or false) and project"
         );
-        (
-            methods::CREATE_CHAT_WORKTREE,
-            json!({"chatId":chat_id,"base":base}),
-        )
+        let mut request = json!({"chatId":chat_id,"base":base});
+        if temporary == json!(true) {
+            request["temporary"] = temporary;
+        }
+        if let Some(project) = project {
+            let key = project
+                .as_str()
+                .context("project must be an id, name or path")?;
+            let device = zeron.origin().device_id.clone();
+            let (space, _) = zeron.resolve_target(Some(key), device.as_deref()).await?;
+            request["spaceId"] = json!(space.context("Project not found")?.id);
+        }
+        (methods::CREATE_CHAT_WORKTREE, request)
     } else if name == UPDATE {
         let scope = args.remove("scope").context("scope is required")?;
         let reset = args.remove("reset").unwrap_or(json!(false));
@@ -182,7 +197,24 @@ mod tests {
             )
             .await
             .unwrap();
+        for args in [
+            json!({"base":"main","temporary":"yes"}),
+            json!({"base":"main","project":7}),
+            json!({"base":"main","detach":true}),
+        ] {
+            assert!(agent.call(CREATE, args).await.is_err());
+        }
+        agent.call(CREATE, json!({"base":"main"})).await.unwrap();
+        agent
+            .call(CREATE, json!({"base":"HEAD","temporary":true}))
+            .await
+            .unwrap();
         let sent = engine.sent.lock().unwrap();
+        assert_eq!(sent[2].1, json!({"chatId":"agent","base":"main"}));
+        assert_eq!(
+            sent[3].1,
+            json!({"chatId":"agent","base":"HEAD","temporary":true})
+        );
         assert_eq!(
             sent[0],
             (

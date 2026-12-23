@@ -50,7 +50,17 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 fn request(cwd: &Path) -> RunRequest {
-    serde_json::from_value(json!({"prompt": "hi", "cwd": cwd, "sandbox": "workspace-write", "mcp": {"name": "zeron", "command": "/usr/bin/zeron", "args": ["mcp"]}})).unwrap()
+    let mut request: RunRequest =
+        serde_json::from_value(json!({"prompt": "hi", "cwd": cwd, "sandbox": "workspace-write"}))
+            .unwrap();
+    // Never on the wire, so it can't come from the JSON above.
+    request.mcp = Some(
+        serde_json::from_value(
+            json!({"name": "zeron", "command": "/usr/bin/zeron", "args": ["mcp"]}),
+        )
+        .unwrap(),
+    );
+    request
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -327,6 +337,10 @@ async fn a_sandboxed_project_never_runs_on_the_host_and_its_agents_stay_inside()
         (
             methods::QUEUE_MESSAGE,
             json!({"chatId": "outside", "text": "run this on the host"}),
+        ),
+        (
+            methods::CREATE_CHAT_WORKTREE,
+            json!({"chatId": "inside", "base": "main", "spaceId": "elsewhere"}),
         ),
         (
             methods::EDIT_CHAT_SERVICE,
