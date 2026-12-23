@@ -10,6 +10,7 @@ local ContextMenu = require("./ui/context_menu")
 local TextField = require("@ds/text_field")
 local fm = require("./fork_motion")
 local Dialog = require("@ds/dialog")
+local Notice = require("./fork_notice")
 
 return function(zeron: any, Model: any, Running: any?)
     Running = Running or require("./running")(zeron,Model)
@@ -57,6 +58,12 @@ return function(zeron: any, Model: any, Running: any?)
             if run and (run.status=="failed" or run.readiness=="notReady") then return "$danger" end
             if m.service_busy(id) then return "$warning" end
             return if Model.known_up(run) then "$success" else "$text.tertiary"
+        end
+        -- (Words are quiet beside their dot, which has the colour; a
+        -- failure's are red too.)
+        local function label_ink(id: string): string
+            local tone=ink(id)
+            return if tone=="$danger" then tone else "$text.tertiary"
         end
         local function dot(id: string): Node
             return ui.div {w=10,h=10,shrink=0,items="center",justify="center",aria_hidden=true,
@@ -117,7 +124,7 @@ return function(zeron: any, Model: any, Running: any?)
                                             dot(service.id),FadeText {service.name,literal=true,grow=1,weight="$font.weight.medium",text_size="$font.size.sm"},
                                             if Model.database(service) then ui.text {"Shared",text_size="$font.size.xs",color="$text.tertiary"} else nil},
                                         ui.row {w_full=true,items="center",gap="$space.2",pl=ui.raw(18,"align status with the service name"),
-                                            ui.text {function() return m.service_label(service.id) end,color=function() return ink(service.id) end,text_size="$font.size.xs"},
+                                            ui.text {function() return m.service_label(service.id) end,color=function() return label_ink(service.id) end,text_size="$font.size.xs"},
                                             if wide then FadeText {service.command,literal=true,grow=1,font="$font.mono",text_size="$font.size.xs",color="$text.tertiary"} else nil}}})}
                         end),
                         fm.show(function() return #visible:get()==0 end,ui.text {"No matching services",px="$space.2",py="$space.3",wrap=true,color="$text.tertiary",text_size="$font.size.sm"})}}}
@@ -128,7 +135,17 @@ return function(zeron: any, Model: any, Running: any?)
                 ui.row {id="service-output-toolbar",w_full=true,h=40,shrink=0,px="$space.3",gap="$space.2",items="center",border_sides={0,0,1,0},border_color="$border.subtle",
                     Icon {name="terminal",size=14,color="$text.tertiary"},
                     FadeText {function() local s=m.selected_service();return if s then s.name else "Output" end,grow=1,weight="$font.weight.medium",text_size="$font.size.sm"},
-                    ui.text {function() return m.service_label(m.selected:get()) end,text_size="$font.size.xs",color=function() return ink(m.selected:get()) end},
+                    -- What the engine says of the run (why it failed, a readiness
+                    -- check's answer). The stopped view says it itself.
+                    Notice {id="service-run-message",items=function()
+                        local run=selected_run()
+                        if terminal:get()==nil or not run or (run.message or "")=="" then return {} end
+                        local tone=ink(m.selected:get())
+                        return {{title=m.service_label(m.selected:get()),body=run.message,
+                            tone=if tone=="$danger" then "danger" elseif tone=="$warning" then "warning" else "neutral"}}
+                    end},
+                    ui.show(function() return terminal:get()~=nil end,
+                        ui.text {function() return m.service_label(m.selected:get()) end,text_size="$font.size.xs",color=function() return label_ink(m.selected:get()) end}),
                     Button {function() return if m.going(m.selected:get()) then "Stop" else "Start" end,size="xs",tone="secondary",
                         busy=function() local id=m.selected:get();return m.pending:get()["*"]~=nil or (m.pending:get()[id]~=nil and not m.can_stop(id)) end,
                         disabled=function() local id=m.selected:get();return id=="" or (m.busy(id) and not m.can_stop(id)) end,
@@ -138,13 +155,6 @@ return function(zeron: any, Model: any, Running: any?)
                     IconButton {icon="settings",label="Selected service settings",size="sm",disabled=function() return m.selected:get()=="" end,
                         on_click=function() local s=m.selected_service();if s then edit(if Model.database(s) then "databases" else "services") end end},
                 }),
-                -- What the engine says of the run (why it failed, a readiness
-                -- check's answer) above its output, as the old app's line under
-                -- the output heading. (The stopped view says it itself.)
-                fm.show(function() local run=selected_run();return terminal:get()~=nil and run~=nil and (run.message or "")~="" end,
-                    ui.text {function() local run=selected_run();return if run then run.message or "" else "" end,
-                        id="service-run-message",w_full=true,px="$space.3",py="$space.2",wrap=true,text_size="$font.size.xs",
-                        color=function() return ink(m.selected:get()) end}),
                 ui.presence(function()
                     local snapshot=m.snapshot:get()
                     if not snapshot then return if m.error:get()=="" then "loading" else "failed" end
@@ -185,6 +195,11 @@ return function(zeron: any, Model: any, Running: any?)
             ui.row {id="services-toolbar",w_full=true,h=40,shrink=0,px="$space.3",gap="$space.2",items="center",border_sides={0,0,1,0},border_color="$border.subtle",
                 ui.text {"Services",weight="$font.weight.semibold",text_size="$font.size.sm"},
                 ui.div {grow=1,min_w=0,ui.show(function() return (box.width or 0)>=520 end,FadeText {p.context.name,literal=true,w_full=true,text_size="$font.size.xs",color="$text.secondary"})},
+                Notice {id="services-problem",items=function()
+                    return if m.snapshot:get() then Project.problem(m,"Couldn't change the services","Couldn't refresh the services") else {}
+                end,
+                    -- (The editor over this says its own.)
+                    eager=function() return m.asked() and not m.editor:get() end,since=function() return m.began end},
                 ui.show(function() return (box.width or 0)>=650 end,ui.text {function()
                     local snapshot=m.snapshot:get();if not snapshot or #snapshot.config.services==0 then return "" end
                     local active=0;for _,run in snapshot.runs do if Model.active(run) then active+=1 end end
@@ -213,7 +228,6 @@ return function(zeron: any, Model: any, Running: any?)
             -- (No "running in another checkout" banner: selecting a chat hands
             -- the services to its checkout (init.luau), and the engine's
             -- snapshot names the checkout asked about, never another.)
-            Project.problem(function() return if m.snapshot:get() then m.error:get() else "" end,true),
             ui.presence(function() return if (box.width or 0)>=580 then "wide" else "narrow" end,function(kind: string): Node
                 return (if kind=="wide" then ui.row else ui.column) {w_full=true,grow=1,min_h=0,
                     ui.show(function() local s=m.snapshot:get();return s~=nil and #s.config.services>0 end,service_list(kind=="wide")),output()}

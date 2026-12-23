@@ -52,6 +52,21 @@ return function(zeron: any)
 		return `Failed · exit code {result.exitCode}`
 	end
 
+	-- Its ports not all connected, as a notice says it (fork_notice).
+	function M.tunnel_problem(m: any): any?
+		local r = m.reply:get()
+		local said = r and r.vm and r.vm.tunnelError
+		if not said or said == "" then
+			return nil
+		end
+		return {
+			tone = "warning",
+			title = "Some ports aren't connected",
+			body = tostring(said),
+			action = if m.busy:get() == "" then { label = "Reconnect ports", on_click = function() m.control("start") end } else nil,
+		}
+	end
+
 	function M.create(context: any): any
 		local key = context.key
 		local m: any = {
@@ -81,6 +96,7 @@ return function(zeron: any)
 
 		local function begin(action: string): boolean
 			if m.busy:peek() ~= "" then return false end
+			m.began, m.quiet = os.time(), nil
 			m.busy:set(action)
 			m.invalidate()
 			m.error:set("")
@@ -228,7 +244,9 @@ return function(zeron: any)
 			end, function(err: any)
 				m.reading:set(false)
 				if started ~= revision then return end
-				m.error:set(Project.message(err))
+				-- (Read by itself as the VM comes up: not to be opened.)
+				m.quiet = Project.message(err)
+				m.error:set(m.quiet)
 			end)
 		end
 

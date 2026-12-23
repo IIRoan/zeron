@@ -15,7 +15,7 @@ local Button = require("@ds/button")
 local TextField = require("@ds/text_field")
 local Text = require("@ds/text")
 local git = require("@ds/git")
-local banner = require("@ds/banner")
+local Notice = require("./fork_notice")
 
 -- Where a token is made: a classic one, its scopes ticked for pull requests
 -- in private repositories and the organizations you're in.
@@ -142,18 +142,27 @@ return function(zeron: any)
 					go()
 				end,
 			},
-			ui.show(function(): boolean
-				return failed:get() ~= nil
-			end, banner.Callout {
-				tone = "danger",
-				title = zeron.s("auth.failed"),
-				body = function(): string
-					return failed:get() or ""
-				end,
-			}),
 			ui.row {
 				w_full = true,
 				justify = "end",
+				items = "center",
+				gap = "$space.2",
+				Notice {
+					id = "pr-review-sign-in-problem",
+					items = function(): { Notice.Item }
+						local why = failed:get()
+						return if why
+							then { {
+								title = zeron.s("auth.failed"),
+								body = why,
+								dismiss = function()
+									failed:set(nil)
+								end,
+							} }
+							else {}
+					end,
+					eager = true,
+				},
 				Button {
 					function(): string
 						return zeron.s(if busy:get() then "auth.checking" else "auth.sign_in")

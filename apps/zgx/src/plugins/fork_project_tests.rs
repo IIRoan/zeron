@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use zgx_script::testing::TestApp;
 
-use super::{Calls, mount, shows};
+use super::{Calls, mount, sandbox_on, shows};
 
 /// `time` on both clocks: timers go by the test's own (a sixtieth of a
 /// second a frame), and a view's "how old is this reply" by the wall's.
@@ -337,4 +337,78 @@ fn a_slow_worktree_read_is_not_piled_on() {
     );
     run_for(&app, Duration::from_millis(6_500));
     assert_eq!(asked.get(), 1);
+}
+
+/// Every fork plugin's problems are said by the same control
+/// (plugins-fork/fork_notice.luau): the page stays where it is, a read in
+/// the background doesn't take the focus, and what was just pressed answers.
+#[test]
+fn a_problem_opens_for_a_press_not_a_poll_and_leaves_the_page_in_place() {
+    let refused = Rc::new(Cell::new(""));
+    let building = Rc::new(Cell::new(true));
+    let (said, busy) = (refused.clone(), building.clone());
+    let (mut app, calls) = mount("project-sandbox", "view", move |method, _| {
+        if said.get() == method {
+            return json!({ "refused": "The engine is away" });
+        }
+        let mut sandbox = sandbox_on();
+        sandbox["build"]["running"] = json!(busy.get());
+        sandbox
+    });
+    // (Closed, the panel stays built, hidden.)
+    let details = |a: &mut TestApp| {
+        a.tree().lines().any(|l| (l.contains("button \"Dismiss\"") || l.contains("button \"Try again\"")) && !l.ends_with("hidden"))
+    };
+    let place = |app: &mut TestApp, target: &str| {
+        let node = app.target(target).unwrap_or_else(|e| panic!("{e}: {}", app.tree()));
+        let b = app.ui.scene.borrow().bounds(node);
+        (b.x, b.y, b.width, b.height)
+    };
+    let row = "role:text \"zeron-sandbox-atlas\"";
+    assert!(app.wait_until(|a| shows(a, "zeron-sandbox-atlas")), "{}", app.tree());
+    app.frames(30);
+    let (at, settings) = (place(&mut app, row), place(&mut app, "role:button \"Settings\""));
+
+    // A poll fails while the build runs: the control only comes.
+    refused.set("GetProjectSandbox");
+    assert!(app.wait_until(|a| a.find("#sandbox-problem").is_some()), "{}", app.tree());
+    app.frames(30);
+    assert!(shows(&mut app, "The engine is away"), "it isn't announced: {}", app.tree());
+    assert!(!details(&mut app), "a poll took the focus: {}", app.tree());
+    assert_eq!((place(&mut app, row), place(&mut app, "role:button \"Settings\"")), (at, settings), "the page moved");
+
+    // By keyboard: open, close, open, try again.
+    app.click("#sandbox-problem");
+    app.frames(30);
+    assert!(details(&mut app), "{}", app.tree());
+    assert_eq!(place(&mut app, row), at, "its panel moved the page");
+    app.keys("Escape");
+    app.frames(30);
+    assert!(!details(&mut app), "{}", app.tree());
+    app.keys("Enter");
+    app.frames(30);
+    assert!(details(&mut app), "the focus didn't come back to it: {}", app.tree());
+    // Still away: the retry's answer opens too.
+    app.click("role:button \"Try again\"");
+    app.frames(5);
+    assert!(app.wait_until(|a| details(a)), "a failed retry said nothing: {}", app.tree());
+    app.frames(30);
+    refused.set("");
+    building.set(false);
+    let asked = count(&calls, "GetProjectSandbox", None);
+    app.click("role:button \"Try again\"");
+    assert!(app.wait_until(|a| a.find("#sandbox-problem").is_none()), "{}", app.tree());
+    assert!(count(&calls, "GetProjectSandbox", None) > asked);
+
+    // What was just pressed fails: it opens by itself, and is put away.
+    refused.set("SetProjectSandbox");
+    assert!(app.wait_until(|a| a.find("role:button \"Rebuild…\"").is_some()), "{}", app.tree());
+    app.frames(30);
+    app.click("role:button \"Rebuild…\"");
+    app.frames(30);
+    app.click("role:button \"Rebuild now\"");
+    assert!(app.wait_until(|a| details(a)), "a refused rebuild said nothing: {}", app.tree());
+    app.click("role:button \"Dismiss\"");
+    assert!(app.wait_until(|a| a.find("#sandbox-problem").is_none()), "{}", app.tree());
+    assert_eq!(app.error(), None);
 }

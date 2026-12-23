@@ -7,7 +7,6 @@ local Dialog=require("@ds/dialog").Dialog
 local Changes=require("./ui/git_changes")
 local FadeText=require("@ds/fade_text")
 local EmptyState=require("@ds/empty_state")
-local banner=require("@ds/banner")
 local FileIcon=require("@ds/file_icons")
 local git=require("./ui/git")
 local Icon=require("@ds/icon")
@@ -217,7 +216,7 @@ return function(zeron: any,Repo: any)
                         if last==key then git.paint(diff_cache,paint);diff_version:add(1) end
                     end,function(e: any) print(`git highlighting: {e}`) end)
                 end,function(e: any) print(`git diff sources: {e}`) end)
-            end,function(e: any) if last==key then w.error:set(tostring(e)) end end)
+            end,function(e: any) if last==key then w.fail_quietly(tostring(e)) end end)
         end)
         -- A conflict resolved with one side, asked first (the old app's
         -- words): rebasing, Git's current is the upstream rebased onto and
@@ -337,19 +336,20 @@ return function(zeron: any,Repo: any)
             },
             ui.row {class="git-branch-actions",w_full=true,provide={git_branch=branch_info},
                 zeron.slot("branch",{direction="row",gap="$space.1",items="center"})},
-            fm.show(function() return w.error:get()~="" end,banner.Callout {tone="danger",title="Git couldn't finish",body=function() return w.error:get() end,on_dismiss=function() w.error:set("") end}),
-            fm.show(function() local r=w.repo();return r~=nil and not r.complete end,banner.Callout {tone="warning",title="Repository status is incomplete",body="Refresh before changing files.",
-                action={label="Refresh",on_click=function() m.refresh(true) end}}),
             -- A clean tree says so, rather than an empty list and diff (the
             -- one fading into the other).
             ui.presence(function(): string?
                 local n=#row_list:get()
-                if n==0 then return if w.repo()~=nil then "clean" else nil end
+                if n==0 then return if w.repo()~=nil then "clean" elseif w.error:get()~="" then "failed" else nil end
                 return if n>MANY then "many" else "few"
             end,function(kind: string): Node
                 if kind=="clean" then return ui.column {id="git-fork-clean",w_full=true,grow=1,min_h=0,
                     EmptyState {icon="check-circle",title="No changes",size="sm",fill=true,
                         body=function() local r=w.repo();local s=r and r.git;return if s and s.branch then `{s.branch} matches its last commit.` else "The working tree matches its last commit." end},
+                } end
+                if kind=="failed" then return ui.column {id="git-fork-failed",w_full=true,grow=1,min_h=0,
+                    EmptyState {icon="git-branch",title="Couldn't read the working tree",size="sm",fill=true,body=function() return w.error:get() end,
+                        action={label=zeron.t("try_again"),on_click=function() w.error:set("");m.refresh(true) end}},
                 } end
                 local function file_row(row: any): Node
                         if not row.file then return ui.row {w_full=true,h=32,items="center",

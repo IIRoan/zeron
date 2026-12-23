@@ -48,26 +48,33 @@ function Project.showing(zeron: any, box: any): boolean
 	return zeron.window(true).shown and (box.width or 0) > 0 and (box.height or 0) > 0
 end
 
--- What went wrong, as Zeron's own views say it: the first line, then the
--- rest (a build's last lines). `edge`: a strip across a pane, not a card.
-function Project.problem(said: () -> string, edge: boolean?): Node
-	local fm = require("./fork_motion")
-	local Callout = require("@ds/banner").Callout
-	local last = ""
-	return fm.show(function() return said() ~= "" end, ui.presence(function()
-		-- (Kept while it fades.)
-		local now = said()
-		if now ~= "" then last = now end
-		return last
-	end, function(text: string): Node
-		local first, rest = string.match(text, "^([^\n]*)\n+(.*%S)")
-		return Callout {
-			tone = "danger",
-			title = first or text,
-			body = rest,
-			edge = edge,
-		}
-	end, { w_full = true }))
+-- What a model's error is to a notice (fork_notice). An action's (`title`)
+-- can be dismissed; a failed read's (`unread`) goes once a read succeeds,
+-- so it offers one now.
+function Project.problem(m: any, title: string, unread: string): { any }
+	local text = m.error:get()
+	if text == "" then
+		return {}
+	elseif m.asked() then
+		return { { title = title, body = text, dismiss = function() m.error:set("") end } }
+	end
+	return { { title = unread, body = text, action = Project.again(m) } }
+end
+
+function Project.again(m: any): any
+	return { label = require("@ds/locale").t("common.try_again"), on_click = function()
+		m.error:set("")
+		m.refresh()
+	end }
+end
+
+-- What a tab shows when its first read failed.
+function Project.unread(m: any, icon: string, title: string): Node
+	return require("@ds/empty_state") {
+		icon = icon :: any, size = "sm", fill = true, title = title,
+		body = function() return m.error:get() end,
+		action = Project.again(m),
+	}
 end
 
 -- A row picked from a list or a page's sections, as Zeron's settings draw
@@ -125,6 +132,13 @@ function Project.reader(m: any, read: () -> any, blocked: (() -> boolean)?)
 	local last: number? = nil
 	local poll_error: string? = nil
 
+	-- Whether the error is an action's the person took, not a read's in the
+	-- background (`m.quiet`: the last of those, until something is pressed).
+	function m.asked(): boolean
+		local text = m.error:get()
+		return text ~= "" and text ~= m.quiet
+	end
+
 	function m.invalidate()
 		revision += 1
 		last = nil
@@ -155,6 +169,7 @@ function Project.reader(m: any, read: () -> any, blocked: (() -> boolean)?)
 		end, function(err: any)
 			if not current() then return end
 			poll_error = Project.message(err)
+			m.quiet = poll_error
 			m.error:set(poll_error)
 		end)
 	end

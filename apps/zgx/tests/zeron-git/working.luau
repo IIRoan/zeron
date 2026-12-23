@@ -1,5 +1,5 @@
 -- The working tree's view as it ships, with the checkout answered here.
--- `ui.state("working.case")`: "changes", "many", "clean", "error" or "incomplete".
+-- `ui.state("working.case")`: "changes", "many", "clean", "error", "incomplete" or "unread".
 require("@ds").setup()
 ui.shared("plugin.zeron-git.locales", { en = require("./catalog") })
 local zeron = require("./fork_sdk")(require("./zeron")("zeron-git"), "zeron-git")
@@ -10,6 +10,9 @@ local function count(name: string)
 end
 local function done(value: any): any
     return { after = function(self: any, good: any) if good then good(value) end; return self end }
+end
+local function failed(why: string): any
+    return { after = function(self: any, _good: any, bad: any) if bad then bad({ message = why }) end; return self end }
 end
 local kept = {}
 zeron.store = function(key: string, default: any): any
@@ -51,7 +54,8 @@ local function repositories(): { any }
 end
 zeron.workbench = function(method: string): any
     count(method)
-    if method == "GetCheckoutChanges" then return done({ repositories = repositories() })
+    if method == "GetCheckoutChanges" and case:peek() == "unread" then return failed("fatal: index file corrupt")
+    elseif method == "GetCheckoutChanges" then return done({ repositories = repositories() })
     elseif method == "GetCheckoutGitDetails" then return done({ state = git, remotes = { "origin" }, publishRemote = "origin", incoming = {}, outgoing = {}, recent = {} })
     elseif method == "GetCheckoutChangeDiff" then
         return done({ checksum = "1", patch = "@@ -10,4 +10,6 @@ export class Queue {\n   private items: Edit[] = [];\n-  push(edit: Edit) {\n-    this.items.push(edit);\n+  push(edit: Edit): number {\n+    // Kept while offline: sent once the socket is back.\n+    this.items.push(edit);\n+    return this.items.length;\n   }\n" })
@@ -69,8 +73,9 @@ local walked = ui.state("working.walked", -1)
 local theme = ui.state("working.theme", "zeron-dark")
 local m = Repo.get("chat")
 ui.effect(function() local c = case:get(); ui.after(0, function()
+    if c == "unread" then m.workbench.repositories:set({}) end
     m.workbench.signature = nil; m.workbench.refresh()
-    m.workbench.error:set(if c == "error" then "Another git process seems to be running in this repository. Remove .git/index.lock and try again." else "")
+    if c ~= "unread" then m.workbench.error:set(if c == "error" then "Another git process seems to be running in this repository. Remove .git/index.lock and try again." else "") end
 end) end)
 local select_all = ui.state("working.select_all", false)
 ui.effect(function()

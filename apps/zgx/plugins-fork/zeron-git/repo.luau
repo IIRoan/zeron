@@ -346,7 +346,7 @@ return function(zeron: any)
 			return {}
 		end
 
-		-- Comparison and history controls report failures in their own banners.
+		-- Comparison and history controls report failures in their own places.
 		function m.act(action: any, done: (() -> ())?)
 			local what = action.kind
 			local w = m.workbench

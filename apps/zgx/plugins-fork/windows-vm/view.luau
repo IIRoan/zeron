@@ -13,6 +13,7 @@ local EmptyState = require("@ds/empty_state")
 local Status = require("@ds/status")
 local control = require("@ds/control")
 local Project = require("./fork_project")
+local Notice = require("./fork_notice")
 
 local STATES = {
 	none = { "Not connected", "neutral" },
@@ -20,7 +21,7 @@ local STATES = {
 	running = { "Running", "success" },
 	starting = { "Starting", "warning" },
 	stopped = { "Stopped", "neutral" },
-	unavailable = { "Unavailable", "danger" },
+	unavailable = { "Unavailable", "neutral" },
 }
 local LEVEL_INK = { normal = "$success", warning = "$warning", critical = "$danger" }
 
@@ -172,8 +173,16 @@ return function(zeron: any, Model: any)
 			return m.busy:get() ~= ""
 		end
 
-		-- What Windows says of itself, in a line.
+		-- Its first read failed: there's nothing to show of it.
+		local function unread(): boolean
+			return m.reply:get() == nil and m.error:get() ~= ""
+		end
+
+		-- What Windows says of itself, in a line (or what's being done).
 		local function meta(): string
+			if busy() then
+				return (Model.BUSY :: any)[m.busy:get()] or "Working…"
+			end
 			local state = m.state()
 			if state == "none" then
 				return "Not this project's yet"
@@ -196,7 +205,7 @@ return function(zeron: any, Model: any)
 				if state == "running" then
 					return if m.screen:get() then "picture" else "capturing"
 				end
-				return state
+				return if unread() then "unread" else state
 			end, function(kind: string): Node
 				local function say(icon: string, title: string | () -> string, body: (string | () -> string)?, action: Node?): Node
 					return ui.column {
@@ -266,6 +275,9 @@ return function(zeron: any, Model: any)
 							zeron.open { settings = `project:{m.context.project}` }
 						end,
 					})
+				elseif kind == "unread" then
+					local again = Project.again(m)
+					return say("monitor", "Couldn't read the Windows VM", m.error, Button { again.label, tone = "secondary", size = "sm", on_click = again.on_click })
 				elseif kind == "checking" then
 					return say("monitor", "Checking the VM…")
 				end
@@ -338,17 +350,6 @@ return function(zeron: any, Model: any)
 				end, function()
 					return "None"
 				end),
-				fm.show(function()
-					local e = vm().tunnelError
-					return e ~= nil and e ~= ""
-				end, ui.text {
-					function()
-						return tostring(vm().tunnelError or "")
-					end,
-					wrap = true,
-					color = "$warning",
-					text_size = "$font.size.sm",
-				}),
 				ui.row {
 					gap = "$space.2",
 					Button {
@@ -551,8 +552,23 @@ return function(zeron: any, Model: any)
 						ui.text { "Windows VM", weight = "$font.weight.semibold" },
 						ui.text { meta, color = "$text.tertiary", text_size = "$font.size.xs" },
 					},
+					Notice {
+						id = "windows-vm-problem",
+						items = function()
+							if unread() then
+								return {}
+							end
+							local out = Project.problem(m, "Couldn't finish in Windows", "Couldn't read the Windows VM")
+							table.insert(out, Model.tunnel_problem(m))
+							return out
+						end,
+						eager = m.asked,
+						since = function()
+							return m.began
+						end,
+					},
 					ui.presence(function()
-						return m.state()
+						return if unread() then "unavailable" else m.state()
 					end, function(state: string): Node
 						local look = (STATES :: any)[state] or STATES.unavailable
 						return Badge { look[1], tone = look[2], dot = true }
@@ -571,10 +587,6 @@ return function(zeron: any, Model: any)
 					local s = m.state()
 					return s == "running" or s == "starting"
 				end, machine()),
-				fm.show(busy, Project.loading(function()
-					return (Model.BUSY :: any)[m.busy:get()] or "Working…"
-				end)),
-				Project.problem(function() return m.error:get() end),
 				fm.show(function()
 					return m.state() == "running"
 				end, run()),

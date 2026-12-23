@@ -16,7 +16,7 @@ local Prefs=require("./prefs")
 --
 -- Plugins: the pane is `hook:files.pane`, the tree's tools
 -- `hook:files.tree.tools`, the file's header actions
--- `hook:files.header.actions`, the notice over it `hook:files.notice`.
+-- `hook:files.header.actions`, its notice `hook:files.notice`.
 -- Deleting's question is out of their reach.
 
 local ds = require("@ds")
@@ -31,6 +31,7 @@ local api = require("@app/screens/files/api")
 local paths = require("@app/screens/files/paths")
 local Search = require("./files_search")
 local fm = require("../ui/fork_motion")
+local Notice = require("../ui/fork_notice")
 
 type Workspace = Workspace.Workspace
 type View = Workspace.View
@@ -169,38 +170,38 @@ local function notice(w: Workspace): Node
 	local function dismiss()
 		w.problem:set(nil)
 	end
-	return ui.column {
-		hook = "files.notice",
-		w_full = true,
-		shrink = 0,
-		fm.show(function(): boolean
+	-- (Linux fork) In the directory's bar (fork_notice), not over the files.
+	return ui.div { hook = "files.notice", shrink = 0, Notice {
+		id = "files-problem",
+		items = function(): { Notice.Item }
 			local p = w.problem:get()
-			return p ~= nil and p.retry == true
-		end, ds.Banner {
-			edge = true,
-			tone = "warning",
-			title = title,
-			body = body,
-			on_dismiss = dismiss,
-			actions = {
-				{
-					label = ui.t("common.try_again"),
-					primary = true,
-					on_click = function()
-						local retry = w.retry
-						w.problem:set(nil)
-						if retry then
-							retry()
-						end
-					end,
-				},
-			},
-		}),
-		fm.show(function(): boolean
-			local p = w.problem:get()
-			return p ~= nil and p.retry ~= true
-		end, ds.Banner { edge = true, tone = "warning", title = title, body = body, on_dismiss = dismiss }),
-	}
+			if not p then
+				return {}
+			end
+			return { {
+				tone = "warning",
+				title = title(),
+				body = body(),
+				action = if p.retry == true
+					then {
+						label = ui.t("common.try_again") :: any,
+						on_click = function()
+							local retry = w.retry
+							w.problem:set(nil)
+							if retry then
+								retry()
+							end
+						end,
+					}
+					else nil,
+				dismiss = dismiss,
+			} }
+		end,
+		-- (Saved by itself as you type: never opened over your typing.)
+		eager = function(): boolean
+			return not prefs.autosave:get()
+		end,
+	} }
 end
 
 local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): Node
@@ -526,6 +527,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 				-- its own, or they go to the bar's corner.)
 				ui.div {relative=true,w=14,h=14,shrink=0,ds.SidebarIcon {open=tree_shown,size=14}}},
 			ds.FadeText {w.target.root or w.name,grow=1,min_w=0,text_size="$font.size.xs",color="$text.secondary",tooltip=w.target.root or w.name},
+			notice(w),
 			ds.IconButton {icon="copy",label="Copy directory path",size="sm",tone="quiet",on_click=function() ui.clipboard.write(w.target.root or w.name) end},
 			ds.IconButton {icon="magnifer",label="Find in Files",size="sm",tone="quiet",on_click=function() Search.show() end},
 			ds.IconButton {icon="refresh",label="Refresh",tooltip="Refresh files",size="sm",tone="quiet",on_click=function()
@@ -533,7 +535,6 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 				again:set(again:peek()+1)
 			end},
 		},
-		notice(w),
 		ui.presence(function(): string
 			local s = w.status:get()
 			return if s == "offline" or s == "failed" then s else "pane"

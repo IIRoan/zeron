@@ -640,10 +640,11 @@ local function list_body(kind: string): Node
 			},
 		}
 	elseif kind == "offline" then
-		return ds.Callout {
-			tone = "danger",
+		return ds.EmptyState {
+			icon = "plug-circle",
 			title = ui.t("settings.projects.offline_title") :: any,
 			body = ui.t("settings.engine.offline") :: any,
+			size = "sm",
 		}
 	elseif kind == "none" then
 		return ds.EmptyState {

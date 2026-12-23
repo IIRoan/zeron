@@ -4,6 +4,9 @@
 return function(zeron: any, Model: any)
     local m: any = {rows=ui.state("services.running.rows",{} :: any),
         errors=ui.state("services.running.errors",{} :: any),
+        -- A stop that failed, until dismissed or another stop: the next
+        -- read (`errors`) doesn't answer it.
+        stop_error=ui.state("services.running.stop_error",""),
         pending=ui.state("services.running.pending",{} :: any),
         loaded=ui.state("services.running.loaded",false)}
     local loading: {[string]: boolean}={}
@@ -82,7 +85,7 @@ return function(zeron: any, Model: any)
         if not terminal or m.pending:peek()[terminal] then return end
         local id=context.project
         epochs[id]=(epochs[id] or 0)+1
-        set(m.pending,terminal,true);set(m.errors,id,nil)
+        set(m.pending,terminal,true);m.stop_error:set("")
         zeron.workbench("StopActiveProjectService",context,{terminalId=terminal}):after(function(_rows: any)
             epochs[id]=(epochs[id] or 0)+1
             local entry=m.rows:peek()[id]
@@ -97,7 +100,7 @@ return function(zeron: any, Model: any)
             refresh(context)
         end,function(err: any)
             epochs[id]=(epochs[id] or 0)+1
-            set(m.pending,terminal,nil);set(m.errors,id,`{context.name}: {Model.message(err)}`)
+            set(m.pending,terminal,nil);m.stop_error:set(`{context.name}: {Model.message(err)}`)
         end)
     end
     function m.stop_group(group: any)

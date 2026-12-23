@@ -6,6 +6,8 @@ local Dialog=require("@ds/dialog").Dialog
 local Checkbox=require("@ds/checkbox")
 local Project=require("./fork_project")
 local fm=require("./fork_motion")
+local EmptyState=require("@ds/empty_state")
+local Notice=require("./fork_notice")
 local unsaved=ui.shared("zeron.unsaved_editors",false)
 -- (Linux fork) The old app's Muute worktree preset (apply_muute_preset in
 -- crates/ui/src/shell/worktrees_ui.rs): filled in, saved only with Save.
@@ -116,9 +118,13 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
             local items = Model.edit(w.drafts:peek()[""].databases, id, field, value)
             if items then set_databases(items) end
         end
+        -- (A frame later: the same problem said again opens again.)
+        function w.refuse(why: string)
+            w.error:set("");ui.after(0,function() w.error:set(why) end)
+        end
         function w.save()
             local key=w.selected:peek();local value=w.drafts:peek()[key];if not value or w.busy:peek() then return end
-            if w.invalid:peek()[key] then w.error:set(w.invalid:peek()[key]);return end
+            if w.invalid:peek()[key] then w.refuse(w.invalid:peek()[key]);return end
             local p=params(key);p.settings=value.settings
             if key=="" then p.databases=value.databases end
             w.busy:set(true);m.saving:set(true);w.error:set("")
@@ -151,7 +157,7 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
         end
         local function remove()
             local key=w.removing;if not key or key=="" then return end
-            if unsaved:peek() then w.error:set("Save or close unsaved file editors before removing a worktree.");return end
+            if unsaved:peek() then w.refuse("Save or close unsaved file editors before removing a worktree.");return end
             w.busy:set(true);w.error:set("")
             call("DeleteWorktree",{worktreePath=key,force=w.force:peek()}):after(function()
                 w.busy:set(false);w.selected:set("");w.fetch("");w.epoch:add(1)
@@ -177,7 +183,11 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
         local function form(): Node
             local key=w.selected:get();local value=w.drafts:get()[key];local snapshot=w.snapshots:get()[key]
             if not value or not snapshot then
-                return ui.show(function() return w.error:get()=="" end,ui.div {px=Settings.inset(),py="$space.2",Project.loading("Loading project settings…")})
+                return ui.presence(function() return if w.error:get()=="" then "loading" else "failed" end,function(kind: string): Node
+                    if kind=="loading" then return ui.div {px=Settings.inset(),py="$space.2",Project.loading("Loading project settings…")} end
+                    return EmptyState {icon="settings",size="sm",title="Couldn't read these settings",body=function() return w.error:get() end,
+                        action={label=Project.again(m).label,on_click=function() w.error:set("");w.fetch(key) end}}
+                end,{w_full=true})
             end
             local s=value.settings;local section=w.section:get();local children={}
             local function add(...: Node) for _,node in {...} do table.insert(children,node) end end
@@ -333,7 +343,6 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
                     local list={{value="",label="Project defaults"}};local root=w.snapshots:get()[""]
                     for _,entry in (root and root.worktrees) or {} do if entry.path~=context.root then table.insert(list,{value=entry.path,label=`{entry.branch} — {entry.path}`}) end end;return list
                 end,on_choose=function(key: string) w.section:set("overview");w.fetch(key);w.epoch:add(1) end}},
-                Project.problem(function() return w.error:get() end),
                 ui.row {w_full=true,gap="$space.4",items="start",
                     ui.column {id="project-settings-nav",w=140,shrink=0,gap="$space.1",ui.each(sections,function(item: any): Node
                         return Project.choice(function() return w.section:get()==item[1] end,{label=item[2],h="$zeron.menu.row",px="$space.2",
@@ -344,7 +353,15 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
                     confirm={label="Remove worktree",on_click=remove},Checkbox {value=w.force,label="Discard uncommitted changes"}},
                 Dialog {open=w.log_open,title="Worktree setup log",size="lg",ui.scroll {w_full=true,h=360,p="$space.3",rounded="$radius.md",bg="$surface.sunken",
                     ui.text {function() return if w.log:get()=="" then "No output yet" else w.log:get() end,font="$font.mono",wrap=true,selectable=true,text_size="$font.size.xs"}}},
-                ui.row {w_full=true,justify="end",gap="$space.2",px=Settings.inset(),
+                ui.row {w_full=true,justify="end",items="center",gap="$space.2",px=Settings.inset(),
+                    Notice {id="project-setup-problem",items=function()
+                        local said,key=w.error:get(),w.selected:get()
+                        -- (With nothing read, the page itself says so.)
+                        if said=="" or not w.drafts:get()[key] then return {} end
+                        if said==w.read_error then return {{title="Couldn't refresh these settings",body=said,
+                            action={label=Project.again(m).label,on_click=function() w.error:set("");w.fetch(key) end}}} end
+                        return {{title="Couldn't finish",body=said,dismiss=function() w.error:set("") end}}
+                    end,eager=function() return w.error:get()~=w.read_error end},
                     Button {"Revert",tone="secondary",size="sm",disabled=disabled,on_click=function() reload(w.selected:peek()) end},
                     Button {"Save",size="sm",busy=w.busy,disabled=disabled,on_click=w.save}},
             }}

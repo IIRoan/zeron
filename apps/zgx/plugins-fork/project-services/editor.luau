@@ -10,6 +10,7 @@ local Icon = require("@ds/icon")
 local FadeText = require("@ds/fade_text")
 local EmptyState = require("@ds/empty_state")
 local Project = require("./fork_project")
+local Notice = require("./fork_notice")
 local fm = require("./fork_motion")
 
 return function(zeron: any, Model: any)
@@ -109,9 +110,7 @@ return function(zeron: any, Model: any)
             table.insert(list,s);draft:set(list)
             selected:set(s.id)
         end
-        local function save()
-            if original:peek()=="" then return end
-            error_text:set("")
+        local function submit()
             for _, s in draft:peek() do
                 if not string.find(s.name or "","%S") or not string.find(s.command or "","%S") then error_text:set("Give every service a name and command.");return end
                 if s.setupPrerequisite and (not string.find(s.setupPrerequisite.command or "","%S") or (s.setupPrerequisite.timeoutSeconds or 0)<=0) then
@@ -133,6 +132,12 @@ return function(zeron: any, Model: any)
                     m.saving:set(false);done()
                 end,function(e: any) m.saving:set(false);error_text:set(Model.message(e)) end)
             end
+        end
+        local function save()
+            if original:peek()=="" then return end
+            error_text:set("")
+            -- (A frame later: the same problem said again opens again.)
+            ui.after(0,submit)
         end
         -- What an app service starts after (`dependsOn`): databases, which
         -- must pass their ready check, and other app services. Unset is the
@@ -230,7 +235,15 @@ return function(zeron: any, Model: any)
         return ui.div {
             Dialog.Sheet {open=open,size=560,title=function() return if mode:get()=="databases" then "Shared databases" else "Project services" end,
                 dismissable=false,on_close=close,
-                foot=ui.row {w_full=true,justify="end",gap="$space.2",
+                foot=ui.row {w_full=true,justify="end",items="center",gap="$space.2",
+                    Notice {id="services-editor-problem",items=function()
+                        local said=error_text:get()
+                        if said=="" then return Project.problem(m,"Couldn't save the services","Couldn't refresh the services") end
+                        -- (Nothing loaded: only loading again helps.)
+                        if original:get()=="" then return {{title="Couldn't load the services",body=said,action={label=Project.again(m).label,on_click=function() load(mode:peek()) end}}} end
+                        return {{title="Couldn't save the services",body=said,dismiss=function() error_text:set("") end}}
+                    end,eager=function() return error_text:get()~="" or m.asked() end},
+                    ui.div {grow=1},
                     Button {"Cancel",tone="secondary",disabled=function() return m.saving:get() end,on_click=close},
                     if m.context.checkoutPath or m.context.scope.cwd~=m.context.root then Button {"Use project services",tone="secondary",disabled=function() return m.busy(nil) end,on_click=function() m.save({useProjectServices=true},function() original:set("");open:set(false) end) end} else nil,
                     Button {"Save",busy=m.saving,disabled=function() return m.saving:get() or original:get()=="" end,on_click=save},
@@ -239,7 +252,6 @@ return function(zeron: any, Model: any)
                     ui.presence(function() return `{mode:get()}:{epoch:get()}` end,function(): Node
                         return cards()
                     end,fm.swap {w_full=true}),
-                    Project.problem(function() return if error_text:get()~="" then error_text:get() else m.error:get() end),
                 },
             },
             Dialog.Dialog {open=discard,title="Discard unsaved changes?",body="Your changes haven't been saved.",tone="danger",cancel="Keep editing",

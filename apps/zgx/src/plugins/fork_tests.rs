@@ -731,8 +731,15 @@ function steps.back() world.fail.all = nil end
     app.click("role:button \"Refresh\"");
     assert!(app.wait_until(|a| shows(a, "GitHub is away")), "a failed refresh said nothing: {}", app.tree());
     assert!(shows(&mut app, "new queue line"), "{}", app.tree());
+    // Refresh was just pressed: what went wrong opens over the page.
+    assert!(app.wait_until(|a| a.find("role:button \"Try again\"").is_some()), "{}", app.tree());
+    app.frames(30);
+    app.keys("Escape");
+    app.frames(30);
     step(&mut app, "back");
-    app.click("#pr-review-stale >> role:button \"Try again\"");
+    app.click("#pr-review-problem");
+    app.frames(10);
+    app.click("role:button \"Try again\"");
     assert!(app.wait_until(|a| !shows(a, "GitHub is away")), "{}", app.tree());
     // The same commits: the diff isn't asked for again.
     step(&mut app, "asked_twice");
@@ -907,9 +914,18 @@ fn git_says_what_went_wrong_and_when_nothing_changed() {
     assert!(shows(&mut app, "Remove .git/index.lock"), "{}", app.tree());
     // The files stay under it, and it can be put away.
     assert!(shows(&mut app, "queue.ts"), "{}", app.tree());
+    if app.find("role:button \"Dismiss\"").is_none() {
+        app.click("#git-problem");
+        app.frames(10);
+    }
     app.click("role:button \"Dismiss\"");
     app.frames(30);
     assert!(!shows(&mut app, "Remove .git/index.lock"), "{}", app.tree());
+    assert!(app.find("#git-problem").is_none(), "{}", app.tree());
+    // Never read: the page says so itself, not that nothing changed.
+    let mut app = working_tree("unread");
+    assert!(app.find("#git-fork-failed").is_some() && app.find("#git-fork-clean").is_none(), "{}", app.tree());
+    assert!(app.find("role:button \"Try again\"").is_some() && app.find("#git-problem").is_none(), "{}", app.tree());
 }
 
 #[test]
@@ -953,8 +969,9 @@ local fake = {{
 	toast = function(text) ui.invoke("test.toast", text) end,
 	open = function(to) ui.invoke("test.open", to) end,
 }}
--- (The app's own, @ds/tokens: a row without it has no height to click.)
-ui.theme.tokens {{ zeron = {{ menu = {{ row = 28 }} }} }}
+-- (The app's own, @ds/tokens: without them a row has no height to click, a
+-- toolbar's button no size and a dialog no width.)
+ui.theme.tokens {{ zeron = {{ menu = {{ row = 28 }}, icon_button = {{ sm = 24 }}, dialog = {{ sm = 400 }} }} }}
 local zeron = require("./fork_sdk")(fake, "{plugin}")
 local Model = require("./model")(zeron)
 local shown
@@ -1133,7 +1150,7 @@ fn the_sandbox_tab_says_off_and_offers_to_set_it_up() {
 }
 
 #[test]
-fn the_sandbox_tab_shows_its_container_and_rebuilds_only_when_asked_twice() {
+fn the_sandbox_tab_shows_its_container_and_rebuilds_only_when_confirmed() {
     let (mut app, calls) = mount("project-sandbox", "view", |method, params| match method {
         "GetProjectSandbox" => sandbox_on(),
         "SetProjectSandbox" => {
@@ -1148,13 +1165,13 @@ fn the_sandbox_tab_shows_its_container_and_rebuilds_only_when_asked_twice() {
     assert!(shows(&mut app, "5432"), "the host ports it reaches");
     assert!(shows(&mut app, "Every port a server opens"), "no published ports: automatic");
     assert!(shows(&mut app, "compose.yaml"));
-    // Rebuild stops what runs in it: a first press only warns.
-    app.click("role:button \"Rebuild\"");
-    app.frames(5);
-    assert!(shows(&mut app, "Press Rebuild again"), "{}", app.tree());
+    // Rebuild stops what runs in it: it asks first.
+    app.click("role:button \"Rebuild…\"");
+    app.frames(30);
+    assert!(shows(&mut app, "Rebuild the sandbox?"), "{}", app.tree());
     assert!(!calls.borrow().iter().any(|(m, _)| m == "SetProjectSandbox"));
     app.click("role:button \"Rebuild now\"");
-    assert!(app.wait_until(|_| calls.borrow().iter().any(|(m, _)| m == "SetProjectSandbox")));
+    assert!(app.wait_until(|_| calls.borrow().iter().any(|(m, _)| m == "SetProjectSandbox")), "{}", app.tree());
     let sent = calls.borrow().iter().find(|(m, _)| m == "SetProjectSandbox").unwrap().1.clone();
     // Built again with what it has: the same config, ports and files.
     assert_eq!(sent["config"], "/work/atlas/.devcontainer/devcontainer.json");

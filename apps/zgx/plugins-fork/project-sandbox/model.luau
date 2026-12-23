@@ -115,6 +115,7 @@ return function(zeron: any)
 				return
 			end
 			m.invalidate()
+			m.began, m.quiet = os.time(), nil
 			m.requesting:set(if enabled then "on" else "off")
 			m.error:set("")
 			local params = if settings then table.clone(settings) else {}

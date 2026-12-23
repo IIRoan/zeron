@@ -1,5 +1,5 @@
-local ds={Button=require("@ds/button"),Dialog=require("@ds/dialog").Dialog,TextField=require("@ds/text_field"),
-    Icon=require("@ds/icon"),FadeText=require("@ds/fade_text"),HoverCard=require("@ds/hover_card")}
+local ds={locale=require("@ds/locale"),Button=require("@ds/button"),Dialog=require("@ds/dialog").Dialog,TextField=require("@ds/text_field"),
+    Icon=require("@ds/icon"),FadeText=require("@ds/fade_text"),EmptyState=require("@ds/empty_state"),HoverCard=require("@ds/hover_card")}
 local choices=require("./branch_choices")
 local fm=require("./fork_motion")
 local titles={switchBranch="Checkout to…",pullFrom="Pull from…",merge="Merge branch…",rebase="Rebase onto…",deleteBranch="Delete branch…"}
@@ -59,8 +59,11 @@ M.View=ui.component(function(p: any): Node
                     ui.text {function() return if c.all:get() or c.query:get()~="" then "All matching branches" else "Recent branches" end,grow=1,color="$text.secondary"},
                     ds.Button {"Show all branches",size="xs",tone="ghost",on_click=function() c.all:set(true) end}},
                 fm.show(c.loading,ui.text {"Loading branches…",color="$text.secondary"}),
-                fm.show(function() return c.error:get()~="" end,ui.text {function() return c.error:get() end,wrap=true,color="$danger"}),
-                ui.scroll {id="git-branch-picker-list",w_full=true,h=280,
+                -- (In the list's place, as tall.)
+                ui.show(function() return c.error:get()~="" end,ui.column {id="git-branch-picker-failed",w_full=true,h=280,
+                    ds.EmptyState {icon="git-branch",title="Couldn't read the branches",body=c.error,size="sm",fill=true,
+                        action={label=ds.locale.t("common.try_again"),on_click=function() M.open(m,c.kind:peek(),c.pin) end}}}),
+                ui.scroll {id="git-branch-picker-list",w_full=true,h=280,hidden=function() return c.error:get()~="" end,
                     -- (Rows narrowing to a search slide together; its place
                     -- in the list, for the arrow keys, read as it changes.)
                     ui.column {w_full=true,gap="$space.1",fm.each(rows,choices.ref,function(b: any): Node

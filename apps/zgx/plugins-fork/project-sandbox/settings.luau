@@ -10,6 +10,7 @@ local Switch = require("@ds/switch")
 local Settings = require("@ds/settings")
 local Project = require("./fork_project")
 local fm = require("./fork_motion")
+local Notice = require("./fork_notice")
 
 local function trim(text: string): string
 	return (string.gsub(text, "^%s*(.-)%s*$", "%1"))
@@ -57,7 +58,6 @@ return function(zeron: any, Model: any)
 
 		-- What the form says, or nil and why not.
 		local function settings(): any?
-			problem:set("")
 			local path = trim(config:peek())
 			if string.sub(path, 1, 1) ~= "/" then
 				problem:set("Devcontainer config: give its full path")
@@ -84,12 +84,16 @@ return function(zeron: any, Model: any)
 		end
 
 		local function apply()
-			local s = settings()
-			if s then
-				m.apply(true, s, function()
-					filled = false
-				end)
-			end
+			problem:set("")
+			-- (A frame later: the same problem said again opens again.)
+			ui.after(0, function()
+				local s = settings()
+				if s then
+					m.apply(true, s, function()
+						filled = false
+					end)
+				end
+			end)
 		end
 
 		local function status(): string
@@ -109,7 +113,11 @@ return function(zeron: any, Model: any)
 
 		local function busy_text(): string
 			local r = m.requesting:get()
-			return if r == "off" then "Turning the sandbox off…" else "Building the image and starting the container…"
+			if r == "off" then
+				return "Turning the sandbox off…"
+			end
+			local reply = m.reply:get()
+			return Model.latest(reply and reply.build and reply.build.log) or "Building the image and starting the container…"
 		end
 
 		local function field(label: string, value: any, placeholder: string, hint: string): Node
@@ -146,22 +154,6 @@ return function(zeron: any, Model: any)
 					switch("Share GitHub login", share_github, "Takes effect when you apply."),
 					switch("Sign commits", sign_commits, "Takes effect when you apply."),
 				},
-				fm.show(m.building, ui.column {
-					w_full = true,
-					px = Settings.inset(),
-					gap = "$space.1",
-					Project.loading(busy_text),
-					ui.text {
-						function()
-							local r = m.reply:get()
-							return Model.latest(r and r.build and r.build.log) or "Starting…"
-						end,
-						font = "$font.mono",
-						text_size = "$font.size.xs",
-						color = "$text.tertiary",
-						wrap = true,
-					},
-				}),
 				fm.show(show_log, ui.scroll {
 					w_full = true,
 					max_h = 280,
@@ -180,21 +172,40 @@ return function(zeron: any, Model: any)
 						selectable = true,
 					},
 				}),
-				Project.problem(function()
-					return if problem:get() ~= "" then problem:get() else m.error:get()
-				end),
 				ui.row {
 					w_full = true,
 					px = Settings.inset(),
 					gap = "$space.2",
 					items = "center",
+					-- (Two lines either way: while it builds, where it is.)
 					ui.text {
-						"Applying builds the image, which can take minutes. It keeps going if you leave this page.",
+						function()
+							return if m.building() then busy_text() else "Applying builds the image, which can take minutes. It keeps going if you leave this page."
+						end,
+						literal = true,
+						lines = 2,
 						grow = 1,
 						basis = 0,
 						wrap = true,
 						color = "$text.tertiary",
 						text_size = "$font.size.xs",
+					},
+					Notice {
+						id = "sandbox-settings-problem",
+						reserve = true,
+						items = function()
+							local said = problem:get()
+							if said ~= "" then
+								return { { title = "Check the settings", body = said, dismiss = function() problem:set("") end } }
+							end
+							return Project.problem(m, "Couldn't apply the sandbox", "Couldn't read the sandbox")
+						end,
+						eager = function()
+							return problem:get() ~= "" or m.asked()
+						end,
+						since = function()
+							return if problem:get() ~= "" then nil else m.began
+						end,
 					},
 					fm.fade(function()
 						local r = m.reply:get()

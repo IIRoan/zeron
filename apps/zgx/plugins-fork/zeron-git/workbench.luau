@@ -22,6 +22,12 @@ return function(zeron: any,m: any,problem: any)
         for _,r in w.repositories:get() do if r.path==w.repository:get() then return r end end
         return nil
     end
+    -- Not begun at all. (A frame later: the same words said again open again.)
+    function w.refuse(why: string)
+        w.began,w.quiet_error=nil,nil;w.error:set("");ui.after(0,function() w.error:set(why) end)
+    end
+    -- A read's failure, which nobody pressed for: said (problems.luau), not opened.
+    function w.fail_quietly(why: string) w.quiet_error=why;w.error:set(why) end
     -- What the checkout's files take, in state and here, let go while other
     -- chats are shown (never mid-staging or mid-read); read again when this
     -- one is.
@@ -133,7 +139,7 @@ return function(zeron: any,m: any,problem: any)
         end,function(e: any)
             answered()
             w.loading=false
-            if epoch==w.epoch then w.verified:set(false);w.error:set(problem(e).words) end
+            if epoch==w.epoch then w.verified:set(false);w.fail_quietly(problem(e).words) end
             if w.again or epoch~=w.epoch then w.again=false;w.refresh() end
         end)
     end
@@ -162,14 +168,14 @@ return function(zeron: any,m: any,problem: any)
         w.call("GetCheckoutGitDetails",{},pin):after(function(reply: any)
             local d=table.clone(reply);d.incoming=commits(reply.incoming);d.outgoing=commits(reply.outgoing);d.recent=commits(reply.recent)
             if pin.params.repository==w.repository:peek() then w.details:set(d) end
-        end,function(e: any) w.error:set(problem(e).words) end)
+        end,function(e: any) w.fail_quietly(problem(e).words) end)
     end
     -- Explicit refresh fetches refs before reading divergence again. Polls
     -- remain local. Fetch can recover even after a failed index read.
     function w.refresh_remote()
         if w.busy:peek() or #w.queue>0 or m.acting:peek() then return end
         local pin=w.capture()
-        w.busy:set(true);w.epoch+=1;w.error:set("")
+        w.began,w.quiet_error=os.time(),nil;w.busy:set(true);w.epoch+=1;w.error:set("")
         local function settled()
             w.epoch+=1;w.busy:set(false)
             m.refresh(true);w.load_details()
@@ -186,9 +192,9 @@ return function(zeron: any,m: any,problem: any)
     end
     function w.perform(method: string,params: any?,done: ((any)->())?,pin: any?)
         if not w.can_mutate() then return end
-        local r=w.repo();if not r or not r.complete then w.error:set("Refresh the repository before changing it.");return end
+        local r=w.repo();if not r or not r.complete then w.refuse("Refresh the repository before changing it.");return end
         local captured=pin or w.capture()
-        w.busy:set(true);w.epoch+=1;w.error:set("")
+        w.began,w.quiet_error=os.time(),nil;w.busy:set(true);w.epoch+=1;w.error:set("")
         w.call(method,params,captured):after(function(value: any)
             w.epoch+=1;w.busy:set(false)
             if done then done(value) end
@@ -207,7 +213,7 @@ return function(zeron: any,m: any,problem: any)
             if last_draft==key and m.message:peek()==job.message then m.message:set("") end
             w.amend:set(false)
             if job.follow then
-                if not result.git or not result.git.head then w.error:set("Committed. Refresh before pushing or syncing.");return end
+                if not result.git or not result.git.head then w.refuse("Committed. Refresh before pushing or syncing.");return end
                 local next={context=job.pin.context,params=table.clone(job.pin.params)}
                 next.params.expectedHead=result.git.head;next.params.expectedBranch=result.git.branch or ui.null
                 ui.after(0,function() w.action({kind=job.follow},next) end)
@@ -225,7 +231,7 @@ return function(zeron: any,m: any,problem: any)
     end
     function w.commit(amend: boolean,follow: string?,pin: any?)
         local why=w.commit_reason(amend)
-        if why then w.error:set(why);return end
+        if why then w.refuse(why);return end
         local r=w.repo();if not r or not r.complete then return end
         local job={message=m.message:peek(),amend=amend,follow=follow,pin=pin or w.capture()}
         local staged=Selection.paths(r,{},"staged",true)
@@ -251,7 +257,7 @@ return function(zeron: any,m: any,problem: any)
     local function drain()
         if w.busy:peek() or #w.queue==0 then return end
         local job=w.queue[1]
-        w.busy:set(true);w.epoch+=1;w.error:set("")
+        w.began,w.quiet_error=os.time(),nil;w.busy:set(true);w.epoch+=1;w.error:set("")
         w.call("SetCheckoutStaged",{paths=job.paths,staged=job.staged,allowConflictMarkers=job.allow_markers or false},job.pin):after(function(result: any)
             table.remove(w.queue,1)
             w.baseline=result.repositories or w.baseline
@@ -279,7 +285,7 @@ return function(zeron: any,m: any,problem: any)
     end
     function w.stage(paths: {string},staged: boolean)
         if not w.can_stage(paths) then return end
-        local r=w.repo();if not r or not r.complete then w.error:set("Refresh the repository before staging files.");return end
+        local r=w.repo();if not r or not r.complete then w.refuse("Refresh the repository before staging files.");return end
         local accepted,seen={},{}
         for _,path in paths do
             if not seen[path] and w.staging_pending(path)==nil then seen[path]=true;table.insert(accepted,path) end
@@ -289,7 +295,7 @@ return function(zeron: any,m: any,problem: any)
         local conflicts=false
         for _,file in r.files do if staged and seen[file.path] and Selection.conflict(file) then conflicts=true end end
         if conflicts then
-            w.busy:set(true);w.epoch+=1
+            w.began,w.quiet_error=os.time(),nil;w.busy:set(true);w.epoch+=1
             w.call("GetCheckoutConflictMarkers",{paths=accepted},job.pin):after(function(markers: any)
                 w.busy:set(false);w.epoch+=1
                 if #markers==0 then enqueue(job)

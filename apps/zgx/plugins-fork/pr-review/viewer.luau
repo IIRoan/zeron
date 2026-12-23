@@ -39,7 +39,7 @@ local MenuAt = require("@ds/menu_at")
 local Inline = require("@ds/inline_block")
 local comment = require("@ds/comment")
 local Settings = require("@ds/settings")
-local banner = require("@ds/banner")
+local Notice = require("./fork_notice")
 local TextArea = require("@ds/text_area")
 local RadioGroup = require("@ds/radio")
 local Switch = require("@ds/switch")
@@ -522,6 +522,25 @@ local CommentBox = ui.component(function(props: {
 	end
 	local narrow = props.narrow == true
 	local reviewing = props.verdict ~= nil
+	-- (GitHub's no, beside what was pressed; the words are back in the box.)
+	local function problem(ml: number?): Node
+		return Notice {
+			ml = ml,
+			items = function(): { Notice.Item }
+				local why = said:get()
+				return if why
+					then { {
+						title = T.s("viewer.code.send_failed"),
+						body = why,
+						dismiss = function()
+							said:set(nil)
+						end,
+					} }
+					else {}
+			end,
+			eager = true,
+		}
+	end
 	local comment = Button {
 		T.t("viewer.comment"),
 		tone = if reviewing then "ghost" else nil,
@@ -563,19 +582,8 @@ local CommentBox = ui.component(function(props: {
 			Icon { name = "check", size = 16 },
 		}
 		-- (Narrow, the three stack, the way on first: the gallery's.)
-		buttons = if narrow then { approve, changes, comment } else { comment, changes, approve }
+		buttons = if narrow then { ui.row { w_full = true, items = "center", ui.div { grow = 1, min_w = 0, approve }, problem(8) }, changes, comment } else { comment, changes, approve }
 	end
-	local said_line = ui.text {
-		function(): string
-			local why = said:get()
-			return if why then T.s("viewer.couldnt_send", { why = why }) else ""
-		end,
-		grow = 1,
-		min_w = 0,
-		wrap = true,
-		text_size = "$font.size.sm",
-		color = "$danger",
-	}
 	return ui.column {
 		id = props.anchor,
 		class = "github-comment-box",
@@ -583,8 +591,8 @@ local CommentBox = ui.component(function(props: {
 		gap = "$space.3",
 		TextArea { value = draft, placeholder = T.s(if reviewing then "viewer.leave_review" else "viewer.leave_comment"), name = T.s("viewer.comment"), rows = 3, max_rows = 8, w_full = true, on_submit = send },
 		if narrow and reviewing
-			then ui.column { w_full = true, gap = "$space.2", said_line, table.unpack(buttons) }
-			else ui.row { w_full = true, gap = "$space.2", items = "center", said_line, table.unpack(buttons) },
+			then ui.column { w_full = true, gap = "$space.2", table.unpack(buttons) }
+			else ui.row { w_full = true, gap = "$space.2", items = "center", ui.div { grow = 1 }, problem(), table.unpack(buttons) },
 	}
 end)
 
@@ -1465,10 +1473,19 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 		local function refresh()
 			load(true)
 		end
+		-- (The same, pressed: its failure opens. Reads after something sent
+		-- or on a timer don't.)
+		local pressed = false
+		local function press()
+			pressed = true
+			failed:set(nil)
+			load(true)
+		end
 		-- Something done to the pull request on GitHub (`what` names it while
 		-- it's on its way): then the pull request read again; GitHub's no said
-		-- where it was asked.
-		local function act(what: string, task: any, done: ((value: any) -> ())?)
+		-- where it was asked (`elsewhere`: not in the merge section, so in
+		-- the page's head).
+		local function act(what: string, task: any, done: ((value: any) -> ())?, elsewhere: boolean?)
 			if acting:peek() then
 				return
 			end
@@ -1483,8 +1500,23 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 				load(true)
 			end, function(why: any)
 				acting:set(nil)
-				act_failed:set({ what = what, why = reason(why) })
+				act_failed:set({ what = what, why = reason(why), elsewhere = elsewhere == true })
 			end)
+		end
+		-- That no, as a notice says it (fork_notice).
+		local TITLED = { merge = true, close = true, reopen = true, draft = true, ready = true, update = true, auto = true, revert = true }
+		local function refused(elsewhere: boolean): { Notice.Item }
+			local f = act_failed:get()
+			if not f or (f.elsewhere == true) ~= elsewhere then
+				return {}
+			end
+			return { {
+				title = T.s(if TITLED[f.what] then `viewer.merge.couldnt.{f.what}` else "viewer.merge.couldnt.other"),
+				body = f.why,
+				dismiss = function()
+					act_failed:set(nil)
+				end,
+			} }
 		end
 		load(false)
 
@@ -2641,23 +2673,6 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			}
 		end
 
-		-- What failed as you wrote (a comment, a reply, resolving), over the
-		-- Code tab until it's put away or the next one lands.
-		local function failure(): Node
-			return ui.show(function(): boolean
-				return said:get() ~= nil
-			end, banner.Callout {
-				tone = "danger",
-				title = T.s("viewer.code.send_failed"),
-				body = function(): string
-					return said:get() or ""
-				end,
-				on_dismiss = function()
-					said:set(nil)
-				end,
-			})
-		end
-
 		-- (PR Review) Every thread still open, as the chat is asked to deal
 		-- with it: where, the lines, what was said.
 		local function fix_items(d: Detail?): { any }
@@ -3000,7 +3015,6 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 					grow = 1,
 					min_h = 0,
 					gap = "$space.3",
-					failure(),
 					if review then toolbar(true) else nil,
 					Changes.panel {
 						files = if review then listed else files,
@@ -3042,7 +3056,6 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 				grow = 1,
 				min_h = 0,
 				gap = "$space.3",
-				failure(),
 				if review then toolbar(false) else nil,
 				ui.row {
 					w_full = true,
@@ -3254,22 +3267,28 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 		local function merge_section(d: Detail, narrow: boolean): Node
 			local base = d.baseRefName or "main"
 			local state = string.upper(d.state or "OPEN")
-			local TITLED = { merge = true, close = true, reopen = true, draft = true, ready = true, update = true, auto = true, revert = true }
-			-- What GitHub said no to, under where it was asked.
-			local function failure(): Node
-				return ui.show(function(): boolean
-					return act_failed:get() ~= nil
-				end, banner.Callout {
-					tone = "danger",
-					title = function(): string
-						local f = act_failed:get()
-						return if f then T.s(if TITLED[f.what] then `viewer.merge.couldnt.{f.what}` else "viewer.merge.couldnt.other") else ""
+			-- What GitHub said no to, beside where it was asked.
+			local function failure(ml: number?): Node
+				return Notice {
+					id = "pr-review-merge-problem",
+					ml = ml,
+					items = function(): { Notice.Item }
+						return refused(false)
 					end,
-					body = function(): string
-						local f = act_failed:get()
-						return if f then f.why else ""
-					end,
-				})
+					eager = true,
+				}
+			end
+			-- Merged or closed: said as a pull request that's ready is.
+			local function stands(o: { icon: string, tone: string?, label: string, body: string, action: Node? }): Node
+				return Settings.Section {
+					title = T.s("viewer.merge.title"),
+					Settings.Group { Settings.Row {
+						label = o.label,
+						description = o.body,
+						lead = git.glyph(o.icon, o.tone),
+						control = ui.row { items = "center", gap = "$space.2", failure(), o.action },
+					} },
+				}
 			end
 			if d.merged or state == "MERGED" then
 				local by = d.mergedBy and d.mergedBy.login
@@ -3330,9 +3349,8 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 					id = "github-pr-merge",
 					w_full = true,
 					gap = "$space.3",
-					banner.Callout { tone = "success", icon = "git-merge", title = T.s("viewer.merge.merged_title", { number = d.number, base = base }), body = body },
+					stands { icon = "git-merge", tone = "success", label = T.s("viewer.merge.merged_title", { number = d.number, base = base }), body = body },
 					revert,
-					failure(),
 					ui.show(function(): boolean
 						return after_note:get() ~= nil
 					end, ui.text {
@@ -3351,21 +3369,24 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 					id = "github-pr-merge",
 					w_full = true,
 					gap = "$space.3",
-					banner.Callout {
-						tone = "neutral",
+					stands {
 						icon = "close-circle",
-						title = T.s("viewer.merge.closed_title"),
+						label = T.s("viewer.merge.closed_title"),
 						body = if when ~= "" then T.s("viewer.merge.closed_when", { when = when }) else T.s("viewer.merge.closed_plain"),
 						action = if may
-							then {
-								label = T.s("viewer.merge.reopen"),
+							then Button {
+								T.s("viewer.merge.reopen"),
+								tone = "secondary",
+								size = "sm",
+								disabled = function(): boolean
+									return acting:get() ~= nil
+								end,
 								on_click = function()
 									act("reopen", gh.reopen(d.id or ""))
 								end,
 							}
 							else nil,
 					},
-					failure(),
 				}
 			end
 			local row, can = standing(d)
@@ -3448,7 +3469,6 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 					})
 				end
 			end
-			table.insert(parts, failure())
 			-- The button, and closing (and back to a draft) beside it.
 			local merge = if writer
 				then Button {
@@ -3481,9 +3501,9 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 					return acting:get() ~= nil
 				end, ProgressRing { size = 16, tone = "neutral", label = T.s("viewer.merge.working") })
 				if narrow then
-					table.insert(parts, ui.column { w_full = true, gap = "$space.2", items = "center", busy, merge })
+					table.insert(parts, ui.row { w_full = true, items = "center", ui.div { grow = 1, min_w = 0, merge }, failure(8), ui.div { ml = "$space.2", busy } })
 				else
-					table.insert(parts, ui.row { w_full = true, justify = "end", gap = "$space.2", items = "center", busy, merge })
+					table.insert(parts, ui.row { w_full = true, justify = "end", gap = "$space.2", items = "center", failure(), busy, merge })
 				end
 			end
 			return ui.column { id = "github-pr-merge", w_full = true, gap = "$space.4", table.unpack(parts) }
@@ -3842,7 +3862,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 							return acting:get() ~= nil
 						end,
 						on_click = function()
-							act("ready", gh.ready(d.id or "", true))
+							act("ready", gh.ready(d.id or "", true), nil, true)
 						end,
 					})
 				end
@@ -3888,7 +3908,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 				rounded = git.RADIUS,
 				bg = material.pick("$zeron.settings.tint", "$zeron.settings.card"),
 				border = git.EDGE,
-				border_color = if tone == "danger" then "$zeron.tone.danger.ink" else "$zeron.settings.edge",
+				border_color = "$zeron.settings.edge",
 				if narrow
 					then ui.column { w_full = true, gap = "$space.3", ui.row { w_full = true, gap = "$space.3", items = "center", git.glyph(icon, tone), words }, actions }
 					else ui.row { w_full = true, gap = "$space.3", items = "center", git.glyph(icon, tone), words, actions },
@@ -4153,7 +4173,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 					disabled = acting:peek() ~= nil,
 					on_click = function()
 						open:set(false)
-						act(what, task())
+						act(what, task(), nil, true)
 					end,
 				}
 			end
@@ -4207,7 +4227,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 					disabled = function(): boolean
 						return loading:get()
 					end,
-					on_click = refresh,
+					on_click = press,
 				},
 				IconButton {
 					icon = "arrow-up-right",
@@ -4247,6 +4267,45 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			elseif state_of(d) == "open" or review_of(d) ~= "pending" then
 				table.insert(badges, Badge.Review { state = review_of(d) :: any, size = "md" })
 			end
+			-- (PR Review: what's wrong with the page as it stands, among its
+			-- badges, on the side with room: read again and GitHub didn't
+			-- answer, so it's from before; or GitHub's no to something sent.)
+			table.insert(badges, if narrow then #badges + 1 else 1, Notice {
+				id = "pr-review-problem",
+				h = 20,
+				align = if narrow then "start" else "end",
+				items = function(): { Notice.Item }
+					local list = refused(true)
+					local why = said:get()
+					if why then
+						table.insert(list, {
+							title = T.s("viewer.code.send_failed"),
+							body = why,
+							dismiss = function()
+								said:set(nil)
+							end,
+						})
+					end
+					local stale = failed:get()
+					if stale then
+						table.insert(list, {
+							tone = "warning",
+							title = T.s("review.stale"),
+							body = stale,
+							action = { label = T.s("viewer.try_again"), on_click = press },
+							dismiss = function()
+								failed:set(nil)
+							end,
+						})
+					end
+					return list
+				end,
+				eager = function(): boolean
+					local stale = failed:get() ~= nil and pressed
+					pressed = pressed and not stale
+					return stale or said:get() ~= nil or #refused(true) > 0
+				end,
+			})
 			local created = epoch(d.createdAt)
 			local head = git.header({
 				state = state_of(d),
@@ -4341,22 +4400,20 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 				}
 			end,
 			failed = function(): Node
-				return ui.column {
-					w_full = true,
-					p = "$space.4",
-					banner.Callout {
-						tone = "danger",
-						title = T.s("viewer.failed_title"),
-						body = function(): string
-							return failed:get() or ""
+				return EmptyState {
+					icon = "pull-request",
+					title = T.s("viewer.failed_title"),
+					body = function(): string
+						return failed:get() or ""
+					end,
+					size = "sm",
+					action = {
+						label = T.s("viewer.try_again"),
+						on_click = function()
+							load(true)
 						end,
-						action = {
-							label = T.s("viewer.try_again"),
-							on_click = function()
-								load(true)
-							end,
-						},
 					},
+					fill = true,
 				}
 			end,
 			-- The page for the width it has and the tab it shows, drawn again
@@ -4428,29 +4485,6 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			return nil
 		end
 
-		-- (PR Review) Read again and GitHub didn't answer: what's shown is
-		-- from before, and says so.
-		local stale = ui.show(function(): boolean
-			return failed:get() ~= nil and detail:get() ~= nil
-		end, ui.div {
-			id = "pr-review-stale",
-			w_full = true,
-			shrink = 0,
-			px = "$space.4",
-			pt = "$space.4",
-			banner.Callout {
-				tone = "warning",
-				title = T.s("review.stale"),
-				body = function(): string
-					return failed:get() or ""
-				end,
-				action = { label = T.s("viewer.try_again"), on_click = refresh },
-				on_dismiss = function()
-					failed:set(nil)
-				end,
-			},
-		})
-
 		return ui.column {
 			class = "github-pr",
 			w_full = true,
@@ -4490,7 +4524,6 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 					end
 				end)
 			end,
-			stale,
 			ui.presence(function(): string
 				if detail:get() then
 					return "ready"

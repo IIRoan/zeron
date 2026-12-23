@@ -23,7 +23,7 @@ local SearchField = require("@ds/search_field")
 local control = require("@ds/control")
 local Markdown = require("@ds/markdown")
 local EmptyState = require("@ds/empty_state")
-local banner = require("@ds/banner")
+local Notice = require("./fork_notice")
 local progress = require("@ds/progress")
 local git = require("@ds/git")
 local Badge = require("@ds/badge")
@@ -1183,6 +1183,22 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					gap = "$space.2",
 					items = "center",
 					ui.div { grow = 1, min_w = 0, who() },
+					-- (A toast says it as it happens; this stays.)
+					Notice {
+						id = "pr-review-ask-problem",
+						items = function(): { Notice.Item }
+							local why = note:get()
+							return if why
+								then { {
+									title = zeron.s("ask.not_sent"),
+									body = why,
+									dismiss = function()
+										note:set(nil)
+									end,
+								} }
+								else {}
+						end,
+					},
 					Button {
 						function(): string
 							local n = #queue_of(url)
@@ -1195,17 +1211,6 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 						on_click = ask_box,
 					},
 				},
-				ui.show(function(): boolean
-					return note:get() ~= nil
-				end, ui.text {
-					function(): string
-						return zeron.s("ask.failed", { why = note:get() or "" })
-					end,
-					literal = true,
-					wrap = true,
-					text_size = "$font.size.sm",
-					color = "$danger",
-				}),
 			}
 		end
 
@@ -1682,7 +1687,10 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 				refresh_failed:set(tostring(why))
 			end
 		end
+		-- (When it was pressed: its failure opens, a timed read's doesn't.)
+		local pressed: number? = nil
 		local function refresh()
+			pressed = os.time()
 			table.clear(asked_at)
 			asked_again:set(asked_again:peek() + 1)
 		end
@@ -1844,6 +1852,10 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		local loading = ui.computed(function(): boolean
 			return seen_open.get().list == nil and refresh_failed:get() == nil and (not scanned:get() or #visible_repos:get() > 0)
 		end)
+		-- (None ever read, and GitHub didn't answer: said in their place.)
+		local function unread(): boolean
+			return refresh_failed:get() ~= nil and seen_open.get().list == nil
+		end
 
 		-- The field: words are searched for as you type (in the shown
 		-- repositories); a link opens its pull request on Enter; emptied,
@@ -1926,8 +1938,9 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		end, function(key: string): Node
 			local q = query:peek()
 			if key == "failed" then
-				return banner.Callout {
-					tone = "danger",
+				return EmptyState {
+					icon = "pull-request",
+					size = "sm",
 					title = zeron.s("home.search_failed"),
 					body = failed:peek() or "",
 					action = {
@@ -2075,6 +2088,15 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					skeleton.Row { lead = 16, title = 240, line = 140, trail = 48 },
 				}),
 			}),
+			ui.show(unread, EmptyState {
+				icon = "pull-request",
+				title = zeron.s("home.unread"),
+				body = function(): string
+					return refresh_failed:get() or ""
+				end,
+				size = "sm",
+				action = { label = zeron.s("viewer.try_again"), on_click = refresh },
+			}),
 			ui.show(function(): boolean
 				return #groups:get().recent > 0
 			end, block(zeron.s("home.recent"), nil, rows_of(function() return groups:get().recent end))),
@@ -2095,6 +2117,22 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					items = "center",
 					gap = "$space.2",
 					Text { zeron.t("page.title"), style = "title", grow = 1 },
+					-- (With nothing listed, the page itself says so.)
+					Notice {
+						id = "pr-review-home-problem",
+						items = function(): { Notice.Item }
+							local why = refresh_failed:get()
+							return if why and not unread()
+								then { { tone = "warning", title = zeron.s("home.failed"), body = why, action = { label = zeron.s("viewer.try_again"), on_click = refresh } } }
+								else {}
+						end,
+						eager = function(): boolean
+							return pressed ~= nil
+						end,
+						since = function(): number?
+							return pressed
+						end,
+					},
 					ui.text {
 						function(): string
 							local me = auth.who()
@@ -2129,16 +2167,6 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					},
 					Button { zeron.t("home.sign_out"), tone = "ghost", size = "sm", on_click = auth.sign_out },
 				},
-				ui.show(function(): boolean
-					return refresh_failed:get() ~= nil
-				end, banner.Callout {
-					tone = "danger",
-					title = zeron.s("home.failed"),
-					body = function(): string
-						return refresh_failed:get() or ""
-					end,
-					action = { label = zeron.s("viewer.try_again"), on_click = refresh },
-				}),
 				ui.show(function(): boolean
 					return settings_open:get()
 				end, settings),
