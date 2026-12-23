@@ -243,13 +243,14 @@ local function toggle_kind(kind: state.Kind): boolean
 	end
 	local s = state.of(k)
 	local active = if s.active then state.find(k, s.active) else nil
-	if panel_open() and active and active.kind == kind then
+	if panel_open() and active and active.kind == kind and active.path == nil then
 		set_panel(false)
 		return true
 	end
 	local first: string? = nil
 	for _, t in s.tabs do
-		if t.kind == kind then
+		-- (Files': its tree's tab, not a file's.)
+		if t.kind == kind and t.path == nil then
 			first = t.id
 			break
 		end
@@ -270,7 +271,7 @@ local function show_kind(kind: state.Kind): boolean
 	end
 	local s = state.of(k)
 	local active = if s.active then state.find(k, s.active) else nil
-	if panel_open() and active and active.kind == kind then
+	if panel_open() and active and active.kind == kind and active.path == nil then
 		return true
 	end
 	return toggle_kind(kind)
@@ -432,7 +433,7 @@ function M.open_file(session: any, path: string, project: any?, at: any?)
 	if other then
 		state.activate(k, other)
 		shown = other
-	elseif active and active.kind == "files" and Files.show_in_tab(active.id, path) then
+	elseif active and active.kind == "files" and active.path and Files.show_in_tab(active.id, path) then
 		shown = active.id
 	else
 		shown = state.open(k, "files", { path = path })
