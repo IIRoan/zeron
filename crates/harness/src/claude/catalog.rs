@@ -1053,15 +1053,15 @@ mod tests {
         ]}});
         let models =
             with_discovered_models_for(static_models(), &response, Some("2.1.355")).unwrap();
-        for (id, label) in [
-            ("claude-opus-5-6", "Opus 5.6"),
-            ("claude-sonnet-5-6", "Sonnet 5.6"),
+        for (id, label, ladder) in [
+            ("claude-opus-5-6", "Opus 5.6", FULL_LADDER),
+            ("claude-sonnet-5-6", "Sonnet 5.6", XHIGH_LADDER),
         ] {
             let mut rows = models.iter().filter(|m| m.id == id);
             let row = rows.next().unwrap();
             assert_eq!(row.label, label);
             assert_eq!(row.default, id == "claude-opus-5-6");
-            assert_eq!(row.reasoning_levels, FULL_LADDER);
+            assert_eq!(row.reasoning_levels, ladder);
             assert!(rows.next().is_none());
         }
     }
