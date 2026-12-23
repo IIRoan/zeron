@@ -192,8 +192,8 @@ before retrying to avoid creating a second checkout.
 
 On Linux and macOS, agents' `git` is a small script in `<data dir>/cli-shim` that runs
 the real Git but refuses `git worktree add` in a Zeron project and names
-`worktree_create` instead. Your own shell, Zeron itself and other repositories are
-unaffected. Run it with `ZERON_ALLOW_GIT_WORKTREE=1` for a worktree you want made by
+`worktree_create` instead. Your own shell, Zeron itself, other repositories and the
+checkouts Claude Code makes for isolated subagents are unaffected. Run it with `ZERON_ALLOW_GIT_WORKTREE=1` for a worktree you want made by
 hand. It steers agents rather than confining them: `/usr/bin/git` still works.
 
 `worktree_settings_get {}` returns the calling chat's project worktree settings:
