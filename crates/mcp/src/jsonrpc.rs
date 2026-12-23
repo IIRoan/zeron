@@ -18,9 +18,10 @@ browser_snapshot for current element refs, browser_wait after navigation, and \
 browser_screenshot to inspect the rendered page. Refresh a snapshot after a stale \
 ref error. A timeout can occur after an action took effect; inspect before retrying.\n\
 \n\
-For a new project worktree call `worktree_create` with a base ref. Use the returned \
-`projectId` as `project`, `path` as `cwd` and `branch` as `branch` for `create_chat`. Only run `git worktree add` \
-manually if the user explicitly asks.\n\n\
+For a new project worktree call `worktree_create` with a base ref (`HEAD` is your own checkout). Use the returned \
+`projectId` as `project`, `path` as `cwd` and `branch` as `branch` for `create_chat`. For a quick checkout to build, \
+compare or review pass `temporary: true`; for another project pass `project`. Don't run `git worktree add` or clone \
+a project into another folder unless the user explicitly asks.\n\n\
 When service tools are available, call service_list to find configured services \
 and databases in your chat's project and checkout. Use their ids with service_status, \
 service_start, service_restart and service_stop. You can control these directly. \
@@ -114,7 +115,7 @@ pub fn cli_instructions(
              The legacy `zeron` MCP server (`mcp__zeron__*` tools) has been replaced by the `zeron` CLI above — it has not disconnected. If earlier turns in this chat called `zeron` MCP tools, run `zeron tool ...` or `zeron mcp ...` in your shell instead.",
         )
     };
-    out.push_str("\n\nFor new project worktrees use `worktree_create` with a base ref. Zeron manages the folder, branch and setup. Never run `git worktree add` manually unless the user explicitly requests it. For a new chat pass the returned `projectId` as `project`, `path` as `cwd` and `branch` as `branch` to `create_chat`.");
+    out.push_str("\n\nFor new project worktrees use `worktree_create` with a base ref (`HEAD` is your own checkout). Zeron manages the folder, branch and setup. For a quick checkout to build, compare or review pass `temporary: true`; for another project pass `project`. Never run `git worktree add` or clone a project into another folder unless the user explicitly requests it. For a new chat pass the returned `projectId` as `project`, `path` as `cwd` and `branch` as `branch` to `create_chat`.");
     if !external_servers.is_empty() {
         out.push_str("\n\nConnected external MCP servers: ");
         out.push_str(&external_servers.join(", "));
@@ -773,7 +774,14 @@ mod tests {
         assert!(INSTRUCTIONS.contains("worktree_create"));
         for bridge in [false, true] {
             let text = cli_instructions(false, false, crate::Delegation::Off, &[], bridge, false);
-            assert!(text.contains("worktree_create") && text.contains("cwd"));
+            for part in [
+                "worktree_create",
+                "cwd",
+                "temporary: true",
+                "or clone a project",
+            ] {
+                assert!(text.contains(part), "{part}");
+            }
         }
     }
 

@@ -996,5 +996,81 @@ async fn managed_worktree_uses_project_settings_and_rejects_other_chats() {
     assert!(result["branch"].as_str().unwrap().starts_with("team/"));
     assert!(path.join("prepared").is_file(), "{result}");
     git(path, &["diff", "--exit-code", "main"]);
+
+    // HEAD is the chat's own checkout, not the main folder's.
+    git(
+        &f.a,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "Only in a",
+        ],
+    );
+    let own = agent
+        .call("worktree_create", json!({"base":"HEAD"}))
+        .await
+        .unwrap();
+    let own = Path::new(own["path"].as_str().unwrap());
+    git(own, &["merge-base", "--is-ancestor", "a", "HEAD"]);
+
+    // A temporary checkout has no branch and runs no setup.
+    let temporary = agent
+        .call("worktree_create", json!({"base":"HEAD","temporary":true}))
+        .await
+        .unwrap();
+    let path = Path::new(temporary["path"].as_str().unwrap());
+    assert!(path.starts_with(settings["worktreeFolder"].as_str().unwrap()));
+    assert_eq!(temporary["branch"], "");
+    assert!(!path.join("prepared").exists(), "{temporary}");
+    git(path, &["merge-base", "--is-ancestor", "a", "HEAD"]);
+    let on_a_branch = std::process::Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(["symbolic-ref", "-q", "HEAD"])
+        .status()
+        .unwrap();
+    assert!(!on_a_branch.success());
+
+    // Another project by name, also from a chat without one.
+    let other = f._temp.path().join("other");
+    git(
+        f._temp.path(),
+        &["clone", "-q", f.root.to_str().unwrap(), "other"],
+    );
+    f.core
+        .workspace
+        .create_space(
+            "other",
+            &f.core.device_id,
+            other.to_str().unwrap(),
+            None,
+            true,
+        )
+        .unwrap();
+    let projectless = tools(&f.core, "projectless");
+    for (tools, project) in [(&agent, "other"), (&projectless, other.to_str().unwrap())] {
+        let result = tools
+            .call("worktree_create", json!({"base":"main","project":project}))
+            .await
+            .unwrap();
+        assert_eq!(result["projectId"], "other");
+        assert!(
+            Path::new(result["path"].as_str().unwrap())
+                .starts_with(f._temp.path().join("managed/other"))
+        );
+    }
+    assert!(
+        projectless
+            .call("worktree_create", json!({"base":"main"}))
+            .await
+            .is_err()
+    );
     f.core.shutdown().await;
 }

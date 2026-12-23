@@ -179,12 +179,22 @@ Add a database with `{"kind":"database","name":"Postgres","command":"…",
 check with `service_update {"serviceId":"<listed id>","readinessCommand":"…"}`.
 
 Use `worktree_create {"base":"origin/main"}` to create a worktree in the calling
-chat's project. Choose a locally available ref. Zeron uses its configured folder,
-branch prefix, dependency and setup settings. Check `setupError` and any running
+chat's project. Choose a locally available ref; `HEAD` is the calling chat's own
+checkout. Zeron uses its configured folder, branch prefix, dependency and setup
+settings. Add `"temporary":true` for a quick checkout to build, compare or review:
+it has no branch and runs no setup, and `git worktree remove <path>` drops it. Add
+`"project":"<id, name or path>"` for another project on this device (refused from
+a project sandbox). Check `setupError` and any running
 `setupAction` before starting work. Pass the returned `projectId` as `project`, `path` as `cwd` and
 `branch` as `branch` to `create_chat`. Creation requires full access outside
 plan and read-only modes. If the connection drops, check `worktree_settings_get`
 before retrying to avoid creating a second checkout.
+
+On Linux and macOS, agents' `git` is a small script in `<data dir>/cli-shim` that runs
+the real Git but refuses `git worktree add` in a Zeron project and names
+`worktree_create` instead. Your own shell, Zeron itself and other repositories are
+unaffected. Run it with `ZERON_ALLOW_GIT_WORKTREE=1` for a worktree you want made by
+hand. It steers agents rather than confining them: `/usr/bin/git` still works.
 
 `worktree_settings_get {}` returns the calling chat's project worktree settings:
 the project `defaults`, the `settings` its checkout uses (`hasOverrides` when it
@@ -241,7 +251,7 @@ name (default: the local engine's device).
 | `service_list`, `service_status` | `GetChatServices {chatId}` (origin chat only) |
 | `service_start`, `service_restart`, `service_stop` | `ControlChatService {chatId, serviceId, action}` (origin chat only; mutations are not replayed on reconnect) |
 | `service_add`, `service_update` | `EditChatService {chatId, edit}` (origin chat only; one entry, no reconnect replay) |
-| `worktree_create` | `CreateChatWorktree {chatId, base}` (origin project only, no reconnect replay) |
+| `worktree_create` | `CreateChatWorktree {chatId, base, temporary?, spaceId?}` (no reconnect replay) |
 | `worktree_settings_get` | `GetChatWorktreeSettings {chatId}` (origin chat only) |
 | `worktree_settings_update` | `EditChatWorktreeSettings {chatId, scope, changes, reset}` (origin chat only; named fields only, no reconnect replay) |
 | `sandbox_status` | `GetSandboxes {chatId}` (origin chat only) |

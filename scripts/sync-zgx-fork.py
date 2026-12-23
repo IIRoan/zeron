@@ -226,7 +226,9 @@ def sync_zgx(branch, report):
                     f"or drop it (git -C {spare} rebase --abort; git -C {repo} worktree remove {spare}), "
                     "then run this again.")
                 return False
-            added = run("git", "worktree", "add", "--quiet", spare, branch, cwd=repo)
+            # An agent may run this, and Zeron's `git` refuses agents' own worktrees.
+            added = run("env", "ZERON_ALLOW_GIT_WORKTREE=1",
+                        "git", "worktree", "add", "--quiet", spare, branch, cwd=repo)
             if added.returncode:
                 report["problems"].append(f"zgx: can't check out {branch} to rebase it (a rebase under way "
                                           f"elsewhere?): {added.stderr.decode().strip()}")

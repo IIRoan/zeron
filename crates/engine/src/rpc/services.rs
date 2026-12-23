@@ -176,9 +176,10 @@ impl EngineRpc {
         Ok(target)
     }
 
-    fn chat_service_target(&self, chat_id: String) -> Result<ProjectTerminalsParams, RpcError> {
+    /// The calling agent's own chat, on this device.
+    fn calling_chat(&self, chat_id: &str) -> Result<zeron_proto::Chat, RpcError> {
         if let Caller::Agent { chat } = zeron_rpc::caller()
-            && chat.as_deref() != Some(&chat_id)
+            && chat.as_deref() != Some(chat_id)
         {
             return Err(RpcError::Failed(
                 "Project tools can only act on the calling chat's project".into(),
@@ -186,7 +187,7 @@ impl EngineRpc {
         }
         let chat = self
             .workspace
-            .chat(&chat_id)
+            .chat(chat_id)
             .map_err(|e| RpcError::Failed(e.to_string()))?
             .ok_or_else(|| RpcError::Failed("Project chat not found".into()))?;
         if chat.device_id != self.doc_host.device_id() {
@@ -194,7 +195,11 @@ impl EngineRpc {
                 "Project tools require a chat on this device".into(),
             ));
         }
-        let space_id = chat.space_id.ok_or_else(|| {
+        Ok(chat)
+    }
+
+    fn chat_service_target(&self, chat_id: String) -> Result<ProjectTerminalsParams, RpcError> {
+        let space_id = self.calling_chat(&chat_id)?.space_id.ok_or_else(|| {
             RpcError::Failed(
                 "This chat has no project; choose a project to use project tools".into(),
             )
@@ -480,7 +485,7 @@ impl EngineRpc {
         Ok(())
     }
 
-    pub(super) fn chat_worktree_create_params(
+    pub(super) async fn chat_worktree_create_params(
         &self,
         params: Value,
     ) -> Result<CreateWorktreeParams, RpcError> {
@@ -489,18 +494,62 @@ impl EngineRpc {
         struct Request {
             chat_id: String,
             base: String,
+            /// Another project on this device; the chat's own when omitted.
+            #[serde(default)]
+            space_id: Option<String>,
+            #[serde(default)]
+            temporary: bool,
         }
-        let Request { chat_id, base } = parse_params(params)?;
-        let target = self.chat_service_target(chat_id.clone())?;
+        let Request {
+            chat_id,
+            base,
+            space_id,
+            temporary,
+        } = parse_params(params)?;
+        let chat = self.calling_chat(&chat_id)?;
         self.require_full_access(&chat_id, "Creating a worktree")?;
         if base.trim().is_empty() || base.starts_with('-') || base.chars().any(char::is_control) {
             return Err(RpcError::BadParams("Expected a Git base ref".into()));
         }
-        let space = self.local_project_action_space(&target.space_id)?;
+        let space_id = match space_id {
+            Some(id) => id,
+            None => self.chat_service_target(chat_id.clone())?.space_id,
+        };
+        let space = self.local_project_action_space(&space_id)?;
+        let mut branch = base;
+        if chat.space_id.as_deref() != Some(&space_id) {
+            // A sandboxed agent's work stays in its sandbox: another project's
+            // worktree, and the setup it runs, would be outside it.
+            let folder = self.chat_folder(&chat).unwrap_or_default();
+            if crate::sandbox::for_path(std::path::Path::new(&folder))
+                .map_err(|e| RpcError::Failed(e.to_string()))?
+                .is_some()
+            {
+                return Err(RpcError::Failed(
+                    "This chat runs in its project's sandbox, so it can only create worktrees of that project".into(),
+                ));
+            }
+        } else if branch.starts_with("HEAD") {
+            // Git would read HEAD in the project's main folder; the agent
+            // means its own checkout. A repository without commits has none.
+            let checkout = self
+                .workspace_files
+                .resolve_target(&zeron_proto::WorkspaceTarget {
+                    space_id: None,
+                    chat_id: Some(chat_id),
+                    checkout_path: None,
+                })
+                .await?
+                .root;
+            if let Ok(commit) = self.repos.commit_in(&checkout, &branch).await {
+                branch = commit;
+            }
+        }
         Ok(CreateWorktreeParams {
             repo_path: space.path,
-            branch: base,
-            space_id: Some(target.space_id),
+            branch,
+            space_id: Some(space_id),
+            temporary,
         })
     }
 
