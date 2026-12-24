@@ -11,6 +11,59 @@ pub struct Sources {
     pub hide_emails: bool,
 }
 
+/// What `messages.read` gives of the open chat's rows, `{ role, text }` by id,
+/// each kept with the row it was made from: a write of the list costs the rows
+/// it changed, and the others are the very values they were, so a script that
+/// reads the records again converts none of them.
+#[derive(Default)]
+pub struct Messages {
+    rows: HashMap<zgx_script::Str, (Value, Value)>,
+    record: Option<Value>,
+}
+
+impl Messages {
+    pub fn hear(&mut self, list: &Value) {
+        let mut rows = HashMap::with_capacity(list.list().len());
+        let mut fields = Vec::with_capacity(list.list().len());
+        for row in list.list() {
+            let Some(Value::Str(id)) = row.field("id") else { continue };
+            let given = match self.rows.remove(id) {
+                Some((was, given)) if was == *row => given,
+                Some((_, given)) => given_of(row).reconcile(&given),
+                None => given_of(row),
+            };
+            fields.push((id.clone(), given.clone()));
+            rows.insert(id.clone(), (row.clone(), given));
+        }
+        self.rows = rows;
+        self.record = Some(Value::record(fields));
+    }
+
+    pub fn record(&self) -> Value {
+        self.record.clone().unwrap_or_else(|| Value::record(Vec::<(&str, Value)>::new()))
+    }
+
+    /// Written into a plugin's records, the rest of them as they are.
+    pub fn give(&self, records: &zgx_script::Shared) {
+        let at = [zgx_script::PathKey::Key("messages".into())];
+        let now = records.signal().with_untracked(|now| now.set_path(&at, self.record()));
+        if let Ok(now) = now {
+            records.set(now);
+        }
+    }
+}
+
+fn given_of(row: &Value) -> Value {
+    // (`field` would keep a folded one open for good.)
+    let sketch = row.sketched();
+    if sketch.is_none() && matches!(row, Value::Folded(_)) {
+        return super::json_value(&pick(&super::value_json(row), &["role", "text"]));
+    }
+    let row = sketch.as_ref().unwrap_or(row);
+    let field = |key: &'static str| Some((key, row.field(key).filter(|v| !matches!(v, Value::Nil))?.clone()));
+    Value::record(["role", "text"].into_iter().filter_map(field))
+}
+
 fn pick(from: &Json, keys: &[&str]) -> Json {
     let mut out = Map::new();
     for k in keys {
@@ -76,16 +129,18 @@ pub fn session_records(permissions: &[String], list: &Value) -> (Value, Value) {
     (Value::record(sessions), Value::record(projects))
 }
 
-pub fn published(permissions: &[String], change: &[String], sources: &Sources, list: &Value) -> Value {
+pub fn published(permissions: &[String], change: &[String], sources: &Sources, list: &Value, messages: &Messages) -> Value {
     let rest = super::json_value(&records_with(permissions, change, sources));
-    if !permissions.iter().any(|x| x == "sessions.read") {
-        return rest;
-    }
-    let (sessions, projects) = session_records(permissions, list);
     let Value::Map(fields) = &rest else { return rest };
     let mut fields: Vec<zgx_script::Field> = fields.to_vec();
-    fields.push(("sessions", sessions).into());
-    fields.push(("projects", projects).into());
+    if permissions.iter().any(|x| x == "sessions.read") {
+        let (sessions, projects) = session_records(permissions, list);
+        fields.push(("sessions", sessions).into());
+        fields.push(("projects", projects).into());
+    }
+    if reads_messages(permissions) {
+        fields.push(("messages", messages.record()).into());
+    }
     Value::record(fields)
 }
 
@@ -170,12 +225,56 @@ mod tests {
     fn what_a_plugin_is_given_is_the_same_made_directly() {
         let s = sources(false);
         let list = crate::plugins::json_value(&s.sessions);
-        let live = Sources { sessions: Json::Null, ..s.clone() };
-        for grants in [&["sessions.read"][..], &["sessions.read", "files.read"][..], &["profile.read"][..], &[][..]] {
+        let live = Sources { sessions: Json::Null, messages: Json::Null, ..s.clone() };
+        let mut messages = Messages::default();
+        messages.hear(&crate::plugins::json_value(&s.messages));
+        for grants in [&["sessions.read"][..], &["sessions.read", "files.read"][..], &["profile.read"][..], &["messages.read"][..], &["messages.read", "sessions.read"][..], &[][..]] {
             let granted = p(grants);
-            let direct = crate::plugins::value_json(&published(&granted, &[], &live, &list));
+            let direct = crate::plugins::value_json(&published(&granted, &[], &live, &list, &messages));
             assert_eq!(direct, records(&granted, &s), "{grants:?}");
         }
+    }
+
+    #[test]
+    fn a_write_of_the_messages_reads_only_the_rows_it_changed() {
+        use std::{cell::Cell, rc::Rc};
+        struct Kept(Value, Rc<Cell<usize>>);
+        impl zgx_script::Unfold for Kept {
+            fn unfold(&self) -> Value {
+                self.1.set(self.1.get() + 1);
+                self.0.clone()
+            }
+        }
+        let opened = Rc::new(Cell::new(0));
+        let row = |i: usize, words: &str| {
+            Value::record([
+                ("id", Value::from(format!("m{i}").as_str())),
+                ("role", Value::from(if i % 2 == 0 { "user" } else { "assistant" })),
+                ("text", Value::from(words)),
+                ("tools", Value::List(vec![Value::from("not given")].into())),
+            ])
+        };
+        let folded = |i: usize| Value::folded(format!("m{i}").as_str(), Kept(row(i, "said"), opened.clone()));
+        let mut rows: Vec<Value> = (0..300).map(folded).chain((300..332).map(|i| row(i, "said"))).collect();
+        rows.push(Value::record([("id", Value::from("w")), ("role", Value::from("wake"))]));
+        rows.push(Value::record([("role", Value::from("user")), ("text", Value::from("no id"))]));
+        let as_before = |rows: &[Value]| {
+            let whole = crate::plugins::value_json(&Value::List(rows.to_vec().into()));
+            records(&p(&["messages.read"]), &Sources { messages: whole, ..Sources::default() })["messages"].clone()
+        };
+        let mut messages = Messages::default();
+        messages.hear(&Value::List(rows.clone().into()));
+        assert_eq!(opened.take(), 300, "each row once as it comes");
+        assert_eq!(crate::plugins::value_json(&messages.record()), as_before(&rows));
+        opened.set(0);
+        messages.hear(&Value::List(rows.clone().into()));
+        assert_eq!(opened.get(), 0, "the same rows again open none");
+        rows[331] = row(331, "said more");
+        rows.insert(300, folded(900));
+        rows.remove(4);
+        messages.hear(&Value::List(rows.clone().into()));
+        assert_eq!(opened.take(), 1, "only the one that came");
+        assert_eq!(crate::plugins::value_json(&messages.record()), as_before(&rows));
     }
 
     #[test]

@@ -187,7 +187,42 @@ fn sum_of(json: &Json) -> u64 {
 
 struct FoldedEntry {
     bytes: Box<[u8]>,
+    sketch: Box<[u8]>,
     context: Rc<RowContext>,
+}
+
+/// What is read of every row, so none is opened for it, each just as the row
+/// has it: its role and words (a plugin's `messages.read`), and its blocks by
+/// kind with their words (`ds/transcript.luau`'s `ROW_ESTIMATE`).
+fn sketch_of(row: &Value) -> Box<[u8]> {
+    let words = |of: &Value, key: &str| match of.field(key) {
+        Some(Value::Str(words)) => Json::from(&**words),
+        _ => Json::Null,
+    };
+    let blocks = row.field("blocks").map(|blocks| {
+        let kinds = blocks.list().iter().map(|b| match words(b, "kind") {
+            kind if kind == "text" => json!({ "kind": kind, "text": words(b, "text") }),
+            kind => json!({ "kind": kind }),
+        });
+        kinds.collect::<Vec<_>>()
+    });
+    let sketch = json!({ "role": words(row, "role"), "text": words(row, "text"), "blocks": blocks });
+    compressed(sketch.to_string().as_bytes())
+}
+
+/// It of an entry whose row isn't built.
+fn sketch_unbuilt(entry: &Json) -> Box<[u8]> {
+    // Its blocks' kinds and words, not what its tools were given or answered.
+    let mut slim = entry.clone();
+    if entry["role"].as_str() == Some("assistant") {
+        for part in slim["parts"].as_array_mut().into_iter().flatten() {
+            if part["kind"].as_str() == Some("tool") && !display_tool(part) && delegating_part(part).is_none() {
+                let call = &part["call"];
+                *part = json!({ "id": part["id"], "kind": "tool", "call": { "kind": call["kind"], "tool": call["tool"], "name": call["name"] } });
+            }
+        }
+    }
+    sketch_of(&message(&slim, None).unwrap_or(Value::Nil))
 }
 
 struct RowContext {
@@ -196,8 +231,15 @@ struct RowContext {
     model: Option<String>,
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static UNFOLDED: Cell<usize> = const { Cell::new(0) };
+}
+
 impl zgx_script::Unfold for FoldedEntry {
     fn unfold(&self) -> Value {
+        #[cfg(test)]
+        UNFOLDED.set(UNFOLDED.get() + 1);
         let json = lz4_flex::block::decompress_size_prepended(&self.bytes).ok();
         let entry = json.and_then(|bytes| serde_json::from_slice::<Json>(&bytes).ok()).unwrap_or(Json::Null);
         let RowContext { doc, device, model } = &*self.context;
@@ -205,6 +247,11 @@ impl zgx_script::Unfold for FoldedEntry {
         let row = built_entry(&entry, doc, device.as_deref(), model.as_deref()).unwrap_or(Value::Nil);
         COMPACT_ANYWAY.set(false);
         row
+    }
+
+    fn sketch(&self) -> Option<Value> {
+        let json = lz4_flex::block::decompress_size_prepended(&self.sketch).ok()?;
+        Value::from_json(std::str::from_utf8(&json).ok()?)
     }
 }
 
@@ -413,7 +460,7 @@ fn built_for(entry: &Json, context: &Rc<RowContext>, fold: bool) -> Built {
     };
     let mut folded = 0;
     let row = match row {
-        Some(_) if fold && entry["status"].as_str() != Some("streaming") => match (entry["id"].as_str(), serde_json::to_vec(entry)) {
+        Some(row) if fold && entry["status"].as_str() != Some("streaming") => match (entry["id"].as_str(), serde_json::to_vec(entry)) {
             (Some(id), Ok(bytes)) => Some(Value::folded(
                 Str::from(id),
                 FoldedEntry {
@@ -422,10 +469,11 @@ fn built_for(entry: &Json, context: &Rc<RowContext>, fold: bool) -> Built {
                         folded = bytes.len();
                         bytes
                     },
+                    sketch: sketch_of(&row),
                     context: context.clone(),
                 },
             )),
-            _ => row,
+            _ => Some(row),
         },
         row => row,
     };
@@ -439,7 +487,7 @@ struct Folding {
 struct FoldedOff {
     at: usize,
     id: String,
-    bytes: Option<Box<[u8]>>,
+    bytes: Option<(Box<[u8]>, Box<[u8]>)>,
     subagents: Vec<SubagentOff>,
     sum: u64,
     todo: Option<Json>,
@@ -500,7 +548,7 @@ fn fold_off(at: usize, id: String, entry: &Json, doc: &str, device: Option<&str>
     let plain = plainly_has_row(entry) && !names_subagent(entry);
     let row = (!plain).then(|| built_entry(entry, doc, device, model)).flatten();
     let subagents = row.as_ref().and_then(subagents_in).map_or(Vec::new(), |found| found.iter().filter_map(SubagentOff::of).collect());
-    let bytes = (plain || row.is_some()).then(|| serde_json::to_vec(entry).ok()).flatten().map(|bytes| compressed(&bytes));
+    let bytes = (plain || row.is_some()).then(|| serde_json::to_vec(entry).ok()).flatten().map(|bytes| (compressed(&bytes), row.as_ref().map_or_else(|| sketch_unbuilt(entry), sketch_of)));
     FoldedOff { at, id, bytes, subagents, sum: sum_of(entry), todo: latest_todo(std::iter::once(entry)).cloned() }
 }
 
@@ -5614,8 +5662,8 @@ fn settle_off(open: &mut Open, folded: FoldedOff, context: &Rc<RowContext>) {
     {
         *older_todo = Some((place, part));
     }
-    let folded = bytes.as_ref().map_or(0, |bytes| bytes.len());
-    let row = bytes.map(|bytes| Value::folded(entry.id.clone(), FoldedEntry { bytes, context: context.clone() }));
+    let folded = bytes.as_ref().map_or(0, |(bytes, sketch)| bytes.len() + sketch.len());
+    let row = bytes.map(|(bytes, sketch)| Value::folded(entry.id.clone(), FoldedEntry { bytes, sketch, context: context.clone() }));
     let subagents = (!subagents.is_empty()).then(|| subagents.iter().map(SubagentOff::value).collect());
     built.insert(entry.id.clone(), Built { row, subagents, folded, aside: None });
 }
@@ -7599,6 +7647,10 @@ mod pending_tests;
 #[cfg(test)]
 #[path = "chat_stream_tests.rs"]
 mod stream_tests;
+
+#[cfg(test)]
+#[path = "chat_open_cost_tests.rs"]
+pub(crate) mod open_cost_tests;
 
 #[cfg(test)]
 mod tests {
@@ -10537,4 +10589,25 @@ mod approval_parts_tests {
         let words = "Grok wants to modify a.rs. Allow it?";
         assert_eq!(approval_parts(words, None), (None, Some(words.to_owned())));
     }
+}
+
+/// `entries`' rows as `publish_messages` hands them over: folded (as on the
+/// fold thread) but the last `WHOLE_TAIL`.
+#[cfg(test)]
+pub(crate) fn rows_as_published(entries: &[Json]) -> (Vec<Value>, Vec<Rc<dyn std::any::Any>>) {
+    let context = Rc::new(RowContext { doc: "doc".into(), device: None, model: Some("Opus".into()) });
+    let whole_from = entries.len().saturating_sub(WHOLE_TAIL);
+    let (mut rows, mut held) = (Vec::new(), Vec::new());
+    for (at, entry) in entries.iter().enumerate() {
+        if at < whole_from {
+            let id = entry["id"].as_str().unwrap_or_default().to_owned();
+            let off = fold_off(at, id, entry, &context.doc, None, context.model.as_deref());
+            rows.extend(off.bytes.map(|(bytes, sketch)| Value::folded(off.id.as_str(), FoldedEntry { bytes, sketch, context: context.clone() })));
+            continue;
+        }
+        let built = built_for(entry, &context, false);
+        rows.extend(built.row);
+        held.extend(built.aside.map(|aside| aside as Rc<dyn std::any::Any>));
+    }
+    (rows, held)
 }

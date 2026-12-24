@@ -229,6 +229,8 @@ pub struct Bridge {
     looks: looks::Cache,
     records: RefCell<HashMap<String, Shared>>,
     records_effect: RefCell<Option<zgx::reactive::Effect>>,
+    messages: RefCell<records::Messages>,
+    messages_effect: RefCell<Option<zgx::reactive::Effect>>,
     problems: RefCell<HashMap<String, (String, String)>>,
     pages: RefCell<BTreeMap<String, Vec<Json>>>,
     pages_shared: Shared,
@@ -1384,6 +1386,8 @@ pub fn install(cx: &mut WindowContext, host: &ScriptHost, uses_live_entry: bool,
         looks: looks::Cache::default(),
         records: RefCell::default(),
         records_effect: RefCell::default(),
+        messages: RefCell::default(),
+        messages_effect: RefCell::default(),
         problems: RefCell::default(),
         pages: RefCell::default(),
         pages_shared: host.shared("plugins.pages", vlist(Vec::new())),
@@ -1419,6 +1423,16 @@ pub fn install(cx: &mut WindowContext, host: &ScriptHost, uses_live_entry: bool,
         }
     });
     *bridge.records_effect.borrow_mut() = Some(effect);
+
+    // (Apart: a session's news is no reason to read the transcript, nor a
+    // message's to make every session's record.)
+    let weak = Rc::downgrade(&bridge);
+    let effect = cx.ui.runtime.effect(move || {
+        if let Some(b) = weak.upgrade() {
+            b.publish_messages(true);
+        }
+    });
+    *bridge.messages_effect.borrow_mut() = Some(effect);
 
     let weak = Rc::downgrade(&bridge);
     host.on_error(move |error| {
@@ -2316,6 +2330,7 @@ impl Bridge {
             self.publish_pages();
         }
         self.publish_page();
+        self.publish_messages(false);
         let (sources, list) = self.sources(false);
         self.publish_records(&sources, &list);
         if *self.loaded.borrow() == want {
@@ -2908,20 +2923,34 @@ impl Bridge {
             let value = if track { signal.get() } else { signal.with_untracked(Value::clone) };
             value_json(&value)
         };
-        let messages_wanted = authoritative_items(&self.items.borrow())
-            .iter()
-            .any(|i| i.status() == "on" && records::reads_messages(&i.permissions()));
-        // (No plugin reading them: nothing is made of a whole transcript.)
-        let messages = if messages_wanted { read("chat.messages") } else { Json::Null };
         let signal = self.host.shared("sessions", Value::Nil).signal();
         let all = if track { signal.get() } else { signal.with_untracked(Value::clone) };
         let sources = records::Sources {
             sessions: Json::Null,
-            messages,
+            messages: Json::Null,
             profile: read("plugins.profile"),
             hide_emails: read("plugins.hide_emails").as_bool().unwrap_or(false),
         };
         (sources, all)
+    }
+
+    fn publish_messages(&self, track: bool) {
+        let signal = self.host.shared("chat.messages", Value::Nil).signal();
+        let list = if track { signal.get() } else { signal.with_untracked(Value::clone) };
+        let readers: Vec<Shared> = authoritative_items(&self.items.borrow())
+            .iter()
+            .filter(|i| i.status() == "on" && records::reads_messages(&i.permissions()))
+            .filter_map(|i| self.records.borrow().get(i.id()).cloned())
+            .collect();
+        if readers.is_empty() {
+            // (No plugin reading them: nothing is made of a whole transcript.)
+            *self.messages.borrow_mut() = records::Messages::default();
+            return;
+        }
+        self.messages.borrow_mut().hear(&list);
+        for shared in readers {
+            self.messages.borrow().give(&shared);
+        }
     }
 
     fn publish_records(&self, sources: &records::Sources, list: &Value) {
@@ -2931,7 +2960,7 @@ impl Bridge {
             .filter(|i| i.status() == "on")
             .filter_map(|i| {
                 let shared = self.records.borrow().get(i.id()).cloned()?;
-                Some((shared, records::published(&i.permissions(), &i.change(), sources, list)))
+                Some((shared, records::published(&i.permissions(), &i.change(), sources, list, &self.messages.borrow())))
             })
             .collect();
         for (shared, value) in shared {
