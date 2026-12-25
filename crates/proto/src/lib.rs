@@ -26,6 +26,7 @@ pub mod sandbox;
 pub mod sidebar_pins;
 pub mod view;
 pub mod voice;
+pub mod workflow;
 pub mod workspace;
 pub mod worktree_settings;
 
@@ -41,6 +42,7 @@ pub use preview::*;
 pub use project_terminals::*;
 pub use program_status::*;
 pub use sidebar_pins::*;
+pub use workflow::*;
 pub use workspace::*;
 pub use worktree_settings::*;
 

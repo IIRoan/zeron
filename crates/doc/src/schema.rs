@@ -1322,6 +1322,31 @@ impl SessionDoc {
             .is_some_and(|part| is_spawn_part(&part))
     }
 
+    /// The call of the newest part with this tool id.
+    pub fn tool_call(&self, part_id: &str) -> Option<zeron_proto::ToolCall> {
+        part_call(&self.newest_tool_part(part_id)?)
+    }
+
+    /// Replaces a workflow's call with its run's latest state.
+    pub fn update_workflow(
+        &self,
+        part_id: &str,
+        call: &zeron_proto::ToolCall,
+    ) -> Result<bool, DocError> {
+        let Some(part) = self.newest_tool_part(part_id) else {
+            return Ok(false);
+        };
+        let clean = crate::parts::sanitize_tool_call(call);
+        if call.workflow_run().is_none()
+            || !part_call(&part).is_some_and(|c| c.is_workflow() && c != clean)
+        {
+            return Ok(false);
+        }
+        part.insert("call", loro_value_from_json(&serde_json::to_value(clean)?))?;
+        self.commit();
+        Ok(true)
+    }
+
     fn newest_tool_part(&self, part_id: &str) -> Option<LoroMap> {
         let messages = self.doc.get_list("messages");
         for i in (0..messages.len()).rev() {
@@ -1516,14 +1541,15 @@ impl SessionDoc {
     }
 }
 
+fn part_call(part: &LoroMap) -> Option<zeron_proto::ToolCall> {
+    let loro::ValueOrContainer::Value(call) = part.get("call")? else {
+        return None;
+    };
+    serde_json::from_value(serde_json::to_value(call).ok()?).ok()
+}
+
 fn is_spawn_part(part: &LoroMap) -> bool {
-    part.get("call")
-        .and_then(|v| match v {
-            loro::ValueOrContainer::Value(v) => serde_json::to_value(v).ok(),
-            _ => None,
-        })
-        .and_then(|j| serde_json::from_value::<zeron_proto::ToolCall>(j).ok())
-        .is_some_and(|c| c.is_subagent_spawn())
+    part_call(part).is_some_and(|c| c.is_subagent_spawn())
 }
 
 fn write_entry_scalar_fields(map: &LoroMap, entry: &SessionMessageEntry) -> Result<(), DocError> {

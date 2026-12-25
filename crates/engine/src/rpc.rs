@@ -3944,6 +3944,11 @@ impl RpcService for EngineRpc {
                             } if *subagent_status == Some(zeron_doc::SubagentStatus::Running) => {
                                 *subagent_status = Some(zeron_doc::SubagentStatus::Failed);
                             }
+                            zeron_doc::MessagePart::Tool { call, .. } => {
+                                if let Some(stopped) = crate::doc_host::stopped_workflow(call) {
+                                    *call = stopped;
+                                }
+                            }
                             _ => {}
                         }
                     }

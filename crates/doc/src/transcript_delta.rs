@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Borrow;
 use std::collections::HashMap;
 
-use crate::parts::MessagePart;
+use crate::parts::{MessagePart, MessageStatus};
 use crate::schema::SessionMessageEntry;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -263,8 +263,11 @@ fn try_text_append(prev: &SessionMessageEntry, next: &SessionMessageEntry) -> Op
     append
 }
 
+/// Only for an entry still being written: a reader keeps no parts of an ended
+/// one to patch, and would have to load the whole transcript again.
 fn try_part_patches(prev: &SessionMessageEntry, next: &SessionMessageEntry) -> Option<Vec<PartPatch>> {
-    if prev.id != next.id
+    if next.status != Some(MessageStatus::Streaming)
+        || prev.id != next.id
         || prev.role != next.role
         || prev.created_at != next.created_at
         || prev.device_id != next.device_id
@@ -896,6 +899,22 @@ mod tests {
                 other => panic!("expected delta, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn an_ended_entry_s_late_change_is_sent_whole() {
+        let ended = |output| {
+            let mut e = working(&[tool("t0", output)]);
+            e.status = Some(MessageStatus::Complete);
+            e
+        };
+        let options = DiffOptions { part_patches: true };
+        let TranscriptFrame::Delta { upsert, parts, .. } =
+            diff_transcript_with(&[ended(None)], &[ended(Some("late"))], options)
+        else {
+            panic!("expected delta");
+        };
+        assert_eq!((upsert.len(), parts.len()), (1, 0));
     }
 
     #[test]

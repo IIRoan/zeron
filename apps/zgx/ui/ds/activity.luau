@@ -10,13 +10,15 @@ local ReplyPicture = require("@self/reply_picture")
 local FoldButton = require("@self/fold_button")
 local Tooltip = require("@self/tooltip")
 local motion = require("@self/motion")
+local WorkflowRun = require("@self/workflow_run")
 
-export type Kind = "exec" | "read" | "edit" | "write" | "search" | "glob" | "web" | "todo" | "agent" | "thought" | "cloud" | "git"
+export type Kind = "exec" | "read" | "edit" | "write" | "search" | "glob" | "web" | "todo" | "agent" | "workflow" | "thought" | "cloud" | "git"
 export type Tool = {
 	id: string,
 	kind: Kind,
 	verb: string,
 	subagent: { ref: string, title: string?, status: string? }?,
+	workflow: WorkflowRun.Run?,
 	target: string?,
 	call: string?,
 	call_raw: string?,
@@ -64,6 +66,7 @@ local GLYPH: { [Kind]: Icon.Name } = {
 	web = "global",
 	todo = "checklist",
 	agent = "side-chat",
+	workflow = "users-group-rounded",
 	thought = "chat-round-line",
 	cloud = "cloud",
 	git = "git-branch",
@@ -104,6 +107,7 @@ local PHRASES: { { kind: Kind, key: string } } = {
 	{ kind = "web", key = "ds.activity.phrase.web" },
 	{ kind = "todo", key = "ds.activity.phrase.todo" },
 	{ kind = "agent", key = "ds.activity.phrase.agent" },
+	{ kind = "workflow", key = "ds.activity.phrase.workflow" },
 }
 
 local function summary(tools: { Tool }): string
@@ -146,8 +150,18 @@ local function tool_pictures(now: () -> Tool, shown: ReplyPicture.Pictures): Nod
 	return ReplyPicture.Thumbs { pictures = shown, items = entries, group = `tool:{group_id}`, set = entries }
 end
 
-local Opened = ui.component(function(props: { now: () -> Tool, pictures: ReplyPicture.Pictures? }): Node
+local Opened = ui.component(function(props: { now: () -> Tool, pictures: ReplyPicture.Pictures?, open_subagent: ((sub: any) -> ())? }): Node
 	local now = props.now
+	if now().workflow then
+		local last: WorkflowRun.Run = now().workflow :: any
+		return WorkflowRun.View {
+			run = function(): WorkflowRun.Run
+				last = now().workflow or last
+				return last
+			end,
+			open_subagent = props.open_subagent,
+		}
+	end
 	local pictures = props.pictures
 	return ui.column {
 		w_full = true,
@@ -230,6 +244,12 @@ end
 local CALLS_OPEN = ui.state("activity_calls_open", {} :: { [string]: boolean })
 local GROUPS_CHOSEN = ui.state("activity_groups_chosen", {} :: { [string]: boolean })
 local anon_gen = 0
+
+-- A workflow is open until it is closed: its agents are what there is to see.
+local function call_open(open: { [string]: boolean }, id: string, t: Tool): boolean
+	local chosen = open[id]
+	return if chosen == nil then t.workflow ~= nil else chosen
+end
 
 local THOUGHT_LINES = 4
 local THOUGHT_FADE = 1.5
@@ -537,18 +557,18 @@ local function row(
 		return pictures ~= nil and list ~= nil and #list > 0
 	end
 	local function has_expandable(): boolean
-		return has_call() or has_detail() or has_pictures()
+		return now().workflow ~= nil or has_call() or has_detail() or has_pictures()
 	end
 	local function showing(): boolean
 		if not has_expandable() then
 			return false
 		end
-		return CALLS_OPEN:get()[id] == true
+		return call_open(CALLS_OPEN:get(), id, now())
 	end
 	local function lane(): any
 		return if open_subagent then (now() :: any).subagent else nil
 	end
-	local opens = t.call ~= nil or lane() ~= nil or OPENS[t.kind] == true or has_pictures()
+	local opens = t.kind == "workflow" or t.call ~= nil or lane() ~= nil or OPENS[t.kind] == true or has_pictures()
 	local verb_text = t.verb or ""
 	local label: string | () -> string = if t.target then `{verb_text} {line_of(t)}` else verb_text
 	local verb: string | () -> string = verb_text
@@ -557,6 +577,14 @@ local function row(
 			return now().verb or ""
 		end
 		label = verb
+	end
+	if t.kind == "workflow" then
+		verb = function(): string
+			return now().verb or ""
+		end
+		label = function(): string
+			return `{now().verb or ""} {line_of(now())}`
+		end
 	end
 	if open_subagent and t.kind == "agent" then
 		label = function(): string
@@ -576,8 +604,15 @@ local function row(
 			return
 		end
 		if has_expandable() then
-			CALLS_OPEN:set_key(id, if showing() then nil else true)
+			CALLS_OPEN:set_key(id, not showing())
 		end
+	end
+	local function working(): boolean
+		local run = now().workflow
+		if run then
+			return run.state == "running"
+		end
+		return not settled and running()
 	end
 	local function glyph_node(): Node
 		return ui.div {
@@ -594,10 +629,10 @@ local function row(
 				function(): Node
 					return ui.div {
 						color = tint,
-						if settled
+						if settled and t.kind ~= "workflow"
 							then Icon { name = GLYPH[t.kind], size = GLYPH_SIZE }
 							else ui.show(
-								running,
+								working,
 								function(): Node
 									return status.StatusIcon { kind = "working", size = GLYPH_SIZE }
 								end,
@@ -707,6 +742,19 @@ local function row(
 				)
 					else nil,
 			},
+			if t.kind == "workflow"
+				then ui.text {
+					function(): string
+						local run = now().workflow
+						return if run then WorkflowRun.progress(run) else ""
+					end,
+					class = "workflow-progress",
+					shrink = 0,
+					tabular = true,
+					text_size = "$font.size.xs",
+					color = "$text.tertiary",
+				}
+				else nil,
 			ui.show(
 				function(): boolean
 					return lane() == nil and has_expandable()
@@ -883,7 +931,7 @@ local function row(
 					then ui.show(showing, expanded_exec_header, standard_header)
 					else standard_header(),
 				ui.show(showing, function(): Node
-					return Opened { now = now, pictures = pictures }
+					return Opened { now = now, pictures = pictures, open_subagent = open_subagent }
 				end),
 			},
 		},
@@ -913,7 +961,16 @@ return ui.component(function(props: Props): Node
 		if c ~= nil then
 			return c
 		end
-		return live()
+		if live() then
+			return true
+		end
+		-- A workflow outlives the turn that started it.
+		for _, t in props.tools() do
+			if t.workflow and t.workflow.state == "running" then
+				return true
+			end
+		end
+		return false
 	end
 	local opened = ui.computed(open)
 	local group_key = key or tostring(own)
@@ -1121,13 +1178,16 @@ return ui.component(function(props: Props): Node
 		local first_folded = THOUGHT_LINES * line + (ROW - line)
 		local function height_of(t: Tool): number
 			local h = MEASURED[`{own_key}:{key_of(t)}`]
-			local open = CALLS_OPEN:peek()[key_of(t)] == true
+			local open = call_open(CALLS_OPEN:peek(), key_of(t), t)
 			if t.kind ~= "thought" then
 				if not open then
 					return ROW
 				end
 				if h then
 					return h
+				end
+				if t.workflow then
+					return ROW + WorkflowRun.height(t.workflow)
 				end
 				-- Reasonable initial height estimate for unmeasured expanded tool cards so
 				-- first-scroll virtualization doesn't resize every row from 26 px to 340 px.

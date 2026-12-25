@@ -8,6 +8,8 @@ use zeron_proto::BackgroundTask;
 use super::wire::{Frame, MessageFrame, SystemFrame};
 
 const MAX_COMMANDS: usize = 256;
+/// The `task_type` of a Workflow tool's run.
+pub(super) const WORKFLOW_TASK: &str = "local_workflow";
 
 #[derive(Default)]
 pub(super) struct BackgroundShells {
@@ -17,6 +19,7 @@ pub(super) struct BackgroundShells {
     tasks_dir: Option<PathBuf>,
     listed: Vec<Listed>,
     subagent_tasks: HashSet<String>,
+    workflow_names: HashMap<String, String>,
     last_roster: Vec<Value>,
 }
 
@@ -90,6 +93,9 @@ impl BackgroundShells {
                 {
                     self.subagent_tasks.insert(task.to_owned());
                 }
+                if let (Some(task), Some(name)) = (&system.task_id, &system.workflow_name) {
+                    self.workflow_names.insert(task.clone(), name.trim().to_owned());
+                }
                 if let (Some(task), Some(tool)) = (
                     system.task_id.as_deref().filter(|t| !t.is_empty()),
                     system.tool_use_id.as_deref().filter(|t| !t.is_empty()),
@@ -143,6 +149,7 @@ impl BackgroundShells {
             "task_notification" => {
                 if let Some(task) = system.task_id.as_deref() {
                     self.subagent_tasks.remove(task);
+                    self.workflow_names.remove(task);
                     if let Some(tool) = self.spawned_by.remove(task) {
                         self.commands.retain(|(id, _)| *id != tool);
                         self.output_files.remove(&tool);
@@ -159,8 +166,9 @@ impl BackgroundShells {
             .iter()
             .filter_map(|task| {
                 let id = task.get("task_id").and_then(Value::as_str)?;
-                let kind = match task.get("task_type").and_then(Value::as_str) {
-                    Some("local_agent") => zeron_proto::WaitingKind::Agent,
+                let task_type = task.get("task_type").and_then(Value::as_str);
+                let kind = match task_type {
+                    Some("local_agent" | WORKFLOW_TASK) => zeron_proto::WaitingKind::Agent,
                     Some("local_bash")
                         if task.get("owned_by_subagent").and_then(Value::as_bool) == Some(true)
                             || self.subagent_tasks.contains(id) =>
@@ -178,13 +186,21 @@ impl BackgroundShells {
                     zeron_proto::WaitingKind::Process => "Background command",
                     _ => "Background agent",
                 };
-                let label = task
+                let description = task
                     .get("description")
                     .and_then(Value::as_str)
                     .map(str::trim)
-                    .filter(|d| !d.is_empty())
-                    .unwrap_or(fallback);
-                Some(zeron_proto::WaitingOn::runtime(id.to_owned(), kind, label.to_owned()))
+                    .filter(|d| !d.is_empty());
+                let label = if task_type == Some(WORKFLOW_TASK) {
+                    let name = self.workflow_names.get(id).map(String::as_str);
+                    match name.filter(|name| !name.is_empty()).or(description) {
+                        Some(name) => format!("Workflow: {name}"),
+                        None => "Workflow".to_owned(),
+                    }
+                } else {
+                    description.unwrap_or(fallback).to_owned()
+                };
+                Some(zeron_proto::WaitingOn::runtime(id.to_owned(), kind, label))
             })
             .collect()
     }
@@ -433,6 +449,32 @@ mod tests {
             &[
                 r#"{"type":"system","subtype":"task_notification","task_id":"b_sub1","status":"completed"}"#,
                 r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b_parent","task_type":"local_bash","description":"dev server"}]}"#,
+            ],
+        );
+        assert!(shells.awaited_agents().is_empty());
+    }
+
+    #[test]
+    fn a_workflow_is_awaited_by_name_until_its_notification() {
+        let mut shells = BackgroundShells::default();
+        let roster = r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"w1","task_type":"local_workflow","description":"Read the harbour notes"}]}"#;
+        assert!(!feed(&mut shells, &[roster]), "a workflow is no shell");
+        let label = |shells: &BackgroundShells| {
+            let on = shells.awaited_agents();
+            assert!(on.iter().all(|w| w.kind == zeron_proto::WaitingKind::Agent));
+            on.into_iter().map(|w| w.label).collect::<Vec<_>>()
+        };
+        assert_eq!(label(&shells), ["Workflow: Read the harbour notes"]);
+        feed(
+            &mut shells,
+            &[r#"{"type":"system","subtype":"task_started","task_id":"w1","tool_use_id":"toolu_w","task_type":"local_workflow","workflow_name":"harbour-check"}"#],
+        );
+        assert_eq!(label(&shells), ["Workflow: harbour-check"]);
+        feed(
+            &mut shells,
+            &[
+                r#"{"type":"system","subtype":"task_notification","task_id":"w1","tool_use_id":"toolu_w","status":"completed"}"#,
+                r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#,
             ],
         );
         assert!(shells.awaited_agents().is_empty());

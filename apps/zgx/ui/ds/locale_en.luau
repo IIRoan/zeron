@@ -1,3 +1,5 @@
+-- Made by tools/i18n.py from ui/locales/en.json: don't edit. The design
+-- system's English, for a VM with no catalog yet (ds/locale.luau).
 -- zgx-lint: allow(*)
 return {
 	["language.system"] = "System",
@@ -385,6 +387,7 @@ return {
 	["ds.sidebar.empty_projects_word"] = "Empty",
 	["ds.sidebar.empty_projects"] = "{n, plural, one {# empty project} other {# empty projects}}",
 	["ds.sidebar.activity"] = "Activity",
+	["ds.sidebar.done"] = "Done",
 	["ds.sidebar.working"] = "Working",
 	["ds.sidebar.asleep"] = "Asleep",
 	["ds.git.pull_request"] = "Pull request",
@@ -566,6 +569,7 @@ return {
 	["ds.activity.phrase.web"] = "{n, plural, one {searched the web} other {searched the web # times}}",
 	["ds.activity.phrase.todo"] = "{n, plural, one {updated the plan} other {updated the plan # times}}",
 	["ds.activity.phrase.agent"] = "{n, plural, one {ran a subagent} other {ran # subagents}}",
+	["ds.activity.phrase.workflow"] = "{n, plural, one {ran a workflow} other {ran # workflows}}",
 	["ds.activity.failed"] = "{n} failed",
 	["ds.activity.show_fewer_lines"] = "Show fewer lines",
 	["ds.activity.show_all_lines"] = "Show all {n} lines",
@@ -750,7 +754,6 @@ return {
 	["ds.provider_card.limit_reached_plan"] = "{plan} · Limit reached, {words}",
 	["ds.provider_card.limit_reached"] = "Limit reached, {words}",
 	["ds.provider_card.window_resets"] = "{window}: {words}",
-	["ds.provider_card.credit"] = "Credit used",
 	["ds.provider_card.windows"] = "Session · Week",
 	["ds.provider_card.account"] = "Account",
 	["ds.provider_card.in_use"] = "In use",
@@ -929,6 +932,11 @@ return {
 	["ds.mention_launcher.none.chats"] = "No chats match “{q}”",
 	["ds.mention_launcher.none.attachments"] = "No attachments match “{q}”",
 	["ds.mention_launcher.placeholder"] = "Search files, chats, attachments",
+	["ds.workflow.queued"] = "Queued",
+	["ds.workflow.running"] = "Running",
+	["ds.workflow.done"] = "Done",
+	["ds.workflow.failed"] = "Failed",
+	["ds.workflow.stopped"] = "Stopped",
 	["common.loading"] = "Loading…",
 	["common.something_went_wrong"] = "Something went wrong.",
 	["common.open"] = "Open",
