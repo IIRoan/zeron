@@ -4713,6 +4713,7 @@ fn turn_tail(events: impl Iterator<Item = AgentEvent>, closed: bool) -> TurnTail
             AgentEvent::Done { .. } if ix == 0 && closed => continue,
             AgentEvent::Done { .. } => break,
             AgentEvent::Subagent { .. } => continue,
+            AgentEvent::ToolCall { call, .. } if call.workflow_run().is_some() => continue,
             AgentEvent::InputResolved { request_id, .. } => {
                 answered.insert(request_id);
             }
@@ -4850,11 +4851,52 @@ pub(crate) fn subagent_doc_id(chat_id: &str, tool_use_id: &str) -> String {
     format!("{chat_id}--sub--{hex}")
 }
 
-fn is_chat_spawn(id: &str, folded: &[MessagePart], doc: &SessionDoc) -> bool {
+fn is_chat_spawn(chat_id: &str, id: &str, folded: &[MessagePart], doc: &SessionDoc) -> bool {
+    if let Some(workflow) = zeron_proto::workflow_of_agent(id) {
+        let doc_id = subagent_doc_id(chat_id, id);
+        return shown_tool(workflow, folded, doc)
+            .and_then(|call| call.workflow_run())
+            .is_some_and(|run| run.agents.iter().any(|a| a.doc.as_ref() == Some(&doc_id)));
+    }
     folded.iter().any(|p| {
         matches!(p, MessagePart::Tool { id: part, call, .. }
             if part == id && call.is_subagent_spawn())
     }) || doc.has_subagent_spawn(id)
+}
+
+fn shown_tool(id: &str, folded: &[MessagePart], doc: &SessionDoc) -> Option<zeron_proto::ToolCall> {
+    folded
+        .iter()
+        .find_map(|p| match p {
+            MessagePart::Tool { id: part, call, .. } if part == id => Some(call.clone()),
+            _ => None,
+        })
+        .or_else(|| doc.tool_call(id))
+}
+
+/// A workflow's new state over the one its call shows, each agent with the doc
+/// its transcript is in. None when there is nothing to change.
+fn workflow_update(
+    chat_id: &str,
+    call: &zeron_proto::ToolCall,
+    shown: &zeron_proto::ToolCall,
+) -> Option<zeron_proto::ToolCall> {
+    use zeron_proto::WorkflowState::{Done, Failed};
+    let mut run = call.workflow_run()?;
+    let old = shown.is_workflow().then(|| shown.workflow_run())?;
+    if run.restored && old.as_ref().is_some_and(|old| matches!(old.state, Done | Failed)) {
+        return None;
+    }
+    for agent in &mut run.agents {
+        agent.doc = agent.id.as_deref().map(|id| subagent_doc_id(chat_id, id)).filter(|doc| {
+            // A run read back from disk brings no transcripts: only those already here.
+            let kept = |old: &zeron_proto::WorkflowRun| {
+                old.agents.iter().any(|a| a.doc.as_ref() == Some(doc))
+            };
+            !run.restored || old.as_ref().is_some_and(kept)
+        });
+    }
+    Some(zeron_proto::ToolCall::workflow(call.workflow_name()?, &run))
 }
 
 fn next_commit(last: Option<tokio::time::Instant>) -> tokio::time::Instant {
@@ -7271,7 +7313,7 @@ async fn drive_run(
             let done_only = !sink_known && matches!(sub_event.as_ref(), AgentEvent::Done { .. });
             let opens_sink =
                 !sink_known && !done_only && !foreign_subagents.contains(parent_tool_use_id) && {
-                    let spawn = is_chat_spawn(parent_tool_use_id, &folded, doc_ref);
+                    let spawn = is_chat_spawn(&chat_id, parent_tool_use_id, &folded, doc_ref);
                     if !spawn {
                         foreign_subagents.insert(parent_tool_use_id.clone());
                     }
@@ -7483,6 +7525,33 @@ async fn drive_run(
                     }
                 }
             }
+            continue;
+        }
+
+        // A workflow outlives the turn that started it: its state belongs on the
+        // call that did, and never opens a turn.
+        if let AgentEvent::ToolCall { id, call } = &event
+            && call.workflow_run().is_some()
+        {
+            inner.touch_session(&chat_id);
+            let Some(call) = shown_tool(id, &folded, doc_ref)
+                .and_then(|shown| workflow_update(&chat_id, call, &shown))
+            else {
+                continue;
+            };
+            let update = AgentEvent::ToolCall { id: id.clone(), call };
+            if folded.iter().any(|p| matches!(p, MessagePart::Tool { id: part, .. } if part == id)) {
+                fold_event_into_parts(&mut folded, &update);
+                if !dirty {
+                    dirty = true;
+                    flush_at = next_commit(last_flush);
+                }
+            } else if let AgentEvent::ToolCall { id, call } = &update
+                && let Err(err) = doc_ref.update_workflow(id, call)
+            {
+                tracing::warn!(chat = %chat_id, error = %err, "workflow update failed");
+            }
+            inner.publish(&chat_id, &update);
             continue;
         }
 
@@ -9782,6 +9851,164 @@ mod tests {
         );
         feed.send(done(DoneStatus::Completed)).unwrap();
         core.sessions.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_workflow_keeps_its_card_current_after_its_turn_and_its_agents_have_docs() {
+        use super::*;
+        use zeron_proto::{WorkflowAgent, WorkflowRun, WorkflowState, workflow_agent_id};
+        let (feed, rx) = mpsc::unbounded_channel();
+        let registry = HarnessRegistry::new();
+        registry.register(Arc::new(FeedHarness {
+            feed: Mutex::new(Some(rx)),
+        }));
+        let dir = tempfile::tempdir().unwrap();
+        let core =
+            crate::EngineCore::assemble(dir.path(), Arc::new(registry), HarnessId::Mock, None)
+                .unwrap();
+        let chat = "chat-workflow";
+        core.sessions
+            .dispatch(chat, HarnessId::Mock, request(), None)
+            .await
+            .unwrap();
+        let agent_id = workflow_agent_id("wf-1", "a1");
+        let agent_doc = subagent_doc_id(chat, &agent_id);
+        let card = |state, result: Option<&str>| AgentEvent::ToolCall {
+            id: "wf-1".into(),
+            call: zeron_proto::ToolCall::workflow(
+                "tides",
+                &WorkflowRun {
+                    state,
+                    phases: vec!["Read".into()],
+                    agents: vec![WorkflowAgent {
+                        id: Some(agent_id.clone()),
+                        label: "read:high".into(),
+                        phase: Some(0),
+                        state,
+                        ..WorkflowAgent::default()
+                    }],
+                    result: result.map(str::to_owned),
+                    ..WorkflowRun::default()
+                },
+            ),
+        };
+        let tagged = |parent: &str, event: AgentEvent| AgentEvent::Subagent {
+            parent_tool_use_id: parent.into(),
+            event: Box::new(event),
+        };
+        let entries_of = |doc_id: &str| {
+            core.doc_host
+                .open(doc_id)
+                .ok()
+                .and_then(|h| h.doc().read_entries().ok())
+                .unwrap_or_default()
+        };
+        let shown = || {
+            entries_of(chat)
+                .iter()
+                .flat_map(|e| &e.parts)
+                .find_map(|p| match p {
+                    MessagePart::Tool { id, call, .. } if id == "wf-1" => call.workflow_run(),
+                    _ => None,
+                })
+        };
+        let said = |doc_id: &str, words: &str| {
+            entries_of(doc_id)
+                .iter()
+                .flat_map(|e| &e.parts)
+                .any(|p| matches!(p, MessagePart::Text { text, .. } if text.contains(words)))
+        };
+        let wait = async |what: &str, ready: &dyn Fn() -> bool| {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !ready() {
+                assert!(tokio::time::Instant::now() < deadline, "{what}: {:?}", shown());
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
+        for event in [
+            started(),
+            AgentEvent::ToolCall {
+                id: "wf-1".into(),
+                call: zeron_proto::ToolCall::Unknown {
+                    name: "Workflow".into(),
+                    input: Some(serde_json::json!({ "script": "return 1" })),
+                },
+            },
+            card(WorkflowState::Running, None),
+            tagged("wf-1--stranger", text("no card names it")),
+            tagged(&agent_id, text("reading")),
+            text("Started."),
+            done(DoneStatus::Completed),
+        ] {
+            feed.send(event).unwrap();
+        }
+        wait("the turn ends", &|| said(chat, "Started.") && said(&agent_doc, "reading")).await;
+        wait("the chat is idle", &|| {
+            core.sessions
+                .session_status(chat)
+                .is_some_and(|s| s.status == SessionStatus::Idle && s.running_subagents == 1)
+        })
+        .await;
+        let run = shown().unwrap();
+        assert_eq!(run.agents[0].doc.as_ref(), Some(&agent_doc));
+        assert_eq!(run.agents[0].id, None);
+        assert!(entries_of(&subagent_doc_id(chat, "wf-1--stranger")).is_empty());
+        let messages = entries_of(chat).len();
+
+        for event in [
+            tagged(&agent_id, text(" done")),
+            tagged(&agent_id, done(DoneStatus::Completed)),
+            card(WorkflowState::Done, Some("06:12")),
+        ] {
+            feed.send(event).unwrap();
+        }
+        wait("the card settles", &|| {
+            shown().is_some_and(|run| run.state == WorkflowState::Done)
+        })
+        .await;
+        assert_eq!(shown().unwrap().result.as_deref(), Some("06:12"));
+        assert_eq!(entries_of(chat).len(), messages, "a card opens no turn");
+        assert_eq!(
+            core.sessions
+                .session_status(chat)
+                .map(|s| (s.status, s.running_subagents)),
+            Some((SessionStatus::Idle, 0))
+        );
+        core.sessions.shutdown().await;
+    }
+
+    #[test]
+    fn a_workflow_read_back_from_disk_only_fills_in_a_card_cut_short() {
+        use zeron_proto::{ToolCall, WorkflowAgent, WorkflowRun, WorkflowState::*};
+        let run = |state, restored, id: Option<&str>, doc: Option<&str>| {
+            let agent = WorkflowAgent {
+                id: id.map(str::to_owned),
+                doc: doc.map(str::to_owned),
+                ..WorkflowAgent::default()
+            };
+            let agents = vec![agent];
+            ToolCall::workflow("w", &WorkflowRun { state, agents, restored, ..WorkflowRun::default() })
+        };
+        let doc = super::subagent_doc_id("c", "t--a1");
+        let back = run(Done, true, Some("t--a1"), None);
+        let update = |shown| super::workflow_update("c", &back, &shown);
+        assert!(update(run(Failed, false, None, None)).is_none());
+        let kept = update(run(Stopped, false, None, Some(&doc))).unwrap();
+        assert_eq!(kept.workflow_run().unwrap().agents[0].doc, Some(doc));
+        let bare = update(ToolCall::Unknown { name: "Workflow".into(), input: None }).unwrap();
+        assert_eq!(bare.workflow_run().unwrap().agents[0].doc, None);
+        assert!(update(ToolCall::Unknown { name: "Agent: x".into(), input: None }).is_none());
+    }
+
+    #[test]
+    fn a_workflow_s_card_after_a_turn_is_no_unfinished_turn() {
+        let card = AgentEvent::ToolCall {
+            id: "w".into(),
+            call: zeron_proto::ToolCall::workflow("w", &zeron_proto::WorkflowRun::default()),
+        };
+        let turn = vec![started(), text("x"), done(DoneStatus::Completed)];
+        let with_card = [turn.clone(), vec![card]].concat();
+        assert_eq!(tail_of(with_card, false), tail_of(turn, false));
     }
 
     fn done(status: DoneStatus) -> AgentEvent {

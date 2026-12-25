@@ -541,7 +541,11 @@ fn plainly_has_row(entry: &Json) -> bool {
 }
 
 fn names_subagent(entry: &Json) -> bool {
-    entry["parts"].as_array().into_iter().flatten().any(|part| part["subagentRef"].as_str().is_some_and(|name| !name.is_empty()))
+    let named = |doc: &Json| doc.as_str().is_some_and(|name| !name.is_empty());
+    entry["parts"].as_array().into_iter().flatten().any(|part| {
+        named(&part["subagentRef"])
+            || is_workflow(part) && part["call"]["input"]["agents"].as_array().is_some_and(|agents| agents.iter().any(|agent| named(&agent["doc"])))
+    })
 }
 
 fn fold_off(at: usize, id: String, entry: &Json, doc: &str, device: Option<&str>, model: Option<&str>) -> FoldedOff {
@@ -6017,12 +6021,24 @@ fn is_image_note(text: &str) -> bool {
         .is_some_and(|rest| !rest.contains(['[', ']']))
 }
 
+fn list_of(value: &Value, key: &str) -> Vec<Value> {
+    match value.field(key) {
+        Some(Value::List(items)) => items.iter().cloned().collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn subagents_in(message: &Value) -> Option<Rc<[Value]>> {
     let Some(Value::List(tools)) = message.field("tools") else { return None };
     let found: Vec<Value> = tools
         .iter()
-        .filter_map(|tool| {
-            let sub = tool.field("subagent")?;
+        .flat_map(|tool| {
+            let phases = tool.field("workflow").map_or(Vec::new(), |run| list_of(run, "phases"));
+            let agents = phases.iter().flat_map(|phase| list_of(phase, "agents"));
+            std::iter::once(tool.clone()).chain(agents).collect::<Vec<_>>()
+        })
+        .filter_map(|spawn| {
+            let sub = spawn.field("subagent")?;
             let reference = sub.field("ref").filter(|r| matches!(r, Value::Str(_)))?;
             let field = |key: &str| sub.field(key).cloned().unwrap_or(Value::Nil);
             Some(Value::record([
@@ -6905,6 +6921,9 @@ fn tool_row(part: &Json, live: bool) -> Option<Value> {
                     let name = s("name").unwrap_or_else(|| "a tool".into());
                     if name == "Agent" || name.starts_with("Agent: ") {
                         ("agent", "Ran a subagent".into(), name.strip_prefix("Agent: ").map(Into::into))
+                    } else if is_workflow(part) {
+                        let running = call["input"]["state"].as_str() == Some("running");
+                        ("workflow", if running { "Running a workflow" } else { "Ran a workflow" }.into(), name.strip_prefix("Workflow: ").map(Into::into))
                     } else {
                         ("exec", "Used".into(), Some(name))
                     }
@@ -6922,7 +6941,10 @@ fn tool_row(part: &Json, live: bool) -> Option<Value> {
     if let Some(target) = &target {
         fields.push(("target", Value::from(target.as_str())));
     }
-    if let Some(call) = call_text(part).filter(|c| Some(c) != target.as_ref() || c.chars().count() > 56) {
+    let workflow = if kind == "workflow" { workflow_value(&part["call"]) } else { None };
+    if workflow.is_none()
+        && let Some(call) = call_text(part).filter(|c| Some(c) != target.as_ref() || c.chars().count() > 56)
+    {
         fields.push(("call", Value::from(call.as_str())));
         if kind == "exec"
             && let Some(raw) = part["call"]["command"]
@@ -6969,7 +6991,16 @@ fn tool_row(part: &Json, live: bool) -> Option<Value> {
             ]),
         ));
     }
-    fields.extend(crate::tool_details::tool_fields(part));
+    match workflow {
+        // Its own output only says that it was launched.
+        Some(run) => {
+            if matches!(run.field("state"), Some(Value::Str(state)) if state.as_ref() == "failed") {
+                fields.push(("failed", Value::Bool(true)));
+            }
+            fields.push(("workflow", run));
+        }
+        None => fields.extend(crate::tool_details::tool_fields(part)),
+    }
     let stats = part["diffStats"].as_array();
     if let Some(stats) = stats.filter(|s| !s.is_empty()) {
         let sum = |k: &str| stats.iter().filter_map(|s| s[k].as_f64()).sum::<f64>();
@@ -6977,6 +7008,66 @@ fn tool_row(part: &Json, live: bool) -> Option<Value> {
         fields.push(("removed", Value::Num(sum("deletions"))));
     }
     Some(Value::record(fields))
+}
+
+fn is_workflow(part: &Json) -> bool {
+    let call = &part["call"];
+    call["kind"].as_str() == Some("unknown") && call["name"].as_str().is_some_and(|name| name == "Workflow" || name.starts_with("Workflow: "))
+}
+
+/// A workflow's run, its agents gathered under their phases in order.
+fn workflow_value(call: &Json) -> Option<Value> {
+    use zeron_proto::WorkflowState;
+    let run = serde_json::from_value::<zeron_proto::ToolCall>(call.clone()).ok()?.workflow_run()?;
+    let word = |state: WorkflowState| match state {
+        WorkflowState::Queued => "queued",
+        WorkflowState::Running => "running",
+        WorkflowState::Done => "done",
+        WorkflowState::Failed => "failed",
+        WorkflowState::Stopped => "stopped",
+    };
+    let text = |text: &Option<String>| text.as_deref().filter(|t| !t.trim().is_empty()).map_or(Value::Nil, Value::from);
+    let agents = |phase: Option<usize>| -> Vec<Value> {
+        run.agents
+            .iter()
+            .enumerate()
+            .filter(|(_, agent)| agent.phase.filter(|p| *p < run.phases.len()) == phase)
+            .map(|(at, agent)| {
+                let sub = agent.doc.as_deref().map_or(Value::Nil, |doc| {
+                    // A transcript knows no other endings than these.
+                    let status = match agent.state {
+                        WorkflowState::Queued | WorkflowState::Running => "running",
+                        WorkflowState::Failed => "failed",
+                        WorkflowState::Done | WorkflowState::Stopped => "done",
+                    };
+                    Value::record([("ref", Value::from(doc)), ("title", Value::from(agent.label.as_str())), ("status", Value::from(status))])
+                });
+                Value::record([
+                    ("id", Value::from(at.to_string().as_str())),
+                    ("label", Value::from(single_line(&agent.label).as_str())),
+                    ("state", Value::from(word(agent.state))),
+                    ("subagent", sub),
+                ])
+            })
+            .collect()
+    };
+    let group = |id: String, title: Value, agents: Vec<Value>| {
+        Value::record([("id", Value::from(id.as_str())), ("title", title), ("agents", Value::List(agents.into()))])
+    };
+    let mut phases: Vec<Value> =
+        run.phases.iter().enumerate().map(|(at, title)| group(at.to_string(), Value::from(single_line(title).as_str()), agents(Some(at)))).collect();
+    let loose = agents(None);
+    if !loose.is_empty() {
+        phases.push(group("loose".into(), Value::Nil, loose));
+    }
+    Some(Value::record([
+        ("state", Value::from(word(run.state))),
+        ("description", text(&run.description)),
+        ("result", text(&run.result)),
+        ("ended", Value::Num(run.agents.iter().filter(|a| a.state.ended()).count() as f64)),
+        ("total", Value::Num(run.agents.len() as f64)),
+        ("phases", Value::List(phases.into())),
+    ]))
 }
 
 const CALL_MAX_LINES: usize = 200;
@@ -7984,6 +8075,46 @@ mod tests {
         assert!(super::tool(&unstamped).unwrap().field("subagent").is_none());
         let read = serde_json::json!({ "id": "t3", "kind": "tool", "call": { "kind": "readFile", "path": "a.rs" }, "subagentRef": "x" });
         assert!(super::tool(&read).unwrap().field("subagent").is_none());
+    }
+
+    #[test]
+    fn a_workflow_s_row_is_its_run_with_its_agents_under_their_phases() {
+        let part = serde_json::json!({
+            "id": "w", "kind": "tool", "resolved": true, "output": "Workflow launched in background.",
+            "call": { "kind": "unknown", "name": "Workflow: tides", "input": {
+                "state": "failed", "description": "Reads the notes", "phases": ["Read", "Report"], "result": "It broke",
+                "agents": [
+                    { "label": "read:high", "phase": 0, "state": "done", "doc": "c--sub--1" },
+                    { "label": "read:low", "phase": 0, "state": "failed", "doc": "c--sub--2" },
+                    { "label": "loose", "state": "queued" },
+                ],
+            } },
+        });
+        let text = |v: &Value, key: &str| v.field(key).map(crate::auth::text);
+        let row = super::tool(&part).unwrap();
+        assert_eq!(text(&row, "kind").as_deref(), Some("workflow"));
+        assert_eq!(text(&row, "target").as_deref(), Some("tides"));
+        assert!(row.field("output").is_none() && row.field("call").is_none());
+        assert!(matches!(row.field("failed"), Some(Value::Bool(true))));
+        assert_eq!(text(&row, "verb").as_deref(), Some("Ran a workflow"));
+        let run = row.field("workflow").unwrap();
+        assert_eq!(text(run, "result").as_deref(), Some("It broke"));
+        assert_eq!((run.field("ended").and_then(Value::as_f64), run.field("total").and_then(Value::as_f64)), (Some(2.), Some(3.)));
+        let phases: Vec<(Option<String>, Vec<Option<String>>)> = super::list_of(run, "phases")
+            .iter()
+            .map(|p| (p.field("title").filter(|t| !matches!(t, Value::Nil)).map(crate::auth::text), super::list_of(p, "agents").iter().map(|a| text(a, "state")).collect()))
+            .collect();
+        let states = |list: &[&str]| list.iter().map(|s| Some((*s).to_owned())).collect::<Vec<_>>();
+        assert_eq!(phases, [(Some("Read".into()), states(&["done", "failed"])), (Some("Report".into()), vec![]), (None, states(&["queued"]))]);
+
+        let entry = serde_json::json!({ "id": "a", "role": "assistant", "status": "done", "parts": [part] });
+        assert!(super::names_subagent(&entry));
+        let listed = super::subagents_in(&super::message(&entry, None).unwrap()).unwrap();
+        assert_eq!(listed.iter().map(|s| text(s, "ref").unwrap()).collect::<Vec<_>>(), ["c--sub--1", "c--sub--2"]);
+
+        let made = serde_json::json!({ "id": "w", "kind": "tool", "call": { "kind": "unknown", "name": "Workflow", "input": { "script": "return 1" } } });
+        let row = super::tool(&made).unwrap();
+        assert!(row.field("workflow").is_none() && row.field("call").is_some(), "the agent's own call, before its run");
     }
 
     #[test]

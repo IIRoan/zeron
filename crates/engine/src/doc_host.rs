@@ -721,6 +721,13 @@ impl Drop for ChatDocHandle {
     }
 }
 
+/// A workflow's call with its run stopped, when it shows one still going.
+pub(crate) fn stopped_workflow(call: &zeron_proto::ToolCall) -> Option<zeron_proto::ToolCall> {
+    let mut run = call.workflow_run().filter(|run| !run.state.ended())?;
+    run.stop();
+    Some(zeron_proto::ToolCall::workflow(call.workflow_name()?, &run))
+}
+
 pub(crate) fn latest_switch(
     entries: &[impl std::borrow::Borrow<SessionMessageEntry>],
 ) -> Option<Option<HarnessId>> {
@@ -1567,6 +1574,10 @@ impl ChatDocHandle {
                     chips_changed |=
                         self.doc
                             .update_subagent_chip(id, None, Some("failed"), None)?;
+                } else if let MessagePart::Tool { id, call, .. } = part
+                    && let Some(call) = stopped_workflow(call)
+                {
+                    chips_changed |= self.doc.update_workflow(id, &call)?;
                 }
             }
             if entry.status == Some(MessageStatus::Streaming)

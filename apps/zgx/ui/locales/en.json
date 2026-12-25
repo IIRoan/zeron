@@ -724,7 +724,8 @@
         "write": "{n, plural, one {wrote 1 file} other {wrote # files}}",
         "web": "{n, plural, one {searched the web} other {searched the web # times}}",
         "todo": "{n, plural, one {updated the plan} other {updated the plan # times}}",
-        "agent": "{n, plural, one {ran a subagent} other {ran # subagents}}"
+        "agent": "{n, plural, one {ran a subagent} other {ran # subagents}}",
+        "workflow": "{n, plural, one {ran a workflow} other {ran # workflows}}"
       },
       "failed": "{n} failed",
       "show_fewer_lines": "Show fewer lines",
@@ -1152,6 +1153,13 @@
         "attachments": "No attachments match “{q}”"
       },
       "placeholder": "Search files, chats, attachments"
+    },
+    "workflow": {
+      "queued": "Queued",
+      "running": "Running",
+      "done": "Done",
+      "failed": "Failed",
+      "stopped": "Stopped"
     }
   },
   "settings": {

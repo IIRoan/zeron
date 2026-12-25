@@ -416,6 +416,17 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
                 });
             }
         }
+        // A workflow's later states replace its call, however long ago it returned.
+        AgentEvent::ToolCall { id, call } if call.workflow_run().is_some() => {
+            for part in out.iter_mut() {
+                if let MessagePart::Tool { id: pid, call: c, .. } = part
+                    && pid == id
+                    && c.is_workflow()
+                {
+                    *c = call.clone();
+                }
+            }
+        }
         AgentEvent::ToolCall { id, call } => {
             let redact = matches!(call, ToolCall::Exec { command }
                 if zeron_proto::delegation::should_redact_zeron_cli(command));
@@ -753,6 +764,19 @@ pub fn sanitize_tool_call(call: &ToolCall) -> ToolCall {
         };
     }
 
+    if let Some(name) = call.workflow_name()
+        && let Some(mut run) = call.workflow_run()
+    {
+        run.restored = false;
+        for agent in &mut run.agents {
+            agent.id = None;
+        }
+        return ToolCall::workflow(
+            &cap_utf8_bytes(name, TOOL_TODO_TEXT_MAX_BYTES),
+            &run.capped(),
+        );
+    }
+
     match call {
         ToolCall::Exec { command } => match zeron_proto::delegation::parse_zeron_cli_command(command)
         {
@@ -941,6 +965,43 @@ pub fn join_continuations(entries: Vec<Vec<MessagePart>>) -> Vec<MessagePart> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workflow_s_state_replaces_its_call_and_never_adds_one() {
+        use zeron_proto::{WorkflowAgent, WorkflowRun, WorkflowState};
+        let card = |state| AgentEvent::ToolCall {
+            id: "w".into(),
+            call: ToolCall::workflow(
+                "tides",
+                &WorkflowRun {
+                    state,
+                    agents: vec![WorkflowAgent {
+                        id: Some("w--a".into()),
+                        doc: Some("chat--sub--a".into()),
+                        ..WorkflowAgent::default()
+                    }],
+                    ..WorkflowRun::default()
+                },
+            ),
+        };
+        let mut parts = Vec::new();
+        fold_event_into_parts(&mut parts, &card(WorkflowState::Running));
+        assert!(parts.is_empty(), "no call to show it on");
+        let made = ToolCall::Unknown {
+            name: "Workflow".into(),
+            input: Some(serde_json::json!({ "script": "return 1" })),
+        };
+        fold_event_into_parts(&mut parts, &AgentEvent::ToolCall { id: "w".into(), call: made });
+        fold_event_into_parts(&mut parts, &card(WorkflowState::Running));
+        fold_event_into_parts(&mut parts, &card(WorkflowState::Done));
+        let [MessagePart::Tool { call, .. }] = &parts[..] else {
+            panic!("{parts:?}");
+        };
+        let kept = sanitize_tool_call(call).workflow_run().unwrap();
+        assert_eq!(kept.state, WorkflowState::Done);
+        assert_eq!(kept.agents[0].doc.as_deref(), Some("chat--sub--a"));
+        assert_eq!(kept.agents[0].id, None);
+    }
 
     #[test]
     fn a_review_folds_onto_its_call_and_a_later_one_replaces_it() {

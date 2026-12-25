@@ -677,6 +677,197 @@ async fn replay_fixture(name: &str) -> Vec<AgentEvent> {
     run_to_end(&harness, req, controls).await
 }
 
+/// A recorded workflow's session, laid out under `root` as the CLI leaves it.
+fn workflow_session(root: &std::path::Path) -> (PathBuf, String) {
+    let from = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/claude/workflow-2.1.358");
+    let session = root.join("projects/-work/11111111-1111-4111-8111-111111111111");
+    let read = |name: &str| {
+        std::fs::read_to_string(from.join(name))
+            .unwrap()
+            .replace("@SESSION@", &session.to_string_lossy())
+    };
+    let run = session.join("subagents/workflows/wf_6e449bb1-aa0");
+    for dir in [&run, &session.join("workflows"), &session.join("tasks")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for name in [
+        "agent-a6ec09fe2ed02aadf.jsonl",
+        "agent-a3c7178c5a7e726e5.jsonl",
+        "agent-a2f464253f0ddf6d4.jsonl",
+        "journal.jsonl",
+    ] {
+        std::fs::write(run.join(name), read(name)).unwrap();
+    }
+    std::fs::write(session.join("workflows/wf_6e449bb1-aa0.json"), read("run.json")).unwrap();
+    std::fs::write(session.join("tasks/wspouxf3u.output"), read("run.json")).unwrap();
+    let stream = read("stream.jsonl");
+    (session, stream)
+}
+
+fn workflow_runs(events: &[AgentEvent]) -> Vec<(usize, zeron_proto::WorkflowRun)> {
+    let run = |event: &AgentEvent| match event {
+        AgentEvent::ToolCall { id, call } if id == "toolu_01" => call.workflow_run(),
+        _ => None,
+    };
+    events.iter().enumerate().filter_map(|(i, e)| Some((i, run(e)?))).collect()
+}
+
+fn workflow_agents(run: &zeron_proto::WorkflowRun) -> Vec<(&str, Option<usize>, zeron_proto::WorkflowState)> {
+    run.agents.iter().map(|a| (a.label.as_str(), a.phase, a.state)).collect()
+}
+
+#[tokio::test]
+async fn a_recorded_workflow_shows_its_run_and_its_agents_transcripts() {
+    use zeron_proto::WorkflowState::*;
+    let dir = tempfile::tempdir().unwrap();
+    let (_, stream) = workflow_session(dir.path());
+    // Hold the stream once the first agents are listed, as a real run does.
+    let held = stream.lines().position(|l| l.contains("task_progress")).unwrap() + 1;
+    let frames = dir.path().join("frames.jsonl");
+    std::fs::write(&frames, &stream).unwrap();
+    let cli = dir.path().join("replay.sh");
+    std::fs::write(
+        &cli,
+        format!(
+            "#!/bin/sh\nread -r _first || exit 1\nhead -n {held} '{0}'\nsleep 1.5\ntail -n +{1} '{0}'\n",
+            frames.display(),
+            held + 1
+        ),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let (controls, _steer, _token) = controls("A");
+    let mut req = request("replay");
+    req.env.insert("CLAUDE_CONFIG_DIR".into(), dir.path().display().to_string());
+    let events = run_to_end(&ClaudeHarness::new().with_executable(&cli), req, controls).await;
+
+    let runs = workflow_runs(&events);
+    assert!(
+        runs.iter().any(|(_, run)| run.state == Running
+            && run.phases == ["Read", "Report"]
+            && workflow_agents(run) == [("read:high", Some(0), Running), ("read:low", Some(0), Queued)]),
+        "{runs:?}"
+    );
+    let (_, last) = runs.last().unwrap();
+    assert_eq!(last.state, Done);
+    assert_eq!(
+        workflow_agents(last),
+        [("read:high", Some(0), Done), ("read:low", Some(0), Done), ("report", Some(1), Done)]
+    );
+    assert!(last.result.as_ref().unwrap().contains("The two times are 06:12 and 12:40."));
+    let last_call = events
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            AgentEvent::ToolCall { id, call } if id == "toolu_01" => Some(call),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(last_call.workflow_name(), Some("harbour-check"));
+
+    for agent in &last.agents {
+        let id = agent.id.as_deref().expect("every agent wrote a transcript");
+        let of: Vec<(usize, &AgentEvent)> = events
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| match e {
+                AgentEvent::Subagent { parent_tool_use_id, event } if parent_tool_use_id == id => {
+                    Some((i, event.as_ref()))
+                }
+                _ => None,
+            })
+            .collect();
+        let named = runs
+            .iter()
+            .find(|(_, run)| run.agents.iter().any(|a| a.id.as_deref() == Some(id)))
+            .unwrap()
+            .0;
+        assert!(named < of[0].0, "the card names an agent before it speaks");
+        assert!(
+            matches!(of[0].1, AgentEvent::UserMessage { text }
+                if text.starts_with("Read notes.txt") || text.starts_with("Reply with one")),
+            "{of:?}"
+        );
+        assert!(of.iter().any(|(_, e)| matches!(e, AgentEvent::TextDelta { .. })), "{of:?}");
+        let ends = of.iter().filter(|(_, e)| matches!(e, AgentEvent::Done { .. })).count();
+        assert_eq!(ends, 1, "{of:?}");
+    }
+    let turns = events.iter().filter(|e| matches!(e, AgentEvent::Done { .. })).count();
+    assert_eq!(turns, 2, "the launching turn and the one that answers");
+}
+
+#[tokio::test]
+async fn a_workflow_the_agent_dies_under_is_stopped() {
+    use zeron_proto::WorkflowState::*;
+    let dir = tempfile::tempdir().unwrap();
+    let (_, stream) = workflow_session(dir.path());
+    let held = stream.lines().position(|l| l.contains("task_progress")).unwrap() + 1;
+    let frames = dir.path().join("frames.jsonl");
+    std::fs::write(&frames, stream.lines().take(held).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+    let cli = dir.path().join("replay.sh");
+    std::fs::write(&cli, format!("#!/bin/sh\nread -r _first || exit 1\ncat '{}'\n", frames.display())).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let (controls, _steer, _token) = controls("A");
+    let mut req = request("replay");
+    req.env.insert("CLAUDE_CONFIG_DIR".into(), dir.path().display().to_string());
+    let events = run_to_end(&ClaudeHarness::new().with_executable(&cli), req, controls).await;
+    let runs = workflow_runs(&events);
+    let (_, last) = runs.last().unwrap();
+    assert_eq!(last.state, Stopped);
+    assert_eq!(
+        workflow_agents(last),
+        [("read:high", Some(0), Stopped), ("read:low", Some(0), Stopped)]
+    );
+}
+
+#[tokio::test]
+async fn a_resumed_session_reads_its_workflows_back() {
+    use zeron_proto::WorkflowState::*;
+    let dir = tempfile::tempdir().unwrap();
+    let (session, stream) = workflow_session(dir.path());
+    // The session file keeps the stream's launch under its own name for it.
+    let launch = stream
+        .lines()
+        .find(|l| l.contains("async_launched"))
+        .unwrap()
+        .replace("\"tool_use_result\"", "\"toolUseResult\"");
+    std::fs::write(session.with_extension("jsonl"), launch + "\n").unwrap();
+    let id = session.file_name().unwrap().to_string_lossy().into_owned();
+    let run = async || {
+        let (controls, _steer, _token) = controls("A");
+        let events = run_to_end(&harness(), resume_request(&id, dir.path()), controls).await;
+        let runs = workflow_runs(&events);
+        assert_eq!(runs.len(), 1, "{events:?}");
+        runs.into_iter().next().unwrap().1
+    };
+
+    let ended = run().await;
+    assert!(ended.restored);
+    assert_eq!(ended.state, Done);
+    assert_eq!(ended.agents.len(), 3);
+    assert!(ended.result.is_some());
+
+    // Cut off before its end: only the journal says how far it got.
+    std::fs::remove_file(session.join("workflows/wf_6e449bb1-aa0.json")).unwrap();
+    let journal = session.join("subagents/workflows/wf_6e449bb1-aa0/journal.jsonl");
+    let kept = std::fs::read_to_string(&journal).unwrap();
+    std::fs::write(&journal, kept.lines().take(4).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+    let cut = run().await;
+    assert_eq!(cut.state, Stopped);
+    assert_eq!(cut.phases, ["Read"]);
+    assert_eq!(
+        workflow_agents(&cut),
+        [("read:high", Some(0), Done), ("read:low", Some(0), Stopped)]
+    );
+}
+
 #[tokio::test]
 async fn captured_live_background_subagent_frames_replay_correctly() {
     let events = replay_fixture("live-2.1.228-background-subagent.jsonl").await;

@@ -429,6 +429,11 @@ async fn a_fork_settles_the_running_subagent_chips_it_copies() {
         privacy_suppressed: false,
         execution_key: None,
     };
+    let mut workflow = chip("workflow", SubagentStatus::Done);
+    if let MessagePart::Tool { call, subagent_ref, subagent_status, .. } = &mut workflow {
+        *call = ToolCall::workflow("tides", &zeron_proto::WorkflowRun::default());
+        (*subagent_ref, *subagent_status) = (None, None);
+    }
     core.doc_host
         .open("main")
         .unwrap()
@@ -437,6 +442,7 @@ async fn a_fork_settles_the_running_subagent_chips_it_copies() {
             parts: vec![
                 chip("running", SubagentStatus::Running),
                 chip("done", SubagentStatus::Done),
+                workflow,
                 MessagePart::Input {
                     id: "a1-input".into(),
                     request_id: "q-1".into(),
@@ -483,10 +489,14 @@ async fn a_fork_settles_the_running_subagent_chips_it_copies() {
                     subagent_ref,
                     subagent_status,
                     ..
-                } => Some((subagent_ref.clone(), *subagent_status)),
+                } if subagent_ref.is_some() => Some((subagent_ref.clone(), *subagent_status)),
                 _ => None,
             })
             .collect();
+        let workflow = parts.iter().find_map(|p| match p {
+            MessagePart::Tool { call, .. } => call.workflow_run().map(|run| run.state),
+            _ => None,
+        });
         let questions: Vec<_> = parts
             .iter()
             .filter_map(|p| match p {
@@ -496,7 +506,7 @@ async fn a_fork_settles_the_running_subagent_chips_it_copies() {
                 _ => None,
             })
             .collect();
-        (chips, questions)
+        (chips, questions, workflow)
     };
     let chips = |first| {
         vec![
@@ -509,11 +519,19 @@ async fn a_fork_settles_the_running_subagent_chips_it_copies() {
     };
     assert_eq!(
         settled("side"),
-        (chips(SubagentStatus::Failed), vec![(true, Some(vec![]))])
+        (
+            chips(SubagentStatus::Failed),
+            vec![(true, Some(vec![]))],
+            Some(zeron_proto::WorkflowState::Stopped)
+        )
     );
     assert_eq!(
         settled("main"),
-        (chips(SubagentStatus::Running), vec![(false, None)])
+        (
+            chips(SubagentStatus::Running),
+            vec![(false, None)],
+            Some(zeron_proto::WorkflowState::Running)
+        )
     );
     core.shutdown().await;
 }

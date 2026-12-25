@@ -724,7 +724,8 @@
         "write": "{n, plural, other {写入了 # 个文件}}",
         "web": "{n, plural, =1 {搜索了网页} other {搜索了 # 次网页}}",
         "todo": "{n, plural, =1 {更新了计划} other {更新了 # 次计划}}",
-        "agent": "{n, plural, other {运行了 # 个子智能体}}"
+        "agent": "{n, plural, other {运行了 # 个子智能体}}",
+        "workflow": "{n, plural, other {运行了 # 个工作流}}"
       },
       "failed": "{n} 个失败",
       "show_fewer_lines": "显示更少行",
@@ -1022,14 +1023,14 @@
       "key_provider": "提供方",
       "key_body": "{agent} 会用这个密钥调用 {name} 的模型。",
       "key_field": "API 密钥",
+      "key_base_url": "Base URL（可选）",
       "key_kept": "保存在此电脑上 {agent} 的设置中。",
       "key_name_label": "名称",
       "key_name_placeholder": "工作、个人…",
       "rename": "重命名",
       "rename_title": "重命名 API 密钥",
       "rename_hint": "留空则使用默认名称。",
-      "key_name_optional": "名称（可选）",
-      "key_base_url": "Base URL（可选）"
+      "key_name_optional": "名称（可选）"
     },
     "command_palette": {
       "scope": {
@@ -1152,6 +1153,13 @@
         "attachments": "没有与“{q}”匹配的附件"
       },
       "placeholder": "搜索文件、对话和附件"
+    },
+    "workflow": {
+      "queued": "排队中",
+      "running": "运行中",
+      "done": "已完成",
+      "failed": "失败",
+      "stopped": "已停止"
     }
   },
   "settings": {

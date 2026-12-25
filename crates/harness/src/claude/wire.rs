@@ -85,6 +85,16 @@ pub(crate) struct SystemFrame {
     #[serde(default)]
     pub tasks: Option<Vec<Value>>,
     #[serde(default)]
+    pub task_type: Option<String>,
+    #[serde(default)]
+    pub workflow_name: Option<String>,
+    #[serde(default)]
+    pub workflow_progress: Option<Vec<Value>>,
+    #[serde(default)]
+    pub output_file: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
     pub attempt: Option<u64>,
     #[serde(default)]
     pub max_retries: Option<u64>,

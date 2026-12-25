@@ -213,11 +213,23 @@ fn forked_skill_call(input: Value) -> ToolCall {
     }
 }
 
+/// How a background task ended, from its notification.
+pub(super) fn task_outcome(status: &str) -> Option<DoneStatus> {
+    match status {
+        "completed" | "complete" | "succeeded" | "success" => Some(DoneStatus::Completed),
+        "failed" | "errored" | "error" => Some(DoneStatus::Errored),
+        "killed" | "cancelled" | "canceled" | "stopped" | "interrupted" => {
+            Some(DoneStatus::Interrupted)
+        }
+        _ => None,
+    }
+}
+
 fn new_message_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-fn tag(parent: &str, event: AgentEvent) -> AgentEvent {
+pub(super) fn tag(parent: &str, event: AgentEvent) -> AgentEvent {
     AgentEvent::Subagent {
         parent_tool_use_id: parent.to_owned(),
         event: Box::new(event),
@@ -362,7 +374,7 @@ fn result_text(content: &Value) -> String {
     }
 }
 
-fn path_safe(id: &str) -> bool {
+pub(super) fn path_safe(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
@@ -615,6 +627,8 @@ pub(crate) struct Normalizer {
     command_calls: std::collections::HashMap<String, bool>,
     typed_fork: Option<TypedFork>,
     fork_transcripts: bool,
+    /// Earlier workflow runs of a resumed session, read back from disk.
+    restored_workflows: Vec<AgentEvent>,
     assistant_message_id: String,
     pub session_id: Option<String>,
     turn_error_shown: bool,
@@ -639,6 +653,7 @@ impl Normalizer {
             command_calls: std::collections::HashMap::new(),
             typed_fork: None,
             fork_transcripts: true,
+            restored_workflows: Vec::new(),
             assistant_message_id: new_message_id(),
             session_id: None,
             turn_error_shown: false,
@@ -766,7 +781,8 @@ impl Normalizer {
             if !(text.contains("\"Agent\"")
                 || text.contains("\"Task\"")
                 || text.contains("\"Skill\"")
-                || text.contains("agentId"))
+                || text.contains("agentId")
+                || text.contains(super::background::WORKFLOW_TASK))
             {
                 continue;
             }
@@ -806,6 +822,7 @@ impl Normalizer {
                     }
                 }
                 Some("user") => {
+                    norm.restored_workflows.extend(super::workflow::restore(&record));
                     if let Some(agent) = record
                         .pointer("/toolUseResult/agentId")
                         .and_then(Value::as_str)
@@ -830,6 +847,10 @@ impl Normalizer {
             transcript = Transcript::Unknown;
         }
         (norm, transcript)
+    }
+
+    pub(super) fn take_restored_workflows(&mut self) -> Vec<AgentEvent> {
+        std::mem::take(&mut self.restored_workflows)
     }
 
     pub fn rotate_for_steer(&mut self) -> (String, String) {
@@ -894,6 +915,33 @@ impl Normalizer {
             })
     }
 
+    /// One record of an agent's transcript on disk, as events of the agent `chip`
+    /// names, and the record's own id.
+    pub(super) fn transcript_record(
+        &mut self,
+        chip: &str,
+        record: Value,
+    ) -> (Vec<AgentEvent>, Option<String>) {
+        let assistant = match record.get("type").and_then(Value::as_str) {
+            Some("assistant") => true,
+            Some("user") => false,
+            _ => return (Vec::new(), None),
+        };
+        let Ok(f) = serde_json::from_value::<MessageFrame>(record) else {
+            return (Vec::new(), None);
+        };
+        let events = if assistant {
+            note_commands(&f, &mut self.command_calls);
+            subagent_message(&mut self.tool_paths, chip, &f)
+        } else {
+            self.tool_result_events(&f, false)
+                .into_iter()
+                .map(|event| tag(chip, event))
+                .collect()
+        };
+        (events, f.uuid)
+    }
+
     pub(crate) fn fork_record(&mut self, record: Value) -> Vec<AgentEvent> {
         let Some(chip) = self
             .typed_fork
@@ -903,25 +951,9 @@ impl Normalizer {
         else {
             return Vec::new();
         };
-        let assistant = match record.get("type").and_then(Value::as_str) {
-            Some("assistant") => true,
-            Some("user") => false,
-            _ => return Vec::new(),
-        };
-        let Ok(f) = serde_json::from_value::<MessageFrame>(record) else {
-            return Vec::new();
-        };
-        let events = if assistant {
-            note_commands(&f, &mut self.command_calls);
-            subagent_message(&mut self.tool_paths, &chip, &f)
-        } else {
-            self.tool_result_events(&f, false)
-                .into_iter()
-                .map(|event| tag(&chip, event))
-                .collect()
-        };
+        let (events, uuid) = self.transcript_record(&chip, record);
         if !events.is_empty()
-            && let Some(uuid) = f.uuid
+            && let Some(uuid) = uuid
             && let Some(fork) = self.typed_fork.as_mut()
         {
             fork.seen.insert(uuid);
@@ -1020,13 +1052,8 @@ impl Normalizer {
                     if !self.agent_spawn_tools.contains(parent) {
                         return Vec::new();
                     }
-                    let status = match f.status.as_deref().unwrap_or("") {
-                        "completed" | "complete" | "succeeded" | "success" => DoneStatus::Completed,
-                        "failed" | "errored" | "error" => DoneStatus::Errored,
-                        "killed" | "cancelled" | "canceled" | "stopped" | "interrupted" => {
-                            DoneStatus::Interrupted
-                        }
-                        _ => return Vec::new(),
+                    let Some(status) = task_outcome(f.status.as_deref().unwrap_or("")) else {
+                        return Vec::new();
                     };
                     if let Some(fork) = self.typed_fork.as_mut().filter(|fork| fork.chip == parent)
                     {

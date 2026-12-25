@@ -7,6 +7,7 @@ pub use mcp_config::configured_mcp_servers;
 mod normalize;
 pub mod refresh_lock;
 mod wire;
+mod workflow;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -1606,6 +1607,8 @@ async fn run_session(session: Session) {
     let claude_root = config_root(&launched.env);
     let mut tail: Option<ForkTail> = None;
     let mut shells = background::BackgroundShells::default();
+    let mut workflows = workflow::Workflows::default();
+    let mut restored_workflows = norm.take_restored_workflows();
     let mut task_stops_sent = 0u64;
     let mut first_lines = 0u8;
 
@@ -1666,6 +1669,7 @@ async fn run_session(session: Session) {
             None => tail = None,
         }
         let tail_at = tail.as_ref().and_then(ForkTail::next_read);
+        let workflows_at = workflows.next_read();
         tokio::select! {
             line = stdout_lines.next_line() => match line {
                 Ok(Some(line)) => {
@@ -1748,7 +1752,9 @@ async fn run_session(session: Session) {
                                 turn.set_background(system.tasks.as_ref().map_or(0, Vec::len));
                                 turn.set_background_agents(shells.awaited_agents());
                             }
-                            "task_started" if system.owned_by_subagent => {
+                            "task_started"
+                                if system.owned_by_subagent || system.workflow_name.is_some() =>
+                            {
                                 turn.set_background_agents(shells.awaited_agents());
                             }
                             "init" => {
@@ -1758,6 +1764,11 @@ async fn run_session(session: Session) {
                                 turn_open = true;
                             }
                             _ => {}
+                        }
+                    }
+                    for ev in workflows.observe(&frame, &mut norm) {
+                        if event_tx.send(Ok(ev)).await.is_err() {
+                            break 'main;
                         }
                     }
                     if let Frame::ControlRequest(req) = frame {
@@ -1820,6 +1831,11 @@ async fn run_session(session: Session) {
                     if norm.started() {
                         restore_fallback = false;
                         stdin.replay = None;
+                        for ev in std::mem::take(&mut restored_workflows) {
+                            if event_tx.send(Ok(ev)).await.is_err() {
+                                break 'main;
+                            }
+                        }
                     }
                     for ev in events {
                         match &ev {
@@ -1897,6 +1913,15 @@ async fn run_session(session: Session) {
                 if tail_at.is_some() => {
                 let records = tail.as_mut().map_or_else(Vec::new, ForkTail::read);
                 for ev in records.into_iter().flat_map(|record| norm.fork_record(record)) {
+                    if event_tx.send(Ok(ev)).await.is_err() {
+                        break 'main;
+                    }
+                }
+            },
+
+            _ = tokio::time::sleep_until(workflows_at.unwrap_or_else(tokio::time::Instant::now)),
+                if workflows_at.is_some() => {
+                for ev in workflows.read(&mut norm) {
                     if event_tx.send(Ok(ev)).await.is_err() {
                         break 'main;
                     }
@@ -2061,6 +2086,12 @@ async fn run_session(session: Session) {
             },
 
             _ = event_tx.closed() => break 'main,
+        }
+    }
+
+    for ev in workflows.stop(&mut norm) {
+        if event_tx.send(Ok(ev)).await.is_err() {
+            break;
         }
     }
 
