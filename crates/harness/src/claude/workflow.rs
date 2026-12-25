@@ -21,6 +21,9 @@ const POLL: Duration = Duration::from_millis(250);
 /// Every update of the card rewrites it whole, so a larger run shows them less often.
 const CARD_EVERY: Duration = Duration::from_millis(500);
 const CARD_EVERY_PER_AGENT: Duration = Duration::from_millis(20);
+/// The CLI reports a run's end before its last agent's last words are on disk,
+/// and can drop it from its task list before it reports how it ended.
+const GRACE: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub(super) struct Workflows {
@@ -43,6 +46,10 @@ struct Run {
     replaced: Vec<Transcript>,
     changed: bool,
     shown: Option<Instant>,
+    /// When the CLI's task list last lost it without a word on its end.
+    unlisted: Option<Instant>,
+    /// Until when an ended run's transcripts may still grow.
+    settles: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -109,7 +116,13 @@ impl Workflows {
         self.runs
             .iter_mut()
             .filter(|run| run.open())
-            .flat_map(|run| run.end(WorkflowState::Stopped, norm))
+            .flat_map(|run| {
+                if !run.state.ended() {
+                    run.end(WorkflowState::Stopped);
+                }
+                run.settles = None;
+                run.read(norm, Instant::now())
+            })
             .collect()
     }
 
@@ -149,12 +162,13 @@ impl Workflows {
                     let mut tasks = system.tasks.iter().flatten();
                     tasks.any(|t| t.get("task_id").and_then(Value::as_str) == Some(&run.task))
                 };
-                return self
-                    .runs
-                    .iter_mut()
-                    .filter(|run| !run.task.is_empty() && !run.state.ended() && !listed(run))
-                    .flat_map(|run| run.end(WorkflowState::Stopped, norm))
-                    .collect();
+                for run in self.runs.iter_mut().filter(|run| !run.task.is_empty()) {
+                    run.unlisted = match listed(run) {
+                        true => None,
+                        false => run.unlisted.or_else(|| Some(Instant::now())),
+                    };
+                }
+                return Vec::new();
             }
             "task_progress" | "task_notification" => {}
             _ => return Vec::new(),
@@ -179,7 +193,10 @@ impl Workflows {
         if run.result.is_none() && state == WorkflowState::Failed {
             run.result = system.summary.clone();
         }
-        run.end(state, norm)
+        run.end(state);
+        let events = run.read(norm, Instant::now());
+        self.wake();
+        events
     }
 }
 
@@ -240,6 +257,10 @@ impl Run {
     }
 
     fn read(&mut self, norm: &mut Normalizer, now: Instant) -> Vec<AgentEvent> {
+        if !self.state.ended() && self.unlisted.is_some_and(|at| now >= at + GRACE) {
+            self.end(WorkflowState::Stopped);
+        }
+        let settled = self.state.ended() && self.settles.is_none_or(|at| now >= at);
         if let Some(dir) = &self.dir {
             for agent in self.agents.values_mut().filter(|agent| agent.transcript.is_none()) {
                 let Some(id) = &agent.id else { continue };
@@ -277,7 +298,7 @@ impl Run {
             let Some(transcript) = &mut agent.transcript else { continue };
             if transcript.announced && !transcript.settled {
                 events.extend(transcript.read(norm));
-                if ended && (transcript.ending || self.state.ended()) {
+                if settled || (ended && transcript.ending && !self.state.ended()) {
                     transcript.settled = true;
                     events.push(tag(&transcript.chip, done(agent.state)));
                 }
@@ -287,13 +308,13 @@ impl Run {
         events
     }
 
-    fn end(&mut self, state: WorkflowState, norm: &mut Normalizer) -> Vec<AgentEvent> {
+    fn end(&mut self, state: WorkflowState) {
         self.state = state;
         self.changed = true;
+        self.settles = Some(Instant::now() + GRACE);
         for agent in self.agents.values_mut().filter(|agent| !agent.state.ended()) {
             agent.state = WorkflowState::Stopped;
         }
-        self.read(norm, Instant::now())
     }
 
     fn card(&self, restored: bool) -> AgentEvent {
@@ -429,6 +450,8 @@ pub(super) fn restore(record: &Value) -> Option<AgentEvent> {
         read_json(&session.join("workflows").join(file))
     });
     match &ended {
+        // A resumed run writes over the record of the one it resumes.
+        Some(ended) if ended.get("taskId") != result.get("taskId") => return None,
         Some(ended) => {
             run.finished(Some(ended));
             run.state = match ended.get("status").and_then(Value::as_str).and_then(task_outcome) {
@@ -552,6 +575,76 @@ mod tests {
         });
         assert!(ended, "the replaced transcript is closed: {second:?}");
         assert_eq!(run.agents.len(), 1);
+    }
+
+    fn said(events: &[AgentEvent], words: &str) -> bool {
+        events.iter().any(|e| matches!(e, AgentEvent::Subagent { event, .. }
+            if matches!(event.as_ref(), AgentEvent::UserMessage { text } if text == words)))
+    }
+
+    fn closed(events: &[AgentEvent]) -> bool {
+        events.iter().any(|e| matches!(e, AgentEvent::Subagent { event, .. }
+            if matches!(event.as_ref(), AgentEvent::Done { .. })))
+    }
+
+    fn state(events: &[AgentEvent]) -> Option<WorkflowState> {
+        events.iter().rev().find_map(|e| match e {
+            AgentEvent::ToolCall { call, .. } => call.workflow_run().map(|run| run.state),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn words_written_just_after_a_run_ends_are_still_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent-one.jsonl");
+        std::fs::write(&path, "").unwrap();
+        let mut norm = Normalizer::new();
+        let mut workflows = Workflows::default();
+        let run = workflows.run("t");
+        run.dir = Some(dir.path().into());
+        run.progress(&[agent(Some("one"), "done", true)]);
+        run.end(WorkflowState::Done);
+        let now = Instant::now();
+        let first = run.read(&mut norm, now);
+        assert_eq!((state(&first), closed(&first)), (Some(WorkflowState::Done), false));
+        let late = json!({ "type": "user", "message": { "content": "late" } });
+        std::fs::write(&path, format!("{late}\n")).unwrap();
+        let next = run.read(&mut norm, now + POLL);
+        assert!(said(&next, "late") && !closed(&next));
+        assert!(run.open());
+        // The process going away meanwhile does not undo how it ended.
+        let last = workflows.stop(&mut norm);
+        assert_eq!((state(&last), closed(&last)), (None, true));
+        assert!(!workflows.runs[0].open());
+    }
+
+    #[test]
+    fn a_run_the_cli_no_longer_lists_waits_for_word_of_its_end() {
+        let mut norm = Normalizer::new();
+        let mut run = Run { unlisted: Some(Instant::now()), ..Run::default() };
+        let now = Instant::now();
+        run.read(&mut norm, now);
+        assert_eq!(run.state, WorkflowState::Running);
+        run.read(&mut norm, now + GRACE);
+        assert_eq!(run.state, WorkflowState::Stopped);
+    }
+
+    #[test]
+    fn a_launch_does_not_take_the_record_of_the_run_that_resumed_it() {
+        let session = tempfile::tempdir().unwrap();
+        let dir = session.path().join("subagents/workflows/wf_1");
+        std::fs::create_dir_all(session.path().join("workflows")).unwrap();
+        let ended = json!({ "taskId": "second", "status": "completed",
+            "workflowProgress": [agent(None, "done", true)] });
+        std::fs::write(session.path().join("workflows/wf_1.json"), ended.to_string()).unwrap();
+        let launch = |task: &str| {
+            json!({ "toolUseResult": { "taskType": WORKFLOW_TASK, "taskId": task, "transcriptDir": dir },
+                "message": { "content": [{ "type": "tool_result", "tool_use_id": "t" }] } })
+        };
+        assert!(restore(&launch("first")).is_none());
+        let second = restore(&launch("second")).unwrap();
+        assert_eq!(state(&[second]), Some(WorkflowState::Done));
     }
 
     #[test]

@@ -4852,10 +4852,13 @@ pub(crate) fn subagent_doc_id(chat_id: &str, tool_use_id: &str) -> String {
 }
 
 fn is_chat_spawn(chat_id: &str, id: &str, folded: &[MessagePart], doc: &SessionDoc) -> bool {
-    if let Some(workflow) = zeron_proto::workflow_of_agent(id) {
+    if let Some(workflow) = zeron_proto::workflow_of_agent(id)
+        && let Some(call) = shown_tool(workflow, folded, doc)
+        && call.is_workflow()
+    {
         let doc_id = subagent_doc_id(chat_id, id);
-        return shown_tool(workflow, folded, doc)
-            .and_then(|call| call.workflow_run())
+        return call
+            .workflow_run()
             .is_some_and(|run| run.agents.iter().any(|a| a.doc.as_ref() == Some(&doc_id)));
     }
     folded.iter().any(|p| {
@@ -4881,10 +4884,14 @@ fn workflow_update(
     call: &zeron_proto::ToolCall,
     shown: &zeron_proto::ToolCall,
 ) -> Option<zeron_proto::ToolCall> {
-    use zeron_proto::WorkflowState::{Done, Failed};
+    use zeron_proto::WorkflowState::Stopped;
     let mut run = call.workflow_run()?;
     let old = shown.is_workflow().then(|| shown.workflow_run())?;
-    if run.restored && old.as_ref().is_some_and(|old| matches!(old.state, Done | Failed)) {
+    if run.restored
+        && old.as_ref().is_some_and(|old| {
+            old.state.ended() && (old.state != Stopped || run.state == Stopped)
+        })
+    {
         return None;
     }
     for agent in &mut run.agents {
@@ -6759,6 +6766,7 @@ async fn drive_run(
     // Child lifecycle is independent of transcript storage: a quiet child or
     // a failed document open still represents work in progress.
     let mut live_subagents: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut live_workflows: std::collections::HashSet<String> = std::collections::HashSet::new();
     // Open subagent sinks, parent tool-use id → transcript doc state.
     // Tagged ids that failed the spawn gate ([`is_chat_spawn`]): not looked
     // up again until a call with that id folds.
@@ -7539,7 +7547,16 @@ async fn drive_run(
             else {
                 continue;
             };
+            if call.workflow_run().is_some_and(|run| run.state.ended()) {
+                live_workflows.remove(id);
+            } else {
+                live_workflows.insert(id.clone());
+            }
             let update = AgentEvent::ToolCall { id: id.clone(), call };
+            // A segment held back is written once more when it is revealed.
+            for seg in &mut withheld_parent_segments {
+                fold_event_into_parts(&mut seg.folded, &update);
+            }
             if folded.iter().any(|p| matches!(p, MessagePart::Tool { id: part, .. } if part == id)) {
                 fold_event_into_parts(&mut folded, &update);
                 if !dirty {
@@ -8682,6 +8699,14 @@ async fn drive_run(
                     diff: None,
                 },
             );
+        }
+    }
+    // The stream can close before the harness reports its workflows stopped.
+    for id in live_workflows.drain() {
+        if let Some(call) = doc_ref.tool_call(&id).as_ref().and_then(crate::doc_host::stopped_workflow)
+            && let Err(err) = doc_ref.update_workflow(&id, &call)
+        {
+            tracing::warn!(chat = %chat_id, error = %err, "workflow stop failed");
         }
     }
     exec_correlator.finalize_run(&inner.journal, &chat_id);
@@ -9974,6 +9999,48 @@ mod tests {
                 .map(|s| (s.status, s.running_subagents)),
             Some((SessionStatus::Idle, 0))
         );
+        core.sessions.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_workflow_still_going_when_a_turn_fails_is_shown_stopped() {
+        use super::*;
+        use zeron_proto::{WorkflowRun, WorkflowState};
+        let (feed, rx) = mpsc::unbounded_channel();
+        let registry = HarnessRegistry::new();
+        registry.register(Arc::new(FeedHarness {
+            feed: Mutex::new(Some(rx)),
+        }));
+        let dir = tempfile::tempdir().unwrap();
+        let core =
+            crate::EngineCore::assemble(dir.path(), Arc::new(registry), HarnessId::Mock, None)
+                .unwrap();
+        let chat = "chat-workflow-cut";
+        core.sessions
+            .dispatch(chat, HarnessId::Mock, request(), None)
+            .await
+            .unwrap();
+        let call = |call| AgentEvent::ToolCall { id: "wf-1".into(), call };
+        for event in [
+            started(),
+            call(zeron_proto::ToolCall::Unknown { name: "Workflow".into(), input: None }),
+            call(zeron_proto::ToolCall::workflow("tides", &WorkflowRun::default())),
+            done(DoneStatus::Errored),
+        ] {
+            feed.send(event).unwrap();
+        }
+        let shown = || {
+            let entries = core.doc_host.open(chat).unwrap().doc().read_entries().unwrap();
+            entries.iter().flat_map(|e| &e.parts).find_map(|p| match p {
+                MessagePart::Tool { call, .. } => call.workflow_run().map(|run| run.state),
+                _ => None,
+            })
+        };
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        while shown() != Some(WorkflowState::Stopped) {
+            assert!(tokio::time::Instant::now() < deadline, "{:?}", shown());
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         core.sessions.shutdown().await;
     }
 

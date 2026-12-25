@@ -1336,10 +1336,12 @@ impl SessionDoc {
         let Some(part) = self.newest_tool_part(part_id) else {
             return Ok(false);
         };
-        if call.workflow_run().is_none() || !part_call(&part).is_some_and(|c| c.is_workflow()) {
+        let clean = crate::parts::sanitize_tool_call(call);
+        if call.workflow_run().is_none()
+            || !part_call(&part).is_some_and(|c| c.is_workflow() && c != clean)
+        {
             return Ok(false);
         }
-        let clean = crate::parts::sanitize_tool_call(call);
         part.insert("call", loro_value_from_json(&serde_json::to_value(clean)?))?;
         self.commit();
         Ok(true)

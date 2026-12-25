@@ -31,13 +31,12 @@ impl TailReader {
         };
         self.offset += read as u64;
         self.carry.extend_from_slice(&bytes);
-        let mut entries = Vec::new();
-        while let Some(nl) = self.carry.iter().position(|b| *b == b'\n') {
-            let line: Vec<u8> = self.carry.drain(..=nl).collect();
-            if let Ok(v) = serde_json::from_slice::<Value>(&line) {
-                entries.push(v);
-            }
-        }
+        let whole = self.carry.iter().rposition(|b| *b == b'\n').map_or(0, |nl| nl + 1);
+        let entries = self.carry[..whole]
+            .split(|b| *b == b'\n')
+            .filter_map(|line| serde_json::from_slice(line).ok())
+            .collect();
+        self.carry.drain(..whole);
         entries
     }
 }
