@@ -504,7 +504,9 @@
       "activity": "动态",
       "done": "已完成",
       "working": "进行中",
-      "asleep": "已休眠"
+      "asleep": "已休眠",
+      "needs_you": "需要你处理",
+      "archive_working": "请先停止：其代理仍在运行"
     },
     "git": {
       "pull_request": "拉取请求",

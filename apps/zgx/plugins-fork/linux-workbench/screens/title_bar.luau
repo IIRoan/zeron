@@ -35,6 +35,19 @@ local function corner_card(size: number, ink: () -> string): Node
 	}
 end
 
+-- The window with a column at its right: the panel's, the chat list's.
+local function columns_glyph(column: string, lit: State<boolean>): Node
+	return ui.svg {
+		src = `code:<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/>{column}</svg>`,
+		w = 16,
+		h = 16,
+		aria_hidden = true,
+		tint = function(): string
+			return if lit:get() then "$text.primary" else "$text.secondary"
+		end,
+	}
+end
+
 local function tip(key: string, id: string): () -> string
 	return function(): string
 		local combo = keys.combo(id)
@@ -185,7 +198,7 @@ return function(props: Props): Node
 		return if side == "left" then math.max(controls.x + controls.width - RAIL, 0) else controls.width
 	end
 	local list_shown = ui.computed(function(): boolean
-		return not props.collapsed:get() and route.current:get().name ~= "settings"
+		return not props.collapsed:get()
 	end)
 	local panel_shown = ui.computed(function(): boolean
 		return props.files:get() and fit.current:get().right and route.current:get().name ~= "settings"
@@ -245,8 +258,7 @@ return function(props: Props): Node
 					end
 					fit.toggle_panel()
 				end,
-				-- (Its parts stand off its nearest `relative`: a box of its own.)
-				ui.div { relative = true, w = 16, h = 16, ds.SidebarIcon { open = panel_shown, side = "right", size = 16, ink = "$text.secondary" } },
+				columns_glyph('<path d="M14.5 4v16"/>', panel_shown),
 			}),
 			toggle {
 				id = "titlebar-list",
@@ -256,7 +268,7 @@ return function(props: Props): Node
 					return list_shown:get()
 				end,
 				on_click = fit.toggle_sidebar,
-				ds.Icon { name = "list", size = 16 },
+				columns_glyph('<path d="M15 4v16M17.5 8.5h.5M17.5 12h.5"/>', list_shown),
 			},
 		},
 		ui.show(function(): boolean

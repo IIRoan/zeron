@@ -12,10 +12,12 @@ local icon_button = require("@self/icon_button")
 local motion = require("@self/motion")
 local ContextMenu = require("@self/context_menu")
 local locale = require("@self/locale")
+local Kbd = require("@self/kbd")
 
 local M = {}
 
-M.SLOT, M.TALL, M.OPTICAL = 30, 46, -0.5
+-- A row's height, one line and two; the room its lead glyph takes across.
+M.SLOT, M.TALL, M.LEAD, M.OPTICAL = 28, 44, 32, 0
 
 export type Session = {
 	id: string,
@@ -55,12 +57,7 @@ function M.label(text: string | () -> string, strong: (() -> boolean)?, weight: 
 		class = class,
 		grow = 1,
 		text_size = "$font.size.md",
-		weight = function()
-			if weight then
-				return weight
-			end
-			return if strong and strong() then "$font.weight.medium" else "$font.weight.regular"
-		end,
+		weight = weight or "$font.weight.regular",
 		color = function()
 			return if strong == nil or strong() then "$text.primary" else ink or "$text.secondary"
 		end,
@@ -125,7 +122,7 @@ function M.state(kind: status.Kind): Node
 		color = `$zeron.status.{kind}`,
 		tooltip = k.long,
 		label = k.long,
-		if k.glyph then status.StatusIcon { kind = kind, size = 14 } else status.StatusDot { kind = kind, size = 6 },
+		status.StatusIcon { kind = kind, size = 16 },
 	}
 end
 
@@ -137,17 +134,40 @@ function M.when(s: Session): string
 	return t or ""
 end
 
-function M.standing(cur: () -> Session): Node
+-- What a row leads with: its state's glyph; idle, its agent's mark (with
+-- `mark` on), else nothing.
+function M.lead(cur: () -> Session, strong: () -> boolean, mark: () -> boolean): Node
 	return ui.presence(function(): string
-		return cur().status or "time"
+		return cur().status or (if mark() then "mark" else "")
 	end, function(kind: string): Node
-		if kind == "time" then
-			return M.hint(function(): string
-				return M.when(cur())
-			end)
+		if kind == "" then
+			return ui.div { w = 16, h = 16 }
+		elseif kind == "mark" then
+			return M.mark(cur, strong)
 		end
 		return M.state(kind :: status.Kind)
 	end)
+end
+
+-- At a row's right: when it last moved, or in words what holds it up.
+local SAYS: { [string]: string } = { input = "ds.sidebar.needs_you", approval = "ds.sidebar.needs_you", plan = "ds.status.plan", limited = "ds.status.limited" }
+function M.standing(cur: () -> Session): Node
+	return ui.text {
+		function(): string
+			local s = cur()
+			local key = SAYS[s.status or ""]
+			return if key then locale.s(key) else M.when(s)
+		end,
+		class = "session-standing",
+		literal = true,
+		shrink = 0,
+		text_size = "$font.size.xs",
+		tabular = true,
+		color = function(): string
+			local kind = cur().status
+			return if SAYS[kind or ""] and kind ~= "limited" then "$zeron.status.approval" else "$text.tertiary"
+		end,
+	}
 end
 
 function M.corner_button(key: string, icon: Icon.Name, on_click: (() -> ())?, args: { [string]: any }?): Node
@@ -166,7 +186,8 @@ export type CornerProps = {
 	cur: () -> Session,
 	hovered: State<boolean>,
 	jump: (() -> number?)?,
-	action: Node?,
+	-- (A function: made as the pointer first comes over the row.)
+	action: (Node | () -> Node)?,
 }
 
 function M.Corner(props: CornerProps): Node
@@ -175,41 +196,32 @@ function M.Corner(props: CornerProps): Node
 		return nil
 	end
 	local action = props.action
-	return ui.overlay {
+	local function shows(): string
+		if jump() ~= nil then
+			return "jump"
+		end
+		return if action ~= nil and hovered:get() then "action" else "standing"
+	end
+	-- (Each in the row's flow, so the title gives way to it.)
+	return ui.row {
 		shrink = 0,
-		relative = true,
-		min_w = 16,
-		h = 16,
-		items = "end",
-		justify = "center",
-		ui.div {
-			opacity = function(): number
-				return if (action ~= nil and hovered:get()) or jump() ~= nil then 0 else 1
-			end,
-			pointer_events = "none",
-			M.standing(props.cur),
-		},
-		ui.show(
-			function(): boolean
-				return jump() ~= nil
-			end,
-			ui.div {
-				class = "jump-hint",
-				h = 16,
-				justify = "center",
-				pointer_events = "none",
-				M.hint(function(): string
-					return ui.shortcut_text(`cmd+{jump() or ""}`)
-				end),
-			}
-		),
+		items = "center",
+		ui.show(function(): boolean
+			return shows() == "standing"
+		end, M.standing(props.cur)),
+		ui.show(function(): boolean
+			return shows() == "jump"
+		end, function(): Node
+			return ui.presence(jump, function(n: number?): Node
+				return ui.div { class = "jump-hint", Kbd { text = ui.shortcut_text(`cmd+{n or ""}`) } }
+			end)
+		end),
 		if action
-			then ui.show(
-				function(): boolean
-					return hovered:get() and jump() == nil
-				end,
-				ui.div { absolute = true, right = -3, top = -3, action }
-			)
+			then ui.show(function(): boolean
+				return shows() == "action"
+			end, function(): Node
+				return ui.row { mr = "-$space.1", if type(action) == "function" then action() else action }
+			end)
 			else nil,
 	}
 end
@@ -375,7 +387,7 @@ function M.detail(project: string?, device: string?, branch: string?, by: any, l
 	return table.concat(parts, " · ")
 end
 
-M.PULL = -8
+M.PULL = -6
 function M.second_line(
 	text: () -> string,
 	branch: () -> boolean,
@@ -384,15 +396,14 @@ function M.second_line(
 ): Node
 	local props: ContainerProps = {
 		w_full = true,
-		h = 14,
+		h = 16,
 		pr = "$space.2",
-		gap = "$space.1",
 		items = "center",
-		ui.show(branch, ui.div { color = "$text.tertiary", Icon { name = "git-branch", size = 11 } }),
 		FadeText {
 			text,
 			grow = 1,
 			text_size = "$font.size.xs",
+			font = "$font.mono",
 			color = "$text.tertiary",
 		},
 	}
@@ -412,7 +423,7 @@ function M.pager_lead(whole: () -> boolean): Node
 		ui.presence(function(): string
 			return if whole() then "alt-arrow-up" else "alt-arrow-down"
 		end, function(name: string): Node
-			return Icon { name = name :: Icon.Name, size = 12 }
+			return Icon { name = name :: Icon.Name, size = 16 }
 		end),
 	}
 end
@@ -420,7 +431,6 @@ function M.pager_words(says: () -> string): Node
 	return M.line(FadeText {
 		says,
 		grow = 1,
-		text_size = "$font.size.sm",
 		color = "$text.tertiary",
 	})
 end
@@ -433,28 +443,62 @@ function M.pager_says(whole: () -> boolean, more: () -> number): () -> string
 	end
 end
 
-function M.header_words(name: () -> string, count: () -> string, folded: () -> boolean, trail: Node?, trail_shown: (() -> boolean)?): Node
+-- A folded head's chevron, after its name.
+local function chevron(folded: () -> boolean): Node
+	return ui.show(folded, ui.div { shrink = 0, color = "$text.tertiary", Icon { name = "alt-arrow-right", size = 12 } })
+end
+
+function M.header_words(name: () -> string, count: () -> string, folded: () -> boolean, trail: Node?, trail_shown: (() -> boolean)?, away: (() -> string?)?): Node
 	return M.line(
-		FadeText {
-			name,
-			grow = 1,
-			text_size = "$font.size.md",
-			weight = "$font.weight.medium",
-			color = "$text.primary",
-		},
 		ui.row {
-			shrink = 0,
+			grow = 1,
+			min_w = 0,
+			gap = "$zeron.space.tight",
 			items = "center",
-			ui.show(function(): boolean
-				return folded() and not (trail_shown ~= nil and trail_shown())
-			end, M.hint(count)),
-			if trail and trail_shown then ui.show(trail_shown, trail) else trail,
-		}
+			FadeText {
+				name,
+				min_w = 0,
+				shrink = 1,
+				text_size = "$font.size.sm",
+				weight = "$font.weight.semibold",
+				color = "$text.secondary",
+			},
+			if away
+				then ui.show(function(): boolean
+					return away() ~= nil
+				end, ui.row {
+					min_w = 0,
+					shrink = 1,
+					gap = "$space.1",
+					items = "center",
+					color = "$text.tertiary",
+					Icon { name = "remote-server", size = 12 },
+					ui.text {
+						function(): string
+							return away() or ""
+						end,
+						literal = true,
+						truncate = true,
+						min_w = 0,
+						text_size = "$font.size.xs",
+						font = "$font.mono",
+					},
+				})
+				else nil,
+			chevron(folded),
+		},
+		ui.show(function(): boolean
+			return not (trail_shown ~= nil and trail_shown())
+		end, M.hint(count)),
+		if trail then ui.show(trail_shown or function(): boolean
+			return true
+		end, ui.row { shrink = 0, mr = "-$space.1", trail }) else nil
 	)
 end
 
 export type SectionProps = {
 	title: string | Message | () -> string,
+	icon: Icon.Name?,
 	open: (() -> boolean)?,
 	count: (() -> number)?,
 	on_toggle: (() -> ())?,
@@ -465,7 +509,7 @@ export type SectionProps = {
 	trail_shown: (() -> boolean)?,
 }
 
-M.TITLE = 24
+M.TITLE = 28
 function M.Section(props: SectionProps): Node
 	local open = props.open
 	local foldable = open ~= nil and props.on_toggle ~= nil
@@ -483,15 +527,28 @@ function M.Section(props: SectionProps): Node
 		cursor = if foldable then "pointer" else nil,
 		hover = if foldable then { color = "$text.secondary" } else nil,
 		on_click = if foldable then props.on_toggle else nil,
-		FadeText {
-			props.title,
+		if props.icon then ui.div { shrink = 0, mr = "$space.2", Icon { name = props.icon, size = 16 } } else nil,
+		ui.row {
 			grow = 1,
-			text_size = "$font.size.xs",
-			weight = "$font.weight.medium",
+			min_w = 0,
+			gap = "$zeron.space.tight",
+			items = "center",
+			FadeText {
+				props.title,
+				min_w = 0,
+				shrink = 1,
+				text_size = "$font.size.sm",
+				weight = "$font.weight.semibold",
+			},
+			if foldable
+				then chevron(function(): boolean
+					return not (open :: () -> boolean)()
+				end)
+				else nil,
 		},
 		if foldable and props.count
 			then ui.show(function(): boolean
-				return not (open :: () -> boolean)() and not trailing()
+				return not trailing()
 			end, ui.row {
 				shrink = 0,
 				pr = if trail then "$space.1" else nil,
@@ -516,9 +573,9 @@ end
 function M.tile(inside: Node, badge: (() -> status.Kind?)?, hue: string?, src: string?, emoji: string?, project: string?): Node
 	return ui.div {
 		relative = true,
-		w = 18,
-		h = 18,
-		Tile { hue = hue, inside = inside, size = 18, src = src, emoji = emoji, project = project },
+		w = 16,
+		h = 16,
+		Tile { hue = hue, inside = inside, size = 16, src = src, emoji = emoji, project = project },
 		if badge
 			then ui.presence(badge, function(kind: status.Kind): Node
 				return ui.div { absolute = true, right = -3, top = -3, status.StatusDot { kind = kind, size = 8 } }
@@ -571,11 +628,11 @@ function M.Frame(r: FrameProps): Node
 	local hovered = r.hovered or ui.use_state(false)
 	local leads = r.leads
 	local function slot_w(): number
-		return if leads and not leads() then words_inset() else M.SLOT
+		return if leads and not leads() then words_inset() else M.LEAD
 	end
 	local content: { any } = {
 		ui.div {
-			w = if leads then motion.tween(ui.computed(slot_w), { duration = 260, ease = "out(3)" }) else M.SLOT,
+			w = if leads then motion.tween(ui.computed(slot_w), { duration = 260, ease = "out(3)" }) else M.LEAD,
 			h = M.SLOT,
 			shrink = 0,
 			items = "center",
@@ -669,7 +726,7 @@ function M.Row(props: RowProps): Node
 		return true
 	end
 	local function lead_at(): number
-		return if harness() then (M.SLOT - 14) / 2 else words_inset()
+		return (M.LEAD - 16) / 2
 	end
 	local tree = props.tree
 	local compact = props.compact or function(): boolean
@@ -707,8 +764,7 @@ function M.Row(props: RowProps): Node
 		hovered = hovered,
 		selected = props.selected,
 		on_click = props.on_click,
-		leads = harness,
-		lead = props.lead or M.mark(cur, strong),
+		lead = props.lead or M.lead(cur, strong, harness),
 		indent = if tree
 			then function(): number
 				local t = tree()
@@ -819,7 +875,7 @@ function M.Header(props: HeaderProps): Node
 	}
 	if tree then
 		return M.on_tree(body, tree, function(): number
-			return if leads == nil or leads() then (M.SLOT - 18) / 2 else words_inset()
+			return if leads == nil or leads() then (M.LEAD - 16) / 2 else words_inset()
 		end, props.gap)
 	end
 	return body
@@ -857,7 +913,7 @@ function M.Pager(props: PagerProps): Node
 	}
 	if tree then
 		return M.on_tree(body, tree, function(): number
-			return if harness() then (M.SLOT - 14) / 2 else words_inset()
+			return if harness() then (M.LEAD - 16) / 2 else words_inset()
 		end)
 	end
 	return body

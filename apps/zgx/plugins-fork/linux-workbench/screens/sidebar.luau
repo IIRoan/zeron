@@ -10,8 +10,7 @@ local Prefs=require("./prefs")
 -- (`island`) its rail. The two share their view options, their places and
 -- the session chosen, which is the route's (screens/shell/route).
 
-local ds = table.clone(require("@ds"))
-ds.Sidebar = require("../ui/sidebar")
+local ds = require("@ds")
 local sessions = require("@account/sessions")
 local project_calls = require("@account/projects")
 local project_editor_used = ui.state("shell_project_editor_used", false)
@@ -382,6 +381,7 @@ type Groups = { list: { ds.SidebarProject }, of: { [string]: string } }
 local groups = ui.computed(function(): Groups
 	local all = sessions.now:get().projects
 	local out: Groups = { list = {}, of = {} }
+	local here, names = sessions.here:get(), devices()
 	local seen: { [string]: boolean } = {}
 	for _, p in all do
 		local first = oldest_checkout(p, all)
@@ -389,7 +389,12 @@ local groups = ui.computed(function(): Groups
 		if not seen[first.id] then
 			seen[first.id] = true
 			local l = route.look(first.id) or { hue = route.hue(first.id) }
-			table.insert(out.list, { id = first.id, name = first.name, hue = l.hue, src = l.src, emoji = l.emoji, sessions = {} })
+			-- (On another device, and not on this one: which.)
+			local away: string? = nil
+			if first.device ~= here and checkout_here(first.id) == first.id then
+				away = names[first.device]
+			end
+			table.insert(out.list, { id = first.id, name = first.name, away = away, hue = l.hue, src = l.src, emoji = l.emoji, sessions = {} })
 		end
 	end
 	table.insert(out.list, { id = NO_PROJECT, name = locale.s("shell.sidebar.chats"), icon = "side-chat", sessions = {} })
@@ -1609,7 +1614,7 @@ M.Sidebar = ui.component(function(props: Props): Node
 		end :: any,
 		user = user,
 		top = props.top,
-		card = card,
+		side = "right",
 		on_new = function(project: string?, device: string?)
 			route.new_chat(if device then project else checkout_here(project), if device then device_named(device, project) else nil)
 		end,
@@ -1629,14 +1634,11 @@ M.Sidebar = ui.component(function(props: Props): Node
 		on_page = function(page: any)
 			route.plugin_page(page.plugin, page.id)
 		end,
-		on_search = function()
-			view.palette:set(true)
-		end,
 		on_user = M.account.on_user,
         user_menu=function() return {
             {label="Profile",icon="user",on_select=M.account.on_user},
             {label="What's new",icon="document-text",on_select=function() require("./release_notes").show() end},
-            {label="Settings",icon="settings",on_select=M.account.on_settings},
+            {label="Settings",icon="settings",shortcut="cmd+,",on_select=M.account.on_settings},
         } end,
 		user_open = M.account.user_open,
 		on_settings = M.account.on_settings,

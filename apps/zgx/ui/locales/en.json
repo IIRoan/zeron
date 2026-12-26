@@ -504,7 +504,9 @@
       "activity": "Activity",
       "done": "Done",
       "working": "Working",
-      "asleep": "Asleep"
+      "asleep": "Asleep",
+      "needs_you": "Needs you",
+      "archive_working": "Stop it first: its agent is still working"
     },
     "git": {
       "pull_request": "Pull request",
