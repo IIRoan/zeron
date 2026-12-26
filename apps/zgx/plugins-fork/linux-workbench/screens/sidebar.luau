@@ -1225,7 +1225,7 @@ local function menu_of(wanted: { string }, page: { any }?): { any }?
 			end,
 		},
 		one ~= nil and {
-			label = locale.s("common.rename"),
+			label = locale.s("shell.sidebar.menu.rename"),
 			icon = "pen",
 			on_select = function()
 				M.rename(ids[1])
@@ -1650,8 +1650,8 @@ M.Sidebar = ui.component(function(props: Props): Node
 		end,
 		on_user = M.account.on_user,
         user_menu=function() return {
-            {label="Profile",icon="user",on_select=M.account.on_user},
-            {label="What's new",icon="document-text",on_select=function() require("./release_notes").show() end},
+            {label="Profile",icon="user-rounded",on_select=M.account.on_user},
+            {label="What's new",icon="info-circle",on_select=function() require("./release_notes").show() end},
             {label="Settings",icon="settings",shortcut="cmd+,",on_select=M.account.on_settings},
         } end,
 		user_open = M.account.user_open,

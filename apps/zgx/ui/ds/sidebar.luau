@@ -868,9 +868,13 @@ return ui.component(function(props: Props): Node
 	local function hinting(): boolean
 		return props.jump_hints ~= nil and props.jump_hints() and not railed()
 	end
+	-- (Which device goes without saying for a chat on this one.)
+	local function elsewhere(s: Session): string?
+		return if s.device == index:get().here then nil else s.device
+	end
 	local function detail(s: Session, by: Organize): string
 		local p = project_of(s.id)
-		return SessionRow.detail(if p then p.name else nil, s.device, s.branch, by, details.location:get(), details.branch:get())
+		return SessionRow.detail(if p then p.name else nil, elsewhere(s), s.branch, by, details.location:get(), details.branch:get())
 	end
 	local function session_h(s: Session, by: Organize): number
 		if compact:get() or detail(s, by) == "" then
@@ -3499,7 +3503,7 @@ return ui.component(function(props: Props): Node
 					local sess = it.s :: Session
 					local stored = ix.archived[sess.id]
 					local proj = ix.project_of[sess.id] or (if stored and stored.project then ix.by_project[stored.project] else nil)
-					local det = SessionRow.detail(if proj then proj.name else nil, sess.device, sess.branch, it.by :: Organize, show_loc, show_br)
+					local det = SessionRow.detail(if proj then proj.name else nil, elsewhere(sess), sess.branch, it.by :: Organize, show_loc, show_br)
 					out[i] = (if det == "" then SLOT else TALL) + gap_after
 				elseif it.kind == "gap" then
 					out[i] = 0

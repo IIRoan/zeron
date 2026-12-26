@@ -172,7 +172,7 @@ local function switches(): { any }
 			on_select = lanes.toggle,
 		})
 	end
-	table.insert(out, { label = keys.title(keys.get("shell.toggle_files") :: any), icon = "list", shortcut = keys.combo("shell.toggle_files"), on_select = fit.toggle_panel })
+	table.insert(out, { label = keys.title(keys.get("shell.toggle_files") :: any), icon = "split-columns", shortcut = keys.combo("shell.toggle_files"), on_select = fit.toggle_panel })
 	if route.session:peek() then
 		table.insert(out, { label = keys.title(keys.get("shell.toggle_terminal") :: any), icon = "terminal", shortcut = keys.combo("shell.toggle_terminal"), on_select = fork_layout.toggle_terminal })
 	end
