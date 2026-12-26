@@ -1231,23 +1231,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					end)
 				end)
 			end,
-			-- (Full screen: back to the page's list, above the review.)
-			if props.on_close
-				then ui.row {
-					w_full = true,
-					shrink = 0,
-					px = "$space.4",
-					pt = "$space.3",
-					Button {
-						tone = "ghost",
-						size = "sm",
-						Icon { name = "alt-arrow-left", size = 14 },
-						zeron.t("review.back"),
-						on_click = props.on_close,
-					},
-				}
-				else nil,
-			ui.div { w_full = true, grow = 1, min_h = 0, Viewer { tab = { data = { url = url } }, review = hooks } },
+			ui.div { w_full = true, grow = 1, min_h = 0, Viewer { tab = { data = { url = url } }, review = hooks, back = props.on_close } },
 		}
 
 		if not full then
