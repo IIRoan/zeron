@@ -11,6 +11,7 @@ local IconButton = require("@self/icon_button").IconButton
 local TextField = require("@self/text_field")
 local Menu = require("@self/menu")
 local StatusGlyph = require("@self/status_glyph")
+local control = require("@self/control")
 
 local M = {}
 
@@ -203,7 +204,8 @@ local function submenu(
 	unlisted: ({ Choice } | () -> { Choice })?,
 	on_choose: ((v: string) -> ())?,
 	on: (() -> boolean)?,
-	named: boolean?
+	named: boolean?,
+	empty: ((query: string) -> Dropdown.Empty)?
 ): Node
 	local current_state = ui.computed(function(): Choice
 		if on and not on() and unlisted then
@@ -237,6 +239,7 @@ local function submenu(
 		actions = actions,
 		label = label :: any,
 		search = search or false,
+		empty = empty,
 		width = 260,
 		submenu = true,
 		placement = { side = "right", align = "start", offset = 7 },
@@ -305,7 +308,7 @@ end
 
 -- What sending makes: from where, called what, on which branch. Nothing here
 -- exists until then.
-local function new_block(corridor: Menu.Corridor, branch: State<string?>, branches: any, w: any): Node
+local function new_block(corridor: Menu.Corridor, branch: State<string?>, branches: any, w: any, empty: any): Node
 	local function line(key: string, ...: Node?): Node
 		return ui.row {
 			w_full = true,
@@ -330,7 +333,7 @@ local function new_block(corridor: Menu.Corridor, branch: State<string?>, branch
 		}
 	end
 	local lines: { Node } = {
-		submenu(corridor, locale.t("ds.where.from"), branch, branches, 1, locale.s("ds.composer.branch.search"), nil, nil, nil, nil, true),
+		submenu(corridor, locale.t("ds.where.from"), branch, branches, 1, locale.s("ds.composer.branch.search"), nil, nil, nil, nil, true, empty),
 	}
 	if w.from_note then
 		table.insert(lines, ui.show(function(): boolean
@@ -423,7 +426,8 @@ local function work_in(
 	reach_default: (() -> string?)?,
 	branch: State<string?>?,
 	branches: any,
-	work: Work?
+	work: Work?,
+	empty: any
 ): Node
 	local w: any = work or {}
 	local rows: { Node } = {
@@ -526,8 +530,17 @@ local function work_in(
 				label = locale.t(key),
 				icon = icon,
 				checked = on,
+				focusable = true,
+				focus = control.ring,
 				on_click = function()
 					kind:set(value)
+				end,
+				on_key = function(e: any): boolean?
+					if e.key == "Enter" or e.key == " " or e.key == "Space" then
+						kind:set(value)
+						return true
+					end
+					return nil
 				end,
 				trail = {
 					FadeText {
@@ -581,13 +594,13 @@ local function work_in(
 			return choosing() and not plain()
 		end, ui.column { w_full = true, gap = "$zeron.list.gap", table.unpack(checkouts) }))
 		if branch and branches then
-			table.insert(rows, ui.show(making, new_block(corridor, branch, branches, w)))
+			table.insert(rows, ui.show(making, new_block(corridor, branch, branches, w, empty)))
 		end
 	end
-	if branch and branches then
+	if checkout and branch and branches then
 		table.insert(rows, ui.show(function(): boolean
 			return M.on_cloud(device, devices) and (project == nil or project:get() ~= NO_PROJECT)
-		end, submenu(corridor, locale.t("ds.composer.branch.label"), branch, branches, 1, locale.s("ds.composer.branch.search"))))
+		end, submenu(corridor, locale.t("ds.composer.branch.label"), branch, branches, 1, locale.s("ds.composer.branch.search"), nil, nil, nil, nil, nil, empty)))
 	end
 	if reach and reach_default then
 		table.insert(
@@ -889,6 +902,7 @@ export type PickerProps = {
 	reach_default: (() -> string?)?,
 	branch: State<string?>,
 	branches: any,
+	branches_empty: ((query: string) -> Dropdown.Empty)?,
 	work: Work?,
 	folded: () -> boolean,
 	on_measures: ((name: number, branch: number, device: number) -> ())?,
@@ -931,7 +945,9 @@ function M.Picker(props: PickerProps): Node
 		return v or locale.s("ds.composer.branch.no_ref")
 	end)
 	local function kind(): string
-		if M.on_cloud(props.device, props.devices) then
+		if not checkout then
+			return "branch"
+		elseif M.on_cloud(props.device, props.devices) then
 			return "cloud"
 		end
 		local chosen = chosen_project:get()
@@ -953,13 +969,17 @@ function M.Picker(props: PickerProps): Node
 	return Dropdown {
 		value = props.branch,
 		label = locale.t("ds.composer.branch.label") :: any,
-		items = {},
-		search = false,
-		list_when = never,
+		-- (With no checkout to choose, a branch is all there is to pick.)
+		items = if checkout then {} else props.branches,
+		search = if checkout then false else locale.s("ds.composer.branch.search"),
+		empty = props.branches_empty,
+		list_when = if checkout then never else in_project,
 		width = if props.work then 360 else 280,
 		on_open = w.on_open,
 		corridor = corridor,
-		head = work_in(corridor, project, props.projects, props.on_new_project, checkout, props.device, props.devices, props.reach, props.reach_default, props.branch, props.branches, props.work),
+		head = if checkout or project or props.device
+			then work_in(corridor, project, props.projects, props.on_new_project, checkout, props.device, props.devices, props.reach, props.reach_default, props.branch, props.branches, props.work, props.branches_empty)
+			else nil,
 		trigger = function(menu: Dropdown.Menu): Node
 			return chip(menu, locale.t("ds.composer.branch.label"), {
 				id = "composer-place",
@@ -977,7 +997,7 @@ function M.Picker(props: PickerProps): Node
 					elseif k == "existing" then
 						local item = joined()
 						return { name = if item then item.label else locale.s("ds.where.existing"), icon = "worktree" }
-					elseif k == "cloud" or k == "plain" then
+					elseif k == "cloud" or k == "plain" or k == "branch" then
 						return nil
 					end
 					local name = if w.name then w.name:get() else ""

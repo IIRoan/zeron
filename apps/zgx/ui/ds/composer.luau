@@ -1677,6 +1677,7 @@ return ui.component(function(props: Props): Node
 				reach_default = props.reach_default,
 				branch = props.branch :: State<string?>,
 				branches = props.branches or {},
+				branches_empty = props.branches_empty,
 				work = props.work,
 				folded = folded,
 				on_measures = place_measures,
