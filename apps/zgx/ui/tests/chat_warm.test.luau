@@ -48,7 +48,7 @@ end
 local function main_checkout(app: any)
 	app:click('role:button "Branch"')
 	settle(app)
-	app:click('role:radio "Main checkout"')
+	app:click('role:menuitemradio "Main checkout"')
 	settle(app)
 	app:key("Escape")
 	app:key("Escape")

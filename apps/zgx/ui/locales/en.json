@@ -1226,7 +1226,7 @@
     },
     "where": {
       "new_hint": "an isolated copy",
-      "renamed": "Renamed from the chat's title after the first reply. Type a name to keep it.",
+      "renamed": "Follows the chat's title unless you type one.",
       "new": "New worktree",
       "from": "From",
       "from_branch": "from {branch}",

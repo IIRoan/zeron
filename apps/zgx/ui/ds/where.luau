@@ -526,12 +526,16 @@ local function work_in(
 				return kind:get() == value or (value == "worktree" and making())
 			end
 			return Menu.Row {
-				role = "radio",
+				role = "menuitemradio",
 				label = locale.t(key),
 				icon = icon,
 				checked = on,
 				focusable = true,
 				focus = control.ring,
+				on_mount = function(el: any)
+					w.rows = w.rows or {}
+					w.rows[value] = el
+				end,
 				on_click = function()
 					kind:set(value)
 				end,
@@ -612,7 +616,8 @@ local function work_in(
 			end))
 		)
 	end
-	return ui.column { w_full = true, gap = "$zeron.list.gap", table.unpack(rows) }
+	-- (Arrows go through every row; Enter picks one or opens its choices.)
+	return ui.column { w_full = true, gap = "$zeron.list.gap", focus_group = "vertical", table.unpack(rows) }
 end
 
 local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_reach: ((reach: string) -> ())?): Node
@@ -908,8 +913,10 @@ export type PickerProps = {
 	on_measures: ((name: number, branch: number, device: number) -> ())?,
 }
 function M.Picker(props: PickerProps): Node
+	local showing = ui.use_state(false)
 	local corridor = Menu.corridor()
 	local project, checkout, w = props.project, props.checkout, (props.work or {}) :: any
+	w = table.clone(w)
 	local function in_project(): boolean
 		return project == nil or project:get() ~= NO_PROJECT
 	end
@@ -975,11 +982,25 @@ function M.Picker(props: PickerProps): Node
 		empty = props.branches_empty,
 		list_when = if checkout then never else in_project,
 		width = if props.work then 360 else 280,
-		on_open = w.on_open,
+		on_open = function()
+			if w.on_open then
+				w.on_open()
+			end
+			-- The choice made is where the keys begin.
+			ui.after(80, function()
+				local el = w.rows and w.rows[if checkout then checkout:peek() or "worktree" else ""]
+				if el and showing:peek() then
+					pcall(function()
+						el:focus()
+					end)
+				end
+			end)
+		end,
 		corridor = corridor,
 		head = if checkout or project or props.device
-			then work_in(corridor, project, props.projects, props.on_new_project, checkout, props.device, props.devices, props.reach, props.reach_default, props.branch, props.branches, props.work, props.branches_empty)
+			then work_in(corridor, project, props.projects, props.on_new_project, checkout, props.device, props.devices, props.reach, props.reach_default, props.branch, props.branches, w, props.branches_empty)
 			else nil,
+		showing = showing,
 		trigger = function(menu: Dropdown.Menu): Node
 			return chip(menu, locale.t("ds.composer.branch.label"), {
 				id = "composer-place",

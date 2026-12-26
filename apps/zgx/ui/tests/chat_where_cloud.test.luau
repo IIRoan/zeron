@@ -98,7 +98,7 @@ test("on Cloud, the branches are GitHub's and there's no checkout to choose", fu
 	expect(cloud_calls(app)).to_contain("cloud.branches:acme/atlas")
 	expect(chip(app)).to_be("main")
 	panel(app)
-	expect(showing(app, 'role:radio "Main checkout"')).to_be(false)
+	expect(showing(app, 'role:menuitemradio "Main checkout"')).to_be(false)
 	app:click('role:menuitem "Branch"')
 	settle(app)
 	expect(app:has('role:option "main Default"')).to_be(true)
@@ -113,7 +113,7 @@ test("on Cloud, the branches are GitHub's and there's no checkout to choose", fu
 	pick_in(app, "Device", "MacBook Pro")
 	expect(chosen(app, "Project")).to_contain("Atlas")
 	panel(app)
-	expect(showing(app, 'role:radio "Main checkout"')).to_be(true)
+	expect(showing(app, 'role:menuitemradio "Main checkout"')).to_be(true)
 end)
 
 test("a send on Cloud makes the chat there and runs it in its machine's checkout", function()

@@ -472,7 +472,7 @@ return {
 	["ds.where.from_branch"] = "from {branch}",
 	["ds.where.name"] = "Name",
 	["ds.where.another_name"] = "Another name",
-	["ds.where.renamed"] = "Renamed from the chat's title after the first reply. Type a name to keep it.",
+	["ds.where.renamed"] = "Follows the chat's title unless you type one.",
 	["ds.where.folder"] = "Folder",
 	["ds.where.setup"] = "Setup",
 	["ds.where.edit"] = "Edit",

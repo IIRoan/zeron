@@ -993,6 +993,10 @@ return ui.component(function(props: Props): Node
 		build = function()
 			local search_el: any = nil
 			local function keys(e): boolean
+				-- (No list of its own to walk: the keys are its head's.)
+				if props.list_when and not props.list_when() and props.head and e.key ~= "Escape" then
+					return false
+				end
 				if
 					props.expanded
 					and not props.expanded()
