@@ -457,7 +457,7 @@ function M.Panel(props: Props): Node
 	end
 	local rows = ui.each(placed, function(entry: any): Node
 		if entry.heading then
-			return Menu.Heading { labels[entry.heading] or "", first = entry.first }
+			return Menu.Heading { labels[entry.heading] or "" }
 		end
 		return row(entry.item, entry.i)
 	end, {

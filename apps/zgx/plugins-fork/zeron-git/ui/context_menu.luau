@@ -454,8 +454,6 @@ local function build_panel(props: PanelProps): Node
 		if e.shortcut then
 			table.insert(trail, Kbd {
 				keys = e.shortcut,
-				look = "plain",
-				size = "md",
 				tone = if enabled then "quiet" else "disabled",
 			})
 		end
@@ -527,7 +525,9 @@ local function build_panel(props: PanelProps): Node
 			stop.open = open
 			local sub_entries = e.submenu
 			look.bg = function()
-				if lit() or open:get() then
+				if open:get() then
+					return "$zeron.menu.selected"
+				elseif lit() then
 					return "$hover"
 				end
 				return "#00000000"
@@ -681,7 +681,7 @@ return ui.component(function(props: Props): Node
 		ui.after(0, function()
 			asked = true
 			keyed = from_keys
-			ringed:set(from_keys)
+			ringed:set(true)
 			open:set(true)
 		end)
 		return true

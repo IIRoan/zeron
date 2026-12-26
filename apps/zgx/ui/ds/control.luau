@@ -2,12 +2,12 @@ local M = {}
 
 export type Size = "sm" | "md" | "lg"
 
-M.H = { sm = 28, md = 32, lg = 40 } :: { [Size]: number }
-M.RADIUS = { sm = "$radius.md", md = "$radius.lg", lg = "$radius.lg" } :: { [Size]: string }
-M.TEXT = { sm = "$font.size.sm", md = "$font.size.md", lg = "$font.size.lg" } :: { [Size]: string }
-M.PAD = { sm = "$space.2", md = "$zeron.space.snug", lg = "$space.3" } :: { [Size]: string }
-M.PAD_PT = { sm = 8, md = 10, lg = 12 } :: { [Size]: number }
-M.ICON = { sm = 14, md = 16, lg = 18 } :: { [Size]: number }
+M.H = { sm = 24, md = 28, lg = 32 } :: { [Size]: number }
+M.RADIUS = { sm = "$radius.md", md = "$radius.md", lg = "$radius.md" } :: { [Size]: string }
+M.TEXT = { sm = "$font.size.sm", md = "$font.size.md", lg = "$font.size.md" } :: { [Size]: string }
+M.PAD = { sm = "$space.2", md = "$space.2", lg = "$zeron.space.snug" } :: { [Size]: string }
+M.PAD_PT = { sm = 8, md = 8, lg = 10 } :: { [Size]: number }
+M.ICON = { sm = 16, md = 16, lg = 16 } :: { [Size]: number }
 
 local PILL = 9999
 
