@@ -61,6 +61,8 @@ export type Props = {
 	on_attach: ((q: Quote.Quote) -> ())?,
 	on_retry: ((id: string) -> ())?,
 	turn_state: ((m: Message, sending: boolean) -> TurnLine?)?,
+	-- What stands under a prompt, before its reply (a new worktree's setup).
+	under_prompt: ((id: string) -> Node?)?,
 	on_jump: (() -> ())?,
 	keep: State<Anchor?>?,
 	compact: (() -> boolean)?,
@@ -2336,6 +2338,7 @@ local function Transcript(props: Props): Node
 						},
 						strip(m, state, hovered),
 						waiting_line(state, props.on_retry, props.turn_state, if props.turn then props.turn.hints else nil),
+						if props.under_prompt then props.under_prompt(m.id) else nil,
 					}
 					else reply(m, state, props.draft, hovered, props.compact, {
 						ask = props.ask,

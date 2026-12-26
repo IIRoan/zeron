@@ -2,10 +2,10 @@ local Button = require("@self/button")
 local Icon = require("@self/icon")
 local control = require("@self/control")
 local FadeText = require("@self/fade_text")
-local Tile = require("@self/tile")
 local Dropdown = require("@self/dropdown")
 local ModelPicker = require("@self/model_picker")
 local Switch = require("@self/switch")
+local Where = require("@self/where")
 local Menu = require("@self/menu")
 local IconButton = require("@self/icon_button").IconButton
 local status = require("@self/status")
@@ -29,15 +29,8 @@ local ComposerAtoms = require("@self/composer_atoms")
 
 export type Usage = context_usage.Usage
 
-export type Device = {
-	value: string,
-	label: string,
-	cloud: boolean?,
-	you: boolean?,
-	offline: boolean?,
-	description: string?,
-	disabled: boolean?,
-}
+export type Device = Where.Device
+export type Project = Where.Project
 export type Notice = {
 	tone: ("neutral" | "info" | "success" | "warning" | "danger")?,
 	text: string,
@@ -49,17 +42,7 @@ export type Notice = {
 	deck: boolean?,
 }
 export type Answer = { values: { string }, text: string }
-export type Fixed = {
-	device: string?,
-	name: string?,
-	worktree: boolean,
-	project: string?,
-	hue: string?,
-	src: string?,
-	emoji: string?,
-	cloud: boolean?,
-	reach: string?,
-}
+export type Fixed = Where.Fixed
 export type Sizes = { rest: number, target: number, presented: number, active: boolean, ready: boolean, settling: boolean, context: number }
 export type Props = {
 	on_sizes: ((sizes: Sizes) -> ())?,
@@ -99,6 +82,9 @@ export type Props = {
 	on_reach: ((reach: string) -> ())?,
 	reach: State<string?>?,
 	reach_default: (() -> string?)?,
+	work: Where.Work?,
+	-- Said elsewhere already (the page's header): no line under the box.
+	place_said: (() -> boolean)?,
 	on_send: ((text: string) -> ())?,
 	on_stop: (() -> ())?,
 	on_escape: (() -> boolean)?,
@@ -176,11 +162,10 @@ export type Props = {
 
 local BRANCH_MIN = 156
 local BRANCH_KEEP, PLACE_CHROME = 72, 50
-local PROJECT_MIN, PROJECT_MAX, BRANCH_MAX, BRANCH_FLOOR = 44, 140, 180, 36
-local DEVICE_MAX, DEVICE_KEEP, DEVICE_MIN = 120, 72, 36
+local PROJECT_MIN, PROJECT_MAX, BRANCH_FLOOR = 44, 140, 36
+local DEVICE_KEEP, DEVICE_MIN = 72, 36
 local PLACE_CHEVRON = 14
 local CHIP_H, CHIP_RADIUS = 24, "$radius.md"
-local LIFT = "$zeron.space.hair"
 type Folded = { level: number, access_at: { [string]: number }, model_at: { [string]: number }? }
 local BAR_GAP = 4
 local FOCUS_RING = 3
@@ -250,367 +235,6 @@ local function plan_row(plan: State<boolean>, over: State<string?>): Node
 	return ui.row(row)
 end
 
-type Choice = Dropdown.Item
-
-local function CHECKOUTS(): { Choice }
-	return {
-	worded({ value = "local", icon = "folder" }, {
-		label = "ds.composer.checkout.local",
-		description = "ds.composer.checkout.local_hint",
-	}),
-	worded({ value = "worktree", icon = "worktree" }, {
-		label = "ds.composer.checkout.worktree",
-		description = "ds.composer.checkout.worktree_hint",
-	}),
-	}
-end
-
-local function REACHES(): { Choice }
-	return {
-	worded({ value = "devices", icon = "monitor" }, {
-		label = "ds.composer.reach.devices",
-		description = "ds.composer.reach.devices_hint",
-	}),
-	worded({ value = "isolated", icon = "shield-check" }, {
-		label = "ds.composer.reach.isolated",
-		description = "ds.composer.reach.isolated_hint",
-	}),
-	}
-end
-
-local function menu_row(props: ContainerProps): Node
-	local row = table.clone(props)
-	Menu.look(row)
-	return ui.row(row)
-end
-
-local glyph = Menu.glyph
-
-local function list_of(given: any): any
-	if type(given) == "function" then
-		local call: () -> any = given
-		return call()
-	elseif type(given) == "userdata" then
-		local state: State<any> = given
-		return state:get()
-	end
-	return given or {}
-end
-
-local function choice_mark(current: () -> Choice, ink: string?): Node
-	return ui.presence(function(): string
-		local c = current()
-		return if c.hue or c.src or c.emoji then "tile" else "icon"
-	end, function(kind: string): Node
-		if kind == "tile" then
-			return Tile {
-				label = function(): string?
-					return current().label
-				end,
-				hue = function(): string?
-					return current().hue
-				end,
-				src = function(): string?
-					return current().src
-				end,
-				emoji = function(): string?
-					return current().emoji
-				end,
-				project = function(): string?
-					return (current() :: any).project
-				end,
-				size = 18,
-			}
-		end
-		return glyph(function(): Icon.Name
-			return current().icon or "monitor"
-		end, ink)
-	end)
-end
-
-local function fixed_row(label: Message, current: () -> Choice): Node
-	return ui.menu_item(Menu.look {
-		label = label,
-		disabled = true,
-		cursor = "default",
-		hover = {},
-		active = {},
-		choice_mark(current, "$text.disabled"),
-		FadeText {
-			function()
-				return current().label
-			end,
-			text_size = "$font.size.md",
-			color = "$text.disabled",
-			grow = 1,
-		},
-	})
-end
-
-local function submenu(
-	corridor: Menu.Corridor,
-	label: Message,
-	value: State<string?>,
-	choices: { Choice } | () -> { Choice },
-	fallback: number | () -> number,
-	search: string?,
-	actions: { Dropdown.Action }?,
-	unlisted: ({ Choice } | () -> { Choice })?,
-	on_choose: ((v: string) -> ())?
-): Node
-	local current_state = ui.computed(function(): Choice
-		local v = value:get()
-		local listed = list_of(choices) :: { Choice }
-		for _, c in listed do
-			if c.value == v then
-				return c
-			end
-		end
-		if unlisted then
-			for _, c in list_of(unlisted) :: { Choice } do
-				if c.value == v then
-					return c
-				end
-			end
-		end
-		local at: number = if type(fallback) == "function" then fallback() else fallback
-		return listed[at] or listed[1] or { value = "", label = "" }
-	end)
-	local function current(): Choice
-		return current_state:get()
-	end
-	return Dropdown {
-		corridor = corridor,
-		on_choose = on_choose,
-		value = value,
-		items = choices,
-		actions = actions,
-		label = label :: any,
-		search = search or false,
-		width = 260,
-		submenu = true,
-		placement = { side = "right", align = "start", offset = 7 },
-		trigger = function(menu: Dropdown.Menu): Node
-			return ui.menu_item(Menu.look {
-				label = label,
-				bg = function()
-					return if menu.open:get() then "$hover" else "#00000000"
-				end,
-				on_mount = menu.on_mount,
-				on_click = menu.on_click,
-				on_hover = menu.on_hover,
-				on_pointer_move = menu.on_pointer_move,
-				choice_mark(current),
-				FadeText {
-					function()
-						return current().label
-					end,
-					text_size = "$font.size.md",
-					color = "$text.primary",
-					grow = 1,
-				},
-				ui.show(function()
-					return current().warn == true
-				end, ui.div {
-					self = "center",
-					shrink = 0,
-					color = "$warning",
-					Icon { name = "wifi-off", size = 12 },
-				}),
-				Menu.chevron(),
-			})
-		end,
-	}
-end
-
-export type Project = {
-	value: string,
-	label: string,
-	hue: string?,
-	src: string?,
-	emoji: string?,
-	warn: boolean?,
-	disabled: boolean?,
-	description: string?,
-	plain: boolean?,
-}
-local NO_PROJECT = "none"
-
-local function on_cloud(device: State<string?>?, devices: any): boolean
-	if not device or not devices then
-		return false
-	end
-	local chosen = device:get()
-	for _, d in list_of(devices) :: { Device } do
-		if d.value == chosen then
-			return d.cloud == true
-		end
-	end
-	return false
-end
-
-local function work_in(
-	corridor: Menu.Corridor,
-	project: State<string?>?,
-	projects: ({ Project } | State<{ Project }> | () -> { Project })?,
-	on_new_project: (() -> ())?,
-	checkout: State<string?>?,
-	device: State<string?>?,
-	devices: ({ Device } | State<{ Device }> | () -> { Device })?,
-	reach: State<string?>?,
-	reach_default: (() -> string?)?
-): Node
-	local rows: { Node } = {
-		Menu.Heading { locale.t("ds.composer.work_in") },
-	}
-	if device and devices then
-		local choices_state = ui.computed(function(): { Choice }
-			local out: { Choice } = {}
-			for _, d in list_of(devices) :: { Device } do
-				local icon: Icon.Name = if d.cloud then "cloud" else "monitor"
-				table.insert(out, {
-					value = d.value,
-					label = d.label,
-					icon = icon,
-					tag = if d.you then locale.s("ds.composer.device.you") else nil,
-					warn = d.offline,
-					description = d.description,
-					disabled = d.disabled,
-				})
-			end
-			return out
-		end)
-		local function choices(): { Choice }
-			return choices_state:get()
-		end
-		table.insert(
-			rows,
-			ui.show(function(): boolean
-				return #(list_of(devices) :: { Device }) > 0
-			end, submenu(corridor, locale.t("ds.composer.device.label"), device, choices, 1, locale.s("ds.composer.device.search")))
-		)
-	end
-	if project and projects then
-		local choices_state = ui.computed(function(): { Choice }
-			local out: { Choice } = {}
-			for _, p in list_of(projects) :: { Project } do
-				local icon: Icon.Name? = if p.hue or p.src or p.emoji then nil else "folder"
-				table.insert(out, {
-					value = p.value,
-					label = p.label,
-					hue = p.hue,
-					src = p.src,
-					emoji = p.emoji,
-					icon = icon,
-					warn = p.warn,
-					disabled = p.disabled,
-					description = p.description,
-				})
-			end
-			return out
-		end)
-		local function choices(): { Choice }
-			return choices_state:get()
-		end
-		local p = project
-		table.insert(
-			rows,
-			submenu(corridor, locale.t("ds.composer.project.label"), project, choices, 1, locale.s("ds.composer.project.search"), {
-				worded({
-					icon = "close",
-					on_click = function()
-						p:set(NO_PROJECT)
-					end,
-					shown = function(): boolean
-						return not on_cloud(device, devices)
-					end,
-				}, { label = "ds.composer.project.none_action" }),
-				worded({ icon = "plus", on_click = on_new_project }, { label = "ds.composer.project.new" }),
-			}, function(): { Choice }
-				return { worded({ value = NO_PROJECT, icon = "folder" }, { label = "ds.composer.project.none" }) }
-			end)
-		)
-	end
-	if checkout then
-		local function plain(): boolean
-			if not project or not projects then
-				return false
-			end
-			local v = project:get()
-			for _, pr in list_of(projects) :: { Project } do
-				if pr.value == v then
-					return pr.plain == true
-				end
-			end
-			return false
-		end
-		table.insert(
-			rows,
-			ui.show(function(): boolean
-				return (project == nil or project:get() ~= NO_PROJECT) and not plain() and not on_cloud(device, devices)
-			end, submenu(corridor, locale.t("ds.composer.checkout.label"), checkout, CHECKOUTS, 2))
-		)
-	end
-	if reach and reach_default then
-		table.insert(
-			rows,
-			ui.show(function(): boolean
-				return on_cloud(device, devices) and reach_default() ~= nil
-			end, submenu(corridor, locale.t("ds.composer.reach.label"), reach, REACHES, function(): number
-				return if reach_default() == "isolated" then 2 else 1
-			end))
-		)
-	end
-	return ui.column { w_full = true, gap = "$zeron.list.gap", table.unpack(rows) }
-end
-
-local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_reach: ((reach: string) -> ())?): Node
-	local f_state = ui.computed(function(): Fixed
-		return fixed() or { worktree = false }
-	end)
-	local function f(): Fixed
-		return f_state:get()
-	end
-	local rows: { Node } = {
-		Menu.Heading { locale.t("ds.composer.work_in") },
-		ui.show(function(): boolean
-			return f().device ~= nil
-		end, fixed_row(locale.t("ds.composer.device.label"), function(): Choice
-			local it = f()
-			return { value = it.device or "", label = it.device or "", icon = if it.cloud then "cloud" else "monitor" }
-		end)),
-		fixed_row(locale.t("ds.composer.project.label"), function(): Choice
-			local it = f()
-			if it.project then
-				return { value = it.project, label = it.project, hue = it.hue, src = it.src, emoji = it.emoji }
-			end
-			return worded({ value = NO_PROJECT, icon = "folder" }, { label = "ds.composer.project.none" })
-		end),
-		ui.show(function(): boolean
-			local it = f()
-			return it.project ~= nil and not it.cloud
-		end, fixed_row(locale.t("ds.composer.checkout.label"), function(): Choice
-			return CHECKOUTS()[if f().worktree then 2 else 1]
-		end)),
-	}
-	if on_reach then
-		local reach = ui.use_state(nil :: string?)
-		ui.effect(function()
-			local now = f().reach
-			if reach:peek() ~= now then
-				reach:set(now)
-			end
-		end)
-		table.insert(
-			rows,
-			ui.show(function(): boolean
-				return f().cloud == true and f().reach ~= nil
-			end, submenu(corridor, locale.t("ds.composer.reach.label"), reach, REACHES, 1, nil, nil, nil, on_reach))
-		)
-	end
-	return ui.column { w_full = true, gap = "$zeron.list.gap", table.unpack(rows) }
-end
-
 local function ring(used: number | () -> number, usage: (() -> Usage?)?, side: () -> string): Node
 	local function fraction(): number
 		if usage then
@@ -651,158 +275,6 @@ local function ring(used: number | () -> number, usage: (() -> Usage?)?, side: (
 		return build(nil)
 	end
 	return ui.presence(side, build)
-end
-
-type Place = {
-	device: (() -> string?)?,
-	project: () -> Project?,
-	in_project: () -> boolean,
-	branch: () -> string,
-	glyph: () -> Icon.Name?,
-	folded: () -> boolean,
-	on_measures: ((name: number, branch: number, device: number) -> ())?,
-}
-local function place_line(p: Place): { Child }
-	local function has_project(): boolean
-		return p.project() ~= nil
-	end
-	local function name(): string
-		local pr = p.project()
-		return if pr then pr.label else locale.s("ds.composer.project.none")
-	end
-	local function unfolded(): boolean
-		return not p.folded()
-	end
-	local natural, branch_natural, device_natural = ui.ref(), ui.ref(), ui.ref()
-	local function device_name(): string
-		return if p.device then p.device() or "" else ""
-	end
-	local function has_device(): boolean
-		return device_name() ~= ""
-	end
-	local function branch_min(): number
-		return math.min(BRANCH_FLOOR, math.ceil(branch_natural.width or BRANCH_FLOOR))
-	end
-	if p.on_measures then
-		local on_measures = p.on_measures
-		ui.effect(function()
-			local name_w, branch_w = natural.width, branch_natural.width
-			if name_w and branch_w then
-				on_measures(
-					if has_project() or not p.in_project() then name_w else 0,
-					if p.in_project() then branch_w else 0,
-					if has_device() then (device_natural.width or 0) + PLACE_CHEVRON else 0
-				)
-			end
-		end)
-	end
-	local function lead(): string
-		return if p.in_project() then p.glyph() or "folder" else "folder"
-	end
-	return {
-		ui.text {
-			name,
-			literal = true,
-			ref = natural,
-			absolute = true,
-			left = 0,
-			top = 0,
-			opacity = 0,
-			pointer_events = "none",
-			aria_hidden = true,
-		},
-		ui.text {
-			p.branch,
-			literal = true,
-			ref = branch_natural,
-			absolute = true,
-			left = 0,
-			top = 0,
-			opacity = 0,
-			pointer_events = "none",
-			aria_hidden = true,
-		},
-		ui.text {
-			device_name,
-			literal = true,
-			ref = device_natural,
-			absolute = true,
-			left = 0,
-			top = 0,
-			opacity = 0,
-			pointer_events = "none",
-			aria_hidden = true,
-		},
-		ui.presence(lead, function(kind: string): Node
-			return ui.div { class = `place-lead-{kind}`, Icon { name = kind :: Icon.Name, size = 12 } }
-		end, { shrink = 0, w = 12, h = 12, items = "center", justify = "center", id = "composer-place-lead" }),
-		ui.show(function(): boolean
-			return unfolded() and has_device()
-		end, ui.row {
-			shrink = 1,
-			min_w = function(): number
-				return PLACE_CHEVRON + math.min(DEVICE_MIN, math.ceil(device_natural.width or DEVICE_MIN))
-			end :: any,
-			gap = "$space.1",
-			items = "center",
-			FadeText {
-				device_name,
-				roll = true,
-				id = "composer-place-device",
-				mb = LIFT,
-				max_w = DEVICE_MAX,
-				shrink = 1,
-				fade = 16,
-			},
-			ui.div {
-				shrink = 0,
-				color = "$text.disabled",
-				aria_hidden = true,
-				Icon { name = "alt-arrow-right-bold", size = 10 },
-			},
-		}),
-		ui.show(function(): boolean
-			return unfolded() and (has_project() or not p.in_project())
-		end, FadeText {
-			name,
-			roll = true,
-			id = "composer-place-project",
-			mb = LIFT,
-			min_w = function(): number
-				return math.min(PROJECT_MIN, math.ceil(natural.width or PROJECT_MIN))
-			end :: any,
-			max_w = PROJECT_MAX,
-			shrink = 1,
-			fade = 16,
-		}),
-		ui.show(function(): boolean
-			return unfolded() and p.in_project()
-		end, ui.row {
-			shrink = 1000,
-			min_w = function(): number
-				return (if has_project() then 14 else 0) + branch_min()
-			end :: any,
-			overflow = "hidden",
-			gap = "$space.1",
-			items = "center",
-			ui.show(has_project, ui.div {
-				shrink = 0,
-				color = "$text.disabled",
-				aria_hidden = true,
-				Icon { name = "alt-arrow-right-bold", size = 10 },
-			}),
-			FadeText {
-				p.branch,
-				roll = true,
-				id = "composer-place-branch",
-				mb = LIFT,
-				min_w = branch_min :: any,
-				max_w = BRANCH_MAX,
-				shrink = 1,
-				fade = 16,
-			},
-		}),
-	}
 end
 
 local VOICE = ui.shader([[
@@ -2229,186 +1701,36 @@ return ui.component(function(props: Props): Node
 		end
 		footer_on_tray = on_tray
 		if props.branch then
-			local checkout = props.checkout
-			local picker_corridor = if checkout or props.device or props.project then Menu.corridor() else nil
-			local function head_node(): Node?
-				return if picker_corridor
-					then work_in(
-						picker_corridor,
-						props.project,
-						props.projects :: any,
-						props.on_new_project,
-						checkout,
-						props.device,
-						props.devices :: any,
-						props.reach,
-						props.reach_default
-					)
-					else nil
-			end
-			local project = props.project
-			local function in_project(): boolean
-				return project == nil or project:get() ~= NO_PROJECT
-			end
-			local chosen_project_state = ui.computed(function(): Project?
-				if not project or not props.projects or not in_project() then
-					return nil
-				end
-				local v = project:get()
-				for _, pr in list_of(props.projects) :: { Project } do
-					if pr.value == v then
-						return pr
-					end
-				end
-				return nil
-			end)
-			local function chosen_project(): Project?
-				return chosen_project_state:get()
-			end
-			local branch_state = props.branch :: State<string?>
-			local branch_name_state = ui.computed(function(): string
-				local v = branch_state:get()
-				for _, item in list_of(props.branches) :: { Dropdown.Item } do
-					if item.value == v then
-						return item.label
-					end
-				end
-				return v or locale.s("ds.composer.branch.no_ref")
-			end)
-			local function branch_name(): string
-				return branch_name_state:get()
-			end
-			local function runs_in(): Icon.Name?
-				if on_cloud(props.device, props.devices) then
-					return "cloud"
-				end
-				local chosen = chosen_project()
-				if chosen and chosen.plain then
-					return nil
-				end
-				return if checkout and checkout:get() == "local" then nil else "worktree"
-			end
 			local function folded(): boolean
 				return where_folded()
 			end
-			local chosen_device_state = ui.computed(function(): string?
-				if not props.device or not props.devices then
-					return nil
-				end
-				local v = props.device:get()
-				for _, d in list_of(props.devices) :: { Device } do
-					if d.value == v then
-						return d.label
-					end
-				end
-				return nil
-			end)
-			local function chosen_device(): string?
-				return chosen_device_state:get()
-			end
-			local function chip(menu: Dropdown.Menu, label: Message | () -> string, place: Place): Node
-				return ui.button {
-					label = label :: any,
-					h = CHIP_H,
-					px = "$zeron.space.tight",
-					gap = "$zeron.space.tight",
-					items = "center",
-					min_w = 0,
-					rounded = CHIP_RADIUS,
-					text_size = "$font.size.sm",
-					weight = "$font.weight.medium",
-					bg = function(): string
-						return if menu.open:get() then "$hover" else "#00000000"
-					end,
-					color = "$text.tertiary",
-					hover = { bg = "$hover", color = "$text.secondary" },
-					active = { bg = "$pressed", color = "$text.secondary" },
-					on_click = menu.toggle,
-					table.unpack(place_line(place)),
-				}
-			end
-			local picker = Dropdown {
-				value = props.branch,
-				label = locale.t("ds.composer.branch.label") :: any,
-				search = locale.s("ds.composer.branch.search"),
-				items = (props.branches or {}) :: any,
-				empty = props.branches_empty,
-				list_when = in_project,
-				width = 280,
-				corridor = picker_corridor,
-				head = head_node(),
-				trigger = function(menu: Dropdown.Menu): Node
-					return chip(menu, locale.t("ds.composer.branch.label"), {
-						device = chosen_device,
-						project = chosen_project,
-						in_project = in_project,
-						branch = branch_name,
-						glyph = runs_in,
-						folded = folded,
-						on_measures = place_measures,
-					})
-				end,
+			local picker = Where.Picker {
+				project = props.project,
+				projects = props.projects,
+				on_new_project = props.on_new_project,
+				checkout = props.checkout,
+				device = props.device,
+				devices = props.devices,
+				reach = props.reach,
+				reach_default = props.reach_default,
+				branch = props.branch :: State<string?>,
+				branches = props.branches or {},
+				branches_empty = props.branches_empty,
+				work = props.work,
+				folded = folded,
+				on_measures = place_measures,
 			}
-			local fixed_raw = props.branch_fixed
-			local fixed_state = if fixed_raw then ui.computed(fixed_raw) else nil
-			local fixed: (() -> Fixed?)? = if fixed_state
-				then function(): Fixed?
-					return fixed_state:get()
-				end
-				else nil
-			local static_corridor = if fixed then Menu.corridor() else nil
-			local static: Node? = if fixed and static_corridor
-				then Dropdown {
-					value = ui.use_state(nil :: string?),
-					label = locale.t("ds.composer.branch.label") :: any,
-					items = {},
-					search = false,
-					list_when = function(): boolean
-						return false
-					end,
-					width = 280,
-					corridor = static_corridor,
-					head = fixed_work_in(static_corridor, fixed, props.on_reach),
-					trigger = function(menu: Dropdown.Menu): Node
-						return chip(menu, function(): string
-							local f = fixed()
-							return locale.s("ds.composer.branch.fixed", { name = if f and f.name then f.name else "" })
-						end, {
-							device = function(): string?
-								local f = fixed()
-								return if f then f.device else nil
-							end,
-							project = function(): Project?
-								local f = fixed()
-								if f and f.project then
-									return { value = f.project, label = f.project, hue = f.hue, src = f.src, emoji = f.emoji }
-								end
-								return nil
-							end,
-							in_project = function(): boolean
-								return true
-							end,
-							branch = function(): string
-								local f = fixed()
-								return if f and f.name then f.name else locale.s("ds.composer.branch.no_ref")
-							end,
-							glyph = function(): Icon.Name?
-								local f = fixed()
-								if f and f.cloud then
-									return "cloud"
-								end
-								return if f and f.worktree then "worktree" else nil
-							end,
-							folded = folded,
-							on_measures = place_measures,
-						})
-					end,
-				}
+			local fixed = props.branch_fixed
+			local static: Node? = if fixed
+				then Where.Fixed { fixed = fixed, on_reach = props.on_reach, folded = folded, on_measures = place_measures }
 				else nil
 			table.insert(
 				left,
 				ui.row {
 					min_w = 0,
+					hidden = function(): boolean
+						return props.place_said ~= nil and props.place_said()
+					end,
 					if static
 						then ui.show(function(): boolean
 							return (fixed :: any)() ~= nil

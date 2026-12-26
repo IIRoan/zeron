@@ -1,7 +1,8 @@
 //! A chat's worktree follows the chat. Archiving soft-closes it: the
 //! checkout's own services and its chats' terminals stop and the worktree's
 //! cleanup runs, but the files stay so the chat can be restored. Deleting the
-//! chat removes the worktree Zeron created for it (its Git branch is kept).
+//! chat removes the worktree Zeron created for it (its Git branch is kept),
+//! unless it holds uncommitted work nobody said to discard.
 //! Neither happens while another chat on this device still works there.
 
 use std::collections::HashSet;
@@ -12,6 +13,15 @@ use zeron_proto::Chat;
 
 use crate::project_terminals::ProjectTerminals;
 use crate::{EngineError, Repos, Terminals};
+
+/// What the person chose for a deleted chat's worktree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum OnDelete {
+    Keep,
+    /// Remove it, uncommitted changes and all.
+    Discard,
+}
 
 #[derive(Clone)]
 pub(crate) struct WorktreeLifecycle {
@@ -52,7 +62,7 @@ impl WorktreeLifecycle {
 
     /// `deleted` is gone from the registry, `remaining` is what is left: once
     /// no chat here uses its worktree any more, archived or not, remove it.
-    pub(crate) fn chat_deleted(&self, deleted: &Chat, remaining: &[Chat]) {
+    pub(crate) fn chat_deleted(&self, deleted: &Chat, remaining: &[Chat], choice: Option<OnDelete>) {
         let Some(cwd) = deleted
             .cwd
             .clone()
@@ -65,7 +75,11 @@ impl WorktreeLifecycle {
         }
         let (this, ids) = (self.clone(), HashSet::from([deleted.id.clone()]));
         tokio::spawn(async move {
-            if let Err(error) = this.remove(&cwd, ids).await {
+            let done = match choice {
+                Some(OnDelete::Keep) => this.soft_close(&cwd, ids).await,
+                _ => this.remove(&cwd, ids, choice == Some(OnDelete::Discard)).await,
+            };
+            if let Err(error) = done {
                 tracing::warn!(%error, worktree = %cwd, "deleted chat's worktree was not removed");
             }
         });
@@ -84,8 +98,14 @@ impl WorktreeLifecycle {
         cleaned
     }
 
-    /// Uncommitted changes go with the worktree; commits stay on its branch.
-    async fn remove(&self, cwd: &str, chat_ids: HashSet<String>) -> Result<(), EngineError> {
+    /// Commits stay on its branch. Uncommitted changes would go with it, so
+    /// without `discard` they keep it, closed as an archived chat's is.
+    async fn remove(
+        &self,
+        cwd: &str,
+        chat_ids: HashSet<String>,
+        discard: bool,
+    ) -> Result<(), EngineError> {
         let Some((root, checkout)) = self.linked_worktree(cwd).await else {
             return Ok(());
         };
@@ -98,9 +118,17 @@ impl WorktreeLifecycle {
         {
             return Ok(());
         }
+        if let Err(kept) = self
+            .repos
+            .validate_worktree_removal(&root, &checkout, discard)
+            .await
+        {
+            self.soft_close(cwd, chat_ids).await?;
+            return Err(kept);
+        }
         self.stop(&root, &checkout, chat_ids).await?;
         self.repos
-            .remove_worktree(&root, &checkout, true, false)
+            .remove_worktree(&root, &checkout, discard, false)
             .await
     }
 

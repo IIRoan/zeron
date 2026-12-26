@@ -2345,7 +2345,8 @@ async fn rpc_dispatch_for_m5_methods() {
     core.terminals
         .close(&setup.terminal.id)
         .expect("close setup terminal");
-    client
+    // The setup left a file that isn't committed: it goes only when that's said.
+    let refused = client
         .call(
             methods::DELETE_WORKTREE,
             serde_json::json!({
@@ -2353,8 +2354,21 @@ async fn rpc_dispatch_for_m5_methods() {
                 "worktreePath": outcome.worktree.path,
             }),
         )
+        .await;
+    assert!(refused.is_err());
+    assert!(canonical_worktree.join(".zeron-setup-env").exists());
+    client
+        .call(
+            methods::DELETE_WORKTREE,
+            serde_json::json!({
+                "repoPath": repo_path,
+                "worktreePath": outcome.worktree.path,
+                "force": true,
+            }),
+        )
         .await
         .expect("delete setup worktree");
+    assert!(!canonical_worktree.exists());
 
     let mut diffs_stream = client
         .subscribe(methods::WATCH_CHECKOUT_DIFFS, serde_json::Value::Null)

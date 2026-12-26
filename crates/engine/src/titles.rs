@@ -106,9 +106,9 @@ impl TitleGenerator {
             return Ok(());
         }
 
-        if let (Some(chat_cwd), Some(branch)) = (&latest.cwd, &latest.branch)
-            && branch.starts_with("zeron/")
-        {
+        // Any prefix: only a branch still named after its worktree's folder
+        // is renamed (`rename_worktree_branch`).
+        if let (Some(chat_cwd), Some(branch)) = (&latest.cwd, &latest.branch) {
             match self
                 .inner
                 .repos

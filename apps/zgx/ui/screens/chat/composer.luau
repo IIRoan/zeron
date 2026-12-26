@@ -424,6 +424,7 @@ local function Composer(): Node
 			project:get()
 			checkout:get()
 			branch:get()
+			where.work.existing:get()
 			if where.blocked:peek() then
 				return nil
 			end
@@ -988,6 +989,8 @@ local function Composer(): Node
 				T.sent_here(req.message_id :: string)
 				req.cwd = plan.cwd
 				req.worktree = plan.worktree
+				req.worktree_name, req.worktree_branch = plan.name, plan.own_branch
+				where.sent()
 				own_notice:set(nil)
 				store.open(id)
 				slide_to = id
@@ -1177,7 +1180,13 @@ local function Composer(): Node
 			branch = branch,
 			branches = where.branches,
 			branches_empty = where.branches_empty,
+			work = where.work,
 			branch_fixed = branch_fixed,
+			-- (A Cloud chat's reach is still picked there.)
+			place_said = function(): boolean
+				local f = branch_fixed()
+				return route.header_says_where:get() and f ~= nil and f.project ~= nil and not f.cloud
+			end,
 			on_reach = function(r: string)
 				local s = open()
 				local machine = if s then cloud.session_for(s.id, (s :: any).device) else nil

@@ -156,7 +156,7 @@ ui.command { id = "read_shape", title = "Read the template's values", run = func
 	local same = function(a: string, b: string): string
 		return tostring(ui.theme.get(a) == ui.theme.get(b))
 	end
-	shape_said:set(`{ui.theme.get("zeron.menu.blur")} {ui.theme.get("font.size.xl")} {ui.theme.get("zeron.window")} {same("zeron.dropdown.chip.ink", "text.tertiary")}{same("zeron.dropdown.chip.ink_hover", "text.secondary")}{same("zeron.dropdown.chip.detail", "text.disabled")}`)
+	shape_said:set(`{ui.theme.get("zeron.menu.blur")} {ui.theme.get("font.size.xl")} {ui.theme.get("zeron.window")} {same("zeron.dropdown.chip.ink", "text.secondary")}{same("zeron.dropdown.chip.ink_hover", "text.primary")}{same("zeron.dropdown.chip.detail", "text.tertiary")}`)
 end }
 
 publish()

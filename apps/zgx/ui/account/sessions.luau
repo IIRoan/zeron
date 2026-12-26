@@ -173,8 +173,10 @@ end
 function M.link(id: string): any
 	return ui.call("sessions.link", id)
 end
-function M.delete(id: string): any
-	return ui.call("sessions.delete", id)
+-- `worktree`: what becomes of the uncommitted work in the one only it used,
+-- "keep" or "discard". (An id alone is all an older host reads.)
+function M.delete(id: string, worktree: string?): any
+	return ui.call("sessions.delete", if worktree then { id = id, worktree = worktree } else id)
 end
 
 function M.deleted_with(id: string): any

@@ -8,6 +8,22 @@ return function(zeron: any)
     -- Where Project settings opens (a linked checkout's path) when Services
     -- asks from its own checkout; worktrees.luau takes it once.
     M.landing = ui.state("services.settings_checkout", "")
+    -- Services that followed the chat into its checkout, until it's dismissed.
+    function M.moved(context: any): any
+        return ui.state(`services.{context.scope.device}:{context.project}:{context.scope.cwd}.moved`, nil :: any)
+    end
+    -- Every checkout keeps a group of its own from now on.
+    function M.parallel(context: any, m: any)
+        local project=M.context(nil,context.project)
+        local function failed(e: any) m.began=os.time();m.quiet=nil;m.error:set(M.message(e)) end
+        zeron.workbench("GetWorktreeSettings",project,{}):after(function(snapshot: any)
+            local settings=table.clone(snapshot.defaults);settings.serviceMode="parallel"
+            -- (`changes` is what's saved; an engine without it reads `settings`.)
+            zeron.workbench("SaveWorktreeSettings",project,{settings=settings,changes={serviceMode="parallel"}}):after(function()
+                M.moved(context):set(nil);m.refresh()
+            end,failed)
+        end,failed)
+    end
     -- Both editors keep snapshots and in-flight saves immutable. Only copy
     -- the row being edited and, for readiness, its nested settings.
     function M.edit(items: {any}, id: string, field: string, value: any): {any}?

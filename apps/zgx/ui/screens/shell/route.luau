@@ -513,6 +513,9 @@ local function reopened(): string
 	return if shown and list.page(shown) then shown else "general"
 end
 
+-- Whether the page's header says where a chat works, so its composer doesn't.
+M.header_says_where = ui.state("shell_header_says_where", false)
+
 function M.settings(page: string?)
 	local r = at()
 	local to = page or (if r.name == "settings" then r.params.page else nil) or reopened()

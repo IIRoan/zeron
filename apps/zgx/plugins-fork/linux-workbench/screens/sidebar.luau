@@ -965,11 +965,20 @@ fit.sidebar_width(function(): number
 	return shared.width:get()
 end)
 
-function M.archive(id: string)
+local worktrees = require("@app/screens/worktrees/actions")
+worktrees.commands()
+local function archive_now(id: string)
 	if route.current:peek().session == id then
 		route.new_chat()
 	end
 	sessions.archive(id)
+end
+worktrees.archives_with(archive_now)
+-- (The last chat of a worktree: what becomes of that is asked first.)
+function M.archive(id: string)
+	worktrees.archive(id, function()
+		archive_now(id)
+	end)
 end
 
 local function same_checkout(c: any)
@@ -1185,6 +1194,7 @@ local function ask_delete(ids: { string })
 			delete_sides:set(sides)
 			deleting:set(ids)
 			delete_of:set(#ids)
+			worktrees.deleting(ids)
 			delete_open:set(true)
 		end
 	end
@@ -1265,7 +1275,11 @@ local function menu_of(wanted: { string }, page: { any }?): { any }?
 				else locale.s("shell.sidebar.menu.archive_working_some", { n = busy }),
 			on_select = function()
 				for _, id in ids do
-					M.archive(id)
+					if one then
+						M.archive(id)
+					else
+						archive_now(id)
+					end
 				end
 			end,
 		},
@@ -1328,6 +1342,7 @@ local function project_menu(id: string): { any }?
 		},
 		{label="Choose image…",icon="gallery",on_select=function() require("./project_icons").choose(p) end},
 		{label="Reset icon",icon="refresh",disabled=require("./project_icons").of(p)==nil,on_select=function() require("./project_icons").reset(p) end},
+		{label=locale.s("worktrees.tab"),icon="worktree",disabled=not p.git or route.session:peek()==nil,on_select=function() worktrees.show(route.session:peek(),id) end},
 		{label="Project settings…",icon="settings",on_select=function() require("@app/screens/settings/projects").open(id) end},
 		{
 			label = locale.s("shell.sidebar.menu.edit_project"),
@@ -1514,11 +1529,11 @@ local function delete_dialog(): Node
 				local ids = deleting:peek()
 				deleting:set({})
 				for _, id in ids do
-					local title = title_of(chat(id))
+					local title, choice = title_of(chat(id)), worktrees.delete_choice(id)
 					if route.current:peek().session == id then
 						route.new_chat()
 					end
-					sessions.delete(id):after(function() end, function(err: any)
+					sessions.delete(id, choice):after(function() end, function(err: any)
 						ds.toast.show {
 							title = locale.s("shell.sidebar.session.couldnt_delete", { title = title }),
 							body = if type(err) == "string" and err ~= "" then err else nil,
@@ -1529,6 +1544,7 @@ local function delete_dialog(): Node
 			end,
 		},
 		ui.text { says, w_full = true, wrap = true, text_size = "$font.size.md", line_height = 20, color = "$text.secondary" },
+		worktrees.delete_notes(),
 	}
 end
 
@@ -1705,6 +1721,7 @@ M.Sidebar = ui.component(function(props: Props): Node
 	table.insert(holder, delete_dialog())
 	table.insert(holder, sleep_dialog())
 	table.insert(holder, project_dialogs())
+	table.insert(holder, worktrees.Dialogs())
 	return ui.div(holder)
 end)
 

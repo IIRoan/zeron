@@ -6797,6 +6797,13 @@ impl DocHost {
                         }
                     }
                 }
+                // After the chat names its folder, so its setup can be
+                // followed (and skipped) from the chat while it runs.
+                if let (Some(spec), Some(wt), Some(repos)) =
+                    (&worktree_spec, &fresh_worktree, self.inner.repos.get())
+                {
+                    repos.prepare_created(Path::new(&spec.repo_path), wt).await;
+                }
                 if let Some(spec) = worktree_spec.as_ref()
                     && spec.space_id.is_some()
                 {
@@ -6861,12 +6868,13 @@ impl DocHost {
                 ) {
                     tracing::warn!(chat = %chat_id, error = %err, "canonical user-message write failed");
                 }
-                self.dispatch_with_source_context(
+                self.dispatch_from(
                     sessions,
                     chat_id,
                     harness,
                     request,
                     Some(message_id.clone()),
+                    fresh_worktree.is_some(),
                 )
                 .await?;
                 handle.queue_paused.store(false, Ordering::Release);
@@ -7139,10 +7147,26 @@ impl DocHost {
         request: zeron_proto::RunRequest,
         message_id: Option<String>,
     ) -> Result<String, EngineError> {
+        self.dispatch_from(sessions, chat_id, harness, request, message_id, false)
+            .await
+    }
+
+    /// `prepared`: the worktree's setup just ran for this message. A failed
+    /// one isn't run a second time before the agent starts.
+    async fn dispatch_from(
+        &self,
+        sessions: &SessionsEngine,
+        chat_id: &str,
+        harness: HarnessId,
+        request: zeron_proto::RunRequest,
+        message_id: Option<String>,
+        prepared: bool,
+    ) -> Result<String, EngineError> {
         // A failed setup leaves the checkout usable and shows in the
         // Environment panel; it never keeps the agent from starting (it used
         // to reject the run, and the chat sat on "Sending…").
-        if let Some(repos) = self.inner.repos.get()
+        if !prepared
+            && let Some(repos) = self.inner.repos.get()
             && let Some(root) =
                 crate::workspace_host::linked_worktree_root(std::path::Path::new(&request.cwd))
         {
@@ -7210,7 +7234,12 @@ impl DocHost {
             .get()
             .ok_or_else(|| EngineError::Other("repos engine not wired".into()))?;
         let worktree = repos
-            .create_worktree(std::path::Path::new(&spec.repo_path), &spec.base)
+            .create_worktree_as(
+                std::path::Path::new(&spec.repo_path),
+                &spec.base,
+                spec.name.as_deref(),
+                spec.branch.as_deref(),
+            )
             .await?;
         tracing::info!(
             chat = %chat_id,

@@ -4008,6 +4008,9 @@ impl View {
                 "repoPath": cwd,
                 "base": field("branch").unwrap_or_else(|| "HEAD".into()),
                 "spaceId": field("project"),
+                // As the Work in menu showed them (`WorktreeSpec`).
+                "name": field("worktree_name"),
+                "branch": field("worktree_branch"),
             });
         }
         let run = json!({ "kind": "run", "messageId": message_id, "request": request });
