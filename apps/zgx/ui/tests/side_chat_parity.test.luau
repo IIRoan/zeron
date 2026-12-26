@@ -239,7 +239,7 @@ test("a tab made again after its edit was let go puts its own draft back", funct
 	app:type(BOX, "My own draft")
 	app:command("side_queue_one")
 	app:frames(20)
-	app:click('.side-chat-tab >> role:button "Open Queued"')
+	app:click('.side-chat-tab >> role:tab "Open Queued"')
 	app:frames(20)
 	app:hover('.side-chat-tab >> role:listitem "1. Queued words"')
 	app:frames(10)

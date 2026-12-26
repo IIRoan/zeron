@@ -298,107 +298,111 @@ M.Foot = ui.component(function(props: FootProps): Node
 		local n = now()
 		return n.changed or counted(n.tools)
 	end)
+	-- An older turn's actions are built under the pointer, or as the keys
+	-- reach the line they stand on.
 	local focused = ui.use_state(0)
 	local function shown(): boolean
 		return last() or props.hovered() or focused:get() > 0
 	end
+	local function on_focus()
+		focused:set(focused:peek() + 1)
+	end
+	local function on_blur()
+		ui.after(0, function()
+			focused:set(math.max(0, focused:peek() - 1))
+		end)
+	end
 	local function held(b: { [any]: any }): Node
 		b.size, b.tone = "sm", "quiet"
-		b.on_focus = function()
-			focused:add(1)
-		end
-		b.on_blur = function()
-			focused:add(-1)
-		end
+		b.on_focus, b.on_blur = on_focus, on_blur
 		return IconButton(b :: any)
 	end
-	local row: { [any]: any } = {
-		class = "message-actions",
-		w_full = true,
-		h = "$zeron.size.row",
-		px = "$space.1",
-		gap = "$zeron.space.hair",
-		items = "center",
-		selectable = false,
-		opacity = function(): number
-			return if shown() then 1 else 0
-		end,
-		ui.show(function(): boolean
-			return now().copy ~= nil
-		end, M.Copy {
-			key = id,
-			text = function(): string?
-				return now().copy
-			end,
-		}),
-	}
-	if actions.on_again then
-		table.insert(row, ui.show(last, function(): Node
-			return held {
-				icon = "restart",
-				label = locale.t("ds.turn.again"),
-				on_click = function()
-					(actions.on_again :: (string) -> ())(id)
+	local function acts(): Node
+		local row: { [any]: any } = {
+			class = "message-actions",
+			w_full = true,
+			h_full = true,
+			px = "$space.1",
+			gap = "$zeron.space.hair",
+			items = "center",
+			ui.show(function(): boolean
+				return now().copy ~= nil
+			end, M.Copy {
+				key = id,
+				text = function(): string?
+					return now().copy
 				end,
-			}
-		end))
-	end
-	if actions.on_fork then
-		table.insert(row, ui.show(function(): boolean
-			return last() or actions.forks_anywhere == true
-		end, function(): Node
-			return held {
-				icon = "git-branch",
-				label = locale.t("ds.turn.fork"),
+			}),
+		}
+		if actions.on_again then
+			table.insert(row, ui.show(last, function(): Node
+				return held {
+					icon = "restart",
+					label = locale.t("ds.turn.again"),
+					on_click = function()
+						(actions.on_again :: (string) -> ())(id)
+					end,
+				}
+			end))
+		end
+		if actions.on_fork then
+			table.insert(row, ui.show(function(): boolean
+				return last() or actions.forks_anywhere == true
+			end, function(): Node
+				return held {
+					icon = "git-branch",
+					label = locale.t("ds.turn.fork"),
+					on_click = function()
+						(actions.on_fork :: (string, boolean) -> ())(id, last())
+					end,
+				}
+			end))
+		end
+		if actions.more then
+			local dots = ui.ref()
+			table.insert(row, held {
+				ref = dots,
+				icon = "more-horizontal",
+				label = locale.t("common.more"),
 				on_click = function()
-					(actions.on_fork :: (string, boolean) -> ())(id, last())
+					local el = dots:peek()
+					if el and el.x and el.y then
+						MenuAt.show({ x = el.x, y = el.y + (el.height or 24) + 4 } :: any, (actions.more :: (string) -> { any })(id))
+					end
 				end,
-			}
-		end))
-	end
-	if actions.more then
-		local dots = ui.ref()
-		table.insert(row, held {
-			ref = dots,
-			icon = "more-horizontal",
-			label = locale.t("common.more"),
-			on_click = function()
-				local el = dots:peek()
-				if el and el.x and el.y then
-					MenuAt.show({ x = el.x, y = el.y + (el.height or 24) + 4 } :: any, (actions.more :: (string) -> { any })(id))
+			})
+		end
+		table.insert(row, ui.row { hook = "chat.message.actions", gap = "$zeron.space.hair", items = "center" })
+		table.insert(row, ui.text {
+			function(): string
+				local n = now()
+				local parts = {}
+				if n.at then
+					table.insert(parts, n.at)
 				end
+				if not changed:get() then
+					if n.worked then
+						table.insert(parts, locale.elapsed(n.worked))
+					end
+					if n.model then
+						table.insert(parts, n.model)
+					end
+				end
+				local mode = if last() and actions.access then actions.access() else nil
+				if mode then
+					table.insert(parts, mode)
+				end
+				return table.concat(parts, " · ")
 			end,
+			literal = true,
+			truncate = true,
+			min_w = 0,
+			px = "$space.2",
+			text_size = "$font.size.sm",
+			color = "$text.tertiary",
 		})
+		return ui.row(row)
 	end
-	table.insert(row, ui.row { hook = "chat.message.actions", gap = "$zeron.space.hair", items = "center" })
-	table.insert(row, ui.text {
-		function(): string
-			local n = now()
-			local parts = {}
-			if n.at then
-				table.insert(parts, n.at)
-			end
-			if not changed:get() then
-				if n.worked then
-					table.insert(parts, locale.elapsed(n.worked))
-				end
-				if n.model then
-					table.insert(parts, n.model)
-				end
-			end
-			local mode = if last() and actions.access then actions.access() else nil
-			if mode then
-				table.insert(parts, mode)
-			end
-			return table.concat(parts, " · ")
-		end,
-		literal = true,
-		truncate = true,
-		min_w = 0,
-		px = "$space.2",
-		text_size = "$font.size.sm",
-		color = "$text.tertiary",
-	})
 	return ui.column {
 		w_full = true,
 		ui.show(function(): boolean
@@ -418,7 +422,21 @@ M.Foot = ui.component(function(props: FootProps): Node
 				actions = actions,
 			}
 		end),
-		ui.row(row),
+		ui.row {
+			w_full = true,
+			h = "$zeron.size.row",
+			rounded = "$radius.md",
+			selectable = false,
+			role = "toolbar",
+			label = locale.t("ds.turn.actions"),
+			focusable = function(): boolean
+				return not shown()
+			end,
+			focus = control.ring,
+			on_focus = on_focus,
+			on_blur = on_blur,
+			ui.show(shown, acts),
+		},
 	}
 end)
 

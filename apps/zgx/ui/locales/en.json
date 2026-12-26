@@ -1199,7 +1199,8 @@
       "limit": "Usage limit reached",
       "resets": "resets {at}",
       "failed": "The agent stopped with an error",
-      "other_account": "Use another account"
+      "other_account": "Use another account",
+      "actions": "Message actions"
     }
   },
   "settings": {

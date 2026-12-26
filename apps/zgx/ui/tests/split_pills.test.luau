@@ -34,9 +34,9 @@ local function jump(id: string): string
 	return `#lane-split-{id} >> role:button "Jump to latest"`
 end
 
-local WINDOW_PILL = `#shell-page >> role:toolbar "What's waiting"`
+local WINDOW_PILL = `#shell-page >> role:tablist "What's waiting"`
 local function pane_pill(id: string): string
-	return `#lane-composer-split-{id} >> role:toolbar "What's waiting"`
+	return `#lane-composer-split-{id} >> role:tablist "What's waiting"`
 end
 
 local function split(app: any, chats: { [string]: any }, ids: { string })

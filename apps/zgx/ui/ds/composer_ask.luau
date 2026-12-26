@@ -100,6 +100,7 @@ end
 function M.Strip(props: StripProps): Node
 	local row: { [any]: any } = {
 		w_full = true,
+		mb = "$space.1",
 		h = "$zeron.size.row",
 		pl = "$space.2",
 		pr = "$space.1",
