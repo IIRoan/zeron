@@ -41,7 +41,7 @@ local function window_height(): number
 end
 local OUT = { duration = 130, ease = "in(2)" }
 
-local function stage(props: { open: State<boolean>, label: Label, dismissable: boolean, hold: (() -> boolean)?, w: any, h: any, placement: any, ref: any?, panel: (phase: State<number>) -> Node }): Node
+local function stage(props: { open: State<boolean>, label: Label, dismissable: boolean, hold: (() -> boolean)?, w: any, h: any, placement: any, ref: any?, on_key: ((e: any) -> boolean?)?, panel: (phase: State<number>) -> Node }): Node
 	local open = props.open
 	local phase = ui.use_state(if open:peek() then 1 else 0)
 	local shown = ui.use_state(open:peek())
@@ -79,6 +79,7 @@ local function stage(props: { open: State<boolean>, label: Label, dismissable: b
 			open:set(false)
 		end,
 		label = props.label,
+		on_key = props.on_key,
 		w = props.w,
 		h = props.h,
 		placement = props.placement,
@@ -107,7 +108,7 @@ local function panel(props: ContainerProps): ContainerProps
 	return props
 end
 
-local DialogBody = ui.component(function(args: { props: DialogProps, close: () -> (), phase: State<number> }): Node
+local DialogBody = ui.component(function(args: { props: DialogProps, close: () -> (), phase: State<number>, keys: { heard: ((e: any) -> boolean)? } }): Node
 	local props, close, phase = args.props, args.close, args.phase
 	local danger = props.tone == "danger"
 	local typed = ui.use_state("")
@@ -132,6 +133,34 @@ local DialogBody = ui.component(function(args: { props: DialogProps, close: () -
 		if confirm and confirm.on_click then
 			confirm.on_click()
 		end
+	end
+	-- What has focus as it opens: the way on, or the safe choice where that
+	-- can't be undone (a key only reaches the dialog from inside it). A dialog
+	-- keeps its content while closed, so each opening lands again.
+	local landing: Element? = nil
+	local function land()
+		ui.after(0, function()
+			if landing and props.open:peek() then
+				landing:focus()
+			end
+		end)
+	end
+	local function lands(el: Element)
+		landing = el
+		land()
+	end
+	ui.effect(function()
+		if props.open:get() then
+			land()
+		end
+	end)
+	args.keys.heard = function(e: any): boolean
+		-- A stray Enter never confirms what can't be undone.
+		if e.key == "Enter" and props.confirm and (not danger or e.cmd or e.ctrl) then
+			go()
+			return true
+		end
+		return false
 	end
 	local children: { any } = {}
 	for _, c in ipairs(props :: any) do
@@ -175,14 +204,6 @@ local DialogBody = ui.component(function(args: { props: DialogProps, close: () -
 		end,
 		y = function()
 			return 4 * (1 - phase:get())
-		end,
-		on_key = function(e)
-			-- A stray Enter never confirms what can't be undone.
-			if e.key == "Enter" and props.confirm and (not danger or e.cmd or e.ctrl) then
-				go()
-				return true
-			end
-			return false
 		end,
 		ui.column {
 			on_resize = measured(head_h),
@@ -296,6 +317,7 @@ local DialogBody = ui.component(function(args: { props: DialogProps, close: () -
 						disabled = function(): boolean
 							return props.hold ~= nil and props.hold()
 						end,
+						on_mount = if danger and not props.confirm_text then lands else nil,
 						on_click = close,
 					}
 					else nil,
@@ -308,13 +330,7 @@ local DialogBody = ui.component(function(args: { props: DialogProps, close: () -
 						disabled = function()
 							return not ready()
 						end,
-						on_mount = if has_field or danger
-							then nil
-							else function(el: Element)
-								ui.after(0, function()
-									el:focus()
-								end)
-							end,
+						on_mount = if has_field or danger then nil else lands,
 						on_click = go,
 					}
 					else nil,
@@ -337,14 +353,19 @@ M.Dialog = ui.component(function(props: DialogProps): Node
 	local function close()
 		open:set(false)
 	end
+	-- On the frame, which has the focus where nothing inside it does.
+	local keys: { heard: ((e: any) -> boolean)? } = {}
 	return stage {
 		open = open,
 		label = props.title,
+		on_key = function(e: any): boolean?
+			return keys.heard ~= nil and keys.heard(e)
+		end,
 		dismissable = props.dismissable ~= false,
 		hold = props.hold,
 		w = `$zeron.dialog.{props.size or "sm"}`,
 		panel = function(phase: State<number>): Node
-			return DialogBody { props = props, close = close, phase = phase }
+			return DialogBody { props = props, close = close, phase = phase, keys = keys }
 		end,
 	}
 end)
