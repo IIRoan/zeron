@@ -711,6 +711,8 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 					local tail = view.messages:at(view.messages:len())
 					if (not tail or tail.role ~= "switch") and view.messages:index_of("id", sw.id) == nil then
 						view.messages:push(sw)
+						-- (The host says so too, as it hears of it.)
+						ui.shared(`chat.{name}.switches`, {} :: { any }):push(sw)
 					end
 				end
 				view.messages:push { id = mid, role = "user", text = typed, attachments = Carried.shown(pack), waiting = "sending" }

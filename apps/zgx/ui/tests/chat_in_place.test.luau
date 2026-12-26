@@ -796,6 +796,8 @@ test("switching provider shows its seam immediately on send and frames it inside
 		pill = pill or app:has('role:button "Jump to latest"')
 	end
 	expect(saw_seam_on_first_frame).to_be(true)
+	-- The replies before it are still the agent's that wrote them.
+	expect(#(app:state("chat.switches") or {})).to_be(1)
 	expect(seam_id).never.to_be_nil()
 	expect(eased(ys)).to_be_nil()
 	expect(pill).to_be(false)

@@ -861,6 +861,8 @@ local function Composer(): Node
 							local tail = list:at(list:len())
 							if (not tail or tail.role ~= "switch") and list:index_of("id", sw.id) == nil then
 								list:push(sw)
+								-- (The host says so too, as it hears of it.)
+								ui.shared(if list == store.messages then "chat.switches" else `chat.lane.{lane}.switches`, {} :: { any }):push(sw)
 							end
 						end
 						list:push {
