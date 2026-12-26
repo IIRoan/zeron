@@ -47,7 +47,8 @@ local function room(app: any): (number, number, string)
 				end
 				bottom = math.min(bottom, view_b)
 			end
-			first = first or y
+			-- (A heading's words stand centred in a row of their own height.)
+			first = first or (if line:match(' text "[^"]*" %S+ %d+x16') then y - 6 else y)
 			last = bottom
 			what ..= `\n{line}`
 		end

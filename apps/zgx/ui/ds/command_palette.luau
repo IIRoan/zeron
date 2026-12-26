@@ -1471,12 +1471,28 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 		end, function(sig: string): Node
 			local key = string.match(sig, "^(%a+):")
 			if key then
-				return marked((s :: any)[key], hits_of[item.id][key], { text_size = "$font.size.sm", color = "$text.tertiary", shrink = 1 })
+				local found = marked((s :: any)[key], hits_of[item.id][key], { text_size = "$font.size.sm", color = "$text.tertiary", shrink = 1 })
+				if key ~= "project" then
+					return found
+				end
+				return ui.row {
+					gap = "$zeron.space.tight",
+					items = "center",
+					Tile { label = s.project :: string, hue = s.hue, src = s.src, emoji = s.emoji, size = 14, project = s.project_id },
+					found,
+				}
 			end
 			if waits then
 				return ui.text { status.KINDS[s.status :: status.Kind].label, literal = true, text_size = "$font.size.sm", color = "$warning" }
 			end
-			return ui.text { plain, text_size = "$font.size.sm", color = "$text.tertiary", tabular = true }
+			return ui.row {
+				gap = "$zeron.space.tight",
+				items = "center",
+				if s.project
+					then Tile { label = s.project, hue = s.hue, src = s.src, emoji = s.emoji, size = 14, project = s.project_id }
+					else nil,
+				ui.text { plain, text_size = "$font.size.sm", color = "$text.tertiary", tabular = true },
+			}
 		end, { shrink = 0, max_w = 220 } :: any)
 	end
 	local function tag(text: string): Node

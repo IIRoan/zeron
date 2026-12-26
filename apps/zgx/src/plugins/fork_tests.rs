@@ -1583,10 +1583,12 @@ fn find_in_files_is_the_explorer_s_code_view() {
     assert_eq!(app.error(), None);
     assert_eq!(count(&mut app), 1, "{}", app.tree());
     assert!(app.find("role:tab \"README.md\"").is_some(), "{}", app.tree());
-    assert!(app.shown("file-tree") && app.shown("file-viewer-head"), "{}", app.tree());
+    // (This panel hasn't the room for both: the file has it, and the toggle
+    // brings the tree back over it.)
+    assert!(app.shown("file-viewer-head") && !app.shown("file-tree"), "{}", app.tree());
     app.click("#files-pane >> role:button \"Toggle file tree\"");
     app.frames(60);
-    assert!(!app.shown("file-tree"), "{}", app.tree());
+    assert!(app.shown("file-tree"), "{}", app.tree());
     assert_eq!(app.error(), None);
 }
 
