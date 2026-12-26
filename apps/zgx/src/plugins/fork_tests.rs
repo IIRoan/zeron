@@ -1665,8 +1665,7 @@ fn the_frame_puts_the_panel_between_the_page_and_the_chats() {
     app.target("#session-header >> \"Fix the build\"").unwrap_or_else(|e| panic!("{e}: {}", app.tree()));
     assert_eq!(app.bounds("#titlebar-search").width, 240.);
     // Its title, double-clicked, is changed in place.
-    app.click("#page-title");
-    app.click("#page-title");
+    app.double_click("#page-title");
     app.frames(10);
     assert!(app.find("page-title-input").is_some(), "{}", app.tree());
     app.keys("Escape");
