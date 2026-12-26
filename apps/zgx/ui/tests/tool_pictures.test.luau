@@ -3,7 +3,7 @@ local function work(): any
 	app:resize(900, 900)
 	app:frames(10)
 	expect(app:error()).to_be_nil()
-	app:click('role:button "Read 2 files · ran 1 command"')
+	app:click('role:button ~"read 2 files · ran 1 command"')
 	app:frames(30)
 	return app
 end

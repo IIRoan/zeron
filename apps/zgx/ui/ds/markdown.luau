@@ -1613,6 +1613,7 @@ local NEAR = kept("markdown_window_near") :: { get: (string) -> boolean?, set: (
 local EMPTY_BLOCKS: { MarkdownBlock } = {}
 local OVERSCAN = 800
 local CHUNK = 4
+local RETURN_SETTLES = 250
 
 local function estimate(b: any): number
 	local function chars(runs: any): number
@@ -1626,7 +1627,7 @@ local function estimate(b: any): number
 	if t == "pending" then
 		return pending_height(b)
 	elseif t == "p" then
-		return math.max(1, math.ceil(chars(b.s) / 85)) * 22
+		return math.max(1, math.ceil(chars(b.s) / 95)) * 20
 	elseif t == "h" then
 		return 34
 	elseif t == "code" then
@@ -1634,7 +1635,7 @@ local function estimate(b: any): number
 		for _ in string.gmatch(b.text or "", "\n") do
 			lines += 1
 		end
-		return lines * 19 + 56
+		return lines * 19 + 54
 	elseif t == "ul" or t == "ol" then
 		local h = 0
 		for _, item in b.items or {} do
@@ -1642,7 +1643,7 @@ local function estimate(b: any): number
 				h += estimate(inner)
 			end
 		end
-		return math.max(h, 22)
+		return math.max(h, 20)
 	elseif t == "quote" then
 		local h = 0
 		for _, inner in b.b or {} do
@@ -1822,7 +1823,7 @@ return function(props: Props): Node
 		local function guess(): number
 			local h = 0
 			for _, b in run:peek() do
-				h += estimate(b) + 16
+				h += estimate(b) + 12
 			end
 			return h
 		end
@@ -1888,6 +1889,12 @@ return function(props: Props): Node
 			end
 			if near:peek() ~= shows then
 				returning = shows
+				if shows then
+					-- A table is laid out twice, so its second height is held still too.
+					ui.after(RETURN_SETTLES, function()
+						returning = false
+					end)
+				end
 				near:set(shows)
 			end
 			return shows
@@ -1928,7 +1935,6 @@ return function(props: Props): Node
 			on_resize = function(size: { w: number, h: number })
 				local was = held:peek()
 				local back = returning
-				returning = false
 				local last_height = HEIGHTS.get(k)
 				if last_height == nil or math.abs(size.h - last_height) >= 0.5 then
 					HEIGHTS.set(k, size.h)
@@ -1962,7 +1968,7 @@ return function(props: Props): Node
 					return ui.column {
 						w_full = true,
 						min_w = 0,
-						gap = "$space.4",
+						gap = "$space.3",
 						ui.each(ui.computed(function(): { MarkdownBlock }
 							return run:get() or EMPTY_BLOCKS
 						end), function(b: MarkdownBlock, i: number)

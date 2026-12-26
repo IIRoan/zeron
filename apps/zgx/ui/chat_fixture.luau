@@ -1526,6 +1526,7 @@ do
 			text = "First I'll look around the tests.\n\n" .. fix,
 			model = "Opus",
 			at = "Sep 8, 1:41 PM",
+			worked = 12,
 			copy = "First I'll look around the tests.\n\n" .. fix,
 			blocks = {
 				{ id = "p1", kind = "text", text = "First I'll look around the tests." },

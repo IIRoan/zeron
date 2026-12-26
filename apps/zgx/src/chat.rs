@@ -9298,7 +9298,7 @@ mod tests {
         app
     }
 
-    const TOGGLE: &str = "role:button \"Read 1 file · ran 1 command\"";
+    const TOGGLE: &str = "role:button ~\"read 1 file · ran 1 command\"";
 
     #[test]
     fn a_press_on_a_groups_toggle_selects_no_text() {
@@ -9340,7 +9340,7 @@ mod tests {
         app.host.run_command("add_tool");
         app.host.run_command("add_tool");
         app.frames(30);
-        let toggle = "role:button \"Ran 2 commands\"";
+        let toggle = "role:button ~\"ran 2 commands\"";
         for _ in 0..3 {
             app.click(toggle);
             app.frames(30);

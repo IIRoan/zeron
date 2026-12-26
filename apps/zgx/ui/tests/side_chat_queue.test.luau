@@ -174,7 +174,7 @@ test("what a side chat asks shows on its composer and is answered there", functi
 	app:command("side_approval")
 	app:frames(20)
 	expect(app:has('.side-chat-tab >> "Run this command?"')).to_be(true)
-	app:click('.side-chat-tab >> role:button "Allow"')
+	app:click('.side-chat-tab >> .ask-card >> role:button "Allow"')
 	app:frames(10)
 	expect(calls(app)).to_contain("approve:side-a:r1:once")
 end)

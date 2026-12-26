@@ -2140,18 +2140,19 @@ return ui.component(function(props: Props): Node
 				return not asking()
 			end, attach),
 			ui.show(function(): boolean
-				return not dictating()
-			end, if access then ui.div { on_resize = measure(access_w, "w"), shrink = 0, access } else nil),
-			voice_track(),
-			ui.show(function(): boolean
-				return not dictating()
-			end, ui.div {
+				return access ~= nil and not dictating()
+			end, ui.div { on_resize = measure(access_w, "w"), shrink = 0, access }),
+			-- Blank room to press for the draft, or the voice track.
+			ui.row {
 				grow = 1,
+				min_w = 0,
 				h_full = true,
+				items = "center",
 				cursor = "text",
 				focus_on_press = false,
 				on_press = to_draft,
-			}),
+				voice_track(),
+			},
 			ui.show(function(): boolean
 				return not dictating() and not asking()
 			end, ui.div { on_resize = measure(model_w, "w"), shrink = 0, model }),

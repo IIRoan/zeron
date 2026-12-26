@@ -43,11 +43,11 @@ test("desktop UI error regressions stay error-free across tool_detail, session_t
 	app:frames(10)
 	expect(app:error()).to_be_nil()
 
-	app:click('role:button "Ran 8 commands · edited 1 file · 1 failed"')
+	app:click('role:button ~"ran 8 commands · edited 1 file · 1 failed"')
 	app:frames(25)
 	expect(app:error()).to_be_nil()
 
-	app:click('role:button "Ran 2 commands"')
+	app:click('role:button ~"ran 2 commands"')
 	app:frames(20)
 	expect(app:error()).to_be_nil()
 

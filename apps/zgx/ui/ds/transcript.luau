@@ -723,7 +723,8 @@ local function joined(list: { Block }): { Block }
 	return out
 end
 
-local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, draft: State<Draft>?, view: View?, aside: boolean?, sub_key: string?): Node
+-- `within`: the steps inside a turn's one folded group, whose head already says how long it took.
+local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, draft: State<Draft>?, view: View?, aside: boolean?, sub_key: string?, within: boolean?): Node
 	local function block(b: Block, brow: State<Block>): Node
 		if b.kind == "tools" or b.kind == "work" then
 			return Activity {
@@ -736,7 +737,7 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 				thought = thought_of(m, now, draft),
 				ask = if view then view.ask else nil,
 				worked = function(): number?
-					return if b.kind == "work" or only_group(now().blocks) then now().worked else nil
+					return if b.kind == "work" or (not within and only_group(now().blocks)) then now().worked else nil
 				end,
 				tools = function()
 					return brow:get().tools or {}
@@ -754,7 +755,7 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 							pt = "$space.2",
 							blocks_of(function(): { Block }
 								return brow:get().blocks or {}
-							end, m, now, draft, view),
+							end, m, now, draft, view, nil, nil, true),
 						}
 					end
 					else nil,

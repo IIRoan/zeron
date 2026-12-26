@@ -17,14 +17,14 @@ local function words(app: any, count: number, r: number, c: number): { x: number
 	return box(app, `.md-text >> [{r * count + c}]`)
 end
 local function across(app: any): number
-	return box(app, ".md-table").x + 17 - words(app, 1, 0, 1).x
+	return box(app, ".md-table").x + 13 - words(app, 1, 0, 1).x
 end
 local function down(app: any): number
 	return -box(app, "#reply").y
 end
 local function room(app: any, count: number): number
 	local view, last = box(app, ".md-table"), words(app, 1, 0, count)
-	return last.x + last.w + 16 + across(app) - (view.x + view.w - 1)
+	return last.x + last.w + 12 + across(app) - (view.x + view.w - 1)
 end
 local function near(a: number, b: number)
 	expect(math.abs(a - b) <= 1.5).to_be(true)
@@ -61,7 +61,7 @@ end)
 test("table: the same table scrolls, rather than clips, once its columns' least widths can't fit", function()
 	local app = only("running", 280)
 	local view, prose = box(app, ".md-table"), words(app, 2, 1, 2)
-	expect(prose.x + prose.w + 16 > view.x + view.w).to_be(true)
+	expect(prose.x + prose.w + 12 > view.x + view.w).to_be(true)
 	app:wheel(".md-table", { dy = 40, mouse = true, shift = true })
 	expect(across(app)).to_be(40)
 	expect(down(app)).to_be(0)
@@ -70,10 +70,9 @@ end)
 test("table: short columns keep to one line and the prose beside them takes the rest", function()
 	local app = only("mixed")
 	fits(app, 4)
-	local line = words(app, 4, 0, 1).h
+	local line = words(app, 4, 1, 2).h
 	expect(words(app, 4, 1, 4).h > line).to_be(true)
 	expect(words(app, 4, 1, 1).h).to_be(line)
-	expect(words(app, 4, 1, 2).h).to_be(line)
 	expect(words(app, 4, 1, 3).h).to_be(line)
 end)
 
@@ -101,7 +100,7 @@ end)
 test("table: too many columns to fit keep their words whole and scroll", function()
 	local app = only("many")
 	expect(room(app, 8) > 0).to_be(true)
-	expect(words(app, 8, 1, 1).h).to_be(words(app, 8, 0, 1).h)
+	expect(words(app, 8, 1, 1).h).to_be(words(app, 8, 1, 4).h)
 end)
 
 test("table: code that can't break scrolls, and the table says so", function()
