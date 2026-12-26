@@ -77,19 +77,19 @@ zeron.place {
 	after = function(): Node
 		local asked = ""
 		local function current(): any
-			local s = zeron.read("session")
-			return if s and s.id then Repo.get(s.id) else nil
+			local id = zeron.read("session")
+			return if id then Repo.get(id) else nil
 		end
 		ui.effect(function()
-			local s = zeron.read("session")
-			local record = if s and s.id then zeron.sessions()[s.id] else nil
+			local id = zeron.read("session")
+			local record = if id then zeron.sessions()[id] else nil
 			if not record or not record.cwd or record.cwd == "" then
 				return
 			end
-			local key = `{s.id}|{record.cwd}|{record.branch or ""}|{record.status or ""}`
+			local key = `{id}|{record.cwd}|{record.branch or ""}|{record.status or ""}`
 			if key ~= asked then
 				asked = key
-				Repo.get(s.id).refresh()
+				Repo.get(id).refresh()
 			end
 		end)
 		local function count(): number
