@@ -61,12 +61,19 @@ zeron.place {
 	at = "slot:linux-workbench.rail.git",
 	after = function(): Node
 		local asked = ""
+		-- (The rail's chat, held from the build: read bare later, it is the
+		-- page's, and Settings has none.)
+		local session = zeron.live("session")
+		local function chat(): string?
+			local s = session()
+			return if s then s.id else nil
+		end
 		local function current(): any
-			local id = zeron.read("session")
+			local id = chat()
 			return if id then Repo.get(id) else nil
 		end
 		ui.effect(function()
-			local id = zeron.read("session")
+			local id = chat()
 			local record = if id then zeron.sessions()[id] else nil
 			if not record or not record.cwd or record.cwd == "" then
 				return
@@ -84,7 +91,7 @@ zeron.place {
 		end
 		-- (On its tab too.)
 		ui.effect(function()
-			local id, n = zeron.read("session"), count()
+			local id, n = chat(), count()
 			if id then
 				zeron.badge(id, Repo.KINDS.changes, if n > 0 then { count = n } else nil)
 			end

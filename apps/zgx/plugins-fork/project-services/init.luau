@@ -59,8 +59,11 @@ end)
 -- On the tools rail (Linux Workbench's): a dot while one of the open chat's
 -- services has failed, from what was last read of them.
 zeron.place {at="slot:linux-workbench.rail.services",after=function(): Node
+    -- (The rail's chat, held from the build: Settings has none of its own.)
+    local live=zeron.live("session")
+    local function chat(): string? local s=live();return if s then s.id else nil end
     local function failed(): boolean
-        local session=zeron.read("session")
+        local session=chat()
         local context=if session then Model.context(session,nil) else nil
         local snapshot=if context then Model.get(context).snapshot:get() else nil
         for _,run in if snapshot then snapshot.runs or {} else {} do if run.status=="failed" then return true end end
@@ -68,7 +71,7 @@ zeron.place {at="slot:linux-workbench.rail.services",after=function(): Node
     end
     -- (On its tab too.)
     ui.effect(function()
-        local session,bad=zeron.read("session"),failed()
+        local session,bad=chat(),failed()
         if session then zeron.badge(session,"services",if bad then {dot="failed"} else nil) end
     end)
     return ui.show(failed,ui.div {id="services-rail-failed",mt="$space.3",mr="$space.2",w="$zeron.size.dot",h="$zeron.size.dot",rounded="$radius.full",bg="$zeron.status.failed"})
