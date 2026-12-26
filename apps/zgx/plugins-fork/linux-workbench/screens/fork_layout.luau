@@ -3,17 +3,56 @@ local Prefs=require("./prefs")
 -- right. Services is a left tool; ordinary shells have an optional dock.
 local ds=require("@ds")
 local route=require("@app/screens/shell/route")
-local M={terminal=Prefs.persist("fork.terminal_dock",false),height=Prefs.persist("fork.terminal_height",280),open=ui.state("fork.terminal_open",0)}
+local state=require("@app/screens/panel/state")
+local levels=require("@app/screens/shell/levels")
+local target_of=require("@app/screens/files/paths").target_of
+local M={height=Prefs.persist("fork.terminal_height",280),open=ui.state("fork.terminal_open",0),full=ui.state("fork.terminal_full",false)}
 local plugins=ui.shared("plugins",{list={}} :: any)
+-- Which chats show the dock. Its tabs are their checkout's: chats on one share them.
+local docks=Prefs.persist("fork.terminal_docks",{} :: {[string]: boolean})
+-- (Before 2.0 it was one switch for every chat: on, the chat in front starts with it.)
+local was_on=Prefs.persist("fork.terminal_dock",false)
+ui.effect(function()
+    local chat=route.session:get()
+    if chat and was_on:peek() then was_on:set(false);docks:set_key(chat.id,true) end
+end)
+M.terminal=ui.computed(function(): boolean
+    local chat=route.session:get();return chat~=nil and docks:get()[chat.id]==true
+end)
+function M.dock_key(): string?
+    local chat=route.session:get();if not chat then return nil end
+    local target=target_of(route.project,chat)
+    return if target and target.root then `dock:{target.device or ""}:{target.root}` else `dock:{chat.id}`
+end
+function M.set_dock(on: boolean)
+    local chat=route.session:peek()
+    if chat then docks:set_key(chat.id,if on then true else nil) end
+end
 -- Opening the dock is an explicit request for a shell. Merely visiting
--- another chat while it is open must not start one there.
-function M.toggle_terminal()
-    if M.terminal:peek() then M.terminal:set(false);return end
-    local chat=route.session:peek();if not chat then return end
-    local state=require("@app/screens/panel/state")
-    local key=`dock:{chat.id}`
+-- another chat whose dock is open must not start one there.
+function M.show_dock()
+    local key=M.dock_key();if not key then return end
     if #state.of(key).tabs==0 then state.open(key,"terminal") end
-    M.terminal:set(true)
+    M.set_dock(true);levels.take("dock")
+end
+function M.toggle_terminal()
+    if M.terminal:peek() then M.set_dock(false) else M.show_dock() end
+end
+-- A project's action, as a tab of its own.
+function M.run(title: string,run: any)
+    local key=M.dock_key();if not key then return end
+    state.open(key,"terminal",{title=title,run=run});M.set_dock(true);levels.take("dock")
+end
+-- A terminal from the panel, and back to it: the same one.
+function M.take_in(from: string,id: string)
+    local key=M.dock_key()
+    if key and state.transfer(from,id,key) then M.set_dock(true);levels.take("dock") end
+end
+function M.give_back(id: string)
+    local from,to=M.dock_key(),state.key(route.session:peek(),nil)
+    if from and to and state.transfer(from,id,to) then
+        require("@app/screens/shell/view").set_files(true);levels.take("panel")
+    end
 end
 function M.enabled(id: string): boolean
     for _,plugin in plugins:get().list or {} do if plugin.id==id then return plugin.status=="on" end end
@@ -39,7 +78,6 @@ end
 -- a tool 44 high).
 function M.Activity(): Node
     local function panel(): any return require("@app/screens/panel") end
-    local state=require("@app/screens/panel/state")
     local view=require("@app/screens/shell/view");local fit=require("@app/screens/shell/fit")
     local search=require("./files_search")
     -- The tab in front of the tools panel, while the panel shows: its tool
@@ -104,8 +142,11 @@ function M.Dock(props: any): Node
     local from_y,from_h=0,0;local drag=seam.drag()
     local dragging=ui.use_state(false);local over=ui.use_state(false)
     local function limit(): number return math.max(LEAST,(props.room.height or 800)*0.55) end
-    local function height(): number return math.clamp(M.height:get(),LEAST,limit()) end
-    local function size(h: number) M.height:set(math.clamp(h,LEAST,limit())) end
+    local function height(): number
+        if M.full:get() then return math.max(LEAST,(props.room.height or 800)-36) end
+        return math.clamp(M.height:get(),LEAST,limit())
+    end
+    local function size(h: number) M.full:set(false);M.height:set(math.clamp(h,LEAST,limit())) end
     -- How far open it is, 0 to 1: eased as it opens and closes, as the
     -- shell's own columns are (@ds/motion, at once with motion reduced); a
     -- drag sizes it at once.
@@ -121,10 +162,10 @@ function M.Dock(props: any): Node
     return ui.show(function() return M.open:get()>0 end,ui.column {
         id="fork-terminal-container",w_full=true,h=function() return height()*M.open:get() end,shrink=0,relative=true,overflow="hidden",
         border_sides={1,0,0,0},border_color="$border.subtle",
-        require("./terminal_dock") {expanded=M.terminal},
+        require("./terminal_dock") {},
         -- Its top edge, dragged or keyed as the panel's is (screens/page).
         ui.div {id="fork-terminal-edge",absolute=true,left=0,right=0,top=0,h=ui.raw(6,"the edge's reach, clear of the toolbar's buttons"),cursor="row_resize",
-            role="slider",label="Resize terminal",focusable=true,min=LEAST,max=8192,step=16,
+            role="slider",label=ui.t("panel.dock.resize"),focusable=true,min=LEAST,max=8192,step=16,
             value=height,value_text=function() return `{math.floor(height())} points tall` end,
             on_change=size,focus={outline=0,bg="$border.strong"},
             on_key=function(e: any): boolean
@@ -133,7 +174,7 @@ function M.Dock(props: any): Node
             end,
             on_hover=function(inside: boolean) over:set(inside) end,
             on_press=function(e: any)
-                if e.clicks==2 then M.height:set(280);return end
+                if e.clicks==2 then M.full:set(false);M.height:set(280);return end
                 from_y,from_h=e.y,height();dragging:set(true)
             end,
             on_pointer_move=function(e: any) if dragging:peek() then

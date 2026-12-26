@@ -238,6 +238,20 @@ function M.reopen(key: string, n: number?): string?
 	return tab.id
 end
 
+-- The tab started afresh, in its place.
+function M.again(key: string, id: string)
+	local s = copy(peek(key))
+	for i, t in s.tabs do
+		if t.id == id then
+			local tab = store.again(t, new_id())
+			table.remove(s.tabs, i)
+			add(s, tab, i)
+			write(key, s)
+			return
+		end
+	end
+end
+
 -- The same tab (its terminal with it) from one place to another: the dock and the panel.
 function M.transfer(from: string, id: string, to: string): boolean
 	local tab = M.find(from, id)

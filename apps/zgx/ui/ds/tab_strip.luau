@@ -881,59 +881,54 @@ M.Bar = ui.component(function(props: Props): Node
 	end
 
 	local more_open = ui.use_state(false)
-	local more_ref = ui.ref()
 	local function hidden(): { string }
 		return model.by_urgency(fitted:get().hidden, function(id: string): number
 			return rank(if props.status then props.status(id) else nil)
 		end)
 	end
+	local trigger = ui.button {
+		id = dash(props.key, "more"),
+		h = M.H,
+		shrink = 0,
+		pl = "$space.2",
+		pr = "$space.1",
+		gap = "$space.1",
+		items = "center",
+		rounded = "$radius.md",
+		cursor = "pointer",
+		bg = function(): string
+			return if more_open:get() then "$zeron.selected.flat.bg" else "#00000000"
+		end,
+		color = "$text.secondary",
+		hover = { bg = "$hover", color = "$text.primary" },
+		focus = control.ring,
+		label = locale.t("ds.tab_strip.more_label"),
+		on_click = function()
+			more_open:set(not more_open:peek())
+		end,
+		ui.presence(function(): string
+			local first = hidden()[1]
+			return (if first and props.status then props.status(first) else nil) or ""
+		end, function(kind: string): Node
+			return if kind == "" then ui.div {} else SessionRow.state(kind :: any)
+		end),
+		ui.text {
+			function(): string
+				return locale.s("ds.tab_strip.more", { n = #fitted:get().hidden })
+			end,
+			text_size = "$font.size.xs",
+			weight = "$font.weight.medium",
+			tabular = true,
+		},
+		Icon { name = "alt-arrow-down", size = 12 },
+	}
 	local more = ui.show(
 		function(): boolean
 			return #fitted:get().hidden > 0
 		end,
-		ui.row {
-			shrink = 0,
-			ui.button {
-				id = dash(props.key, "more"),
-				ref = more_ref,
-				h = M.H,
-				shrink = 0,
-				pl = "$space.2",
-				pr = "$space.1",
-				gap = "$space.1",
-				items = "center",
-				rounded = "$radius.md",
-				cursor = "pointer",
-				bg = function(): string
-					return if more_open:get() then "$zeron.selected.flat.bg" else "#00000000"
-				end,
-				color = "$text.secondary",
-				hover = { bg = "$hover", color = "$text.primary" },
-				focus = control.ring,
-				label = locale.t("ds.tab_strip.more_label"),
-				on_click = function()
-					more_open:set(not more_open:peek())
-				end,
-				ui.presence(function(): string
-					local first = hidden()[1]
-					return (if first and props.status then props.status(first) else nil) or ""
-				end, function(kind: string): Node
-					return if kind == "" then ui.div {} else SessionRow.state(kind :: any)
-				end),
-				ui.text {
-					function(): string
-						return locale.s("ds.tab_strip.more", { n = #fitted:get().hidden })
-					end,
-					text_size = "$font.size.xs",
-					weight = "$font.weight.medium",
-					tabular = true,
-				},
-				Icon { name = "alt-arrow-down", size = 12 },
-			},
-			more_menu(props, more_open, more_ref, hidden, function(): { string }
-				return fitted:get().shown
-			end, go),
-		}
+		more_menu(props, more_open, trigger, hidden, function(): { string }
+			return fitted:get().shown
+		end, go)
 	)
 
 	return ui.row {
