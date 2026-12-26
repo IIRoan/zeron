@@ -284,7 +284,6 @@ local function title(): Node
 end
 
 return function(props: { width: () -> number }): Node
-	route.header_says_where:set(true)
 	local function full(): boolean
 		local w = props.width()
 		return w <= 0 or w >= FULL_FROM

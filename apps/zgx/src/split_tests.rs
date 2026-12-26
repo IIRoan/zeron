@@ -667,10 +667,12 @@ fn shows_its_own(app: &mut TestApp, host: &Host, c: &Chat, id: &str, scope: &str
     }
     if r.tools > 0 {
         let n = r.tools;
-        assert!(has(app, &format!("{scope} >> ~\"Ran {n} command\"")), "{when}: {id} shows its {n} tool calls");
+        // (In its turn's own line: "Worked · ran 1 command".)
+        assert!(["Ran", "ran"].iter().any(|ran| has(app, &format!("{scope} >> ~\"{ran} {n} command\""))), "{when}: {id} shows its {n} tool calls");
     }
     let composer = composer_of(id, focused);
-    let question = has(app, &format!("{composer} >> role:radiogroup \"Which way for {id}?\""));
+    // (Asked where it came up, in the pane's transcript.)
+    let question = has(app, &format!("{scope} >> #transcript >> role:radiogroup \"Which way for {id}?\""));
     assert_eq!(question, r.asking, "{when}: {id}'s question shows ({})", r.asking);
     if !r.asking {
         let textbox = format!("{composer} >> role:textbox");
@@ -705,6 +707,7 @@ fn check(app: &mut TestApp, host: &Host, chats: &std::collections::BTreeMap<Stri
         }
         for other in panes.iter().filter(|o| *o != id) {
             assert!(!has(app, &format!("{pane} >> ~\"This is {other}\"")), "{when}: {id} shows {other}'s transcript");
+            assert!(!has(app, &format!("{pane} >> ~\"Which way for {other}?\"")), "{when}: {id} asks {other}'s question");
         }
         shows_its_own(app, host, c, id, &pane, *id == route, when);
         let at_end = app
@@ -716,6 +719,9 @@ fn check(app: &mut TestApp, host: &Host, chats: &std::collections::BTreeMap<Stri
         assert_ne!(at_end, Some(false), "{when}: {id} follows its end");
     }
     assert_eq!(focused, vec![route.clone()], "{when}: exactly one pane focused, the route's ({panes:?})");
+    for other in panes.iter().filter(|o| **o != route) {
+        assert!(!has(app, &format!("#chat-composer-dock >> ~\"Which way for {other}?\"")), "{when}: the composer asks {other}'s question on {route}");
+    }
     let title = &chats[&route].title;
     assert!(has(app, &format!("#session-tabs >> role:tab \"{title}\"")), "{when}: the tab showing says {title}");
 }

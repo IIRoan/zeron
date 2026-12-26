@@ -1687,6 +1687,34 @@ fn the_frame_puts_the_panel_between_the_page_and_the_chats() {
     assert_eq!(app.error(), None);
 }
 
+/// A split's side stands as it was as it gains focus: its composer (the
+/// window's own, once focused) in the same place, still saying where it works.
+#[test]
+fn a_side_gaining_focus_keeps_its_composer_and_where_it_works() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.ui.scene.borrow_mut().resize(1900., 900.);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    let tree = json!([{ "kind": "row", "children": [{ "kind": "leaf", "id": "a1" }, { "kind": "leaf", "id": "a3" }] }]);
+    app.host.set_state("screens/shell/split.luau::inset_split_trees", super::json_value(&tree)).unwrap();
+    app.frames(60);
+    let at = |app: &mut TestApp, composer: &str| {
+        let place = app.target(&format!("{composer} >> #composer-place-lead")).map(|_| app.bounds(&format!("{composer} >> #composer-place-lead")));
+        (app.bounds(&format!("{composer} >> #composer-box")), place.map(|p| (p.x, p.y, p.width)).ok())
+    };
+    let (window, side) = ("#chat-composer-dock", |id: &str| format!("#lane-composer-split-{id}"));
+    let (a1_on, a3_off) = (at(&mut app, window), at(&mut app, &side("a3")));
+    app.click("#split-head-a3");
+    app.frames(60);
+    let (a1_off, a3_on) = (at(&mut app, &side("a1")), at(&mut app, window));
+    for (id, on, off) in [("a1", a1_on, a1_off), ("a3", a3_on, a3_off)] {
+        assert!(on.1.is_some_and(|(_, _, w)| w > 1.), "{id}, focused, doesn't say where it works: {on:?}");
+        assert_eq!(on, off, "{id} focused, then not: {}", app.tree());
+    }
+    assert_eq!(app.error(), None);
+}
+
 /// A file outside the checkout (an absolute link in a chat) opens to read:
 /// the Workbench's own file viewer keeps it as Zeron's does.
 #[test]

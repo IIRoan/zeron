@@ -103,6 +103,10 @@ return function(props: Props): Node
 	local function grouped(): boolean
 		return grouped_now:get()
 	end
+	-- (A split has no page header: its composers say where each side works, the focused one too.)
+	ui.effect(function()
+		route.header_says_where:set(not grouped())
+	end)
 	local function box_of(id: string?): any
 		local b = if id then splits.shown_frames:get()[id] else nil
 		return b or splits.WHOLE
@@ -1048,6 +1052,9 @@ return function(props: Props): Node
 			end,
 			overflow = "hidden",
 			bg = "$zeron.sheet",
+			-- (The room the window's composer has in its frame: focused or not, a side's stands in one place.)
+			border = 1,
+			border_color = "#00000000",
 			rounded = 0,
 			on_file_hover = function(inside: boolean)
 				if focused() then
