@@ -1,6 +1,6 @@
 -- Fork About adapter; standard Settings components and upstream behavior outside the local Linux beta.
 -- Settings → About & updates: which Zeron this is, and its updates, as the
--- shipping app has them (its About panel and "Check for Updates…", crates/ui
+-- shipping app has them (its About panel and "Check for updates…", crates/ui
 -- app_menus.rs, app_update.rs; the engine's updater, crates/update).
 --
 -- As the Zeron app (the beta: `self_updating`), it updates itself as

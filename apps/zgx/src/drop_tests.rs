@@ -357,7 +357,7 @@ fn the_panels_strip_never_passes_under_the_title_bars_toggle() {
     let bar = app.bounds("#titlebar >> role:button \"Panel\"");
     let (toggle, foot) = (bar.x, bar.y + bar.height);
     let beside = ["#session-tabs >> role:tab", "#panel-expand"];
-    let under = ["#panel-strip >> role:tab", "#panel-strip >> role:button \"New Tab\""];
+    let under = ["#panel-strip >> role:tab", "#panel-strip >> role:button \"New tab\""];
     let mut faults = Vec::new();
     let mut watch = |app: &mut TestApp, what: &str| {
         for f in 1..=20 {

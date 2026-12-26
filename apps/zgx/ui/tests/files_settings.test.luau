@@ -57,10 +57,10 @@ test("Word wrap is how a file opens, and the editor follows it as it changes", f
 	local app = open_pane()
 	app:set_state("settings_files_word_wrap", true)
 	open_long(app)
-	expect(app:tree('role:checkbox "Wrap Lines"')).never.to_contain("unchecked")
+	expect(app:tree('role:checkbox "Wrap lines"')).never.to_contain("unchecked")
 	app:set_state("settings_files_word_wrap", false)
 	settle(app)
-	expect(app:tree('role:checkbox "Wrap Lines"')).to_contain("unchecked")
+	expect(app:tree('role:checkbox "Wrap lines"')).to_contain("unchecked")
 end)
 
 test("Autosave saves a moment after the typing stops; off, nothing saves on its own", function()
