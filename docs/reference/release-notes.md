@@ -35,7 +35,10 @@ then rerun the checks.
 
 ## Fork-only updates
 
-The fork retains upstream’s package version to reduce merge conflicts. For an
+From 2.0 on the fork has a version of its own, `2.0.0`, in
+`apps/zgx/plugins-fork/linux-workbench/version.luau`: About and What’s new show
+it, with the upstream release it is based on. The packages retain upstream’s
+version to reduce merge conflicts and keep the updater’s comparisons right. For an
 update containing only fork changes, edit the current entry’s `fork_changes`
 in `docs/releases/changelog.json` to describe the new behavior, and include
 that file in the change. The modal uses a digest of the release version,
