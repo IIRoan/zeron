@@ -212,7 +212,7 @@ test("a message that didn't go says so above the side chat's composer, never ove
 	app:frames(30)
 	app:type('.side-chat-tab >> role:textbox', "lost words")
 	app:key("Enter")
-	local alerts = '.side-chat-tab >> role:button "Open Alerts"'
+	local alerts = '.side-chat-tab >> role:tab "Open Alerts"'
 	local shown = false
 	for _ = 1, 180 do
 		app:frames(1)

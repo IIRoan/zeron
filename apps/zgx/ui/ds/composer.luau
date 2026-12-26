@@ -1082,6 +1082,7 @@ return ui.component(function(props: Props): Node
 		end
 		return ui.row {
 			w_full = true,
+			mb = "$space.1",
 			min_h = CONTROL,
 			pl = "$space.2",
 			pr = "$space.1",
@@ -1158,6 +1159,7 @@ return ui.component(function(props: Props): Node
 	local function edit_row(): Node
 		return ui.row {
 			w_full = true,
+			mb = "$space.1",
 			h = CONTROL,
 			pl = "$space.2",
 			pr = "$space.1",
@@ -1210,7 +1212,6 @@ return ui.component(function(props: Props): Node
 		w_full = true,
 		pt = ui.raw(Layout.INSET, "the box's inset"),
 		px = ui.raw(Layout.INSET, "the box's inset"),
-		gap = "$space.1",
 		ui.show(function(): boolean
 			return note() ~= nil
 		end, note_row),
@@ -1365,6 +1366,9 @@ return ui.component(function(props: Props): Node
 		ui.div {
 			absolute = true, left = 0, right = 0, top = 0,
 			h = presented(function(g) return g.header_height end),
+			hidden = function(): boolean
+				return not headed()
+			end,
 			overflow = "hidden",
 			head,
 		},

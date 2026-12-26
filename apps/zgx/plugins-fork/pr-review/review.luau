@@ -21,6 +21,9 @@ local Select = require("@ds/select")
 local Switch = require("@ds/switch")
 local SearchField = require("@ds/search_field")
 local control = require("@ds/control")
+local Avatar = require("@ds/avatar")
+local ContextMenu = require("@ds/context_menu")
+local StatusGlyph = require("@ds/status_glyph")
 local Markdown = require("@ds/markdown")
 local EmptyState = require("@ds/empty_state")
 local Notice = require("./fork_notice")
@@ -28,7 +31,6 @@ local progress = require("@ds/progress")
 local git = require("@ds/git")
 local Badge = require("@ds/badge")
 local Settings = require("@ds/settings")
-local ListRow = require("@ds/list_row").ListRow
 local skeleton = require("@ds/skeleton")
 local ModelPicker = require("@ds/model_picker")
 
@@ -1229,23 +1231,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					end)
 				end)
 			end,
-			-- (Full screen: back to the page's list, above the review.)
-			if props.on_close
-				then ui.row {
-					w_full = true,
-					shrink = 0,
-					px = "$space.4",
-					pt = "$space.3",
-					Button {
-						tone = "ghost",
-						size = "sm",
-						Icon { name = "alt-arrow-left", size = 14 },
-						zeron.t("review.back"),
-						on_click = props.on_close,
-					},
-				}
-				else nil,
-			ui.div { w_full = true, grow = 1, min_h = 0, Viewer { tab = { data = { url = url } }, review = hooks } },
+			ui.div { w_full = true, grow = 1, min_h = 0, Viewer { tab = { data = { url = url } }, review = hooks, back = props.on_close } },
 		}
 
 		if not full then
@@ -1360,7 +1346,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			return nil
 		end
 		local at = os.time({ year = tonumber(y) :: number, month = tonumber(mo) :: number, day = tonumber(d) :: number, hour = tonumber(h) :: number, min = tonumber(mi) :: number, sec = tonumber(se) :: number }) + UTC_OFFSET
-		return ago_at(at)
+		return require("@ds/status").ago(os.time() - at)
 	end
 
 	local function on_enter(go: () -> ()): (e: any) -> boolean?
@@ -1373,61 +1359,104 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		end
 	end
 
-	-- A pull request as a row of the home: its state's mark and title, then
-	-- its repository and number, state, (who opened it) and last change;
-	-- where its review and checks stand, while it's open.
-	local function pr_row(pr: any, o: { chat: string?, who: boolean? }?): Node
-		local opts = o or {}
+	-- A pull request as one line of the home: what's next as its mark, its
+	-- title, where it is, the chat it's from; then its checks, where its
+	-- review stands, who opened it and its last change.
+	type RowOpts = { chat: { id: string, title: string }?, asked: boolean? }
+	local function next_step(pr: any, asked: boolean?): StatusGlyph.Kind
 		local state = state_of(pr)
-		local repo = repo_of(pr.url) or pr.repository or ""
-		local meta: { string } = { `{string.match(repo, "[^/]+$") or repo} #{pr.number}` }
+		local ci = pr.ci and pr.ci.state
 		if state ~= "open" then
-			table.insert(meta, zeron.s(`panel_row.state.{state}`))
+			return "idle"
+		elseif asked then
+			return "waiting"
+		elseif ci == "failed" then
+			return "failed"
+		elseif ci == "pending" then
+			return "working"
 		end
-		if opts.who and pr.author and pr.author.login then
-			table.insert(meta, zeron.s("home.by", { login = pr.author.login }))
+		return if pr.reviewDecision == "approved" then "done" else "idle"
+	end
+	local CHECKS: { [string]: { key: string, ink: string } } = {
+		failed = { key = "home.checks.failed", ink = "$danger" },
+		pending = { key = "home.checks.pending", ink = "$accent" },
+		passed = { key = "home.checks.passed", ink = "$text.secondary" },
+	}
+	local function standing(pr: any, asked: boolean?): (string, string)
+		local state = state_of(pr)
+		if state ~= "open" then
+			return zeron.s(`home.state.{state}`), "$text.tertiary"
+		elseif asked then
+			return zeron.s("home.asked"), "$warning"
+		elseif pr.reviewDecision == "approved" then
+			return zeron.s("home.approved"), "$success"
+		elseif pr.reviewDecision == "changesRequested" then
+			return zeron.s("home.changes"), "$danger"
 		end
-		local when = ago(pr.updatedAt)
-		if when then
-			table.insert(meta, zeron.s("home.updated", { when = when }))
-		end
+		return zeron.s("home.no_review"), "$text.secondary"
+	end
+	local function pr_row(pr: any, o: RowOpts?): Node
+		local opts: RowOpts = o or {}
+		local state = state_of(pr)
 		local live = state == "open" or state == "draft"
-		local chips: { any } = { gap = "$space.1", items = "center", shrink = 0 }
-		if live then
-			if pr.reviewDecision == "approved" then
-				table.insert(chips, Badge.Review { state = "approved", size = "sm" })
-			elseif pr.reviewDecision == "changesRequested" then
-				table.insert(chips, Badge.Review { state = "changes", size = "sm" })
-			end
-			local ci = pr.ci and pr.ci.state
-			local checks = if ci == "failed" then "failing" elseif ci == "pending" then "running" elseif ci == "passed" then "passing" else nil
-			if checks then
-				table.insert(chips, Badge.Checks { state = checks :: any, size = "sm" })
-			end
-		end
-		local function open()
-			M.open(pr.url, opts.chat)
-		end
-		return ListRow {
+		local repo = repo_of(pr.url) or pr.repository or ""
+		local login = pr.author and pr.author.login
+		local checks = if live and pr.ci then CHECKS[pr.ci.state or ""] else nil
+		local stands, ink = standing(pr, opts.asked)
+		local chat = opts.chat
+		return ui.row {
 			class = "pr-review-row",
+			role = "button",
+			focusable = true,
+			cursor = "pointer",
 			label = zeron.s("home.pr_label", { number = pr.number, title = pr.title or "", repository = repo, state = zeron.s(`panel_row.state.{state}`) }),
-			on_click = open,
-			ui.row {
-				w_full = true,
-				gap = "$space.3",
-				items = "center",
-				px = "$space.4",
-				py = "$space.3",
-				ui.div { shrink = 0, color = `$zeron.pr.{state}`, Icon { name = (STATE_ICON[state] or "pull-request") :: any, size = 16 } },
-				ui.column {
-					grow = 1,
-					min_w = 0,
-					gap = "$zeron.space.hair",
-					ui.text { pr.title or "", literal = true, truncate = true, text_size = "$font.size.md", color = if live then "$text.primary" else "$text.secondary" },
-					ui.text { table.concat(meta, " · "), literal = true, truncate = true, text_size = "$font.size.xs", color = "$text.tertiary" },
-				},
-				if #chips > 0 then ui.row(chips) else nil,
-			},
+			w_full = true,
+			h = "$zeron.size.row",
+			px = "$space.2",
+			gap = "$space.2",
+			items = "center",
+			rounded = "$radius.md",
+			hover = { bg = "$hover" },
+			active = { bg = "$pressed" },
+			focus = control.ring,
+			on_click = function()
+				M.open(pr.url, if chat then chat.id else nil)
+			end,
+			on_key = on_enter(function()
+				M.open(pr.url, if chat then chat.id else nil)
+			end),
+			StatusGlyph { kind = next_step(pr, opts.asked) },
+			ui.text { pr.title or "", literal = true, truncate = true, shrink = 1, min_w = 80, text_size = "$font.size.md", color = if live then "$text.primary" else "$text.secondary" },
+			ui.text { `{string.match(repo, "[^/]+$") or repo} #{pr.number}`, literal = true, shrink = 0, font = "$font.mono", text_size = "$font.size.sm", color = "$text.tertiary" },
+			ui.div { grow = 1 },
+			if chat
+				then ui.button {
+					class = "pr-review-chat",
+					h = 24,
+					px = "$space.1",
+					gap = "$space.1",
+					shrink = 1,
+					min_w = 24,
+					max_w = 200,
+					items = "center",
+					rounded = "$radius.sm",
+					bg = "#00000000",
+					color = "$text.tertiary",
+					hover = { bg = "$hover", color = "$text.primary" },
+					active = { bg = "$pressed" },
+					focus = control.ring,
+					label = zeron.s("home.open_chat", { title = chat.title }),
+					on_click = function()
+						zeron.open({ session = chat.id })
+					end,
+					Icon { name = "chat-round-line", size = 14 },
+					ui.text { chat.title, literal = true, truncate = true, min_w = 0, text_size = "$font.size.sm" },
+				}
+				else nil,
+			ui.text { if checks then zeron.s(checks.key) else "", literal = true, w = 64, shrink = 0, truncate = true, text_size = "$font.size.sm", color = if checks then checks.ink else nil },
+			ui.text { stands, literal = true, w = 124, shrink = 0, truncate = true, text_size = "$font.size.sm", color = ink },
+			if login then ui.div { shrink = 0, tooltip = login, Avatar { seed = login, src = pr.author.avatarUrl, size = 16, label = login } } else ui.div { w = 16, shrink = 0 },
+			ui.text { ago(pr.updatedAt) or "", literal = true, w = 36, shrink = 0, align = "right", tabular = true, text_size = "$font.size.sm", color = "$text.tertiary" },
 		}
 	end
 
@@ -1437,15 +1466,20 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		return `{pr.url}:{state_of(pr)}:{pr.title or ""}:{pr.updatedAt or ""}:{pr.reviewDecision or ""}:{pr.ci and pr.ci.state or ""}`
 	end
 
-	-- A section of the home, as Settings has them: its name and how many,
-	-- over what's in it.
+	-- A section of the home: its name and how many, over a card of rows.
 	local function block(title: string, count: (() -> number)?, body: Node): Node
 		return ui.column {
 			w_full = true,
-			pb = "$space.6",
-			Settings.Section {
-				title = title,
-				trail = if count
+			role = "group",
+			label = title,
+			ui.row {
+				w_full = true,
+				h = "$zeron.size.row",
+				px = "$space.2",
+				gap = "$space.2",
+				items = "center",
+				ui.text { title, literal = true, text_size = "$font.size.sm", weight = "$font.weight.semibold", color = "$text.secondary" },
+				if count
 					then ui.text {
 						function(): string
 							return tostring(count())
@@ -1455,37 +1489,28 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 						color = "$text.tertiary",
 					}
 					else nil,
-				body,
 			},
+			body,
+		}
+	end
+	local function card(body: Node): Node
+		return ui.column {
+			w_full = true,
+			p = ui.raw(3, "four from the outer edge, its hairline counted"),
+			rounded = "$radius.xl",
+			border = 1,
+			border_color = "$border",
+			bg = "$surface.raised",
+			body,
 		}
 	end
 
-	-- A chat and its pull requests (one in each repository it changed: its
-	-- own and its submodules').
+	-- A chat's pull requests (one in each repository it changed: its own and
+	-- its submodules'), each with the chat's name.
 	local function chat_group(c: any): Node
-		local col: { any } = {
-			w_full = true,
-			ui.row {
-				w_full = true,
-				items = "center",
-				gap = "$space.3",
-				pl = "$space.4",
-				pr = "$space.3",
-				pt = "$space.2",
-				ui.div { w = 16, items = "center", shrink = 0, color = "$text.tertiary", Icon { name = "chat-round-line", size = 14 } },
-				ui.text { if c.title ~= "" then c.title else zeron.s("ask.a_chat"), literal = true, truncate = true, grow = 1, min_w = 0, text_size = "$font.size.sm", weight = "$font.weight.medium", color = "$text.secondary" },
-				Button {
-					zeron.t("ask.open_chat"),
-					tone = "ghost",
-					size = "xs",
-					on_click = function()
-						zeron.open({ session = c.id })
-					end,
-				},
-			},
-		}
+		local col: { any } = { w_full = true }
 		for _, pr in c.prs do
-			table.insert(col, pr_row(pr, { chat = c.id }))
+			table.insert(col, pr_row(pr, { chat = { id = c.id, title = if c.title ~= "" then c.title else zeron.s("ask.a_chat") } }))
 		end
 		return ui.column(col)
 	end
@@ -1843,10 +1868,10 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		end)
 		local chats_open = ui.computed(function() return groups:get().open end)
 		local chats_done = ui.computed(function() return groups:get().done end)
-		local function rows_of(list: () -> { any }, o: { who: boolean? }?): Node
-			return Settings.Each(ui.computed(list), function(pr: any): Node
+		local function rows_of(list: () -> { any }, o: RowOpts?): Node
+			return card(ui.each(ui.computed(list), function(pr: any): Node
 				return pr_row(pr, o)
-			end, { key = row_key })
+			end, { key = row_key, w_full = true }))
 		end
 		-- (Nothing seen yet of yours, and still being read or asked for.)
 		local loading = ui.computed(function(): boolean
@@ -1967,7 +1992,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 				return #list
 			end, rows_of(function(): { any }
 				return list
-			end, { who = true }))
+			end))
 		end, { w_full = true })
 
 		-- Settings: a switch for each repository Home could show.
@@ -2008,6 +2033,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		end
 		local lists = ui.column {
 			w_full = true,
+			gap = "$space.4",
 			ui.show(function(): boolean
 				return #chats_open:get() > 0 or #chats_done:get() > 0
 			end, block(zeron.s("home.chats"), function(): number
@@ -2015,10 +2041,9 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			end, ui.column {
 				w_full = true,
 				gap = "$space.1",
-				Settings.Each(chats_open, chat_group, { key = chat_key }),
 				ui.show(function(): boolean
-					return #chats_open:get() == 0
-				end, ui.text { zeron.t("home.no_open_chats"), px = Settings.inset(), py = "$space.2", text_size = "$font.size.sm", color = "$text.tertiary" }),
+					return #chats_open:get() > 0
+				end, card(ui.each(chats_open, chat_group, { key = chat_key, w_full = true })), ui.text { zeron.t("home.no_open_chats"), px = "$space.2", py = "$space.1", text_size = "$font.size.sm", color = "$text.tertiary" }),
 				ui.show(function(): boolean
 					return #chats_done:get() > 0
 				end, ui.row {
@@ -2032,46 +2057,45 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 						return zeron.s("home.done", { n = #chats_done:get() })
 					end,
 					w_full = true,
+					h = "$zeron.size.row",
 					items = "center",
-					gap = "$space.3",
-					px = Settings.inset(),
-					py = "$space.2",
+					gap = "$space.2",
+					px = "$space.2",
 					rounded = "$radius.md",
 					hover = { bg = "$hover" },
 					focus = control.ring,
 					on_click = toggle_done,
 					on_key = on_enter(toggle_done),
 					ui.div {
+						w = 16,
 						shrink = 0,
+						items = "center",
 						color = "$text.tertiary",
-						ui.show(function(): boolean
-							return show_done:get() == true
-						end, Icon { name = "alt-arrow-down", size = 14 }),
-						ui.show(function(): boolean
-							return show_done:get() ~= true
-						end, Icon { name = "alt-arrow-right", size = 14 }),
+						Icon { name = function(): any
+							return if show_done:get() == true then "alt-arrow-down" else "alt-arrow-right"
+						end, size = 14 },
 					},
 					ui.text {
 						function(): string
 							return zeron.s("home.done", { n = #chats_done:get() })
 						end,
-						text_size = "$font.size.sm",
+						text_size = "$font.size.md",
 						color = "$text.secondary",
 					},
 				}),
 				ui.show(function(): boolean
 					return show_done:get() == true and #chats_done:get() > 0
-				end, Settings.Each(chats_done, chat_group, { key = chat_key })),
+				end, card(ui.each(chats_done, chat_group, { key = chat_key, w_full = true }))),
 			})),
 			ui.column((function(): { any }
-				local out: { any } = { w_full = true }
+				local out: { any } = { w_full = true, gap = "$space.4" }
 				for _, cat in { "review", "failing", "changes", "ready", "waiting", "drafts" } do
 					local function list() return groups:get()[cat] end
 					table.insert(out, ui.show(function(): boolean
 						return #list() > 0
 					end, block(zeron.s(`home.inbox.{cat}`), function(): number
 						return #list()
-					end, rows_of(list, if cat == "review" then { who = true } else nil))))
+					end, rows_of(list, if cat == "review" then { asked = true } else nil))))
 				end
 				return out
 			end)()),
@@ -2079,13 +2103,13 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 				return loading:get()
 			end, ui.column {
 				w_full = true,
-				pb = "$space.6",
 				role = "status",
 				label = zeron.s("home.loading"),
-				git.card(nil, {
-					skeleton.Row { lead = 16, title = 260, line = 180, trail = 48 },
-					skeleton.Row { lead = 16, title = 200, line = 160, trail = 48 },
-					skeleton.Row { lead = 16, title = 240, line = 140, trail = 48 },
+				card(ui.column {
+					w_full = true,
+					skeleton.Row { lead = 16, title = 260, trail = 48 },
+					skeleton.Row { lead = 16, title = 200, trail = 48 },
+					skeleton.Row { lead = 16, title = 240, trail = 48 },
 				}),
 			}),
 			ui.show(unread, EmptyState {
@@ -2105,68 +2129,101 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			end, EmptyState { icon = "pull-request", title = zeron.s("home.empty_title"), body = zeron.s("home.empty_body"), size = "sm" }),
 		}
 
-		return ui.scroll {
+		local open_menu: any = nil
+		local menu_at = ui.ref()
+		local bar = ui.row {
+			id = "pr-review-bar",
 			w_full = true,
-			h_full = true,
-			ui.column { w_full = true, items = "center", px = "$space.6", pt = "$space.6", pb = "$space.8", ui.column {
-				w_full = true,
-				max_w = 760,
-				gap = "$space.6",
-				ui.row {
-					w_full = true,
-					items = "center",
-					gap = "$space.2",
-					Text { zeron.t("page.title"), style = "title", grow = 1 },
-					-- (With nothing listed, the page itself says so.)
-					Notice {
-						id = "pr-review-home-problem",
-						items = function(): { Notice.Item }
-							local why = refresh_failed:get()
-							return if why and not unread()
-								then { { tone = "warning", title = zeron.s("home.failed"), body = why, action = { label = zeron.s("viewer.try_again"), on_click = refresh } } }
-								else {}
-						end,
-						eager = function(): boolean
-							return pressed ~= nil
-						end,
-						since = function(): number?
-							return pressed
-						end,
-					},
-					ui.text {
-						function(): string
-							local me = auth.who()
-							return if me then zeron.s("home.signed_in", { login = me.login }) else ""
-						end,
-						literal = true,
-						text_size = "$font.size.sm",
-						color = "$text.tertiary",
-						pr = "$space.1",
-					},
-					IconButton {
-						icon = "refresh",
-						label = zeron.s("home.refresh"),
-						size = "sm",
-						tone = "quiet",
-						disabled = function(): boolean
-							return asking:get() > 0
-						end,
-						on_click = refresh,
-					},
-					IconButton {
-						icon = "settings",
-						label = zeron.s("settings.title"),
-						size = "sm",
-						tone = "quiet",
-						lit = function(): boolean
-							return settings_open:get()
-						end,
-						on_click = function()
-							settings_open:set(not settings_open:peek())
-						end,
-					},
-					Button { zeron.t("home.sign_out"), tone = "ghost", size = "sm", on_click = auth.sign_out },
+			h = "$zeron.size.bar",
+			shrink = 0,
+			pl = "$space.4",
+			pr = "$space.2",
+			gap = "$space.2",
+			items = "center",
+			border_sides = { 0, 0, 1, 0 },
+			border_color = "$border",
+			ui.text { zeron.t("page.title"), shrink = 0, text_size = "$font.size.lg", weight = "$font.weight.semibold", color = "$text.primary" },
+			ui.text {
+				function(): string
+					local me = auth.who()
+					return if me then zeron.s("home.signed_in", { login = me.login, n = #visible_repos:get() }) else ""
+				end,
+				literal = true,
+				truncate = true,
+				min_w = 0,
+				grow = 1,
+				text_size = "$font.size.sm",
+				color = "$text.tertiary",
+			},
+			-- (With nothing listed, the page itself says so.)
+			Notice {
+				id = "pr-review-home-problem",
+				items = function(): { Notice.Item }
+					local why = refresh_failed:get()
+					return if why and not unread()
+						then { { tone = "warning", title = zeron.s("home.failed"), body = why, action = { label = zeron.s("viewer.try_again"), on_click = refresh } } }
+						else {}
+				end,
+				eager = function(): boolean
+					return pressed ~= nil
+				end,
+				since = function(): number?
+					return pressed
+				end,
+			},
+			IconButton {
+				icon = "refresh",
+				label = zeron.s("home.refresh"),
+				size = "sm",
+				tone = "quiet",
+				disabled = function(): boolean
+					return asking:get() > 0
+				end,
+				on_click = refresh,
+			},
+			IconButton {
+				icon = "settings",
+				label = zeron.s("settings.title"),
+				size = "sm",
+				tone = "quiet",
+				lit = function(): boolean
+					return settings_open:get()
+				end,
+				on_click = function()
+					settings_open:set(not settings_open:peek())
+				end,
+			},
+			ContextMenu {
+				hook = function(open: any)
+					open_menu = open
+				end,
+				items = function(): { any }
+					return { { label = zeron.s("home.sign_out"), on_select = auth.sign_out } }
+				end,
+				IconButton {
+					ref = menu_at,
+					icon = "more-horizontal",
+					label = zeron.s("home.more"),
+					size = "sm",
+					tone = "quiet",
+					on_click = function()
+						local el = menu_at:peek()
+						if open_menu and el and el.x and el.y then
+							open_menu(el.x, el.y + (el.height or 24) + 4)
+						end
+					end,
 				},
+			},
+		}
+
+		return ui.column { w_full = true, h_full = true, min_h = 0, bar, ui.scroll {
+			w_full = true,
+			grow = 1,
+			min_h = 0,
+			ui.column { w_full = true, items = "center", px = "$space.6", pt = "$space.5", pb = "$space.8", ui.column {
+				w_full = true,
+				max_w = 880,
+				gap = "$space.4",
 				ui.show(function(): boolean
 					return settings_open:get()
 				end, settings),
@@ -2177,7 +2234,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 						value = field,
 						placeholder = zeron.s("home.field_placeholder"),
 						name = zeron.s("home.field"),
-						size = "lg",
+						size = "md",
 						w_full = true,
 						on_commit = function()
 							commit()
@@ -2192,7 +2249,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					return query:get() == ""
 				end, lists),
 			} },
-		}
+		} }
 	end)
 
 	-- The page: signed out, the sign-in; else the pull request, or the home.

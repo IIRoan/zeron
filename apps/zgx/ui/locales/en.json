@@ -127,7 +127,6 @@
     "working": {
       "label": "Working",
       "sending": "Sending…",
-      "words": {},
       "waiting": "Waiting for you",
       "stop": "to stop"
     },
@@ -1193,6 +1192,19 @@
       "failed": "Failed",
       "stopped": "Stopped"
     },
+    "turn": {
+      "files": "{n, plural, one {1 file} other {# files}}",
+      "changed": "{n, plural, one {1 file changed} other {# files changed}}, {added} added, {removed} removed",
+      "review": "Review changes",
+      "stopped": "Interrupted",
+      "again": "Retry",
+      "fork": "Fork from here",
+      "limit": "Usage limit reached",
+      "resets": "resets {at}",
+      "failed": "The agent stopped with an error",
+      "other_account": "Use another account",
+      "actions": "Message actions"
+    },
     "tab_strip": {
       "actions": "Tab actions",
       "close": "Close tab",
@@ -1209,18 +1221,6 @@
         "running": "Running",
         "waiting": "Needs you"
       }
-    },
-    "turn": {
-      "files": "{n, plural, one {1 file} other {# files}}",
-      "changed": "{n, plural, one {1 file changed} other {# files changed}}, {added} added, {removed} removed",
-      "review": "Review changes",
-      "stopped": "Interrupted",
-      "again": "Retry",
-      "fork": "Fork from here",
-      "limit": "Usage limit reached",
-      "resets": "resets {at}",
-      "failed": "The agent stopped with an error",
-      "other_account": "Use another account"
     },
     "where": {
       "new_hint": "an isolated copy",

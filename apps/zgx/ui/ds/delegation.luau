@@ -31,7 +31,6 @@ export type Props = {
 
 local T = tree_line.TREE
 local ROW, HEADER, GLYPH = T.row, T.header, T.glyph
-local PRESS = T.tip
 local FOLDED = ui.state("delegation_folded", {} :: { [string]: boolean })
 local FOLD = 200
 local ENTER: any = { opacity = { 0, 1 }, y = { -6, 0 }, duration = 360, ease = "outExpo" }
@@ -84,16 +83,14 @@ local function mark(now: () -> Row): Node
 	}
 end
 
-local function row(now: () -> Row, below: () -> boolean, on_open: ((chat: string, title: string) -> ())?): Node
+local function row(now: () -> Row, on_open: ((chat: string, title: string) -> ())?): Node
 	local r = now()
 	local opens = r.chat ~= nil and on_open ~= nil
 	local inside: { [any]: any } = {
-		ml = ui.raw(PRESS, "past the tree's branch"),
-		grow = 1,
+		w_full = true,
 		min_w = 0,
 		h = ROW,
-		pl = ui.raw(T.glyph_left - PRESS, "its mark where a tool's glyph is"),
-		pr = "$space.2",
+		px = "$space.2",
 		gap = "$space.2",
 		items = "center",
 		rounded = "$radius.md",
@@ -108,7 +105,7 @@ local function row(now: () -> Row, below: () -> boolean, on_open: ((chat: string
 			literal = true,
 			shrink = 1,
 			min_w = 48,
-			text_size = "$font.size.sm",
+			text_size = "$font.size.md",
 			color = function(): string
 				local s = now().state
 				return if s == "stopped" or s == "gone" then "$text.secondary" else "$text.primary"
@@ -143,6 +140,7 @@ local function row(now: () -> Row, below: () -> boolean, on_open: ((chat: string
 				grow = 1,
 				basis = 0,
 				min_w = ui.raw(64, "a word or two of it, beside the longest name"),
+				font = "$font.mono",
 				text_size = "$font.size.sm",
 				color = "$text.tertiary",
 			}
@@ -163,24 +161,7 @@ local function row(now: () -> Row, below: () -> boolean, on_open: ((chat: string
 			end
 		end
 	end
-	return ui.row {
-		w_full = true,
-		relative = true,
-		h = ROW,
-		items = "center",
-		ui.canvas {
-			absolute = true,
-			left = 0,
-			top = 0,
-			bottom = 0,
-			w = T.tip + 1,
-			pointer_events = "none",
-			draw = function(c, _, h)
-				c:fill(tree_line.branch { x = T.trunk, mid = ROW / 2, tip = T.tip, h = h, bend = T.bend, on = below() }, "$zeron.tree")
-			end,
-		},
-		if opens then ui.button(inside) else ui.row(inside),
-	}
+	return if opens then ui.button(inside) else ui.row(inside)
 end
 
 M.Delegation = ui.component(function(props: Props): Node
@@ -217,19 +198,26 @@ M.Delegation = ui.component(function(props: Props): Node
 		hook = props.hook,
 		class = props.class,
 		w_full = true,
+		p = ui.raw(3, "four from the outer edge, its hairline counted"),
+		rounded = "$radius.xl",
+		border = 1,
+		border_color = "$border",
+		bg = "$surface.raised",
 		ui.button {
 			label = line,
 			expanded = open,
 			selectable = false,
 			h = HEADER,
-			p = 0,
+			px = "$space.2",
+			gap = "$space.2",
 			w_full = true,
 			items = "center",
+			rounded = "$radius.md",
 			bg = "#00000000",
-			color = "$text.secondary",
-			hover = { color = "$text.primary", bg = "#00000000" },
-			active = { bg = "#00000000" },
-			focus = { border = 0 },
+			color = "$text.primary",
+			hover = { bg = "$hover" },
+			active = { bg = "$pressed" },
+			focus = control.ring,
 			cursor = "pointer",
 			on_click = function()
 				local all = table.clone(FOLDED:peek())
@@ -238,7 +226,11 @@ M.Delegation = ui.component(function(props: Props): Node
 			end,
 			on_press = function() end,
 			on_release = function() end,
-			FadeText { line, roll = true, glide = false, grow = 1, text_size = "$font.size.sm" },
+			Icon { name = "side-chat", size = GLYPH, color = "$text.tertiary" },
+			FadeText { line, roll = true, glide = false, grow = 1, text_size = "$font.size.md" },
+			ui.div { shrink = 0, color = "$text.tertiary", Icon { name = function(): Icon.Name
+				return if open:get() then "alt-arrow-down" else "alt-arrow-right"
+			end, size = 14 } },
 		},
 		ui.column {
 			w_full = true,
@@ -258,9 +250,7 @@ M.Delegation = ui.component(function(props: Props): Node
 						local function now(): Row
 							return rows:get()[i] or r
 						end
-						return row(now, function(): boolean
-							return i < count:get()
-						end, props.on_open)
+						return row(now, props.on_open)
 					end, {
 						key = function(r: Row): string
 							return `{r.id}:{r.chat or ""}`

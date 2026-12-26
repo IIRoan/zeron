@@ -137,7 +137,7 @@ local ROW_ESTIMATE: any = {
 							work = { height = 36 },
 							error = { height = 54 },
 							display_failed = { height = 36 },
-							delegated = { height = 82 },
+							delegated = { height = 100 },
 						},
 						default = { height = 320 },
 					},
@@ -566,6 +566,8 @@ type View = {
 	ask: Ask.View?,
 	turn: Turn.Actions?,
 	is_last: (() -> boolean)?,
+	-- No reply comes after it: an open ask is its own.
+	newest: (() -> boolean)?,
 	begins: (() -> boolean)?,
 	agent: (() -> Turn.Agent?)?,
 }
@@ -656,7 +658,7 @@ local function guess_block(b: Block): number
 	elseif b.kind == "tools" or b.kind == "work" then
 		return if b.live then 28 * math.max(1, #(b.tools or {})) else 28
 	elseif b.kind == "delegated" then
-		return tree_line.TREE.header + tree_line.TREE.row * #(b.tasks or {})
+		return 8 + tree_line.TREE.header + tree_line.TREE.row * #(b.tasks or {})
 	end
 	return 240
 end
@@ -1159,7 +1161,7 @@ local function reply(
 	end
 	-- An ask whose step isn't one of the rows shown stands at the turn's foot.
 	local function orphan_ask(): boolean
-		local a = if view and view.ask and now().streaming then view.ask.ask() else nil
+		local a = if view and view.ask and view.newest and view.newest() then view.ask.ask() else nil
 		if not a then
 			return false
 		end
@@ -2224,6 +2226,15 @@ local function Transcript(props: Props): Node
 			local before = if i > 1 then messages:at(i - 1) else nil
 			return before == nil or before.role ~= "assistant"
 		end
+		local function newest(): boolean
+			for i = index:get() + 1, count:get() do
+				local after = messages:at(i)
+				if after and after.role == "assistant" then
+					return false
+				end
+			end
+			return true
+		end
 		local agent = if props.turn and props.turn.agent
 			then function(): Turn.Agent?
 				local whose = Turn.before_switch(messages, index:get())
@@ -2332,6 +2343,7 @@ local function Transcript(props: Props): Node
 						ask = props.ask,
 						turn = props.turn,
 						is_last = last,
+						newest = newest,
 						begins = begins,
 						agent = agent,
 						turn_state = props.turn_state, view = list, offset = offset, at_end = at_end, row = outer, pictures = props.pictures, shown_pictures = props.sent_pictures, open = props.open_link, link_menu = props.link_menu, link_chip = props.link_chip, open_subagent = props.on_open_subagent, chat_of = props.chat_of, open_chat = props.open_sender, find = find_for }),

@@ -1026,4 +1026,5 @@ return {
 	["ds.turn.resets"] = "resets {at}",
 	["ds.turn.failed"] = "The agent stopped with an error",
 	["ds.turn.other_account"] = "Use another account",
+	["ds.turn.actions"] = "Message actions",
 } :: { [string]: string }

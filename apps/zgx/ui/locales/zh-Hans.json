@@ -127,7 +127,6 @@
     "working": {
       "label": "运行中",
       "sending": "正在发送…",
-      "words": {},
       "waiting": "等待你回应",
       "stop": "停止"
     },
@@ -1193,6 +1192,19 @@
       "failed": "失败",
       "stopped": "已停止"
     },
+    "turn": {
+      "files": "{n, plural, other {# 个文件}}",
+      "changed": "{n, plural, other {更改了 # 个文件}}，新增 {added} 行，删除 {removed} 行",
+      "review": "查看更改",
+      "stopped": "已中断",
+      "again": "重试",
+      "fork": "从这里分叉",
+      "limit": "已达到用量上限",
+      "resets": "{at} 重置",
+      "failed": "智能体因错误而停止",
+      "other_account": "使用其他账户",
+      "actions": "消息操作"
+    },
     "tab_strip": {
       "actions": "标签页操作",
       "close": "关闭标签页",
@@ -1209,18 +1221,6 @@
         "running": "运行中",
         "waiting": "需要你处理"
       }
-    },
-    "turn": {
-      "files": "{n, plural, other {# 个文件}}",
-      "changed": "{n, plural, other {更改了 # 个文件}}，新增 {added} 行，删除 {removed} 行",
-      "review": "查看更改",
-      "stopped": "已中断",
-      "again": "重试",
-      "fork": "从这里分叉",
-      "limit": "已达到用量上限",
-      "resets": "{at} 重置",
-      "failed": "智能体因错误而停止",
-      "other_account": "使用其他账户"
     },
     "where": {
       "new_hint": "隔离副本",
