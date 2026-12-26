@@ -361,6 +361,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 	local project = ui.state(`chat_lane_project_{chat}`, nil :: string?)
 	local device = ui.state(`chat_lane_device_{chat}`, nil :: string?)
 	local checkout = ui.state(`chat_lane_checkout_{chat}`, nil :: string?)
+	local existing = ui.state(`chat_lane_existing_{chat}`, nil :: string?)
 	local fast = ui.state(`chat_lane_fast_{chat}`, false)
 	local options = ui.state(`chat_lane_options_{chat}`, nil :: { [string]: any }?)
 	local plan = ui.state(`chat_lane_plan_{chat}`, false)
@@ -368,6 +369,14 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 	local seed = ui.state(`chat_lane_place_{chat}`, nil :: { [string]: any }?)
 	local function unsent(): boolean
 		return lanes.unsent:get()[chat] ~= nil
+	end
+	local function project_path(id: string): string?
+		for _, p in sessions.projects:peek() do
+			if p.id == id then
+				return p.path
+			end
+		end
+		return nil
 	end
 	local function parent_of(): (any?, any?)
 		local parent = lanes.unsent:get()[chat]
@@ -458,7 +467,9 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		local place = {
 			project = row.project or Where.NO_PROJECT,
 			device = row.device,
-			checkout = "local",
+			-- Beside its parent: in the same worktree, when that's where it is.
+			checkout = if row.cwd and row.project and row.cwd ~= project_path(row.project) then "existing" else "local",
+			existing = row.cwd,
 			branch = row.branch,
 		}
 		local at = lanes.starts:peek()[chat]
@@ -468,6 +479,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		project:set(start_project)
 		device:set(start_device)
 		checkout:set(place.checkout)
+		existing:set(if moved then nil else place.existing)
 		branch:set(if moved then nil else place.branch)
 		seed:set(place)
 	end)
@@ -475,6 +487,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		device = device,
 		project = project,
 		checkout = checkout,
+		existing = existing,
 		branch = branch,
 		active = unsent,
 		slot = `lane.{chat}`,
@@ -506,7 +519,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 			local p = project_row(project:get())
 			return {
 				name = branch:get(),
-				worktree = checkout:get() == "worktree",
+				worktree = checkout:get() ~= "local",
 				project = if p then p.name else nil,
 				hue = if p then (route.look(p.id) or { hue = route.hue(p.id) }).hue else nil,
 				src = if p then (route.look(p.id) or {}).src else nil,
@@ -550,6 +563,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 			and project:peek() == was.project
 			and device:peek() == was.device
 			and checkout:peek() == was.checkout
+			and (was.checkout ~= "existing" or existing:peek() == was.existing)
 			and branch:peek() == was.branch
 		then
 			return nil
@@ -817,6 +831,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		branch = branch,
 		branches = where.branches,
 		branches_empty = where.branches_empty,
+		work = where.work,
 		branch_fixed = branch_fixed,
 		on_new_project = function()
 			local add: any = boundary.load("@app/screens/shell/add_project")

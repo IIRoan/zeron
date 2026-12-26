@@ -125,7 +125,9 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
         function w.save()
             local key=w.selected:peek();local value=w.drafts:peek()[key];if not value or w.busy:peek() then return end
             if w.invalid:peek()[key] then w.refuse(w.invalid:peek()[key]);return end
-            local p=params(key);p.settings=value.settings
+            local p=params(key);p.settings=table.clone(value.settings)
+            -- (Saved by the page's own rows since this was read: left as they are.)
+            p.settings.renameFromTitle,p.settings.onLastArchive,p.settings.newChatsIn=nil,nil,nil
             if key=="" then p.databases=value.databases end
             w.busy:set(true);m.saving:set(true);w.error:set("")
             call("SaveWorktreeSettings",p):after(function()

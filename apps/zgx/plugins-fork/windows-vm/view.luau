@@ -14,6 +14,7 @@ local Status = require("@ds/status")
 local control = require("@ds/control")
 local Project = require("./fork_project")
 local Notice = require("./fork_notice")
+local Chrome = require("@ds/pane")
 
 local STATES = {
 	none = { "Not connected", "neutral" },
@@ -23,7 +24,7 @@ local STATES = {
 	stopped = { "Stopped", "neutral" },
 	unavailable = { "Unavailable", "neutral" },
 }
-local LEVEL_INK = { normal = "$success", warning = "$warning", critical = "$danger" }
+local LEVEL_INK = { normal = "$accent", warning = "$warning", critical = "$danger" }
 
 return function(zeron: any, Model: any)
 	local function Section(title: string, ...: Node?): Node
@@ -31,9 +32,9 @@ return function(zeron: any, Model: any)
 			w_full = true,
 			gap = "$space.2",
 			p = "$space.3",
-			rounded = "$radius.lg",
+			rounded = "$radius.xl",
 			border = 1,
-			border_color = "$border.subtle",
+			border_color = "$border",
 			ui.text { title, weight = "$font.weight.medium", text_size = "$font.size.sm" },
 			...,
 		}
@@ -41,30 +42,21 @@ return function(zeron: any, Model: any)
 
 	-- A meter: what, how full (0-100), and the numbers behind it.
 	local function Meter(label: string, read: () -> (number?, string)): Node
-		return ui.column {
-			grow = 1,
-			basis = 0,
-			gap = "$space.1",
-			ui.row {
-				w_full = true,
-				ui.text { label, grow = 1, color = "$text.tertiary", text_size = "$font.size.xs" },
-				ui.text {
-					function()
-						local _, detail = read()
-						return detail
-					end,
-					text_size = "$font.size.xs",
-					tabular = true,
-				},
-			},
+		return ui.row {
+			w_full = true,
+			h = "$zeron.size.row",
+			gap = "$space.3",
+			items = "center",
+			ui.text { label, w = 112, shrink = 0, color = "$text.tertiary", text_size = "$font.size.md" },
 			ui.div {
-				w_full = true,
-				h = 4,
-				rounded = 2,
-				bg = "$border.subtle",
+				grow = 1,
+				h = 6,
+				rounded = "$radius.full",
+				overflow = "hidden",
+				bg = "$hover",
 				ui.div {
 					h_full = true,
-					rounded = 2,
+					rounded = "$radius.full",
 					w = function()
 						local percent = read()
 						return `{math.clamp(percent or 0, 0, 100)}%`
@@ -74,6 +66,17 @@ return function(zeron: any, Model: any)
 						return LEVEL_INK[Model.level(percent or 0)]
 					end,
 				},
+			},
+			ui.text {
+				function()
+					local _, detail = read()
+					return detail
+				end,
+				min_w = 72,
+				shrink = 0,
+				align = "end",
+				text_size = "$font.size.sm",
+				tabular = true,
 			},
 		}
 	end
@@ -114,7 +117,7 @@ return function(zeron: any, Model: any)
 						return if n == 0 then "None" else tostring(n)
 					end,
 					color = "$text.tertiary",
-					text_size = "$font.size.xs",
+					text_size = "$font.size.sm",
 				},
 			},
 			fm.show(open, ui.column {
@@ -126,7 +129,7 @@ return function(zeron: any, Model: any)
 						return table.concat(p.items(), "\n")
 					end,
 					font = "$font.mono",
-					text_size = "$font.size.xs",
+					text_size = "$font.size.sm",
 					wrap = true,
 					selectable = true,
 					color = "$text.secondary",
@@ -292,7 +295,7 @@ return function(zeron: any, Model: any)
 			return ui.column {
 				w_full = true,
 				gap = "$space.1",
-				ui.text { title, color = "$text.tertiary", text_size = "$font.size.xs" },
+				ui.text { title, color = "$text.tertiary", text_size = "$font.size.sm" },
 				ui.presence(function()
 					return zeron.ports.format(list())
 				end, function(text: string): Node
@@ -312,9 +315,8 @@ return function(zeron: any, Model: any)
 			return ui.column {
 				w_full = true,
 				gap = "$space.3",
-				ui.row {
+				ui.column {
 					w_full = true,
-					gap = "$space.3",
 					Meter("CPU", function()
 						local h = health()
 						local load = h.cpuLoadPercent
@@ -469,7 +471,7 @@ return function(zeron: any, Model: any)
 								-- (As printed: a `{` in JSON or PowerShell isn't a template.)
 								literal = true,
 								font = "$font.mono",
-								text_size = "$font.size.xs",
+								text_size = "$font.size.sm",
 								wrap = true,
 								selectable = true,
 							},
@@ -509,7 +511,7 @@ return function(zeron: any, Model: any)
 						end,
 						grow = 1,
 						color = "$text.tertiary",
-						text_size = "$font.size.xs",
+						text_size = "$font.size.sm",
 					},
 					IconButton { icon = "refresh", label = "Read again", size = "sm", disabled = m.reading, on_click = m.diagnose },
 				},
@@ -533,55 +535,52 @@ return function(zeron: any, Model: any)
 			)
 		end
 
-		return ui.scroll {
+		return ui.column {
 			ref = box,
 			w_full = true,
 			h_full = true,
+			min_h = 0,
+			Chrome.Toolbar {
+				ui.presence(function()
+					return if unread() then "unavailable" else m.state()
+				end, function(state: string): Node
+					local look = (STATES :: any)[state] or STATES.unavailable
+					return Badge { look[1], tone = look[2], dot = true }
+				end, fm.swap()),
+				Chrome.Meta { meta },
+				Chrome.Space(),
+				Notice {
+					id = "windows-vm-problem",
+					items = function()
+						if unread() then
+							return {}
+						end
+						local out = Project.problem(m, "Couldn't finish in Windows", "Couldn't read the Windows VM")
+						table.insert(out, Model.tunnel_problem(m))
+						return out
+					end,
+					eager = m.asked,
+					since = function()
+						return m.began
+					end,
+				},
+				IconButton {
+					icon = "settings",
+					label = "Windows VM settings",
+					size = "sm",
+					on_click = function()
+						zeron.open { settings = `project:{m.context.project}` }
+					end,
+				},
+			},
+			ui.scroll {
+			w_full = true,
+			grow = 1,
+			min_h = 0,
 			ui.column {
 				w_full = true,
 				gap = "$space.4",
 				p = "$space.4",
-				ui.row {
-					w_full = true,
-					gap = "$space.2",
-					items = "center",
-					Icon { name = "monitor", size = 16, color = "$text.secondary" },
-					ui.column {
-						grow = 1,
-						gap = 0,
-						ui.text { "Windows VM", weight = "$font.weight.semibold" },
-						ui.text { meta, color = "$text.tertiary", text_size = "$font.size.xs" },
-					},
-					Notice {
-						id = "windows-vm-problem",
-						items = function()
-							if unread() then
-								return {}
-							end
-							local out = Project.problem(m, "Couldn't finish in Windows", "Couldn't read the Windows VM")
-							table.insert(out, Model.tunnel_problem(m))
-							return out
-						end,
-						eager = m.asked,
-						since = function()
-							return m.began
-						end,
-					},
-					ui.presence(function()
-						return if unread() then "unavailable" else m.state()
-					end, function(state: string): Node
-						local look = (STATES :: any)[state] or STATES.unavailable
-						return Badge { look[1], tone = look[2], dot = true }
-					end, fm.swap()),
-					IconButton {
-						icon = "settings",
-						label = "Windows VM settings",
-						size = "sm",
-						on_click = function()
-							zeron.open { settings = `project:{m.context.project}` }
-						end,
-					},
-				},
 				screen(),
 				fm.show(function()
 					local s = m.state()
@@ -593,7 +592,8 @@ return function(zeron: any, Model: any)
 				fm.show(function()
 					return m.state() == "running"
 				end, healthy()),
-				},
+			},
+			},
 		}
 	end)
 

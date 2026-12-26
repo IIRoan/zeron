@@ -735,6 +735,12 @@ pub struct WorktreeSpec {
     pub base: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_id: Option<String>,
+    /// The folder name shown before sending. Taken since: another is picked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The whole branch name, typed by the person. It is never renamed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 pub const LIVE_PLAN_TOOL_ID: &str = "acp-plan";
@@ -1412,6 +1418,8 @@ mod tests {
         assert!(json.get("worktree").is_none());
         let req = RunRequest {
             worktree: Some(WorktreeSpec {
+                name: None,
+                branch: None,
                 repo_path: "/repos/comet".into(),
                 base: "main".into(),
                 space_id: Some("space-1".into()),

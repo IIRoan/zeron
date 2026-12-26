@@ -52,6 +52,7 @@ mod tool_details;
 mod themes;
 mod transparency;
 mod visuals;
+mod worktrees;
 #[cfg(test)]
 mod audit_shots;
 #[cfg(test)]
@@ -723,6 +724,7 @@ fn script_host_at(cx: &mut WindowContext, path: PathBuf, entry: &str) -> ScriptH
         dictation::install(cx, &host);
         visuals::install(cx, &host);
         settings::install(cx, &host);
+        worktrees::install(&host);
         fonts::install(&host);
         about::install(cx, &host);
         links::install(&host);

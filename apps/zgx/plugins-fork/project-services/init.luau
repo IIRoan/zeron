@@ -25,11 +25,29 @@ local function handoff()
     if last==scope then return end
     last=scope;handing_off=true
     local m=Model.get(context)
-    local function settled(_error: any?)
-        handing_off=false
-        handoff()
+    -- Which app services ran elsewhere, asked before they move.
+    local before: any=nil
+    local function activate()
+        m.activate(function(err: any?)
+            handing_off=false
+            if before and not err then Model.moved(context):set(before) end
+            handoff()
+        end)
     end
-    m.activate(settled)
+    zeron.workbench("ListActiveProjectServices",context,{}):after(function(runs: any)
+        for _,run in runs or {} do
+            if not run.shared and run.checkoutPath~=context.scope.cwd then
+                before={from=if run.checkoutPath==context.root then "the main checkout" else string.match(run.checkoutPath,"([^/]+)/*$") or run.checkoutPath}
+            end
+        end
+        local settings=if before then zeron.workbench("GetWorktreeSettings",context,{}) else nil
+        if not settings then activate();return end
+        settings:after(function(snapshot: any)
+            -- (A group per worktree: nothing moves.)
+            if snapshot.defaults and snapshot.defaults.serviceMode=="parallel" then before=nil end
+            activate()
+        end,activate)
+    end,activate)
 end
 ui.effect(function()
     local route=zeron.read("route");local window=zeron.window()

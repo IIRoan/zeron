@@ -713,6 +713,7 @@ local function project_page(id: string): Node
 				w_full = true,
 				gap = "$space.6",
 				provide = { project = id },
+				require("@app/screens/worktrees/settings") { project = id },
 				ui.slot("linux-workbench.project-environment", { w_full = true, gap = "$space.6" }),
 				ui.slot("linux-workbench.project-settings", { w_full = true, gap = "$space.6" }),
 			},

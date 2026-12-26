@@ -4495,16 +4495,29 @@ impl Inner {
         prompt: &str,
         current: Option<&str>,
     ) -> Option<String> {
+        self.history_prompt(
+            doc,
+            harness_id,
+            prompt,
+            current,
+            "Your previous session could not be restored, so this turn is continuing in a fresh session. The earlier conversation is below as context; answer the final request as the direct continuation of that conversation. Tool calls listed below ran in the previous session — do not assume their state is still live.",
+        )
+    }
+
+    fn history_prompt(
+        &self,
+        doc: &SessionDoc,
+        harness_id: HarnessId,
+        prompt: &str,
+        current: Option<&str>,
+        intro: &str,
+    ) -> Option<String> {
         if native_command(prompt, harness_id) {
             return None;
         }
         let mut entries = doc.read_entries().unwrap_or_default();
         entries.retain(|entry| Some(entry.id.as_str()) != current);
-        format_history_prompt(
-            &entries,
-            prompt,
-            "Your previous session could not be restored, so this turn is continuing in a fresh session. The earlier conversation is below as context; answer the final request as the direct continuation of that conversation. Tool calls listed below ran in the previous session — do not assume their state is still live.",
-        )
+        format_history_prompt(&entries, prompt, intro)
     }
 }
 
@@ -6247,6 +6260,25 @@ async fn drive_run(
         resume_state
             .fork_history_sent
             .store(true, std::sync::atomic::Ordering::Release);
+    }
+    // Providers keep their sessions per folder, so a chat moved to another
+    // checkout starts a new one: the conversation goes along as words.
+    if !resume_state.idle
+        && request.resume.is_none()
+        && !carried_history
+        && inner
+            .owned_session(&chat_id)
+            .is_some_and(|known| !session_cwd_matches(&known.cwd, &request.cwd))
+        && let Some(prompt) = inner.history_prompt(
+            &doc,
+            harness_id,
+            &request.prompt,
+            Some(&resume_state.user_message_id),
+            "This conversation moved to another checkout of the project, the folder you are in now, so this turn is continuing in a fresh session. The earlier conversation is below as context; answer the final request as the direct continuation of that conversation. Tool calls listed below ran in the previous folder: files you changed there may not be changed here.",
+        )
+    {
+        request.prompt = prompt;
+        carried_history = true;
     }
     if !resume_state.idle && request.resume.is_some() && !carried_history {
         controls.turn.set_recovery_prompt(inner.recovery_history_prompt(

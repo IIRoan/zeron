@@ -142,6 +142,27 @@ const EDITABLE_WORKTREE_FIELDS: &[&str] = &[
     "serviceMode",
 ];
 
+/// What the app's settings page may change: an agent's fields, and the ones
+/// about the person's own chats.
+pub(super) fn app_editable(key: &str) -> bool {
+    EDITABLE_WORKTREE_FIELDS.contains(&key)
+        || matches!(key, "renameFromTitle" | "onLastArchive" | "newChatsIn")
+}
+
+/// `current` with only the named fields changed.
+pub(super) fn with_changes(
+    current: zeron_proto::WorktreeSettings,
+    changes: serde_json::Map<String, Value>,
+) -> Result<zeron_proto::WorktreeSettings, crate::EngineError> {
+    let mut value =
+        serde_json::to_value(current).map_err(|e| crate::EngineError::Other(e.to_string()))?;
+    for (key, change) in changes {
+        value[key.as_str()] = change;
+    }
+    serde_json::from_value(value)
+        .map_err(|e| crate::EngineError::Other(format!("Invalid worktree settings: {e}")))
+}
+
 impl EngineRpc {
     pub(super) fn chat_services_params(
         &self,
@@ -550,6 +571,8 @@ impl EngineRpc {
             branch,
             space_id: Some(space_id),
             temporary,
+            name: None,
+            new_branch: None,
         })
     }
 
@@ -644,14 +667,7 @@ impl EngineRpc {
                         if reset {
                             return Ok(None);
                         }
-                        let mut value = serde_json::to_value(current)
-                            .map_err(|e| crate::EngineError::Other(e.to_string()))?;
-                        for (key, change) in changes {
-                            value[key.as_str()] = change;
-                        }
-                        serde_json::from_value(value).map(Some).map_err(|e| {
-                            crate::EngineError::Other(format!("Invalid worktree settings: {e}"))
-                        })
+                        with_changes(current, changes).map(Some)
                     },
                 )
                 .await

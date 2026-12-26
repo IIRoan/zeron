@@ -62,6 +62,8 @@ export type Request = {
 	fresh: boolean?,
 	cwd: string?,
 	worktree: boolean?,
+	worktree_name: string?,
+	worktree_branch: string?,
 	message_id: string?,
 }
 

@@ -44,6 +44,25 @@ pub enum WorktreeServiceMode {
     Parallel,
 }
 
+/// What happens to a worktree when its last open chat is archived.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorktreeArchiveChoice {
+    #[default]
+    Ask,
+    Keep,
+    Remove,
+}
+
+/// Where the project's new chats start unless told otherwise.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NewChatCheckout {
+    #[default]
+    Worktree,
+    Main,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct WorktreeSettings {
@@ -68,6 +87,14 @@ pub struct WorktreeSettings {
     pub commands_in_project: bool,
     pub command_timeout_seconds: u64,
     pub service_mode: WorktreeServiceMode,
+    /// Project-wide choices, kept in the project defaults only. None is what
+    /// an app that doesn't know them sends: the saved choice then stays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rename_from_title: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_last_archive: Option<WorktreeArchiveChoice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_chats_in: Option<NewChatCheckout>,
     /// A checkout's own app services: None inherits the project's, Some(empty)
     /// disables them. Project services and databases are stored only in the
     /// project service profile, so saving these settings never changes them.
@@ -92,6 +119,9 @@ impl Default for WorktreeSettings {
             commands_in_project: false,
             command_timeout_seconds: 900,
             service_mode: WorktreeServiceMode::FollowActive,
+            rename_from_title: None,
+            on_last_archive: None,
+            new_chats_in: None,
             services: None,
         }
     }
@@ -125,6 +155,9 @@ pub struct WorktreeEnvironmentEntry {
     pub has_overrides: bool,
     pub managed: bool,
     pub state: WorktreeSetupState,
+    /// The folder was deleted outside Zeron; its branch may still be there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,4 +180,103 @@ pub struct WorktreeSettingsSnapshot {
     /// or the project's.
     #[serde(default)]
     pub app_services: Vec<crate::ProjectTerminalService>,
+}
+
+/// One question or action about a project's checkouts (`ProjectWorktrees`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ProjectWorktreesOp {
+    /// A free name for a new worktree, or whether `name` is free. Nothing is
+    /// reserved: a name taken before the chat is sent falls back to another.
+    Propose {
+        #[serde(default)]
+        name: Option<String>,
+    },
+    List,
+    /// One checkout, with its changed files.
+    Status { path: String },
+    /// The folder's size on disk. Read when asked, never by itself.
+    Size { path: String },
+    /// Checks a missing worktree out again from its branch.
+    Restore { path: String, branch: String },
+    /// Merges the base branch into the worktree's.
+    Update { path: String },
+    /// Gives up a merge that stopped on conflicts.
+    Abort { path: String },
+    /// Updates the worktree's branch, then moves the base branch forward to it.
+    Merge {
+        path: String,
+        #[serde(default)]
+        push: bool,
+    },
+    PullRequest {
+        path: String,
+        title: String,
+        #[serde(default)]
+        body: String,
+        #[serde(default)]
+        draft: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeProposal {
+    pub name: String,
+    pub prefix: String,
+    pub folder: String,
+    pub base: String,
+    /// A folder or branch already uses the name that was asked about.
+    pub taken: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeOverview {
+    pub path: String,
+    pub name: String,
+    pub branch: String,
+    /// The project's own folder.
+    pub main: bool,
+    pub managed: bool,
+    pub missing: bool,
+    pub state: WorktreeSetupState,
+    /// The branch finished work goes into; ahead and behind compare with it.
+    pub base: String,
+    pub ahead: u32,
+    pub behind: u32,
+    pub upstream: Option<String>,
+    pub upstream_ahead: u32,
+    pub upstream_behind: u32,
+    /// Uncommitted files, untracked ones included.
+    pub changes: u32,
+    pub conflicts: u32,
+    /// Commits on no remote and not in the base branch.
+    pub unpushed: u32,
+    /// It had commits of its own and the base branch has them all.
+    pub merged: bool,
+    /// The last commit, in Unix seconds.
+    pub committed_at: Option<i64>,
+    /// The first changed files; only `Status` fills these.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    /// Why Git couldn't read this checkout. Its counts are unknown, not zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum WorktreeFinish {
+    Updated { base: String },
+    Merged {
+        base: String,
+        pushed: bool,
+        commits: u32,
+        /// The merge is done; only the push that was asked for isn't.
+        push_error: Option<String>,
+    },
+    /// Stopped in the worktree, mid-merge. The base branch is untouched.
+    Conflicts { base: String, files: Vec<String> },
+    PullRequest { url: String },
 }
