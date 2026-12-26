@@ -13,6 +13,7 @@ local motion = require("@self/motion")
 local ContextMenu = require("@self/context_menu")
 local locale = require("@self/locale")
 local Kbd = require("@self/kbd")
+local control = require("@self/control")
 
 local M = {}
 
@@ -519,7 +520,11 @@ function M.Section(props: SectionProps): Node
 	end
 	local row: { [any]: any } = {
 		id = props.id,
-		label = props.title,
+		-- (Folded, its count with it: what's put away.)
+		label = function(): string
+			local name = control.text(props.title :: any) or ""
+			return if foldable and props.count and not (open :: () -> boolean)() then `{name} {props.count()}` else name
+		end,
 		h = M.TITLE,
 		pl = "$space.2",
 		pr = if trail then "$space.1" else "$space.2",

@@ -357,32 +357,39 @@ return function(props: { width: () -> number }): Node
 	local branch_chip = shows(function(): boolean
 		return (head:get().branch or "") ~= ""
 	end, function(): Node
-		return chip {
-			id = "page-branch",
-			label = function(): string
-				return head:get().branch or ""
-			end,
-			tooltip = if head:peek().kind == "session" then locale.s("shell.header.branch_tip") else nil,
-			disabled = function(): boolean
-				return head:get().kind ~= "session" or not rail.enabled("zeron-git")
-			end,
-			on_click = function()
-				rail.run("git")
-			end,
-			ds.Icon { name = "git-branch", size = 16 },
-			ui.text {
-				function(): string
-					return head:get().branch or ""
+		local function name(): string
+			return head:get().branch or ""
+		end
+		local function inside(): (Node, Node)
+			return ds.Icon { name = "git-branch", size = 16 },
+				ui.text {
+					name,
+					literal = true,
+					truncate = true,
+					max_w = function(): number
+						return if full() then 240 else 100
+					end,
+					text_size = "$font.size.sm",
+					font = "$font.mono",
+				}
+		end
+		-- (A new chat has no checkout yet: its branch is only said.)
+		return ui.presence(function(): string
+			return if head:get().kind == "session" and rail.enabled("zeron-git") then "opens" else "says"
+		end, function(kind: string): Node
+			if kind == "says" then
+				return ui.row { id = "page-branch", px = "$zeron.space.tight", gap = "$zeron.space.tight", items = "center", color = "$text.secondary", inside() }
+			end
+			return chip {
+				id = "page-branch",
+				label = name,
+				tooltip = locale.s("shell.header.branch_tip"),
+				on_click = function()
+					rail.run("git")
 				end,
-				literal = true,
-				truncate = true,
-				max_w = function(): number
-					return if full() then 240 else 100
-				end,
-				text_size = "$font.size.sm",
-				font = "$font.mono",
-			},
-		}
+				inside(),
+			}
+		end, { shrink = 0 })
 	end)
 	local agent_chip = shows(function(): boolean
 		local h = head:get()

@@ -3062,7 +3062,8 @@ return ui.component(function(props: Props): Node
 		return ui.row {
 			class = "section-header",
 			label = function(): string
-				return sec_now().name
+				local sec, n = now()
+				return if open() then sec.name else `{sec.name} {n}`
 			end,
 			w_full = true,
 			h = TITLE,
