@@ -4596,6 +4596,11 @@
     "set_archive": "归档工作树的最后一个对话时",
     "set_ask": "询问",
     "set_now": "现有工作树",
-    "set_now_count": "{n, plural, other {# 个工作树}}{idle, plural, =0 {} other {，# 个没有打开的对话}}"
+    "set_now_count": "{n, plural, other {# 个工作树}}{idle, plural, =0 {} other {，# 个没有打开的对话}}",
+    "head_checkout": "检出 · 分支",
+    "head_sync": "同步",
+    "head_changes": "±",
+    "head_size": "大小",
+    "head_used": "使用"
   }
 }

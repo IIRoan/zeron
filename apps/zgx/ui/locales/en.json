@@ -4596,6 +4596,11 @@
     "set_archive": "When a worktree's last chat is archived",
     "set_ask": "Ask",
     "set_now": "Worktrees now",
-    "set_now_count": "{n, plural, one {# worktree} other {# worktrees}}{idle, plural, =0 {} other {, # without an open chat}}"
+    "set_now_count": "{n, plural, one {# worktree} other {# worktrees}}{idle, plural, =0 {} other {, # without an open chat}}",
+    "head_checkout": "Checkout · branch",
+    "head_sync": "Sync",
+    "head_changes": "±",
+    "head_size": "Size",
+    "head_used": "Used"
   }
 }

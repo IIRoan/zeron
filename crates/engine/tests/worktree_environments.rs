@@ -3307,7 +3307,7 @@ async fn a_new_worktree_takes_the_name_and_branch_that_were_shown() {
     let create = async |name: &str, branch: Option<&str>| {
         client.call(zeron_rpc::methods::CREATE_WORKTREE, serde_json::json!({
             "repoPath": f.root, "branch": taken.branch, "name": name, "newBranch": branch,
-        })).await.map(|made| made["worktree"].clone())
+        })).await
     };
     let made = create("quiet-harbour", Some("fix/tides")).await.unwrap();
     assert_eq!((made["name"].as_str(), made["branch"].as_str()), (Some("quiet-harbour"), Some("fix/tides")));

@@ -152,7 +152,7 @@ end
 local function draw(props: Props): Node
 	local frame: { [any]: any } = {
 		id = props.id,
-		role = if props.label then "region" else nil,
+		role = if props.label then "group" else nil,
 		label = props.label,
 		w_full = true,
 		h_full = true,

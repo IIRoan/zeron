@@ -145,7 +145,7 @@ local function watch(chat: string, message: string, p: sessions.Project, path: s
 			end
 			data.call(p.device, "GetWorktreeSetupLog", { spaceId = p.id, checkoutPath = path }, function(log: any)
 				update(chat, function(c)
-					c.log = if type(log) == "string" then log else (if type(log) == "table" then log.text or log.log else nil) or ""
+					c.log = if type(log) == "string" then log else (if type(log) == "table" then log.output else nil) or ""
 				end)
 			end)
 			update(chat, function(c)
@@ -312,7 +312,7 @@ local Panel = ui.component(function(props: { chat: string }): Node
 		role = "group",
 		label = ui.t("worktrees.setup"),
 		w_full = true,
-		mt = "$space.4",
+		shrink = 0,
 		overflow = "hidden",
 		rounded = "$radius.xl",
 		border = 1,
@@ -333,11 +333,10 @@ local Panel = ui.component(function(props: { chat: string }): Node
 			rounded = 0,
 			bg = "#00000000",
 			cursor = "default",
-			disabled = function(): boolean
-				return phase() ~= "ready"
-			end,
 			on_click = function()
-				unfolded:toggle()
+				if phase() == "ready" then
+					unfolded:toggle()
+				end
 			end,
 			StatusGlyph {
 				kind = function(): any
@@ -489,7 +488,7 @@ function M.under(chat: () -> string?): (message: string) -> Node
 			if key == "" then
 				return ui.div {}
 			end
-			return Panel { chat = string.split(key, "|")[1] }
+			return ui.column { w_full = true, pt = "$space.4", Panel { chat = string.split(key, "|")[1] } }
 		end, { w_full = true })
 	end
 end

@@ -25,6 +25,9 @@ local checkouts = require("@app/screens/worktrees/pane")
 -- What gives way first as the page narrows: the model, then the project's
 -- name, a long branch and the agent's name; the title last.
 local MODEL_FROM, FULL_FROM = 600, 520
+-- With a checkout's name beside them, the project's and the branch's go
+-- sooner: the checkout's is the last to.
+local NAMES_FROM = 860
 
 type Head = {
 	kind: "session" | "home" | "plugin",
@@ -281,9 +284,14 @@ local function title(): Node
 end
 
 return function(props: { width: () -> number }): Node
+	route.header_says_where:set(true)
 	local function full(): boolean
 		local w = props.width()
 		return w <= 0 or w >= FULL_FROM
+	end
+	local function roomy(): boolean
+		local w = props.width()
+		return w <= 0 or w >= (if head:get().kind == "session" then NAMES_FROM else FULL_FROM)
 	end
 	local project_box, more_box = ui.ref(), ui.ref()
 	local function shows(what: () -> boolean, node: () -> Node): Node
@@ -329,7 +337,7 @@ return function(props: { width: () -> number }): Node
 					return if p then p.id else nil
 				end,
 			},
-			ui.show(full, ui.text {
+			ui.show(roomy, ui.text {
 				function(): string
 					local p = project:get()
 					return if p then p.name else ""
@@ -429,7 +437,7 @@ return function(props: { width: () -> number }): Node
 				literal = true,
 				truncate = true,
 				max_w = function(): number
-					return if full() then 240 else 100
+					return if roomy() then 240 else 100
 				end,
 				text_size = "$font.size.sm",
 				font = "$font.mono",

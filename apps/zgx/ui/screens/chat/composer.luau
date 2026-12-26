@@ -1182,6 +1182,11 @@ local function Composer(): Node
 			branches_empty = where.branches_empty,
 			work = where.work,
 			branch_fixed = branch_fixed,
+			-- (A Cloud chat's reach is still picked there.)
+			place_said = function(): boolean
+				local f = branch_fixed()
+				return route.header_says_where:get() and f ~= nil and f.project ~= nil and not f.cloud
+			end,
 			on_reach = function(r: string)
 				local s = open()
 				local machine = if s then cloud.session_for(s.id, (s :: any).device) else nil

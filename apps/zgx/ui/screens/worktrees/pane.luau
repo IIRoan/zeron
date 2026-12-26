@@ -114,6 +114,10 @@ local function cell(text: () -> string, w: number, ink: ((() -> string) | string
 	}
 end
 
+local function head(key: string, w: number): Node
+	return ui.text { t(key), w = w, shrink = 0, align = "end", text_size = "$font.size.sm", color = "$text.tertiary" }
+end
+
 local function clean_dialog(): Node
 	local function rows(): { Row }
 		local list = data.list(clean_project:get())
@@ -178,7 +182,7 @@ local function clean_dialog(): Node
 		ui.column {
 			w_full = true,
 			gap = "$space.1",
-			ui.each(rows, function(row: Row): Node
+			ui.each(ui.computed(rows), function(row: Row): Node
 				local safe = row.missing or (row.changes == 0 and row.conflicts == 0 and row.error == nil)
 				return ui.row {
 					w_full = true,
@@ -298,7 +302,7 @@ local function detail(p: sessions.Project, now: () -> Row): Node
 			ui.column {
 				grow = 1,
 				min_w = 0,
-				ui.each(chats, function(c: sessions.Chat): Node
+				ui.each(ui.computed(chats), function(c: sessions.Chat): Node
 					return ListRow {
 						h = "$zeron.size.row",
 						label = c.title,
@@ -469,9 +473,6 @@ local function checkout_row(p: sessions.Project, now: State<Row>, open: State<st
 					max_w = 180,
 					truncate = true,
 					text_size = "$font.size.md",
-					strikethrough = function(): boolean
-						return row().missing
-					end,
 					color = function(): string
 						return if row().missing then "$text.tertiary" else "$text.primary"
 					end,
@@ -599,7 +600,7 @@ local View = ui.component(function(props: { project: string }): Node
 		return n
 	end
 	local function rows(of: () -> { Row }): Node
-		return ui.each(of, function(_: Row, _i: number, now: State<Row>): Node
+		return ui.each(ui.computed(of), function(_: Row, _i: number, now: State<Row>): Node
 			return checkout_row(p, now, open, box)
 		end, { key = function(row: Row): string
 			return row.path
@@ -697,6 +698,22 @@ local View = ui.component(function(props: { project: string }): Node
 			body = function(): Node
 				return Pane.List {
 					id = "worktrees-list",
+					-- (What the columns are, over them.)
+					ui.show(function(): boolean
+						return (box.width or 0) >= 520
+					end, ui.row {
+						h = "$zeron.size.row",
+						pl = "$space.2",
+						pr = ui.raw(32, "the rows' own ⋯ and its gap"),
+						gap = "$space.2",
+						items = "center",
+						ui.text { t("head_checkout"), grow = 1, text_size = "$font.size.sm", color = "$text.tertiary" },
+						head("head_sync", 56),
+						head("head_changes", 28),
+						head("chats", 36),
+						head("head_size", 48),
+						head("head_used", 32),
+					}),
 					rows(used),
 					ui.show(function(): boolean
 						return #idle() > 0

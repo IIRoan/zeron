@@ -671,8 +671,10 @@ function M.bind(c: Choices)
 			return s == nil or s.defaults == nil or s.defaults.renameFromTitle ~= false
 		end,
 		folder = function(): string?
+			-- (Its end: which of the folders the project's go in, and its name.)
 			local now = proposal:get()
-			return if now then now.folder else nil
+			local tail = if now then string.match(now.folder, "[^/\\]+[/\\][^/\\]+$") else nil
+			return if tail then `…/{tail}` elseif now then now.folder else nil
 		end,
 		-- Another worktree's branch is taken as committed.
 		from_note = function(): string?
@@ -699,7 +701,7 @@ function M.bind(c: Choices)
 			local p = here()
 			if p then
 				Worktrees.refresh(p.id)
-				Worktrees.read_settings(p)
+				Worktrees.read_settings(p, true)
 			end
 		end,
 	}

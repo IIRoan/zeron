@@ -159,7 +159,9 @@ function M.archive(id: string, plain: () -> ())
 			end
 			ui.batch(function()
 				archiving:set(to)
-				archive_choice:set(if wanted == "remove" then "remove" else "keep")
+				-- (Keep, whatever the project's setting: this one has something
+				-- to lose, so removing it is picked on purpose.)
+				archive_choice:set("keep")
 				archive_always:set(false)
 				discard:set(false)
 				archive_open:set(true)
@@ -233,6 +235,7 @@ local function archive_dialog(): Node
 	end
 	return ds.Dialog {
 		open = archive_open,
+		size = "md",
 		icon = "archive-minimalistic",
 		title = function(): string
 			local now = at()
@@ -604,6 +607,7 @@ local function merge_dialog(): Node
 	end
 	return ds.Dialog {
 		open = merge_open,
+		size = "md",
 		icon = "git-merge",
 		title = function(): string
 			return s("merge_title", { name = name(), base = base() })
@@ -694,6 +698,7 @@ end
 local function pr_dialog(): Node
 	return ds.Dialog {
 		open = pr_open,
+		size = "md",
 		icon = "pull-request",
 		title = t("pr_title"),
 		hold = function(): boolean
@@ -753,6 +758,7 @@ end
 local function conflict_dialog(): Node
 	return ds.Dialog {
 		open = conflict_open,
+		size = "lg",
 		icon = "danger-triangle",
 		title = function(): string
 			local c = conflict:get()
@@ -835,7 +841,7 @@ local function move_entries(p: Project, path: string, chat: string): { any }
 			ds.toast.show { title = s("creating") }
 			data.call(p.device, "CreateWorktree", { spaceId = p.id, repoPath = p.path, branch = branch or "HEAD" }, function(made: any)
 				data.refresh(p.id)
-				move(chat, made.worktree.path, made.worktree.branch, made.worktree.name)
+				move(chat, made.path, made.branch, made.name)
 			end, function(why: string)
 				complain(s("couldnt_create_worktree"), why)
 			end)

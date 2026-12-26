@@ -81,6 +81,8 @@ export type Props = {
 	reach: State<string?>?,
 	reach_default: (() -> string?)?,
 	work: Where.Work?,
+	-- Said elsewhere already (the page's header): no line under the box.
+	place_said: (() -> boolean)?,
 	on_send: ((text: string) -> ())?,
 	on_stop: (() -> ())?,
 	on_escape: (() -> boolean)?,
@@ -1688,6 +1690,9 @@ return ui.component(function(props: Props): Node
 				left,
 				ui.row {
 					min_w = 0,
+					hidden = function(): boolean
+						return props.place_said ~= nil and props.place_said()
+					end,
 					if static
 						then ui.show(function(): boolean
 							return (fixed :: any)() ~= nil
