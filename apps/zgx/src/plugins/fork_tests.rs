@@ -966,7 +966,7 @@ local fake = {{
 }}
 -- (The app's own, @ds/tokens: without them a row has no height to click, a
 -- toolbar's button no size and a dialog no width.)
-ui.theme.tokens {{ zeron = {{ menu = {{ row = 28 }}, icon_button = {{ sm = 24 }}, dialog = {{ sm = 400 }} }} }}
+ui.theme.tokens {{ zeron = {{ size = {{ row = 28, two = 44, bar = 36, button = 28, button_sm = 24, icon = 16, dot = 6 }}, menu = {{ row = 28 }}, icon_button = {{ sm = 24 }}, dialog = {{ sm = 400 }} }} }}
 local zeron = require("./fork_sdk")(fake, "{plugin}")
 local Model = require("./model")(zeron)
 local shown
