@@ -1510,6 +1510,7 @@ fn a_divider_bounces_at_a_pane_s_least_and_double_clicked_evens_the_panes() {
         app.ui.dispatch_with_modifiers(InputEvent::PointerUp { x, y, button }, m);
     }
     app.ui.input.forget_clicks();
+    app.frame();
     let mid = width(&mut app, "a3");
     app.frames(40);
     let (a, b) = (width(&mut app, "a1"), width(&mut app, "a3"));
