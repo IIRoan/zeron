@@ -325,10 +325,10 @@ test("table: overflowing rows with unbreakable tokens and min-width headers size
 	for r = 0, 2 do
 		local cur = words(app, count, r, 1)
 		local next_row = words(app, count, r + 1, 1)
-		local expected = row_tallest(r) + 17
+		local expected = math.max(row_tallest(r) + 9, 27)
 		near(next_row.y - cur.y, expected)
 	end
 	local view = box(app, ".md-table")
 	local last = words(app, count, 3, 1)
-	near(view.y + view.h - (last.y + row_tallest(3)), 9)
+	near(view.y + view.h - (last.y + row_tallest(3)), 5)
 end)

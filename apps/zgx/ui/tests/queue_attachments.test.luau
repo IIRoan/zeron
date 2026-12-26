@@ -105,7 +105,7 @@ test("a queued message that doesn't go when steered says so", function()
 	settle(app)
 	expect(app:state("calls")).to_contain("queue:s1:send:q1")
 	expect(app:has('role:status >> "Your message didn\'t send"')).to_be(true)
-	expect(app:has('role:tab "Open Queued"')).to_be(true)
+	expect(app:has('role:tab "Fold Queued"')).to_be(true)
 	expect(app:error()).to_be(nil)
 end)
 

@@ -225,6 +225,7 @@ test("a message that didn't go says so above the side chat's composer, never ove
 		end
 	end
 	expect(shown).to_be(true)
+	app:frames(30)
 	expect(calls(app)).never.to_contain("toast:")
 	local said = y_of(app, '.side-chat-tab >> "Your message didn\'t send"') :: number
 	local box = y_of(app, '.side-chat-tab >> role:textbox') :: number

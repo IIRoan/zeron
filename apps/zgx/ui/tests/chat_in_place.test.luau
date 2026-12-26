@@ -500,7 +500,7 @@ test("a reply's tools group between its text, and a tool joins the open group in
 	open(app, "s5")
 	local order = {}
 	for line in app:tree("#transcript"):gmatch("[^\n]+") do
-		local what = line:match('text "(First I.ll)') or line:match('button "Worked · (ran 2 commands)')
+		local what = line:match('text "(First I.ll)') or line:match('button "Worked · read 1 file · (ran 2 commands)')
 			or line:match('text "(The second check)') or line:match('button "Working · (read 2 files)')
 		if what then
 			table.insert(order, what)
@@ -509,13 +509,13 @@ test("a reply's tools group between its text, and a tool joins the open group in
 	expect(table.concat(order, " | ")).to_be("First I'll | ran 2 commands | The second check | read 2 files")
 	expect(app:has('~"main.rs"')).to_be(true)
 	expect(app:has('~"git status"')).to_be(false)
-	local first = node(app, 'button "Worked · ran 2 commands')
+	local first = node(app, 'button "Worked · read 1 file · ran 2 commands')
 	local words = node(app, "The second check")
 	local open_group = node(app, 'button "Working · read 2 files')
 	app:command("group_grows")
 	settle(app)
 	expect(app:has('~"fold"')).to_be(true)
-	expect(`first @{node(app, 'button "Worked · ran 2 commands')}`).to_be(`first @{first}`)
+	expect(`first @{node(app, 'button "Worked · read 1 file · ran 2 commands')}`).to_be(`first @{first}`)
 	expect(`words @{node(app, "The second check")}`).to_be(`words @{words}`)
 	expect(`group @{node(app, 'button "Working · read 2 files')}`).to_be(`group @{open_group}`)
 end)
