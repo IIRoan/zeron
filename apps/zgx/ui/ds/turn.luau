@@ -11,7 +11,8 @@ local locale = require("@self/locale")
 local M = {}
 
 export type Agent = { name: string, mark: Mark.Name? }
-export type Changed = { files: number, added: number, removed: number }
+-- Lines only when every edit said its own.
+export type Changed = { files: number, added: number?, removed: number? }
 export type Said = {
 	copy: string?,
 	at: string?,
@@ -142,32 +143,6 @@ function M.Copy(props: { key: string, text: () -> string? }): Node
 	}
 end
 
--- What the steps' own counts add up to, for a host that doesn't say.
-local function counted(tools: { any }?): Changed?
-	local files: { [string]: boolean } = {}
-	local out = { files = 0, added = 0, removed = 0 }
-	local function count(path: string, added: number?, removed: number?)
-		if not files[path] then
-			files[path] = true
-			out.files += 1
-		end
-		out.added += added or 0
-		out.removed += removed or 0
-	end
-	for _, t in tools or {} do
-		if not t.failed and (t.kind == "edit" or t.kind == "write") and t.added ~= nil then
-			if t.stats and #t.stats > 0 then
-				for _, s in t.stats do
-					count(s.path, s.added, s.removed)
-				end
-			else
-				count(t.target or t.id, t.added, t.removed)
-			end
-		end
-	end
-	return if out.files > 0 then out else nil
-end
-
 local function dot(): Node
 	return ui.text { "·", literal = true, shrink = 0, color = "$text.tertiary", aria_hidden = true }
 end
@@ -175,7 +150,7 @@ end
 local function Summary(props: { message: string, changed: () -> Changed?, now: () -> Said, actions: Actions }): Node
 	local actions = props.actions
 	local function c(): Changed
-		return props.changed() or { files = 0, added = 0, removed = 0 }
+		return props.changed() or { files = 0 }
 	end
 	local function reviews(): boolean
 		return actions.on_review ~= nil and (actions.can_review == nil or actions.can_review())
@@ -213,7 +188,8 @@ local function Summary(props: { message: string, changed: () -> Changed?, now: (
 		selectable = false,
 		role = "group",
 		label = function(): string
-			return locale.s("ds.turn.changed", { n = c().files, added = c().added, removed = c().removed })
+			local n = c()
+			return if n.added then locale.s("ds.turn.changed", { n = n.files, added = n.added, removed = n.removed or 0 }) else locale.s("ds.turn.files", { n = n.files })
 		end,
 		ui.div { shrink = 0, color = "$success", Icon { name = "file-diff", size = 16 } },
 		ui.text {
@@ -224,12 +200,22 @@ local function Summary(props: { message: string, changed: () -> Changed?, now: (
 			weight = "$font.weight.medium",
 			color = "$text.primary",
 		},
-		ui.text { function(): string
-			return `+{c().added}`
-		end, shrink = 0, tabular = true, font = "$font.mono", color = "$zeron.diff.added" },
-		ui.text { function(): string
-			return `−{c().removed}`
-		end, shrink = 0, tabular = true, font = "$font.mono", color = "$zeron.diff.removed" },
+		ui.show(function(): boolean
+			return c().added ~= nil
+		end, function(): Node
+			return ui.row {
+				gap = "$space.2",
+				shrink = 0,
+				tabular = true,
+				font = "$font.mono",
+				ui.text { function(): string
+					return `+{c().added or 0}`
+				end, color = "$zeron.diff.added" },
+				ui.text { function(): string
+					return `−{c().removed or 0}`
+				end, color = "$zeron.diff.removed" },
+			}
+		end),
 		meta(function(): string?
 			local s = props.now().worked
 			return if s then locale.elapsed(s) else nil
@@ -296,7 +282,7 @@ M.Foot = ui.component(function(props: FootProps): Node
 	end
 	local changed = ui.computed(function(): Changed?
 		local n = now()
-		return n.changed or counted(n.tools)
+		return n.changed
 	end)
 	-- An older turn's actions are built under the pointer, or as the keys
 	-- reach the line they stand on.

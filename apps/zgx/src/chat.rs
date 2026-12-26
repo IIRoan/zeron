@@ -6208,24 +6208,32 @@ pub(crate) fn message(entry: &Json, model: Option<&str>) -> Option<Value> {
 
 /// The files a reply's steps edited, each once, and their lines.
 fn changed_value(entry: &Json) -> Option<Value> {
-    let stats = || {
-        entry["parts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|p| p["isError"].as_bool() != Some(true))
-            .flat_map(|p| p["diffStats"].as_array().into_iter().flatten())
-    };
-    let files: std::collections::HashSet<&str> = stats().filter_map(|s| s["path"].as_str()).collect();
+    let mut files: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let (mut added, mut removed, mut counted) = (0., 0., true);
+    let parts = entry["parts"].as_array().into_iter().flatten();
+    for part in parts.filter(|p| p["isError"].as_bool() != Some(true) && p["resolved"].as_bool() != Some(false)) {
+        let stats = part["diffStats"].as_array().map(Vec::as_slice).unwrap_or_default();
+        for s in stats {
+            files.extend(s["path"].as_str());
+            added += s["additions"].as_f64().unwrap_or(0.);
+            removed += s["deletions"].as_f64().unwrap_or(0.);
+        }
+        let call = &part["call"];
+        if stats.is_empty() && matches!(call["kind"].as_str(), Some("writeFile" | "editFile" | "applyPatch")) {
+            files.extend(call["path"].as_str());
+            counted = false;
+        }
+    }
     if files.is_empty() {
         return None;
     }
-    let sum = |key: &str| stats().filter_map(|s| s[key].as_f64()).sum::<f64>();
-    Some(Value::record([
-        ("files", Value::Num(files.len() as f64)),
-        ("added", Value::Num(sum("additions"))),
-        ("removed", Value::Num(sum("deletions"))),
-    ]))
+    let mut fields = vec![("files", Value::Num(files.len() as f64))];
+    // Not every agent says how many lines an edit changed: all of them, or none said here.
+    if counted {
+        fields.push(("added", Value::Num(added)));
+        fields.push(("removed", Value::Num(removed)));
+    }
+    Some(Value::record(fields))
 }
 
 fn switch_mark(harness: &str) -> Option<String> {
@@ -9797,6 +9805,14 @@ mod tests {
         let changed = row.field("changed").expect("its changes");
         let n = |key: &str| changed.field(key).and_then(Value::as_f64);
         assert_eq!((n("files"), n("added"), n("removed")), (Some(2.), Some(6.), Some(5.)));
+        let mut uncounted = entry.clone();
+        uncounted["parts"][0].as_object_mut().unwrap().remove("diffStats");
+        uncounted["parts"][0]["call"]["path"] = json!("/w/z.rs");
+        let row = message(&uncounted, None).expect("a reply");
+        let changed = row.field("changed").expect("its changes");
+        assert_eq!(changed.field("files").and_then(Value::as_f64), Some(3.), "an edit with no counts is a file changed all the same");
+        assert!(changed.field("added").is_none_or(|v| matches!(v, Value::Nil)), "lines are said only when every edit's are known");
+        let row = message(&entry, None).expect("a reply");
         let last = row.field("blocks").unwrap().list().last().cloned().unwrap();
         assert_eq!((last.field("kind").map(text).as_deref(), last.field("text").map(text).as_deref()), (Some("error"), Some("overloaded")));
         entry["status"] = json!("streaming");
