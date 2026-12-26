@@ -43,7 +43,8 @@ local function row(key: string, props: any): Node
 	return search.anchor(key, ds.Settings.Row(props))
 end
 
-local later = ds.Settings.Later
+-- (A template's own Settings may have no Later.)
+local later = ds.Settings.Later or ui.show
 
 local installed = ui.state("settings_installed_fonts", nil :: { { family: string, mono: boolean } }?)
 local asked = false

@@ -13,7 +13,8 @@ Git and GitHub plugins remain disabled. Stock zgx UI and built-in plugin
 source directories are unchanged.
 
 The latest layout choice supersedes the original bottom Services bar:
-Explorer, search, Git, history, and **Services live in the left tools panel**.
+the tools' rail is at the left; since 2.0 their panel is at the page's right,
+beside the chats, with **Services** among its tabs.
 Projects/chats stay on the right. Services has a vertical filterable list
 and adjacent output, stacking vertically in narrow panels. Ordinary shell
 terminals have their own optional dock; Services never occupies that dock.
@@ -205,6 +206,13 @@ zgx. Engine-side work needs no port: zgx runs the same engine.
   `navigate` permission). The chat list's project gear (and its right-click
   Project settings…) replaces the three per-plugin buttons there. Re-merge
   this copy with the others.
+- **Since 2.0 (Graphite)** the window is laid out as: the 44px rail, the page
+  (the terminal dock under it), the panel, the chat list, under one title bar.
+  Sizes and roles are in `ui/ds/tokens.luau` (`zeron.size`, `zeron.sheet`,
+  `zeron.ask`); every pane, a plugin's too, is drawn in `ui/ds/pane.luau`.
+  Nothing is see-through (`material.see_through()` is false): while any blur
+  shows, zgx redraws the whole window each frame. The point below describes
+  the look before 2.0.
 - The original Linux fork's look, theme-driven: the window and the chat in
   the theme's chrome (`shell`, read as the menus' tint made opaque), the
   tools rail and tools panel in its background, the chat list in Zeron's

@@ -287,11 +287,6 @@ mod tests {
         assert_eq!(
             files,
             [
-                "ds/sidebar.luau",
-                "ds/tokens.luau",
-                "screens/chat/composer.luau",
-                "screens/chat/lane_tab.luau",
-                "screens/panel/init.luau",
                 "screens/shell/init.luau",
                 "screens/shell/page.luau",
                 "screens/shell/view.luau",
