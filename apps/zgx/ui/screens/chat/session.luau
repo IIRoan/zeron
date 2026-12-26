@@ -276,6 +276,7 @@ local function Session(id: Id?): Node
 						turn_state = TurnGlue.of(function(): any
 							return store.session:get()
 						end, store.messages),
+						under_prompt = require("@app/screens/worktrees/setup").under(which),
 						on_retry = function(message: string)
 							local s = which()
 							if s then

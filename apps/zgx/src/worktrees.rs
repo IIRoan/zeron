@@ -16,6 +16,7 @@ const METHODS: &[&str] = &[
     "PrepareWorktree",
     "CancelWorktreeSetup",
     "GetWorktreeSetupLog",
+    "CreateWorktree",
     "DeleteWorktree",
     "GetWorktreeLocationSettings",
     "SetWorktreeLocationSettings",

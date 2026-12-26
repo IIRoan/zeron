@@ -1147,6 +1147,9 @@ M.Panel = ui.component(function(props: Props): Node
 		end
 		if tab.kind == "plugin" then
 			local plugin = tab.plugin or ""
+			if plugin == "zeron" and tab.plugin_kind == "worktrees" then
+				return require("@app/screens/worktrees/pane").Tab(tab)
+			end
 			return ui.column {
 				grow = 1,
 				w_full = true,

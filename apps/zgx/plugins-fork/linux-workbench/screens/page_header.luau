@@ -17,6 +17,10 @@ local route = require("@app/screens/shell/route")
 local fit = require("@app/screens/shell/fit")
 local fork_layout = require("./fork_layout")
 local rail = require("./rail")
+local StatusGlyph = require("@ds/status_glyph")
+local worktrees = require("@app/screens/worktrees/data")
+local worktree_actions = require("@app/screens/worktrees/actions")
+local checkouts = require("@app/screens/worktrees/pane")
 
 -- What gives way first as the page narrows: the model, then the project's
 -- name, a long branch and the agent's name; the title last.
@@ -337,21 +341,69 @@ return function(props: { width: () -> number }): Node
 			}),
 		}
 	end)
+	-- The checkout, by its folder's name: the way to everything about it.
+	local checkout_box = ui.ref()
+	local checkout = ui.computed(function(): any
+		return worktrees.checkout_of(open_chat:get())
+	end)
+	local listed = ui.computed(function(): string
+		local at = checkout:get()
+		return if at then at.project.id else ""
+	end)
+	ui.effect(function()
+		local id = listed:get()
+		if id ~= "" then
+			ui.after(0, function()
+				worktrees.refresh(id)
+			end)
+		end
+	end)
+	local function checkout_state(): string
+		local at = checkout:get()
+		local row = if at then worktrees.row(at.project.id, at.path) else nil
+		return if row then checkouts.glyph(row) else "idle"
+	end
+	local function checkout_name(): string
+		local at = checkout:get()
+		return if not at then "" elseif at.main then ui.t("ds.where.main"):get() else at.name or ""
+	end
 	local worktree_chip = shows(function(): boolean
-		local h, p = head:get(), project:get()
-		return h.kind == "session" and h.cwd ~= nil and p ~= nil and h.cwd ~= p.path
+		return head:get().kind == "session" and checkout:get() ~= nil
 	end, function(): Node
-		return ui.row {
+		return chip {
 			id = "page-worktree",
-			shrink = 0,
-			px = "$zeron.space.tight",
-			gap = "$zeron.space.tight",
-			items = "center",
-			color = "$text.secondary",
+			ref = checkout_box,
+			label = function(): string
+				return locale.s("shell.header.checkout", { name = checkout_name() })
+			end,
 			tooltip = locale.s("shell.header.worktree_tip", { path = head:peek().cwd or "" }),
-			tooltip_placement = { side = "bottom", align = "center", offset = 6 },
-			ds.Icon { name = "worktree", size = 16 },
-			ui.show(full, ui.text { ui.t("shell.header.worktree"), text_size = "$font.size.sm" }),
+			on_click = function()
+				local at, chat = checkout:peek(), open_chat:peek()
+				if at and chat then
+					drop(checkout_box, worktree_actions.menu(at.project, at.path, chat.id))
+				end
+			end,
+			ui.presence(function(): string
+				local state = checkout_state()
+				local at = checkout:get()
+				return if state ~= "idle" then state elseif at and at.main then "folder" else "worktree"
+			end, function(kind: string): Node
+				return if kind == "folder" or kind == "worktree" then ds.Icon { name = kind :: any, size = 16 } else StatusGlyph { kind = kind :: any }
+			end),
+			ui.show(full, ui.text { checkout_name, literal = true, truncate = true, max_w = 160, text_size = "$font.size.sm" }),
+			ui.show(function(): boolean
+				local at = checkout:get()
+				return full() and at ~= nil and not at.main and #worktrees.chats_in(at.project.device, at.path) > 1
+			end, ui.text {
+				function(): string
+					local at = checkout:get()
+					return if at then locale.s("worktrees.chats_here", { n = #worktrees.chats_in(at.project.device, at.path) }) else ""
+				end,
+				literal = true,
+				shrink = 0,
+				text_size = "$font.size.sm",
+				color = "$text.tertiary",
+			}),
 		}
 	end)
 	local branch_chip = shows(function(): boolean
