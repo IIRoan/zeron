@@ -915,9 +915,7 @@ M.Panel = ui.component(function(props: Props): Node
 			local k = key:peek()
 			if k and not held(k) and state.find(k, id) then
 				state.activate(k, id, take_keys)
-				if take_keys ~= false then
-					levels.take("panel")
-				end
+				levels.set("panel")
 			end
 		end,
 		close = close,
@@ -1072,7 +1070,7 @@ M.Panel = ui.component(function(props: Props): Node
 		end
 		finish(k)
 		for _, t in state.of(k).tabs do
-			if kind == "files" and is_first(t, kind) then
+			if kind == "files" and is_first(t, kind) and Files.tab_file(t.id) == nil then
 				state.choose(k, t.id)
 				levels.take("panel")
 				return
@@ -1355,7 +1353,7 @@ M.Panel = ui.component(function(props: Props): Node
 	local root = box.ref or own
 	ui.on_cleanup(levels.add("panel", {
 		shown = function(): boolean
-			return key:get() ~= nil and (if props.visible then props.visible() else files_shown())
+			return key:get() ~= nil and (if props.visible then props.visible() else showing())
 		end,
 		holds = function(): boolean
 			local k = key:get()

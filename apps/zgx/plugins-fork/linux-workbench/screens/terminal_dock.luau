@@ -78,9 +78,7 @@ return ui.component(function(_: any): Node
 	end
 	local function show(id: string, keys: boolean?)
 		state.activate(key(), id, keys)
-		if keys ~= false then
-			levels.take("dock")
-		end
+		levels.set("dock")
 	end
 
 	ui.on_cleanup(levels.add("dock", {

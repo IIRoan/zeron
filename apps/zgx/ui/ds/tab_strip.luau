@@ -636,7 +636,7 @@ M.Bar = ui.component(function(props: Props): Node
 				mounted:set(mounted:peek() + 1)
 				local now = if props.scope then props.scope() else ""
 				if settled and now == scope and not motion.reduced_now() then
-					anime.animate(el, { y = { 6, 0 }, opacity = { 0, 1 }, duration = 220, ease = "out(3)" })
+					anime.animate(el, { y = { 6, 0 }, duration = 220, ease = "out(3)" })
 				end
 				scope = now
 			end,
@@ -645,8 +645,7 @@ M.Bar = ui.component(function(props: Props): Node
 				return props.title(id)
 			end,
 			selected = active,
-			grow = 1,
-			min_w = 0,
+			w_full = true,
 			h = M.H,
 			px = function(): number
 				return if pinned() then ui.raw((model.PINNED - SLOT) / 2, "its lead in the middle") else PAD
@@ -851,7 +850,6 @@ M.Bar = ui.component(function(props: Props): Node
 		return ContextMenu {
 			label = locale.t("ds.tab_strip.actions"),
 			ring = "$radius.md",
-			direction = "row",
 			shrink = function(): number
 				return if active() or pinned() then 0 else 1
 			end,
