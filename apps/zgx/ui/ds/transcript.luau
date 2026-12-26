@@ -56,8 +56,6 @@ export type Props = {
 	on_retry: ((id: string) -> ())?,
 	turn_state: ((m: Message, sending: boolean) -> TurnLine?)?,
 	on_jump: (() -> ())?,
-	on_jump_width: ((w: number?) -> ())?,
-	beside: (() -> number?)?,
 	keep: State<Anchor?>?,
 	compact: (() -> boolean)?,
 	measure: (number | () -> number)?,
@@ -1630,19 +1628,6 @@ local function Transcript(props: Props): Node
 		end)
 	end
 	local away = ui.state(`transcript_away{kept}`, false)
-	local jump_w: number? = nil
-	ui.effect(function()
-		local shown = away:get()
-		if props.on_jump_width then
-			props.on_jump_width(if shown then jump_w else nil)
-		end
-	end)
-	if props.on_jump_width then
-		local say = props.on_jump_width
-		ui.on_cleanup(function()
-			say(nil)
-		end)
-	end
 	if find then
 		local f = find :: TranscriptFind
 		ui.effect(function()
@@ -2464,10 +2449,6 @@ local function Transcript(props: Props): Node
 			overflow = "hidden",
 			justify = "center",
 			pointer_events = "none",
-			x = motion.spring(ui.computed(function(): number
-				local other = if props.beside then props.beside() else nil
-				return if other and other > 0 then -(other + 8) / 2 else 0
-			end), { stiffness = 380, damping = 30 }),
 			ui.presence(function()
 				return if away:get() then "away" else nil
 			end, function()
@@ -2488,12 +2469,6 @@ local function Transcript(props: Props): Node
 				pill.shadow = "$shadow.md"
 				local pill_ref = ui.ref()
 				pill.ref = pill_ref
-				pill.on_resize = function(size: { w: number, h: number })
-					jump_w = size.w
-					if props.on_jump_width and away:peek() then
-						props.on_jump_width(size.w)
-					end
-				end
 				pill.on_click = function()
 					if props.on_jump then
 						local el = pill_ref:peek()

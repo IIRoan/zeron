@@ -670,7 +670,12 @@
         "capacity": "容量 {n} tokens",
         "waiting": "正在等待上下文用量",
         "unreported": "此智能体尚未报告上下文用量"
-      }
+      },
+      "deny_and_send": "拒绝并发送",
+      "queue_hint": "加入队列，本轮结束后发送",
+      "after_answer": "回答后可继续附加和听写",
+      "editing_queued": "正在编辑队列中的第 {n} 条消息",
+      "save_queued": "保存"
     },
     "markdown": {
       "fit_content": "适合内容",
@@ -834,7 +839,19 @@
       "approval": "批准",
       "close": "关闭而不回答",
       "close_esc": "关闭而不回答 · Esc",
-      "multi": "选择一个或多个选项。"
+      "multi": "选择一个或多个选项。",
+      "plan_ready": "计划已就绪",
+      "needs_you": "需要你",
+      "approve": "批准",
+      "approve_plan": "批准计划",
+      "keep_planning": "继续规划",
+      "always_allow": "始终允许 {scope}",
+      "page": "第 {page} 页，共 {pages} 页",
+      "picked": "已选 {n} 项",
+      "instead": "或者输入你想让它做什么。发送会拒绝此操作并转达你的话。",
+      "instead_plan": "或者输入要修改的内容。发送会继续规划并转达你的话。",
+      "own_words": "或者在输入框中写下你自己的回答。",
+      "own_words_multi": "选择一项或多项，或在输入框中写下你自己的回答。"
     },
     "composer_cargo": {
       "remove": "移除 {name}",
@@ -875,9 +892,9 @@
       "stop_named": "停止 {name}",
       "stop": "停止",
       "all_done": "全部完成",
-      "dismiss_todos": "关闭待办事项列表",
+      "dismiss_todos": "关闭计划",
       "dismiss": "关闭",
-      "todo": "待办事项",
+      "todo": "计划",
       "nothing_running": "没有运行中的项目",
       "more_running": "另外 {n} 项",
       "stop_all": "全部停止",

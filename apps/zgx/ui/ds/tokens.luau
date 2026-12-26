@@ -15,7 +15,7 @@ function M.setup()
 	ui.theme.tokens {
 		zeron = {
 			space = { hair = 2, tight = 6, snug = 10 },
-			dropdown = { chip = { ink = "{text.tertiary}", ink_hover = "{text.secondary}", detail = "{text.disabled}" } },
+			dropdown = { chip = { ink = "{text.secondary}", ink_hover = "{text.primary}", detail = "{text.tertiary}" } },
 			inset = {
 				gap = 4,
 				radius = "{radius.xl}",
@@ -89,11 +89,12 @@ function M.setup()
 				tint = "{surface.raised}",
 				solid = "{surface.overlay}",
 				edge = "{border}",
+				edge_focus = "alpha({accent}, 0.55)",
 				shadow = "{shadow.lg}",
 				rest = "0 0 0 0 #00000000",
 				radius = 10,
-				text = 14,
-				line = 22,
+				text = 13,
+				line = 20,
 				caret = "{accent}",
 				caret_width = 2,
 				chip = {
@@ -104,9 +105,9 @@ function M.setup()
 					thumb = 56,
 					max = 214,
 					gap = "{space.2}",
-					inset = 16,
-					top = 16,
-					below = 12,
+					inset = 8,
+					top = 8,
+					below = 8,
 					bg = "{zeron.secondary.bg}",
 					edge = "{border}",
 					scrim = "#00000073",
@@ -122,14 +123,9 @@ function M.setup()
 					tuck = 10,
 					header = 28,
 					row = 28,
-					body = 216,
+					body = 172,
 				},
-				deck = {
-					inset = 10,
-					tab = 28,
-					thumb = "{zeron.menu.selected}",
-				},
-				option = { h = 28, key = 20, ring = "{accent}" },
+				deck = { tab = 28 },
 				token = { trigger = "{text.tertiary}", file = "{text.primary}", action = "{accent}", weight = 500 },
 				voice = { h = 28, ink = "{accent}", bg = "{zeron.secondary.bg}" },
 			},
@@ -464,18 +460,14 @@ function M.setup()
 		end)
 	end
 	ui.effect(function()
-		local chip = control.nest("$zeron.composer.radius", 1, "$zeron.composer.chip.inset")
-		local option = control.nest("$zeron.composer.radius", 1, control.nest("$zeron.composer.chip.inset", 8))
-		local tray_row = control.nest("$zeron.composer.tray.radius", 1, "$space.1")
 		ui.theme.tokens {
 			zeron = {
 				menu = { row_radius = "$radius.md" },
 				inset = { inner_radius = control.nest("$zeron.inset.radius", 1) },
 				tag = { remove_radius = control.nest("$radius.md", 3) },
 				composer = {
-					chip = { radius = chip },
-					option = { radius = option, key_radius = control.nest(option, "$space.2") },
-					tray = { row_radius = tray_row, thumb_radius = control.nest(tray_row, "$space.1") },
+					chip = { radius = "$radius.xl" },
+					tray = { row_radius = "$radius.md", thumb_radius = "$radius.sm" },
 				},
 			},
 		}

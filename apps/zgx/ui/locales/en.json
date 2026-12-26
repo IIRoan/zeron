@@ -670,7 +670,12 @@
         "capacity": "{n} token capacity",
         "waiting": "Waiting for context usage",
         "unreported": "Context usage not reported by this agent yet"
-      }
+      },
+      "deny_and_send": "Deny and send",
+      "queue_hint": "Queue, sends after this turn",
+      "after_answer": "Attach and dictate return after you answer",
+      "editing_queued": "Editing queued message {n}",
+      "save_queued": "Save"
     },
     "markdown": {
       "fit_content": "Fit content",
@@ -834,7 +839,19 @@
       "approval": "Approval",
       "close": "Close without answering",
       "close_esc": "Close without answering · Esc",
-      "multi": "Select one or more options."
+      "multi": "Select one or more options.",
+      "plan_ready": "Plan ready",
+      "needs_you": "Needs you",
+      "approve": "Approve",
+      "approve_plan": "Approve plan",
+      "keep_planning": "Keep planning",
+      "always_allow": "Always allow {scope}",
+      "page": "{page} of {pages}",
+      "picked": "{n} picked",
+      "instead": "Or type what to do instead. Sending it denies this and passes your words on.",
+      "instead_plan": "Or type what to change. Sending it keeps planning and passes your words on.",
+      "own_words": "Or type your own answer in the composer.",
+      "own_words_multi": "Pick one or more, or type your own answer in the composer."
     },
     "composer_cargo": {
       "remove": "Remove {name}",
@@ -875,9 +892,9 @@
       "stop_named": "Stop {name}",
       "stop": "Stop",
       "all_done": "All done",
-      "dismiss_todos": "Dismiss todo list",
+      "dismiss_todos": "Dismiss the plan",
       "dismiss": "Dismiss",
-      "todo": "Todo",
+      "todo": "Plan",
       "nothing_running": "Nothing running",
       "more_running": "{n} more",
       "stop_all": "Stop all",

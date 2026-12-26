@@ -4,9 +4,9 @@ local prefs = require("@app/screens/settings/prefs")
 
 local M = {}
 
-M.GAP = 8
-M.FOOTER = 32
-M.REST = 81
+M.GAP = 12
+M.FOOTER = 28
+M.REST = 100
 M.TITLE_H = 38
 M.LIFT = 48
 function M.hero_offset(): number

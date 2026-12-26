@@ -34,20 +34,22 @@ function M.lines(u: Usage?): (string, string?)
 end
 
 function M.ink(f: number): string
-	return if f >= 0.9 then "$danger" elseif f >= 0.75 then "$warning" else "$text.secondary"
+	return if f >= 0.9 then "$danger" elseif f >= 0.75 then "$warning" else "$accent"
 end
 
-function M.Ring(props: { fraction: () -> number, ink: ((f: number) -> string)? }): Node
+function M.Ring(props: { fraction: () -> number, ink: ((f: number) -> string)?, size: number? }): Node
 	local ink = props.ink or M.ink
+	local size = props.size or 12
+	local r = size / 2 - 0.75
 	return ui.canvas {
-		w = 12,
-		h = 12,
+		w = size,
+		h = size,
 		shrink = 0,
 		draw = function(c, w, h)
 			local f = props.fraction()
-			c:stroke(ui.path():arc(w / 2, h / 2, 5.25, 0, 360), "$border.strong", 1.5)
+			c:stroke(ui.path():arc(w / 2, h / 2, r, 0, 360), "$border.strong", 1.5)
 			if f > 0 then
-				c:stroke(ui.path():arc(w / 2, h / 2, 5.25, -90, 360 * f), ink(f), 1.5, { cap = "round" })
+				c:stroke(ui.path():arc(w / 2, h / 2, r, -90, 360 * f), ink(f), 1.5, { cap = "round" })
 			end
 		end,
 	}
@@ -58,7 +60,7 @@ function M.usage_ink(f: number): string
 end
 
 local function tone(f: number): progress.Tone
-	return if f >= 0.9 then "danger" elseif f >= 0.75 then "warning" else "neutral"
+	return if f >= 0.9 then "danger" elseif f >= 0.75 then "warning" else "accent"
 end
 
 function M.Card(props: { usage: () -> Usage? }): Node

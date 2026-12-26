@@ -234,10 +234,6 @@ local function Session(id: Id?): Node
 						end,
 						foot = room.foot,
 						foot_target = room.foot_target,
-						beside = function(): number?
-							return shared.pill_width_of("waiting", "window"):get()
-						end,
-						on_jump_width = shared.pill_teller("jump", "page"),
 						draft = store.draft,
 						compact = function(): boolean
 							return prefs.compact_transcript:get()
