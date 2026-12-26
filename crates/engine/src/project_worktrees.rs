@@ -1,0 +1,470 @@
+//! A project's checkouts as one list, and what finishes a worktree: bring it
+//! up to date, merge it into the base branch, open a pull request, or check a
+//! missing one out again.
+//!
+//! Nothing here loses work: a dirty worktree isn't merged, conflicts stop in
+//! the worktree, and the base branch only ever moves forward to commits it is
+//! an ancestor of, never under a checkout with changes.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use zeron_proto::{WorktreeFinish, WorktreeOverview, WorktreeProposal};
+
+use crate::checkout_git::{publish, run, state, text};
+use crate::{EngineError, Repos};
+
+const FILES_SHOWN: usize = 50;
+const SIZE_KEPT: Duration = Duration::from_secs(60);
+
+fn fail(message: impl Into<String>) -> EngineError {
+    EngineError::Other(message.into())
+}
+
+fn folder_name(path: &Path) -> String {
+    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
+}
+
+/// `git status --porcelain=v1 -z`: the changed files and how many conflict.
+fn changes(status: &str) -> (Vec<String>, u32) {
+    let (mut files, mut conflicts) = (Vec::new(), 0);
+    let mut records = status.split('\0').filter(|r| !r.is_empty());
+    while let Some(record) = records.next() {
+        let Some((code, path)) = record.split_at_checked(3) else { continue };
+        let code = code.trim_end();
+        if code.contains(['R', 'C']) {
+            records.next(); // where it was
+        }
+        if code.contains('U') || matches!(code, "AA" | "DD") {
+            conflicts += 1;
+        }
+        files.push(path.to_owned());
+    }
+    (files, conflicts)
+}
+
+async fn status(checkout: &Path) -> Result<(Vec<String>, u32), EngineError> {
+    text(
+        checkout,
+        &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"],
+    )
+    .await
+    .map(|status| changes(&status))
+}
+
+/// How many commits `left` and `right` each have that the other doesn't.
+async fn apart(checkout: &Path, left: &str, right: &str) -> Result<(u32, u32), EngineError> {
+    let counts = text(
+        checkout,
+        &["rev-list", "--left-right", "--count", &format!("{left}...{right}"), "--"],
+    )
+    .await?;
+    let mut counts = counts.split_whitespace().map(|n| n.parse().unwrap_or(0));
+    Ok((counts.next().unwrap_or(0), counts.next().unwrap_or(0)))
+}
+
+impl Repos {
+    /// The branch finished work goes into: the remote's default when it is
+    /// here too, else main or master, else what the project folder is on.
+    pub(crate) async fn base_branch(&self, root: &Path) -> Result<String, EngineError> {
+        if let Ok(head) =
+            text(root, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).await
+            && let Some(name) = head.strip_prefix("origin/")
+            && self.branch_exists(root, name).await
+        {
+            return Ok(name.to_owned());
+        }
+        for name in ["main", "master"] {
+            if self.branch_exists(root, name).await {
+                return Ok(name.to_owned());
+            }
+        }
+        self.current_branch(root).await
+    }
+
+    /// Whether the base branch already has every commit of `branch`.
+    pub(crate) async fn in_base(&self, root: &Path, branch: &str) -> bool {
+        let Ok(base) = self.base_branch(root).await else {
+            return false;
+        };
+        base != branch
+            && text(
+                root,
+                &["merge-base", "--is-ancestor", &format!("refs/heads/{branch}"), &format!("refs/heads/{base}")],
+            )
+            .await
+            .is_ok()
+    }
+
+    pub(crate) async fn propose_worktree(
+        &self,
+        root: &Path,
+        name: Option<&str>,
+    ) -> Result<WorktreeProposal, EngineError> {
+        let prefix = self.worktree_settings().defaults(root)?.branch_prefix;
+        let (folder, free) = self.allocate_worktree(root, &prefix, name).await?;
+        Ok(WorktreeProposal {
+            taken: name.is_some_and(|wanted| wanted != free),
+            folder: folder.join(&free).to_string_lossy().into_owned(),
+            name: free,
+            prefix,
+            base: self.base_branch(root).await?,
+        })
+    }
+
+    pub(crate) async fn worktree_overviews(
+        &self,
+        root: &Path,
+    ) -> Result<Vec<WorktreeOverview>, EngineError> {
+        let base = self.base_branch(root).await?;
+        let rows = self.worktree_settings_snapshot(root, None).await?.worktrees;
+        let main = std::fs::canonicalize(root)?;
+        Ok(futures::future::join_all(rows.into_iter().map(|row| {
+            let (base, main) = (base.clone(), &main);
+            async move {
+                let path = PathBuf::from(&row.path);
+                let mut entry = WorktreeOverview {
+                    name: folder_name(&path),
+                    main: path.canonicalize().is_ok_and(|p| &p == main),
+                    path: row.path,
+                    branch: row.branch,
+                    managed: row.managed,
+                    missing: row.missing,
+                    state: row.state,
+                    base,
+                    ..Default::default()
+                };
+                if !entry.missing
+                    && let Err(error) = self.read_overview(&path, &mut entry).await
+                {
+                    entry.error = Some(error.to_string());
+                }
+                entry
+            }
+        }))
+        .await)
+    }
+
+    pub(crate) async fn worktree_overview(
+        &self,
+        root: &Path,
+        path: &Path,
+    ) -> Result<WorktreeOverview, EngineError> {
+        let wanted = path.canonicalize().unwrap_or_else(|_| path.into());
+        let row = self
+            .worktree_settings_snapshot(root, None)
+            .await?
+            .worktrees
+            .into_iter()
+            .find(|row| {
+                let path = Path::new(&row.path);
+                path == wanted || path.canonicalize().is_ok_and(|p| p == wanted)
+            })
+            .ok_or_else(|| fail("That folder isn't a checkout of this project."))?;
+        let mut entry = WorktreeOverview {
+            name: folder_name(&wanted),
+            main: std::fs::canonicalize(root)? == wanted,
+            path: row.path,
+            branch: row.branch,
+            managed: row.managed,
+            missing: row.missing,
+            state: row.state,
+            base: self.base_branch(root).await?,
+            ..Default::default()
+        };
+        if !entry.missing {
+            let files = self.read_overview(&wanted, &mut entry).await?;
+            entry.files = files.into_iter().take(FILES_SHOWN).collect();
+        }
+        Ok(entry)
+    }
+
+    async fn read_overview(
+        &self,
+        path: &Path,
+        entry: &mut WorktreeOverview,
+    ) -> Result<Vec<String>, EngineError> {
+        let (files, conflicts) = status(path).await?;
+        entry.changes = files.len() as u32;
+        entry.conflicts = conflicts;
+        let git = state(path).await?;
+        entry.branch = git.branch.clone().unwrap_or_default();
+        if git.head.is_none() {
+            return Ok(files); // no commits yet
+        }
+        entry.upstream = git.upstream;
+        entry.upstream_ahead = git.ahead.unwrap_or(0) as u32;
+        entry.upstream_behind = git.behind.unwrap_or(0) as u32;
+        entry.committed_at = text(path, &["log", "-1", "--format=%ct"]).await?.parse().ok();
+        let base = format!("refs/heads/{}", entry.base);
+        // (The project folder can be detached with no base branch at all.)
+        if self.branch_exists(path, &entry.base).await {
+            (entry.behind, entry.ahead) = apart(path, &base, "HEAD").await?;
+            entry.unpushed = text(path, &["rev-list", "--count", "HEAD", "--not", &base, "--remotes"])
+                .await?
+                .parse()
+                .unwrap_or(0);
+        }
+        if !entry.main && entry.ahead == 0 && !entry.branch.is_empty() && entry.branch != entry.base {
+            // Nothing the base lacks: merged, or never worked in. The
+            // branch's own log tells them apart, by where it was made.
+            // ponytail: a squash or rebase merge isn't recognised; its pull
+            // request's state would say so.
+            let log = text(path, &["log", "-g", "--format=%H", &format!("refs/heads/{}", entry.branch), "--"])
+                .await
+                .unwrap_or_default();
+            entry.merged = log.lines().next() != log.lines().last();
+        }
+        Ok(files)
+    }
+
+    /// The folder's size on disk, counted at most once a minute.
+    pub(crate) async fn worktree_size(&self, root: &Path, path: &Path) -> Result<u64, EngineError> {
+        static SIZES: Mutex<Option<HashMap<PathBuf, (Instant, u64)>>> = Mutex::new(None);
+        let path = self
+            .workspace_checkout(root, path)
+            .await
+            .ok_or_else(|| fail("That folder isn't a checkout of this project."))?;
+        tokio::task::spawn_blocking(move || {
+            let kept = |sizes: &mut Option<HashMap<PathBuf, (Instant, u64)>>| {
+                let sizes = sizes.get_or_insert_default();
+                sizes.retain(|_, (at, _)| at.elapsed() < SIZE_KEPT);
+                sizes.get(&path).map(|(_, size)| *size)
+            };
+            if let Some(size) = kept(&mut SIZES.lock().unwrap_or_else(|e| e.into_inner())) {
+                return size;
+            }
+            let size = folder_size(&path);
+            SIZES
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_or_insert_default()
+                .insert(path, (Instant::now(), size));
+            size
+        })
+        .await
+        .map_err(|e| fail(e.to_string()))
+    }
+
+    /// Checks a worktree whose folder is gone out again, from its branch.
+    pub(crate) async fn restore_worktree(
+        &self,
+        root: &Path,
+        path: &Path,
+        branch: &str,
+    ) -> Result<(), EngineError> {
+        let folder = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let (managed, _) = self.allocate_worktree(root, "", None).await?;
+        let known = self.worktree_settings().owned_branch(root, path)?.is_some();
+        if !crate::repos::valid_worktree_name(folder) || !(known || path.parent() == Some(&*managed)) {
+            return Err(fail("Zeron only recreates worktrees in its own worktrees folder."));
+        }
+        if path.exists() {
+            return Err(fail("That folder exists already."));
+        }
+        if !self.branch_exists(root, branch).await {
+            return Err(fail(format!("The branch {branch} is gone, so its worktree can't be recreated.")));
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        run(root, &["worktree", "prune"], None).await?;
+        run(root, &["worktree", "add", "--", &path.to_string_lossy(), branch], None).await?;
+        let settings = self.worktree_settings();
+        let prefix = settings.defaults(root)?.branch_prefix;
+        settings.remember(root, path, branch, &prefix)?;
+        // Its environment went with the folder. A failure stays on its state.
+        if let Err(error) = settings.prepare(root, path, true).await {
+            tracing::warn!(%error, worktree = %path.display(), "recreated worktree's environment needs attention");
+        }
+        Ok(())
+    }
+
+    /// The branch and base of a worktree that is ready to be finished.
+    async fn finishing(&self, root: &Path, path: &Path) -> Result<(PathBuf, String, String), EngineError> {
+        let path = self
+            .workspace_checkout(root, path)
+            .await
+            .ok_or_else(|| fail("That folder isn't a checkout of this project."))?;
+        if path == std::fs::canonicalize(root)? {
+            return Err(fail("This is the project's main checkout, not a worktree."));
+        }
+        let git = state(&path).await?;
+        let base = self.base_branch(root).await?;
+        let branch = git.branch.ok_or_else(|| fail("This worktree isn't on a branch."))?;
+        if branch == base {
+            return Err(fail(format!("This worktree is on {base} itself.")));
+        }
+        if let Some(operation) = git.operation {
+            return Err(fail(format!("Finish or abort the {operation} in this worktree first.")));
+        }
+        let (files, _) = status(&path).await?;
+        if !files.is_empty() {
+            return Err(fail(format!(
+                "{} has {} uncommitted {}. Commit or stash them first.",
+                folder_name(&path),
+                files.len(),
+                if files.len() == 1 { "change" } else { "changes" }
+            )));
+        }
+        Ok((path, branch, base))
+    }
+
+    pub(crate) async fn update_worktree(
+        &self,
+        root: &Path,
+        path: &Path,
+    ) -> Result<WorktreeFinish, EngineError> {
+        let (path, _, base) = self.finishing(root, path).await?;
+        if let Some(stopped) = merge_in(&path, &format!("refs/heads/{base}"), &base).await? {
+            return Ok(stopped);
+        }
+        Ok(WorktreeFinish::Updated { base })
+    }
+
+    pub(crate) async fn merge_worktree(
+        &self,
+        root: &Path,
+        path: &Path,
+        push: bool,
+    ) -> Result<WorktreeFinish, EngineError> {
+        let (path, branch, base) = self.finishing(root, path).await?;
+        let (base_ref, branch_ref) = (format!("refs/heads/{base}"), format!("refs/heads/{branch}"));
+        if apart(&path, &base_ref, "HEAD").await?.1 == 0 {
+            return Err(fail(format!("{base} already has every commit of {branch}.")));
+        }
+        // Checked before anything moves, and again right before the base does.
+        self.base_checkout(root, &base).await?;
+        let remote = if push {
+            let remote = text(root, &["config", "--default", "origin", "--get", &format!("branch.{base}.remote")]).await?;
+            run(root, &["fetch", "--", &remote, &base], None).await?;
+            Some(remote)
+        } else {
+            None
+        };
+        if let Some(stopped) = merge_in(&path, &base_ref, &base).await? {
+            return Ok(stopped);
+        }
+        // What the remote has beyond the local base, or its push is refused.
+        if let Some(remote) = &remote {
+            let theirs = format!("refs/remotes/{remote}/{base}");
+            if text(root, &["rev-parse", "--verify", "--quiet", &theirs]).await.is_ok()
+                && let Some(stopped) = merge_in(&path, &theirs, &base).await?
+            {
+                return Ok(stopped);
+            }
+        }
+        let commits = apart(&path, &base_ref, "HEAD").await?.1;
+        match self.base_checkout(root, &base).await? {
+            Some(checkout) => run(&checkout, &["merge", "--ff-only", "--", &branch_ref], None).await?,
+            // Not checked out anywhere. Refused by Git unless it moves forward.
+            None => run(root, &["fetch", ".", &format!("{branch_ref}:{base_ref}")], None).await?,
+        };
+        let push_error = match &remote {
+            Some(remote) => run(root, &["push", "--", remote, &format!("{base_ref}:{base_ref}")], None)
+                .await
+                .err()
+                .map(|e| e.to_string()),
+            None => None,
+        };
+        Ok(WorktreeFinish::Merged { base, pushed: push && push_error.is_none(), commits, push_error })
+    }
+
+    /// Where the base branch is checked out, if anywhere. An error if that
+    /// folder has changes: moving the branch would move files under them.
+    async fn base_checkout(&self, root: &Path, base: &str) -> Result<Option<PathBuf>, EngineError> {
+        let list = text(root, &["worktree", "list", "--porcelain", "-z"]).await?;
+        let (mut path, mut found) = (None, None);
+        for field in list.split('\0') {
+            if let Some(at) = field.strip_prefix("worktree ") {
+                path = Some(PathBuf::from(at));
+            } else if field.strip_prefix("branch refs/heads/") == Some(base) {
+                found = path.take();
+            }
+        }
+        let Some(checkout) = found else { return Ok(None) };
+        let (files, _) = status(&checkout).await?;
+        if !files.is_empty() || state(&checkout).await?.operation.is_some() {
+            return Err(fail(format!(
+                "{} is on {base} and has uncommitted changes. Commit or stash them there first.",
+                if std::fs::canonicalize(&checkout)? == std::fs::canonicalize(root)? {
+                    "The main checkout".into()
+                } else {
+                    folder_name(&checkout)
+                }
+            )));
+        }
+        Ok(Some(checkout))
+    }
+
+    /// Pushes the branch to origin and opens the pull request there: never in
+    /// a fork's parent, which `gh` would pick by itself.
+    pub(crate) async fn open_pull_request(
+        &self,
+        root: &Path,
+        path: &Path,
+        title: &str,
+        body: &str,
+        draft: bool,
+    ) -> Result<WorktreeFinish, EngineError> {
+        if title.trim().is_empty() {
+            return Err(fail("Give the pull request a title."));
+        }
+        let (path, branch, base) = self.finishing(root, path).await?;
+        if apart(&path, &format!("refs/heads/{base}"), "HEAD").await?.1 == 0 {
+            return Err(fail(format!("{branch} has no commits that {base} doesn't.")));
+        }
+        let repository = self
+            .github_repo(&path)
+            .await
+            .ok_or_else(|| fail("This project's origin isn't on GitHub."))?;
+        publish(&path, "origin", &branch).await?;
+        let url = crate::source_control::create_pull_request(
+            &path, &repository, &base, &branch, title.trim(), body, draft,
+        )
+        .await?;
+        Ok(WorktreeFinish::PullRequest { url })
+    }
+}
+
+/// Merges `from` into the checkout's branch. `Some` when it stopped on
+/// conflicts, which stay in this checkout to be resolved or aborted.
+async fn merge_in(path: &Path, from: &str, base: &str) -> Result<Option<WorktreeFinish>, EngineError> {
+    let Err(error) = run(path, &["merge", "--no-edit", "--", from], None).await else {
+        return Ok(None);
+    };
+    let files = text(path, &["diff", "--name-only", "--diff-filter=U", "-z"]).await?;
+    let files: Vec<String> = files.split('\0').filter(|f| !f.is_empty()).map(str::to_owned).collect();
+    if files.is_empty() {
+        // Stopped by something else, such as a hook: back to where it was.
+        if state(path).await?.operation.as_deref() == Some("merge") {
+            let _ = run(path, &["merge", "--abort"], None).await;
+        }
+        return Err(error);
+    }
+    Ok(Some(WorktreeFinish::Conflicts { base: base.to_owned(), files }))
+}
+
+/// Blocks on disk, as `du` counts them; links aren't followed.
+fn folder_size(path: &Path) -> u64 {
+    let (mut size, mut folders) = (0, vec![path.to_owned()]);
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                folders.push(entry.path());
+            }
+            #[cfg(unix)]
+            {
+                size += std::os::unix::fs::MetadataExt::blocks(&meta) * 512;
+            }
+            #[cfg(not(unix))]
+            {
+                size += meta.len();
+            }
+        }
+    }
+    size
+}

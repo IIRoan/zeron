@@ -1256,11 +1256,13 @@ impl Repos {
         .await
     }
 
-    /// An unused worktree name and the managed folder it goes in.
-    async fn allocate_worktree(
+    /// An unused worktree name (`wanted`, while it is free) and the managed
+    /// folder it goes in.
+    pub(crate) async fn allocate_worktree(
         &self,
         repo_path: &Path,
         prefix: &str,
+        wanted: Option<&str>,
     ) -> Result<(PathBuf, String), EngineError> {
         let repo_name = repo_path
             .file_name()
@@ -1297,8 +1299,16 @@ impl Repos {
             .unwrap_or_default()
             .into_iter()
             .collect();
-        let mut name = None;
+        let free = |name: &str| {
+            !base.join(name).exists() && !existing.contains(&format!("{prefix}{name}"))
+        };
+        let mut name = wanted
+            .filter(|name| valid_worktree_name(name) && free(name))
+            .map(str::to_owned);
         for attempt in 0..50u64 {
+            if name.is_some() {
+                break;
+            }
             let seed = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.subsec_nanos() as u64)
@@ -1309,18 +1319,14 @@ impl Repos {
                 ADJECTIVES[(seed % ADJECTIVES.len() as u64) as usize],
                 NOUNS[((seed / 31) % NOUNS.len() as u64) as usize]
             );
-            if !base.join(&candidate).exists()
-                && !existing.contains(&format!("{prefix}{candidate}"))
-            {
+            if free(&candidate) {
                 name = Some(candidate);
-                break;
             }
         }
         let name =
             name.ok_or_else(|| EngineError::Other("Could not allocate a worktree name".into()))?;
         #[cfg(windows)]
         validate_windows_worktree_path(&base.join(&name).to_string_lossy())?;
-        std::fs::create_dir_all(&base)?;
         Ok((base, name))
     }
 
@@ -1331,7 +1337,8 @@ impl Repos {
         repo_path: &Path,
         base: &str,
     ) -> Result<Worktree, EngineError> {
-        let (folder, name) = self.allocate_worktree(repo_path, "").await?;
+        let (folder, name) = self.allocate_worktree(repo_path, "", None).await?;
+        std::fs::create_dir_all(&folder)?;
         let path = folder.join(&name);
         self.git(
             &["worktree", "add", "--detach", &path.to_string_lossy(), base],
@@ -1353,21 +1360,63 @@ impl Repos {
         repo_path: &Path,
         branch: &str,
     ) -> Result<Worktree, EngineError> {
+        let worktree = self.create_worktree_as(repo_path, branch, None, None).await?;
+        self.prepare_created(repo_path, &worktree).await;
+        Ok(worktree)
+    }
+
+    /// Its environment. A failure is kept on the worktree's setup state and
+    /// never undoes the worktree.
+    pub(crate) async fn prepare_created(&self, repo_path: &Path, worktree: &Worktree) {
+        if let Err(error) = self
+            .inner
+            .worktree_settings
+            .prepare(repo_path, Path::new(&worktree.path), false)
+            .await
+        {
+            tracing::warn!(%error, worktree = %worktree.path, "worktree environment needs attention");
+        }
+    }
+
+    /// Creates it without preparing its environment. `name` is a wish: a
+    /// folder made since it was shown gets another. `own_branch` is not: the
+    /// person typed it, so a branch that can't be made is an error.
+    pub(crate) async fn create_worktree_as(
+        &self,
+        repo_path: &Path,
+        branch: &str,
+        name: Option<&str>,
+        own_branch: Option<&str>,
+    ) -> Result<Worktree, EngineError> {
         let settings = self.inner.worktree_settings.defaults(repo_path)?;
         let settings = crate::worktree_settings::normalize(settings)?;
         let prefix = settings.branch_prefix.clone();
-        let (base, name) = self.allocate_worktree(repo_path, &prefix).await?;
+        let (base, name) = self.allocate_worktree(repo_path, &prefix, name).await?;
+        std::fs::create_dir_all(&base)?;
         let path = base.join(&name);
-        let branch_name = format!("{prefix}{name}");
+        let branch_name = match own_branch.map(str::trim).filter(|b| !b.is_empty()) {
+            Some(own) => {
+                self.git(&["check-ref-format", "--branch", own], Some(repo_path))
+                    .await
+                    .map_err(|_| EngineError::Other(format!("“{own}” can't be a branch name.")))?;
+                if self.branch_exists(repo_path, own).await {
+                    return Err(EngineError::Other(format!("Branch already exists: {own}")));
+                }
+                own.to_owned()
+            }
+            None => format!("{prefix}{name}"),
+        };
         if settings.create_command.trim().is_empty() {
             #[cfg(windows)]
             self.add_worktree_in_two_steps(repo_path, &path, &branch_name, branch)
                 .await?;
             #[cfg(not(windows))]
+            // (--no-track: made from origin/main, it would push to main.)
             self.git(
                 &[
                     "worktree",
                     "add",
+                    "--no-track",
                     "-b",
                     &branch_name,
                     &path.to_string_lossy(),
@@ -1407,14 +1456,6 @@ impl Repos {
         self.inner
             .worktree_settings
             .remember(repo_path, &path, &branch_name, &prefix)?;
-        if let Err(error) = self
-            .inner
-            .worktree_settings
-            .prepare(repo_path, &path, false)
-            .await
-        {
-            tracing::warn!(%error,worktree=%path.display(),"worktree environment needs attention");
-        }
         let checkout = self.checkout_identity(&path).await?;
         Ok(Worktree {
             repo_path: repo_path.to_string_lossy().to_string(),
@@ -1482,6 +1523,7 @@ impl Repos {
                 "worktree",
                 "add",
                 "--no-checkout",
+                "--no-track",
                 "-b",
                 branch_name,
                 &git_path,
@@ -1548,7 +1590,7 @@ impl Repos {
         Ok(())
     }
 
-    async fn branch_exists(&self, path: &Path, branch: &str) -> bool {
+    pub(crate) async fn branch_exists(&self, path: &Path, branch: &str) -> bool {
         self.git(
             &[
                 "show-ref",
@@ -1583,6 +1625,9 @@ impl Repos {
             .map(|(_, prefix)| prefix.as_str())
             .unwrap_or("zeron/");
         if current != expected_branch || expected_branch != format!("{prefix}{folder}") {
+            return Ok(current);
+        }
+        if self.inner.worktree_settings.defaults(&repo)?.rename_from_title == Some(false) {
             return Ok(current);
         }
         let preferred = format!(
@@ -1653,6 +1698,19 @@ impl Repos {
             ).await?;
             if !status.is_empty() {
                 return Err(EngineError::Other("This worktree has uncommitted changes. Commit or stash them, or select ‘Discard uncommitted changes’ before removing it.".into()));
+            }
+            // The branch keeps its commits. With none checked out, only the
+            // folder holds them.
+            if self.current_branch(worktree_path).await? == "HEAD"
+                && self.head_sha(worktree_path).await?.is_some()
+            {
+                let kept = self.git(
+                    &["for-each-ref", "--count=1", "--contains", "HEAD", "refs/heads", "refs/remotes", "refs/tags"],
+                    Some(worktree_path),
+                ).await?;
+                if kept.is_empty() {
+                    return Err(EngineError::Other("This worktree has commits that aren't on any branch. Create a branch for them, or select ‘Discard uncommitted changes’ before removing it.".into()));
+                }
             }
         }
         Ok(())
@@ -1770,7 +1828,10 @@ impl Repos {
             .is_some_and(|(owned, _)| owned == &branch)
             || legacy_owned)
         {
-            let _ = self.git(&["branch", "-D", &branch], Some(repo_path)).await;
+            // Unforced, only a branch whose commits are somewhere else goes:
+            // -d checks its upstream and the project folder's branch.
+            let delete = if force || self.in_base(repo_path, &branch).await { "-D" } else { "-d" };
+            let _ = self.git(&["branch", delete, "--", &branch], Some(repo_path)).await;
         }
         self.inner
             .worktree_settings
@@ -1932,6 +1993,17 @@ impl Repos {
             )),
         }
     }
+}
+
+/// One plain folder name, which is also the end of a branch name.
+pub(crate) fn valid_worktree_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && !name.ends_with(".lock")
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
 async fn disposable_worker<T: Send + 'static>(

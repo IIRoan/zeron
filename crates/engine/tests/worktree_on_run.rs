@@ -118,6 +118,8 @@ fn run_payload(message_id: &str, repo_path: &str, space_id: Option<&str>) -> Ses
             attachments: Vec::new(),
             resume: None,
             worktree: Some(WorktreeSpec {
+                name: None,
+                branch: None,
                 repo_path: repo_path.into(),
                 base: "main".into(),
                 space_id: space_id.map(str::to_string),

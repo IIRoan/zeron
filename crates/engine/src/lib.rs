@@ -70,6 +70,7 @@ pub mod plugins;
 pub mod profile;
 pub mod project_actions;
 pub mod project_terminals;
+mod project_worktrees;
 pub mod registry;
 pub mod remote_terminals;
 pub mod repos;

@@ -202,6 +202,10 @@ pub mod methods {
     pub const PREPARE_WORKTREE: &str = "PrepareWorktree";
     pub const CANCEL_WORKTREE_SETUP: &str = "CancelWorktreeSetup";
     pub const GET_WORKTREE_SETUP_LOG: &str = "GetWorktreeSetupLog";
+    /// A project's checkouts: list, propose, size, restore, update, merge,
+    /// pull request (`zeron_proto::ProjectWorktreesOp`). The app's own; agents
+    /// use Git.
+    pub const PROJECT_WORKTREES: &str = "ProjectWorktrees";
     // A chat's background processes (`Session::background_tasks`) live in
     // its host's runtime: `{chatId, taskId}`, relay-forwardable.
     pub const STOP_BACKGROUND_TASK: &str = "StopBackgroundTask";

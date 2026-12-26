@@ -46,6 +46,8 @@ impl From<SendRequest> for zc::SendRequest {
                 })
                 .collect(),
             worktree: r.worktree.map(|w| zc::WorktreeSpec {
+                name: None,
+                branch: None,
                 repo_path: w.repo_path,
                 base: w.base,
                 space_id: w.space_id,

@@ -3075,3 +3075,285 @@ async fn worktree_service_overrides_keep_inheritance_and_never_store_databases()
         [("Databases", true), ("Backend", false)]
     );
 }
+
+fn commit(cwd: &Path, file: &str, text: &str) -> String {
+    std::fs::write(cwd.join(file), text).unwrap();
+    git(cwd, &["add", file]);
+    git(cwd, &["commit", "-m", file]);
+    git(cwd, &["rev-parse", "HEAD"])
+}
+
+/// A project in the app, a way to ask it about its worktrees, and one worktree.
+async fn worktrees_app(
+    f: &Fixture,
+) -> (zeron_engine::EngineCore, impl AsyncFn(serde_json::Value) -> Result<serde_json::Value, String>, Worktree) {
+    let core = zeron_engine::EngineCore::assemble(
+        &f.temp.path().join("engine"),
+        std::sync::Arc::new(zeron_engine::HarnessRegistry::new()),
+        HarnessId::Mock,
+        None,
+    )
+    .unwrap();
+    core.workspace.create_space("project", &core.device_id, f.root.to_str().unwrap(), None, true).unwrap();
+    let client = zeron_rpc::memory_client(core.rpc_service());
+    client.call(zeron_rpc::methods::SET_WORKTREE_LOCATION_SETTINGS, serde_json::json!({
+        "useCustomDirectory": true, "customDirectory": f.temp.path().join("worktrees"),
+    })).await.unwrap();
+    core.repos.worktree_settings().save(&f.root, None, Some(WorktreeSettings {
+        dependencies: WorktreeDependencyMode::Skip,
+        ..Default::default()
+    })).unwrap();
+    let worktree = core.repos.create_worktree(&f.root, "main").await.unwrap();
+    let ask = async move |mut params: serde_json::Value| {
+        params["spaceId"] = "project".into();
+        client.call(zeron_rpc::methods::PROJECT_WORKTREES, params).await.map_err(|e| e.to_string())
+    };
+    (core, ask, worktree)
+}
+
+#[tokio::test]
+async fn merging_moves_the_base_forward_only_from_an_up_to_date_clean_worktree() {
+    let (f, _) = workflow_repository();
+    let (core, ask, wt) = worktrees_app(&f).await;
+    let path = Path::new(&wt.path);
+    let merge = serde_json::json!({"op": "merge", "path": wt.path});
+    assert!(ask(merge.clone()).await.unwrap_err().contains("already has every commit"));
+    commit(path, "feature.txt", "feature");
+    let theirs = commit(&f.root, "main.txt", "main moved");
+
+    std::fs::write(path.join("wip.txt"), "not committed").unwrap();
+    assert!(ask(merge.clone()).await.unwrap_err().contains("1 uncommitted change."));
+    std::fs::remove_file(path.join("wip.txt")).unwrap();
+    // The main checkout's own edits stay as they are, and main where it was.
+    std::fs::write(f.root.join("README"), "mine").unwrap();
+    assert!(ask(merge.clone()).await.unwrap_err().contains("The main checkout is on main"));
+    assert_eq!(std::fs::read_to_string(f.root.join("README")).unwrap(), "mine");
+    assert_eq!(git(&f.root, &["rev-parse", "main"]), theirs);
+    assert!(!path.join("main.txt").exists(), "nothing moved before every check passed");
+    git(&f.root, &["checkout", "--", "README"]);
+
+    let done = ask(merge).await.unwrap();
+    assert_eq!((done["state"].as_str(), done["base"].as_str()), (Some("merged"), Some("main")));
+    assert_eq!(done["pushed"], false);
+    assert!(f.root.join("feature.txt").exists());
+    assert_eq!(git(&f.root, &["rev-parse", "main"]), git(path, &["rev-parse", "HEAD"]));
+    let row = ask(serde_json::json!({"op": "status", "path": wt.path})).await.unwrap();
+    assert_eq!((row["merged"].as_bool(), row["ahead"].as_u64()), (Some(true), Some(0)));
+    core.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_merge_conflict_stays_in_the_worktree() {
+    let (f, _) = workflow_repository();
+    let (core, ask, wt) = worktrees_app(&f).await;
+    let path = Path::new(&wt.path);
+    commit(path, "README", "theirs");
+    let main = commit(&f.root, "README", "ours");
+    let merge = serde_json::json!({"op": "merge", "path": wt.path});
+    let stopped = ask(merge.clone()).await.unwrap();
+    assert_eq!(stopped, serde_json::json!({"state": "conflicts", "base": "main", "files": ["README"]}));
+    assert_eq!(git(&f.root, &["rev-parse", "main"]), main);
+    assert_eq!(git(&f.root, &["status", "--porcelain"]), "");
+    let row = ask(serde_json::json!({"op": "status", "path": wt.path})).await.unwrap();
+    assert_eq!(row["conflicts"], 1);
+    assert!(ask(merge.clone()).await.unwrap_err().contains("merge in this worktree first"));
+    std::fs::write(path.join("README"), "both").unwrap();
+    git(path, &["commit", "-am", "resolved"]);
+    assert_eq!(ask(merge).await.unwrap()["state"], "merged");
+    assert_eq!(std::fs::read_to_string(f.root.join("README")).unwrap(), "both");
+    core.shutdown().await;
+}
+
+#[tokio::test]
+async fn merging_and_pushing_takes_in_what_the_remote_has_first() {
+    let (f, _) = workflow_repository();
+    let remote = f.temp.path().join("remote.git");
+    git(&f.root, &["init", "--bare", "-b", "main", remote.to_str().unwrap()]);
+    git(&f.root, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    git(&f.root, &["push", "-u", "origin", "main"]);
+    let (core, ask, wt) = worktrees_app(&f).await;
+    let other = f.temp.path().join("other");
+    git(&f.root, &["clone", remote.to_str().unwrap(), other.to_str().unwrap()]);
+    git(&other, &["config", "user.name", "Other"]);
+    git(&other, &["config", "user.email", "other@example.invalid"]);
+    commit(&other, "teammate.txt", "pushed meanwhile");
+    git(&other, &["push"]);
+    commit(Path::new(&wt.path), "feature.txt", "feature");
+    let row = ask(serde_json::json!({"op": "status", "path": wt.path})).await.unwrap();
+    assert_eq!((row["unpushed"].as_u64(), row["upstream"].is_null()), (Some(1), true));
+    let done = ask(serde_json::json!({"op": "merge", "path": wt.path, "push": true})).await.unwrap();
+    assert_eq!((done["pushed"].as_bool(), done["pushError"].is_null()), (Some(true), true));
+    assert!(f.root.join("teammate.txt").exists());
+    assert_eq!(git(&remote, &["rev-parse", "main"]), git(&f.root, &["rev-parse", "main"]));
+    core.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_base_branch_nobody_has_checked_out_still_moves_forward() {
+    let (f, _) = workflow_repository();
+    let (core, ask, wt) = worktrees_app(&f).await;
+    git(&f.root, &["switch", "-c", "something-else"]);
+    std::fs::write(f.root.join("README"), "edits on another branch").unwrap();
+    let tip = commit(Path::new(&wt.path), "feature.txt", "feature");
+    assert_eq!(ask(serde_json::json!({"op": "merge", "path": wt.path})).await.unwrap()["state"], "merged");
+    assert_eq!(git(&f.root, &["rev-parse", "main"]), tip);
+    assert_eq!(std::fs::read_to_string(f.root.join("README")).unwrap(), "edits on another branch");
+    core.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_missing_worktree_keeps_its_row_until_recreated_or_forgotten() {
+    let (f, _) = workflow_repository();
+    let (core, ask, wt) = worktrees_app(&f).await;
+    let tip = commit(Path::new(&wt.path), "feature.txt", "feature");
+    std::fs::remove_dir_all(&wt.path).unwrap();
+    let row = async || {
+        let list = ask(serde_json::json!({"op": "list"})).await.unwrap();
+        list.as_array().unwrap().iter().find(|r| r["path"] == wt.path.as_str()).cloned()
+    };
+    let missing = row().await.expect("kept");
+    assert_eq!((missing["missing"].as_bool(), missing["branch"].as_str()), (Some(true), Some(wt.branch.as_str())));
+    // Only in Zeron's own folder, and only from a branch that exists.
+    let elsewhere = f.temp.path().join("elsewhere");
+    assert!(ask(serde_json::json!({"op": "restore", "path": elsewhere, "branch": wt.branch})).await.is_err());
+    assert!(ask(serde_json::json!({"op": "restore", "path": wt.path, "branch": "nope"})).await.is_err());
+    ask(serde_json::json!({"op": "restore", "path": wt.path, "branch": wt.branch})).await.unwrap();
+    assert_eq!(git(Path::new(&wt.path), &["rev-parse", "HEAD"]), tip);
+    assert!(row().await.unwrap()["missing"] == false);
+    assert!(ask(serde_json::json!({"op": "size", "path": wt.path})).await.unwrap().as_u64().unwrap() > 0);
+
+    std::fs::remove_dir_all(&wt.path).unwrap();
+    let client = zeron_rpc::memory_client(core.rpc_service());
+    client.call(zeron_rpc::methods::DELETE_WORKTREE, serde_json::json!({
+        "repoPath": f.root, "worktreePath": wt.path,
+    })).await.unwrap();
+    assert!(row().await.is_none());
+    assert_eq!(git(&f.root, &["rev-parse", &wt.branch]), tip);
+    core.shutdown().await;
+}
+
+#[tokio::test]
+async fn deleting_a_chat_keeps_a_worktree_whose_work_would_be_lost() {
+    let (f, _) = workflow_repository();
+    let (core, ask, dirty) = worktrees_app(&f).await;
+    let clean = core.repos.create_worktree(&f.root, "main").await.unwrap();
+    let kept = core.repos.create_worktree(&f.root, "main").await.unwrap();
+    let discarded = core.repos.create_worktree(&f.root, "main").await.unwrap();
+    let detached = core.repos.create_worktree(&f.root, "main").await.unwrap();
+    git(Path::new(&detached.path), &["switch", "--detach"]);
+    commit(Path::new(&detached.path), "loose.txt", "on no branch");
+    let client = zeron_rpc::memory_client(core.rpc_service());
+    for (chat, wt, choice) in [
+        ("dirty", &dirty, None),
+        ("detached", &detached, None),
+        ("kept", &kept, Some("keep")),
+        ("clean", &clean, None),
+        ("discarded", &discarded, Some("discard")),
+    ] {
+        if matches!(chat, "dirty" | "discarded") {
+            std::fs::write(Path::new(&wt.path).join("notes.txt"), "only here").unwrap();
+        }
+        core.workspace.create_chat(chat, Some("project"), Some(&core.device_id), None, None).unwrap();
+        core.workspace.set_chat_cwd(chat, &wt.path).unwrap();
+        client.call(zeron_rpc::methods::MUTATE, serde_json::json!({
+            "op": "deleteChat", "chatId": chat, "worktree": choice,
+        })).await.unwrap();
+    }
+    for gone in [&clean, &discarded] {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while Path::new(&gone.path).exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await.expect("removed with its chat");
+        assert!(!git(&f.root, &["branch", "--list", &gone.branch]).is_empty(), "its branch stays");
+    }
+    assert_eq!(std::fs::read_to_string(Path::new(&dirty.path).join("notes.txt")).unwrap(), "only here");
+    assert!(Path::new(&detached.path).join("loose.txt").exists());
+    assert!(Path::new(&kept.path).exists());
+    assert_eq!(ask(serde_json::json!({"op": "status", "path": dirty.path})).await.unwrap()["files"][0], "notes.txt");
+    core.shutdown().await;
+}
+
+#[tokio::test]
+async fn removing_a_worktree_keeps_a_branch_with_commits_of_its_own() {
+    let (f, repos) = workflow_repository();
+    let merged = repos.create_worktree(&f.root, "main").await.unwrap();
+    commit(Path::new(&merged.path), "a.txt", "a");
+    git(&f.root, &["merge", "--ff-only", &merged.branch]);
+    let own = repos.create_worktree(&f.root, "main").await.unwrap();
+    commit(Path::new(&own.path), "b.txt", "b");
+    for (wt, stays) in [(&merged, false), (&own, true)] {
+        repos.remove_worktree(&f.root, Path::new(&wt.path), false, true).await.unwrap();
+        assert!(!Path::new(&wt.path).exists());
+        assert_eq!(!git(&f.root, &["branch", "--list", &wt.branch]).is_empty(), stays, "{}", wt.branch);
+    }
+}
+
+#[tokio::test]
+async fn a_new_worktree_takes_the_name_and_branch_that_were_shown() {
+    let (f, _) = workflow_repository();
+    let (core, ask, taken) = worktrees_app(&f).await;
+    let shown = ask(serde_json::json!({"op": "propose"})).await.unwrap();
+    assert_eq!((shown["taken"].as_bool(), shown["prefix"].as_str(), shown["base"].as_str()),
+        (Some(false), Some("zeron/"), Some("main")));
+    assert!(!Path::new(shown["folder"].as_str().unwrap()).exists(), "nothing is made before sending");
+    let other = ask(serde_json::json!({"op": "propose", "name": taken.name})).await.unwrap();
+    assert_eq!(other["taken"], true);
+    assert_ne!(other["name"], taken.name.as_str());
+    let client = zeron_rpc::memory_client(core.rpc_service());
+    let create = async |name: &str, branch: Option<&str>| {
+        client.call(zeron_rpc::methods::CREATE_WORKTREE, serde_json::json!({
+            "repoPath": f.root, "branch": taken.branch, "name": name, "newBranch": branch,
+        })).await.map(|made| made["worktree"].clone())
+    };
+    let made = create("quiet-harbour", Some("fix/tides")).await.unwrap();
+    assert_eq!((made["name"].as_str(), made["branch"].as_str()), (Some("quiet-harbour"), Some("fix/tides")));
+    assert!(create("another-one", Some("fix/tides")).await.is_err(), "a typed branch is never swapped");
+    assert!(create("another-one", Some("not a branch")).await.is_err());
+    for refused in ["quiet-harbour", "../outside", ".git", "-rf"] {
+        let made = create(refused, None).await.unwrap();
+        assert_ne!(made["name"], refused);
+        assert!(Path::new(made["path"].as_str().unwrap()).starts_with(f.temp.path().join("worktrees")));
+    }
+    // A typed branch keeps its name when the chat is titled; Zeron's doesn't.
+    let path = Path::new(made["path"].as_str().unwrap());
+    assert_eq!(core.repos.rename_worktree_branch(path, "fix/tides", "Tide tables").await.unwrap(), "fix/tides");
+    let ours = Path::new(&taken.path);
+    let rename = async |on: bool| {
+        client.call(zeron_rpc::methods::SAVE_WORKTREE_SETTINGS, serde_json::json!({
+            "spaceId": "project", "changes": {"renameFromTitle": on},
+        })).await.unwrap();
+        core.repos.rename_worktree_branch(ours, &taken.branch, "Tide tables").await.unwrap()
+    };
+    assert_eq!(rename(false).await, taken.branch);
+    assert_eq!(rename(true).await, "zeron/tide-tables");
+    core.shutdown().await;
+}
+
+#[tokio::test]
+async fn one_changed_setting_leaves_every_other_saved_one() {
+    let (f, _) = workflow_repository();
+    let (core, _, _) = worktrees_app(&f).await;
+    let store = core.repos.worktree_settings();
+    let settings = WorktreeSettings {
+        setup_command: "make setup".into(),
+        on_last_archive: Some(WorktreeArchiveChoice::Remove),
+        ..store.defaults(&f.root).unwrap()
+    };
+    store.save(&f.root, None, Some(settings.clone())).unwrap();
+    core.project_actions.project_terminals.save("project", &f.root, svc()).unwrap();
+    let services = core.project_actions.project_terminals.snapshot("project", &f.root).unwrap().config;
+    let client = zeron_rpc::memory_client(core.rpc_service());
+    let save = async |params: serde_json::Value| {
+        client.call(zeron_rpc::methods::SAVE_WORKTREE_SETTINGS, params).await
+    };
+    save(serde_json::json!({"spaceId": "project", "changes": {"branchPrefix": "me/"}})).await.unwrap();
+    assert_eq!(store.defaults(&f.root).unwrap(), WorktreeSettings { branch_prefix: "me/".into(), ..settings.clone() });
+    assert!(save(serde_json::json!({"spaceId": "project", "changes": {"services": null}})).await.is_err());
+    // An app that doesn't know the newer choices sends the page without them.
+    let older = WorktreeSettings { on_last_archive: None, ..settings.clone() };
+    save(serde_json::json!({"spaceId": "project", "settings": older})).await.unwrap();
+    assert_eq!(store.defaults(&f.root).unwrap(), settings);
+    assert_eq!(core.project_actions.project_terminals.snapshot("project", &f.root).unwrap().config, services);
+    core.shutdown().await;
+}
