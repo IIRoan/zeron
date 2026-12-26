@@ -1019,7 +1019,8 @@ end
 
 local NEW_CHAT = "#appearance-new-chat"
 local function inline(app: any, label: string, control: string)
-	local words, ctl = box_of(app, NEW_CHAT, `text "{label}"`), box_of(app, NEW_CHAT, control)
+	local row = if label == "Image" then `{NEW_CHAT} >> #setting-wallpaper_image` else NEW_CHAT
+	local words, ctl = box_of(app, row, `text "{label}"`), box_of(app, row, control)
 	expect(words ~= nil and ctl ~= nil).to_be(true)
 	local w, c = words :: any, ctl :: any
 	expect(c.x > w.x + 300).to_be(true)
