@@ -105,7 +105,9 @@ function M.Page(props: PageProps): Node
 					then ui.text { props.description, literal = true, text_size = "$font.size.md", line_height = "$font.line.md", color = "$text.secondary", wrap = true }
 					else nil,
 			},
-			props.trail,
+			if props.trail
+				then ui.row { min_h = "$zeron.size.button", items = "center", props.trail }
+				else nil,
 		},
 		body,
 	}
@@ -439,10 +441,10 @@ function M.Row(props: RowProps): Node
 		items = "center",
 		lead,
 		label,
+		props.badge,
 		if props.byline
 			then FadeText { props.byline, shrink = 1, min_w = 0, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" }
 			else nil,
-		props.badge,
 		if props.description and not explains
 			then Meta { text = props.description, private = props.private_description }
 			else ui.div { grow = 1 },

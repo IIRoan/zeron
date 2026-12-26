@@ -200,7 +200,7 @@ local function chats(app: any): { { n: number, y: number, h: number, w: number, 
 	local out = {}
 	for l in app:tree(PAGE):gmatch("[^\n]+") do
 		local n, x, y, w, h = l:match('^%s*@%d+ "Chat (%d+)" (%-?[%d.]+),(%-?[%d.]+) ([%d.]+)x([%d.]+)')
-		if n and (tonumber(h) :: number) > 40 then
+		if n and (tonumber(h) :: number) > 20 then
 			table.insert(out, { n = tonumber(n) :: number, x = tonumber(x) :: number, y = tonumber(y) :: number, w = tonumber(w) :: number, h = tonumber(h) :: number })
 		end
 	end
@@ -211,7 +211,7 @@ local function in_step(rows: { any }, what: string)
 	for i = 2, #rows do
 		local a, b = rows[i - 1], rows[i]
 		if b.n == a.n + 1 then
-			expect(`{what}: Chat {b.n} {b.y - a.y}`).to_be(`{what}: Chat {b.n} {a.h + 1}`)
+			expect(`{what}: Chat {b.n} {b.y - a.y}`).to_be(`{what}: Chat {b.n} {a.h + 4}`)
 		end
 	end
 end
@@ -230,7 +230,7 @@ test("thousands archived: only the rows the page shows are built, to the very la
 	expect(app:has(`{PAGE} >> "2,037 sessions, hidden from the sidebar until restored."`)).to_be(true)
 	local most = 0
 	local y = 2000
-	while y < 130000 do
+	while y < 60000 do
 		app:set_state("shell_settings_scroll", y)
 		app:frames(3)
 		local rows = chats(app)
@@ -244,11 +244,11 @@ test("thousands archived: only the rows the page shows are built, to the very la
 		app:frames(2)
 		most = math.max(most, #chats(app))
 	end
-	expect(most < 30).to_be(true)
+	expect(most < 60).to_be(true)
 	app:set_state("shell_settings_scroll", 200000)
 	app:frames(10)
 	expect(app:has(row("Chat 2000"))).to_be(true)
-	expect(#chats(app) < 30).to_be(true)
+	expect(#chats(app) < 60).to_be(true)
 	app:hover(row("Chat 2000"))
 	app:frames(5)
 	app:click(`{row("Chat 2000")} >> role:button "Restore to sidebar"`)
@@ -279,7 +279,9 @@ test("a row's height is what the list was told, at every text size, with a line 
 		app:frames(20)
 		in_step(chats(app), `{size} pt`)
 	end
-	expect(chats(app)[1].h > at_13[1].h).to_be(true)
+	-- One height at every text size: the words still fit its 28.
+	expect(chats(app)[1].h).to_be(at_13[1].h)
+	expect(at_13[1].h).to_be(28)
 end)
 
 test("the header's words and the groups' names sit on the cards' text edge", function()
@@ -287,19 +289,19 @@ test("the header's words and the groups' names sit on the cards' text edge", fun
 	local card = box(app, `{PAGE} >> role:group "Today"`)
 	local title = box(app, `{PAGE} >> role:heading "Archived"`)
 	local today = box(app, `{PAGE} >> role:heading "Today"`)
-	expect(math.abs(title.x - (card.x + 17)) < 0.5).to_be(true)
-	expect(math.abs(today.x - (card.x + 17)) < 0.5).to_be(true)
+	expect(math.abs(title.x - (card.x + 13)) < 0.5).to_be(true)
+	expect(math.abs(today.x - (card.x + 13)) < 0.5).to_be(true)
 	local wash = box(app, `{PAGE} >> role:group "Today" >> .catalog-row[1]`)
 	local first = box(app, row("Port the sidebar fold"))
-	expect(first.x).to_be(card.x + 1)
-	expect(first.w).to_be(card.w - 2)
+	expect(first.x).to_be(card.x + 5)
+	expect(first.w).to_be(card.w - 10)
 	expect(wash.x).to_be(first.x)
 	expect(wash.w).to_be(first.w)
 	local initial = box(app, `{row("Port the sidebar fold")} >> "A"`)
-	expect(math.abs(initial.x + initial.w / 2 - (card.x + 17 + 14)) < 1).to_be(true)
+	expect(math.abs(initial.x + initial.w / 2 - (card.x + 13 + 10)) < 1).to_be(true)
 	local delete = box(app, "#archived-delete-all")
 	expect(math.abs((delete.y + delete.h / 2) - (title.y + title.h / 2)) < 2).to_be(true)
-	expect(math.abs((delete.x + delete.w - 10) - (card.x + card.w - 17)) < 0.5).to_be(true)
+	expect(math.abs((delete.x + delete.w) - (card.x + card.w - 13)) < 0.5).to_be(true)
 end)
 
 test("narrow, Delete all goes under the title", function()

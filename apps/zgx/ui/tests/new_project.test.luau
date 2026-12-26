@@ -44,7 +44,7 @@ test("the palette's New project slides to its steps in the palette, and back com
 	app:frames(20)
 	app:type('role:textbox "Search"', "New project")
 	app:frames(30)
-	app:click(`{LIST} >> role:option "New project…"`)
+	app:click(`{LIST} >> role:option "New project"`)
 	expect(app:wait(`{LIST} >> role:option "MacBook Pro"`, { timeout_ms = 2000 })).to_be(true)
 	expect(app:state("shell_palette_open")).to_be(true)
 	expect(shown(app)).to_be(false)

@@ -290,7 +290,8 @@
         "before": "Type ",
         "after": " to confirm.",
         "name": "Type {word} to confirm"
-      }
+      },
+      "close": "Close dialog"
     },
     "settings": {
       "nav": {
@@ -1032,7 +1033,8 @@
       "rename": "Rename",
       "rename_title": "Rename API key",
       "rename_hint": "Leave it blank for its default name.",
-      "key_name_optional": "Name (optional)"
+      "key_name_optional": "Name (optional)",
+      "credit": "Credit"
     },
     "command_palette": {
       "scope": {
@@ -2911,7 +2913,7 @@
       "in_files": "In files",
       "new_chat": "New chat",
       "actions": "Actions",
-      "new_project": "New project…",
+      "new_project": "New project",
       "toggle_sidebar": "Toggle sidebar",
       "archive_session": "Archive chat",
       "settings": "Settings",

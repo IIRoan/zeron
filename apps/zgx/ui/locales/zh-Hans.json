@@ -290,7 +290,8 @@
         "before": "输入",
         "after": "以确认。",
         "name": "输入 {word} 以确认"
-      }
+      },
+      "close": "关闭对话框"
     },
     "settings": {
       "nav": {
@@ -1032,7 +1033,8 @@
       "rename": "重命名",
       "rename_title": "重命名 API 密钥",
       "rename_hint": "留空则使用默认名称。",
-      "key_name_optional": "名称（可选）"
+      "key_name_optional": "名称（可选）",
+      "credit": "额度"
     },
     "command_palette": {
       "scope": {
@@ -2911,7 +2913,7 @@
       "in_files": "在文件中",
       "new_chat": "新建对话",
       "actions": "操作",
-      "new_project": "新建项目…",
+      "new_project": "新建项目",
       "toggle_sidebar": "切换侧边栏",
       "archive_session": "归档对话",
       "settings": "设置",
