@@ -504,7 +504,9 @@
       "activity": "Activity",
       "done": "Done",
       "working": "Working",
-      "asleep": "Asleep"
+      "asleep": "Asleep",
+      "needs_you": "Needs you",
+      "archive_working": "Stop it first: its agent is still working"
     },
     "git": {
       "pull_request": "Pull request",
@@ -2836,7 +2838,9 @@
       "hide_details": "Hide session details",
       "show_details": "Show session details",
       "panel": "Panel",
-      "panel_tooltip": "Panel  {key}"
+      "panel_tooltip": "Panel  {key}",
+      "search": "Search or run a command",
+      "list": "Chat list"
     },
     "page": {
       "plugin": "Plugin",
@@ -2869,7 +2873,10 @@
         "shell_reload": "Reload Zeron",
         "shell_reload_interface": "Reload interface",
         "shell_dictate": "Hold to dictate",
-        "shell_focus_composer": "Focus composer"
+        "shell_focus_composer": "Focus composer",
+        "shell_find_in_files": "Find in Files",
+        "shell_source_control": "Source control",
+        "shell_services": "Project services"
       },
       "group": {
         "sessions": "Sessions",
@@ -3047,6 +3054,34 @@
       "done": "{title} finished",
       "request": "{title} needs you",
       "attention": "{title} failed"
+    },
+    "rail": {
+      "label": "Tools",
+      "explorer": "Explorer",
+      "find": "Find in Files",
+      "source_control": "Source control",
+      "review": "PR Review",
+      "browser": "Browser",
+      "services": "Project services",
+      "sandbox": "Sandbox",
+      "vm": "Windows VM",
+      "terminal": "Shell terminal",
+      "needs": {
+        "checkout": "open a chat to use its checkout",
+        "search": "open a chat to search its checkout",
+        "browse": "open a chat to browse beside it",
+        "sandbox": "open a chat to see its project's sandbox",
+        "vm": "open a chat to see its project's Windows machine"
+      }
+    },
+    "header": {
+      "project": "Project: {name}",
+      "worktree": "Worktree",
+      "worktree_tip": "Runs in its own worktree: {path}",
+      "branch_tip": "Open Source control on this branch",
+      "model_tip": "Choose model",
+      "more": "Chat actions",
+      "page_more": "Page actions"
     }
   },
   "onboarding": {

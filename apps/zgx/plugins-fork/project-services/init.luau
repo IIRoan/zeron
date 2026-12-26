@@ -39,6 +39,19 @@ ui.effect(function()
     handoff()
 end)
 
+-- On the tools rail (Linux Workbench's): a dot while one of the open chat's
+-- services has failed, from what was last read of them.
+zeron.place {at="slot:linux-workbench.rail.services",after=function(): Node
+    local function failed(): boolean
+        local session=zeron.read("session")
+        local context=if session then Model.context(session,nil) else nil
+        local snapshot=if context then Model.get(context).snapshot:get() else nil
+        for _,run in if snapshot then snapshot.runs or {} else {} do if run.status=="failed" then return true end end
+        return false
+    end
+    return ui.show(failed,ui.div {id="services-rail-failed",mt="$space.2",mr="$zeron.space.tight",w="$zeron.size.dot",h="$zeron.size.dot",rounded="$radius.full",bg="$zeron.status.failed"})
+end}
+
 -- Its worktree settings, a section of the project's page in Settings →
 -- Projects (Linux Workbench's).
 zeron.place {at="slot:linux-workbench.project-settings",after=function(): Node

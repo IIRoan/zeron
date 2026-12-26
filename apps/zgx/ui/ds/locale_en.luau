@@ -390,6 +390,8 @@ return {
 	["ds.sidebar.done"] = "Done",
 	["ds.sidebar.working"] = "Working",
 	["ds.sidebar.asleep"] = "Asleep",
+	["ds.sidebar.needs_you"] = "Needs you",
+	["ds.sidebar.archive_working"] = "Stop it first: its agent is still working",
 	["ds.git.pull_request"] = "Pull request",
 	["ds.git.file"] = "File",
 	["ds.git.comment_on_line"] = "Comment on line {n}",

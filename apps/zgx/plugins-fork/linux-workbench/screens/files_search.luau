@@ -31,6 +31,4 @@ function M.show(folder: string?)
 	require("@app/screens/panel").show_files()
 end
 
--- (Once: see screens/sidebar's same-checkout command.)
-pcall(ui.command, {id="fork.search.workspace",title="Find in Files",shortcut="cmd+shift+f",run=function() M.show() end})
 return M
