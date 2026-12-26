@@ -434,7 +434,7 @@ test("a Markdown preview's task boxes tick the file's own tasks", function()
 	expect(app:has('"Unsaved changes"') or string.find(app:tree("role:tree"), "guide.md", 1, true) ~= nil).to_be(true)
 end)
 
-test("a Markdown preview's code block turns on Fit content, one choice for all, kept", function()
+test("a Markdown preview's code block turns on Fit content, for itself", function()
 	local app = open_pane()
 	app:set_state("test_files_away", true)
 	app:command("disk_md_links")
@@ -444,13 +444,12 @@ test("a Markdown preview's code block turns on Fit content, one choice for all, 
 	app:frames(30)
 	app:click('role:treeitem "guide.md"')
 	expect(app:wait('role:checkbox "Fit content"', { timeout_ms = 15000 })).to_be(true)
-	expect(app:state("markdown_code_fit")).to_be(false)
+	expect(app:tree('role:checkbox "Fit content"')).to_contain("unchecked")
 	app:wait('"never shown, only waited past"', { timeout_ms = 400 })
 	app:click('role:checkbox "Fit content"')
 	expect(eventually(app, function(): boolean
-		return app:state("markdown_code_fit") == true
+		return not app:tree('role:checkbox "Fit content"'):find("unchecked", 1, true)
 	end)).to_be(true)
-	expect(app:tree('role:checkbox "Fit content"')).to_contain("checked")
 end)
 
 test("a comment left on a line is staged for the chat and stands under it until deleted", function()
