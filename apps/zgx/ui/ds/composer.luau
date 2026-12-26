@@ -45,6 +45,8 @@ export type Notice = {
 	action: string?,
 	dismissable: boolean?,
 	quiet: boolean?,
+	-- Waits with the alerts over the box, not in it.
+	deck: boolean?,
 }
 export type Answer = { values: { string }, text: string }
 export type Fixed = {
@@ -1022,7 +1024,8 @@ return ui.component(function(props: Props): Node
 		return nil
 	end
 	local function note(): Notice?
-		return if props.notice then props.notice:get() else nil
+		local n = if props.notice then props.notice:get() else nil
+		return if n and not n.deck then n else nil
 	end
 	local function headed(): boolean
 		return asking() or has_cargo() or note() ~= nil or editing_at() ~= nil
@@ -2465,7 +2468,27 @@ return ui.component(function(props: Props): Node
 	end
 
 	local trays: Node? = nil
+	local NOTICE = "\0notice"
 	local alerts: any = props.alerts
+	if alerts and props.notice then
+		local notice = props.notice
+		alerts = ui.computed(function(): { dock.Alert }
+			local out: { dock.Alert } = {}
+			local n = notice:get()
+			if n and n.deck then
+				table.insert(out, {
+					id = NOTICE,
+					tone = if n.tone == "danger" then "danger" elseif n.tone == "warning" then "warning" else "info",
+					title = n.text,
+					action = n.action,
+					spinner = n.spinner,
+					quiet = n.quiet == true,
+				})
+			end
+			table.move(props.alerts:get(), 1, #props.alerts:get(), #out + 1, out)
+			return out
+		end)
+	end
 	if props.queue or props.todos or props.tasks or alerts then
 		trays = dock.Dock {
 			queue = props.queue,
@@ -2490,7 +2513,12 @@ return ui.component(function(props: Props): Node
 			open = props.tray,
 			narrow = narrow,
 			alerts = alerts,
-			on_alert_action = props.on_alert_action,
+			on_alert_action = function(id: string)
+				local act: any = if id == NOTICE then props.on_notice_action else props.on_alert_action
+				if act then
+					act(id)
+				end
+			end,
 			on_dismiss_alert = props.on_dismiss_alert,
 		}
 	end

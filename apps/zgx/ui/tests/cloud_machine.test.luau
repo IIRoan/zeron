@@ -676,6 +676,16 @@ test("asleep raises no pill of its own; with a draft, it's said", function()
 	expect(app:has('role:tab "Open Alerts"')).to_be(false)
 end)
 
+test("asleep never stands in the box either, until there's a draft to send", function()
+	local app = on_cloud("sleeping")
+	expect(app:has("#chat-composer >> role:status")).to_be(false)
+	app:type('role:textbox "Message"', "Ship it")
+	app:frames(10)
+	expect(app:has("#chat-composer >> role:status")).to_be(false)
+	open_deck(app)
+	expect(app:has(in_deck('role:button "Wake"'))).to_be(true)
+end)
+
 test("a sleeping chat on Cloud says so, never that it can't reach the host", function()
 	local app = on_cloud("sleeping")
 	app:type('role:textbox "Message"', "Ship it")
@@ -719,12 +729,11 @@ test("a machine that's up says nothing, and the deck goes", function()
 	expect(app:has('role:tab "Open Alerts"')).to_be(false)
 end)
 
-test("a chat with no session row keeps the old notice", function()
+test("a chat with no session row can't be reached: said in the box, as for any device", function()
 	local app = on_cloud("gone")
 	app:type('role:textbox "Message"', "Ship it")
 	app:frames(10)
-	open_deck(app)
-	expect(showing(app, in_deck('~"Can\'t reach Cloud machine"'))).to_be(true)
+	expect(showing(app, 'role:status >> ~"Can\'t reach Cloud machine"')).to_be(true)
 end)
 
 test("failed shows the real reason, with another go", function()
@@ -780,7 +789,7 @@ end
 test("the sizes are a grid: every column on one line, at every width, nothing past its row", function()
 	for _, case in { "blocked", "disk_warn" } do
 		local app = on_cloud(case, true)
-		for _, width in { 960, 760, 640, 560, 480, 420 } do
+		for _, width in { 960, 760, 640, 596, 560, 496, 480, 436, 420 } do
 			app:resize(width, 760)
 			app:wait("#never-shown", { timeout_ms = 120 })
 			app:frames(20)

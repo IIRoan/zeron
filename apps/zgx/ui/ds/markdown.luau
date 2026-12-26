@@ -981,9 +981,6 @@ local TableBlock = ui.component(function(props: { b: any, ctx: Ctx?, veil_id: st
 	}
 end)
 
--- What a block starts at; turning it on or off is that block's alone.
-local fits = ui.persist("markdown_code_fit", false)
-
 type CodeFind = { q: string, from: number, cur: number }
 type CodeVeil = { veil: Veil, fading: { VeilChunk } }
 local function code_text(text: string, lang: string, wrap: boolean?, find: CodeFind?, veil: CodeVeil?): Node
@@ -1076,7 +1073,7 @@ end
 local CodeBlock = ui.component(function(props: { lang: string, text: string, class: string?, provide: { [string]: any }?, find: CodeFind?, veil: CodeVeil? }): Node
 	local copied = ui.use_state(false)
 	local stop: (() -> ())? = nil
-	local fit = ui.use_state(fits:peek())
+	local fit = ui.use_state(false)
 	local text = code_shown(props.text)
 	local function copy()
 		ui.clipboard.write(text)

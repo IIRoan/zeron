@@ -17,7 +17,7 @@ export type Link = {
 	cloud: { line: Notice? }?,
 }
 
-export type Notice = { text: string, tone: string?, spinner: boolean?, action: string? }
+export type Notice = { text: string, tone: string?, spinner: boolean?, action: string?, deck: boolean? }
 
 function M.of(link: Link): Notice?
 	local intent = link.intent == true
@@ -39,7 +39,14 @@ function M.of(link: Link): Notice?
 		}
 	end
 	if link.cloud then
-		return link.cloud.line
+		local line = link.cloud.line
+		if not line then
+			return nil
+		end
+		-- A machine's own state waits with its alerts; the link's trouble is said in the box.
+		local said = table.clone(line)
+		said.deck = true
+		return said
 	end
 	if link.host_unreachable and intent then
 		local host = link.host or say("the_host", "the host")
