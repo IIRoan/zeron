@@ -503,9 +503,11 @@ return function(props: Props): Node
 		elseif pref ~= was.pref then
 			r = math.min(pref, allowed)
 		elseif not chosen:peek() and floor <= fit.CHAT_PANEL_MIN and floor == was.floor and vw ~= was.vw then
-			local by = share(vw, side) - share(was.vw, was.side)
-			r = math.min(r + by, allowed)
-			local moved_pref = math.max(pref + by, 0)
+			-- (Its share, outright: adding what the window grew by, as this
+			-- did, widened a panel that opens with the window at each launch,
+			-- while the window was still coming to its size.)
+			local moved_pref = share(vw, side)
+			r = math.min(moved_pref, allowed)
 			if moved_pref ~= pref then
 				alloc.pref = moved_pref
 				files_w:set(reserve() + moved_pref)
