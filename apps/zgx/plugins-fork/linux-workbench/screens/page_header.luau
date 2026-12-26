@@ -355,7 +355,8 @@ return function(props: { width: () -> number }): Node
 		}
 	end)
 	local branch_chip = shows(function(): boolean
-		return (head:get().branch or "") ~= ""
+		local h = head:get()
+		return (h.branch or "") ~= "" and (h.kind == "session" or project:get() ~= nil)
 	end, function(): Node
 		local function name(): string
 			return head:get().branch or ""
