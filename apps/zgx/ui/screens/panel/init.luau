@@ -171,6 +171,14 @@ local function shell_route(): any
 	return if ok then route else nil
 end
 
+-- (Where the chats are composed: whose panel it is, and where a side chat's tab can be dropped.)
+local function shell_split(): any
+	local ok, found = pcall(function(): any
+		return (require :: any)("@app/screens/shell/split")
+	end)
+	return if ok then found else nil
+end
+
 local function route_key(): string?
 	local route = shell_route()
 	if not route then
@@ -201,6 +209,7 @@ end
 local function open_if_shown(k: string)
 	if k == (route_key() or (if shown_key then shown_key() else nil)) then
 		set_panel(true)
+		levels.take("panel")
 	end
 end
 
@@ -990,8 +999,10 @@ M.Panel = ui.component(function(props: Props): Node
 			return payload
 		end,
 		on_away = function(away: boolean)
-			local splits: any = (require :: any)("@app/screens/shell/split")
-			splits.dragging:set(away)
+			local splits = shell_split()
+			if splits then
+				splits.dragging:set(away)
+			end
 		end,
 		extra = function(id: string): { [string]: any }
 			local tab = find(id)
@@ -1052,6 +1063,29 @@ M.Panel = ui.component(function(props: Props): Node
 		items = "center",
 		window_drag = true,
 		strip,
+		ui.show(function(): boolean
+			local splits = shell_split()
+			return splits ~= nil and #splits.members:get() >= 2 and string.sub(key:get() or "", 1, 5) == "chat:"
+		end, function(): Node
+			local function owner(): string
+				return shell_split().title(string.sub(key:get() or "", 6))
+			end
+			return ui.row {
+				id = "panel-owner",
+				h = "$zeron.size.button_sm",
+				min_w = 0,
+				max_w = 180,
+				px = "$space.2",
+				items = "center",
+				rounded = "$radius.md",
+				border = 1,
+				border_color = "$border",
+				tooltip = ds.Tooltip { function(): string
+					return locale.s("panel.strip.owner", { title = owner() })
+				end },
+				ui.text { owner, literal = true, min_w = 0, truncate = true, text_size = "$font.size.xs", color = "$text.tertiary" },
+			}
+		end),
 		ui.row { hook = "panel.strip", items = "center", gap = "$space.1", shrink = 0 },
 		TermTab.Watch {
 			tabs = function(): { any }

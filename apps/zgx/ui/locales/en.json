@@ -3124,6 +3124,17 @@
       "new_chat": "New chat",
       "split": "{n} chats side by side",
       "pick": "Pick a chat to put on the right…"
+    },
+    "split": {
+      "grip": "Drag to move this side, or onto the tabs to give it its own",
+      "more": "Chat actions",
+      "close": "Close this side",
+      "drop": {
+        "left": "Split left · {title}",
+        "right": "Split right · {title}",
+        "top": "Split above · {title}",
+        "bottom": "Split below · {title}"
+      }
     }
   },
   "onboarding": {
@@ -3535,7 +3546,8 @@
       "label": "Panel tabs",
       "new_tab": "New tab",
       "expand": "Expand panel",
-      "collapse": "Collapse panel"
+      "collapse": "Collapse panel",
+      "owner": "This panel is {title}’s"
     },
     "empty": {
       "browser": "Browser",

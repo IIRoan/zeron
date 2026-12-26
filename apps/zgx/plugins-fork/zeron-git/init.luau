@@ -27,28 +27,13 @@ zeron.place {
 		if not session or not panel then
 			return ui.div {}
 		end
-		local key = zeron.live("panel_key")
-		local now = key()
-		local seen = if type(now) == "table" then now.n else nil
-		ui.effect(function()
-			local k = key()
-			if type(k) ~= "table" or k.n == seen then
-				return
-			end
-			seen = k.n
-			local letter = string.upper(tostring(k.key or ""))
-			if letter == "C" or (Repo.HISTORY and letter == "H") then
-				ui.after(0, function()
-					Repo.open_tab(panel, session.id, if letter == "H" then "history" else "changes")
-				end)
-			end
-		end)
 		local function row(id: string, icon: string, label: () -> string, view: string, letter: string): Node
 			return PanelHome.Choice {
 				id = id,
 				icon = icon :: any,
 				label = label :: any,
 				key = letter,
+				kind = if view == "history" then Repo.KINDS.history else Repo.KINDS.changes,
 				on_click = function()
 					Repo.open_tab(panel, session.id, view)
 				end,
@@ -97,6 +82,13 @@ zeron.place {
 			local s = if m then m.status:get() else nil
 			return if s then s.changes or 0 else 0
 		end
+		-- (On its tab too.)
+		ui.effect(function()
+			local id, n = zeron.read("session"), count()
+			if id then
+				zeron.badge(id, Repo.KINDS.changes, if n > 0 then { count = n } else nil)
+			end
+		end)
 		return ui.show(function(): boolean
 			return count() > 0
 		end, ui.row {

@@ -1884,11 +1884,15 @@ impl TerminalSession {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalStatus {
     pub busy: bool,
     pub exited: bool,
+    /// What runs in it, as typed (`bun test upload`): what a terminal's tab
+    /// is called. None at a prompt, and where the system can't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

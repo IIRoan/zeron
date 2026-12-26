@@ -14,7 +14,8 @@ local key_of, holds, tab_with_key, keyed, taken_out = list_of.key_of, list_of.ho
 local M = {}
 
 M.MAX = 6
-M.GAP = (ui.theme.get("zeron.inset.gap") :: number?) or 4
+-- (The hairline between two sides.)
+M.GAP = 1
 
 export type Node = list_of.Node
 export type Edge = { p: number, q: number }
@@ -818,6 +819,28 @@ function M.step_side(by: number): boolean
 	end
 	M.focus(id)
 	return true
+end
+
+function M.title(id: string): string
+	local now = sessions.now:get()
+	for _, c in now.chats do
+		if c.id == id then
+			return c.title
+		end
+	end
+	return ""
+end
+
+-- A chat dropped on the tabs themselves: a tab of its own, out of its split.
+function M.own_tab(id: string)
+	local list = trees:peek()
+	local there = list_of.with_chat(list, id)
+	if there and there.kind == "leaf" then
+		M.keep(key_of(there))
+	else
+		trees:set(list_of.opened(taken_out(list, id, nil), id, true))
+	end
+	route.open_session(id)
 end
 
 function M.chat(id: string): any

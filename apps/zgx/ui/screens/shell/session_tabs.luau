@@ -300,7 +300,7 @@ local function lead(key: string): Node
 		mark(side(1)),
 		ui.show(function(): boolean
 			return #sides(key) >= 2
-		end, ui.div { ml = -4, rounded = "$radius.sm", bg = "$zeron.window", mark(side(2)) }),
+		end, ui.div { ml = ui.raw(-4, "over the first mark's edge"), rounded = "$radius.sm", bg = "$zeron.window", outline = 1, outline_color = "$zeron.window", mark(side(2)) }),
 	}
 end
 
@@ -542,6 +542,17 @@ function M.Strip(props: Props?): Node
 				end
 				go(key)
 				return true
+			end,
+		},
+		adopt = {
+			takes = function(payload: any): boolean
+				return carried(payload) ~= nil
+			end,
+			drop = function(payload: any)
+				local chat = carried(payload)
+				if chat then
+					splits.own_tab(chat)
+				end
 			end,
 		},
 		closed = function(): { TabStrip.Closed }

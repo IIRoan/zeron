@@ -105,25 +105,14 @@ end
 -- `kind`: the kind of tab it opens, to say so while one is open.
 export type ChoiceProps = { id: string, icon: Icon.Name, label: string | Message, key: string, kind: string?, on_click: () -> () }
 
--- What it opens, with its letter. The letter is its own while the launcher has no other row for it (`panel_letters`), and works while
--- the launcher has the keys: the launcher passes on those that aren't Zeron's (`panel_key`), so a plugin's row needs no more than this.
+-- What it opens, with its letter, which works while the launcher has the keys: it passes on those that aren't Zeron's own
+-- (`panel_letters`) as `panel_key`, so a plugin's row needs no more than this.
 M.Choice = ui.component(function(props: ChoiceProps): Node
-	local claims: any = ui.use_context("panel_letters", nil)
+	local taken: any = ui.use_context("panel_letters", nil)
 	local passed: any = ui.use_context("panel_key", nil)
 	local kinds: any = ui.use_context("panel_kinds", nil)
-	local mine = true
-	if claims then
-		local owner = claims:peek()[props.key]
-		mine = owner == nil or owner == props.id
-		if owner == nil then
-			claims:set_key(props.key, props.id)
-			ui.on_cleanup(function()
-				if claims:peek()[props.key] == props.id then
-					claims:set_key(props.key, nil)
-				end
-			end)
-		end
-	end
+	local owner = if taken then taken:peek()[props.key] else nil
+	local mine = owner == nil or owner == props.id
 	if passed and mine then
 		local seen = passed:peek().n
 		ui.effect(function()

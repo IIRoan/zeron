@@ -107,6 +107,8 @@ export type Props = {
 		drop: (payload: any, id: string) -> (),
 		spring: (payload: any, id: string) -> boolean,
 	}?,
+	-- And on the strip beside them: a tab of its own.
+	adopt: { takes: (payload: any) -> boolean, drop: (payload: any) -> () }?,
 	extra: ((id: string) -> { [string]: any })?,
 	closed: (() -> { Closed })?,
 	-- Opens the nth of `closed`.
@@ -883,6 +885,7 @@ M.Bar = ui.component(function(props: Props): Node
 		}
 	end
 
+	local adopting = ui.use_state(false)
 	local more_open = ui.use_state(false)
 	local function hidden(): { string }
 		return model.by_urgency(fitted:get().hidden, function(id: string): number
@@ -944,8 +947,14 @@ M.Bar = ui.component(function(props: Props): Node
 		h_full = true,
 		items = "center",
 		window_drag = true,
-		drop_when = carried,
-		on_drag_over = function(_payload: any, e: any)
+		drop_when = function(payload: any): boolean
+			return carried(payload) or (props.adopt ~= nil and props.adopt.takes(payload))
+		end,
+		on_drag_over = function(payload: any, e: any)
+			if not carried(payload) then
+				adopting:set(true)
+				return
+			end
 			track(e)
 			if phase:peek() == "away" then
 				set_phase("lifted")
@@ -953,11 +962,17 @@ M.Bar = ui.component(function(props: Props): Node
 			place()
 		end,
 		on_drag_leave = function()
+			adopting:set(false)
 			if phase:peek() == "lifted" then
 				set_phase("away")
 			end
 		end,
 		on_drop = function(payload: any, e: any)
+			adopting:set(false)
+			if props.adopt and not carried(payload) then
+				props.adopt.drop(payload)
+				return
+			end
 			local id = held:peek()
 			if not id or not carried(payload) then
 				return
@@ -992,6 +1007,7 @@ M.Bar = ui.component(function(props: Props): Node
 				display = "contents",
 				animate = motion.tab_slide(),
 			}),
+			ui.show(adopting, ui.div { w = 2, h = 20, shrink = 0, rounded = "$radius.full", bg = "$accent", pointer_events = "none" }),
 			more,
 			props.tail,
 			ui.div {

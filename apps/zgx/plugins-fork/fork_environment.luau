@@ -30,6 +30,7 @@ return function(zeron: any, tab: { kind: string, title: string, icon: string, ke
 				icon = tab.icon,
 				label = tab.title,
 				key = tab.key,
+				kind = tab.kind,
 				on_click = function()
 					panel.open_tab {
 						kind = tab.kind,
