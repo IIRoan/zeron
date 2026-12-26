@@ -15,8 +15,8 @@ function M.setup()
 	ui.theme.tokens {
 		zeron = {
 			space = { hair = 2, tight = 6, snug = 10 },
-			dropdown = { chip = { ink = "{text.secondary}", ink_hover = "{text.primary}", detail = "{text.tertiary}" } },
 			split = { ring = "alpha({accent}, 0.45)" },
+			dropdown = { chip = { ink = "{text.secondary}", ink_hover = "{text.primary}", detail = "{text.tertiary}" } },
 			inset = {
 				gap = 4,
 				radius = "{radius.xl}",

@@ -173,7 +173,7 @@ end
 -- Picks a chat to put at the right of the one showing.
 function M.split_right()
 	if splits.focused:peek() then
-		view.palette_split:set(true)
+		splits.picking:set(true)
 		view.palette:set(true)
 	end
 end

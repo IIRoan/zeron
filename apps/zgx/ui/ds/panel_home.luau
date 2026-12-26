@@ -102,18 +102,18 @@ function M.Row(props: RowProps): Node
 	return ui.row(box)
 end
 
--- `kind`: the kind of tab it opens, to say so while one is open.
+-- `kind`: the kind of tab it opens. With it the row says so while one is open, and its letter is Zeron's to hear.
 export type ChoiceProps = { id: string, icon: Icon.Name, label: string | Message, key: string, kind: string?, on_click: () -> () }
 
--- What it opens, with its letter, which works while the launcher has the keys: it passes on those that aren't Zeron's own
--- (`panel_letters`) as `panel_key`, so a plugin's row needs no more than this.
-M.Choice = ui.component(function(props: ChoiceProps): Node
+-- What it opens, with its letter, while the launcher has the keys. The launcher passes on the letters that aren't its own
+-- (`panel_letters`) as `panel_key`: a row with a `kind` needs no more than its letter; one without hears `panel_key` itself (Git's).
+function M.Choice(props: ChoiceProps): Node
 	local taken: any = ui.use_context("panel_letters", nil)
 	local passed: any = ui.use_context("panel_key", nil)
 	local kinds: any = ui.use_context("panel_kinds", nil)
 	local owner = if taken then taken:peek()[props.key] else nil
 	local mine = owner == nil or owner == props.id
-	if passed and mine then
+	if passed and mine and props.kind then
 		local seen = passed:peek().n
 		ui.effect(function()
 			local now = passed:get()
@@ -141,7 +141,7 @@ M.Choice = ui.component(function(props: ChoiceProps): Node
 			if mine then Kbd { text = props.key, size = "md", tone = "quiet" } else nil,
 		},
 	}
-end)
+end
 
 function M.Heading(props: { label: string | Message | () -> string, trail: Node? }): Node
 	return ui.row {

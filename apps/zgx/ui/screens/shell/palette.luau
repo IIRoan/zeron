@@ -524,7 +524,7 @@ local function split_items(): { Item }
 end
 ui.effect(function()
 	if not view.palette:get() then
-		view.palette_split:set(false)
+		splits.picking:set(false)
 	end
 end)
 
@@ -537,7 +537,7 @@ return function(): Node
 			recent = recent,
 			root = setmetatable({ id = "root", title = "Zeron" }, {
 				__index = function(_, field: string): any
-					local split = view.palette_split:get()
+					local split = splits.picking:get()
 					if field == "items" then
 						return if split then split_items else root
 					elseif field == "scopes" then

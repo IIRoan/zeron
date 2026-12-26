@@ -82,8 +82,6 @@ end
 M.sidebar_shown = ui.state("shell_sidebar_shown", 0)
 M.seam_reset = ui.state("shell_seam_reset", 0)
 M.palette = ui.state("shell_palette_open", false)
--- The palette open to pick the chat a split takes at its right.
-M.palette_split = ui.state("shell_palette_split", false)
 M.add_project = ui.state("shell_add_project_open", false)
 
 return M
