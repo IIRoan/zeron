@@ -223,6 +223,10 @@ local function more_menu(props: Props, open: State<boolean>, anchor: any, hidden
 			local query = ui.use_state("")
 			local at = ui.use_state(1)
 			type Row = { id: string?, n: number?, title: string, detail: string, heading: string? }
+			-- (All a row shows: one that changes is made again.)
+			local function row_key(r: Row): string
+				return `{r.id or ""}\0{r.n or 0}\0{r.heading or ""}\0{r.title}\0{r.detail}`
+			end
 			local rows = ui.computed(function(): { Row }
 				local q = string.lower(query:get())
 				local out: { Row } = {}
@@ -303,12 +307,11 @@ local function more_menu(props: Props, open: State<boolean>, anchor: any, hidden
 					ui.column {
 						w_full = true,
 						p = "$space.1",
-						ui.each(rows, function(_r: Row, i: State<number>, r: State<Row>): Node
-							local now = r:peek()
+						ui.each(rows, function(now: Row): Node
 							local id = now.id
 							return ui.column {
 								w_full = true,
-								if now.heading then Menu.Heading { locale.s(now.heading), first = i:peek() == 1 } else nil,
+								if now.heading then Menu.Heading { locale.s(now.heading) } else nil,
 								Menu.Row {
 									class = "tab-more-row",
 									label = now.title,
@@ -316,10 +319,11 @@ local function more_menu(props: Props, open: State<boolean>, anchor: any, hidden
 										then ui.row { min_w = SLOT, h = SLOT, shrink = 0, items = "center", justify = "center", props.lead(id) }
 										else ui.div { w = SLOT, h = SLOT, shrink = 0, color = "$text.tertiary", Icon { name = "history", size = 16 } },
 									lit = function(): boolean
-										return at:get() == i:get()
+										local r = rows:get()[at:get()]
+										return r ~= nil and row_key(r) == row_key(now)
 									end,
 									on_click = function()
-										choose(r:peek())
+										choose(now)
 									end,
 									trail = {
 										ui.text { now.detail, literal = true, shrink = 0, max_w = 120, truncate = true, text_size = "$font.size.sm", color = "$text.tertiary" },
@@ -327,9 +331,7 @@ local function more_menu(props: Props, open: State<boolean>, anchor: any, hidden
 								},
 							}
 						end, {
-							key = function(r: Row): string
-								return `{r.id or ""}\0{r.n or 0}\0{r.heading or ""}\0{r.title}\0{r.detail}`
-							end,
+							key = row_key,
 							w_full = true,
 						}),
 						ui.show(function(): boolean
