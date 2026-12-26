@@ -3,14 +3,15 @@ local control = require("@self/control")
 local Icon = require("@self/icon")
 local Mark = require("@self/mark")
 local Tile = require("@self/tile")
-local Text = require("@self/text")
 local FadeText = require("@self/fade_text")
 local Switch = require("@self/switch")
 local Kbd = require("@self/kbd")
 local Menu = require("@self/menu")
 local status = require("@self/status")
-local ascii = require("@self/ascii")
-local material = require("@self/material")
+local StatusGlyph = require("@self/status_glyph")
+local EmptyState = require("@self/empty_state")
+local Skeleton = require("@self/skeleton")
+local glass = require("@self/glass")
 local locale = require("@self/locale")
 local EditorMenu = require("@self/editor_menu")
 
@@ -74,11 +75,11 @@ export type Props = {
 }
 
 local typing_paths: { () -> boolean }
-local W = 640
-local SEARCH_H, SCOPES_H, FOOT_H = 52, 38, 40
-local ROW, SESSION, HEAD, HEAD_FIRST, INSET, SLOT = 36, 52, 32, 26, 6, 18
-local VIEW_MAX, NOTE_H = 440, 196
-local TOP = 88
+local W = 600
+local SEARCH_H, SCOPES_H, FOOT_H = 48, 36, 36
+local ROW, INSET, SLOT = 28, 4, 16
+local VIEW_MAX, NOTE_H = 484, 148
+local TOP = 104
 local BOTTOM_CLEAR, VIEW_MIN = 24, 160
 
 local function view_max(): number
@@ -95,13 +96,9 @@ local function view_max(): number
 	return math.max(VIEW_MIN, math.min(VIEW_MAX, room))
 end
 local ALL_SESSIONS, RECENT = 6, 5
-local OPEN = { duration = 180, ease = "out(4)" }
+local OPEN = { duration = 160, ease = "out(4)" }
 local GROW: TweenOptions = { duration = 140, ease = "out(3)" }
 local SLIDE_MS, SLIDE_EASE = 140, "outQuint"
-
-local function gap(): number
-	return (ui.theme.get("zeron.list.gap") :: number?) or 2
-end
 
 local SCOPES = {
 	{ id = "all", label = "ds.command_palette.scope.all" },
@@ -454,11 +451,8 @@ local function marked(text: string, at: { number }?, style: TextStyle): Node
 			table.insert(rich, ui.span {
 				piece,
 				literal = true,
-				color = "$zeron.match.ink",
+				color = "$accent",
 				weight = "$font.weight.semibold" :: any,
-				bg = "$zeron.match.wash",
-				radius = 3,
-				padding = { 0, 1 },
 			})
 		else
 			table.insert(rich, ui.span { piece, literal = true })
@@ -529,6 +523,20 @@ local function pr_badge(pr: { number: number, state: ("open" | "merged" | "close
 		ui.text { tostring(pr.number), text_size = "$font.size.xs", weight = "$font.weight.medium", color = hue, tabular = true, opacity = 0.85 },
 	}
 end
+
+-- A chat's many kinds of standing onto the one glyph language.
+local STANDING: { [status.Kind]: StatusGlyph.Kind } = {
+	working = "working",
+	connecting = "working",
+	waiting = "working",
+	input = "waiting",
+	approval = "waiting",
+	plan = "waiting",
+	limited = "waiting",
+	done = "done",
+	woke = "done",
+	failed = "failed",
+}
 
 type Level = { page: Page, query: string, hi: string?, scope: string }
 
@@ -703,7 +711,8 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 				n_kind[kind] = (n_kind[kind] or 0) + 1
 				if sc == "all" or kind == sc then
 					local fs = 150 - i * 0.01
-					local order = if #terms == 0 then -1e6 + i else 1e6 + i
+					-- With nothing typed, the files open now stand after the chats.
+					local order = if #terms == 0 then (n_kind.sessions or 0) + 0.5 + i * 1e-3 else 1e6 + i
 					table.insert(found, { item = item, score = fs, order = order, rank = math.floor(fs * 100) * 1e10 })
 				end
 			end
@@ -816,16 +825,15 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 			end
 		end
 
-		local g = gap()
 		local new_rows: { Row } = { { kind = "pad", key = "pad:top", h = INSET } }
 		local function add_row(row: Row)
 			table.insert(new_rows, row)
 		end
 		local titled = #sections > 0
 		if waiting then
-			add_row({ kind = "head", key = "head:loading", h = HEAD_FIRST, title = (p.loading and p.loading.title) or "Loading…" })
+			add_row({ kind = "head", key = "head:loading", h = ROW, title = (p.loading and p.loading.title) or "Loading…" })
 			for i = 1, 5 do
-				add_row({ kind = "ghost", key = `ghost:{i}`, h = ROW + g, count = i })
+				add_row({ kind = "ghost", key = `ghost:{i}`, h = ROW, count = i })
 			end
 		end
 		for _, s in sections do
@@ -836,7 +844,7 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 				add_row({
 					kind = "head",
 					key = "head:" .. s.title,
-					h = if #new_rows == 1 then HEAD_FIRST else HEAD,
+					h = ROW,
 					title = s.title,
 					count = s.total,
 				})
@@ -845,12 +853,12 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 				add_row({
 					kind = "item",
 					key = "item:" .. h.item.id,
-					h = (if h.item.session then SESSION else ROW) + g,
+					h = ROW,
 					item = h.item,
 				})
 			end
 			if s.more then
-				add_row({ kind = "more", key = "more:" .. s.title, h = ROW + g, count = s.total, scope = s.more, title = s.title })
+				add_row({ kind = "more", key = "more:" .. s.title, h = ROW, count = s.total, scope = s.more, title = s.title })
 			end
 		end
 		add_row({ kind = "pad", key = "pad:end", h = INSET })
@@ -1232,7 +1240,7 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 				return true
 			end
 			return false
-		elseif cmd and (k == "1" or k == "2" or k == "3" or k == "4") and depth:peek() == 1 and scoped then
+		elseif cmd and SCOPES[tonumber(k) or 0] and depth:peek() == 1 and scoped then
 			scope:set(SCOPES[tonumber(k) :: number].id)
 			return true
 		elseif cmd and (k == "k" or k == "K") then
@@ -1283,7 +1291,7 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 				pr = "$space.2",
 				gap = "$space.1",
 				items = "center",
-				rounded = "$radius.lg",
+				rounded = "$radius.md",
 				bg = "$zeron.secondary.bg",
 				color = "$text.primary",
 				hover = { bg = "$zeron.secondary.hover" },
@@ -1300,8 +1308,8 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 		h = SEARCH_H,
 		w_full = true,
 		shrink = 0,
-		px = "$space.3",
-		gap = "$space.2",
+		px = "$space.4",
+		gap = "$space.3",
 		items = "center",
 		ui.div {
 			w = SLOT,
@@ -1312,7 +1320,7 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 			color = "$text.tertiary",
 			ui.show(function(): boolean
 				return loading:get() or searching:get()
-			end, status.StatusIcon { kind = "working", size = 14 }, Icon { name = "palette-search", size = 16 }),
+			end, StatusGlyph { kind = "working" }, Icon { name = "palette-search", size = 16 }),
 		},
 		ui.show(function(): boolean
 			return depth:get() > 1 or not scoped
@@ -1354,11 +1362,11 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 				label = locale.t(s.label),
 				tooltip = ui.shortcut_text(`cmd+{i}`),
 				tooltip_delay = 500,
-				h = 26,
+				h = "$zeron.size.row",
 				px = "$space.2",
 				gap = "$zeron.space.tight",
 				items = "center",
-				rounded = "$radius.lg",
+				rounded = "$radius.md",
 				text_size = "$font.size.sm",
 				weight = "$font.weight.medium",
 				variants = scope_chip { chosen = chosen },
@@ -1366,14 +1374,17 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 					scope:set(s.id)
 				end,
 				ui.text { locale.t(s.label) },
-				ui.text {
+				-- How many each scope holds matters once something is typed.
+				ui.show(function(): boolean
+					return query:get() ~= ""
+				end, ui.text {
 					function(): string
 						return count(counts:get()[s.id] or 0)
 					end,
-					text_size = "$font.size.xs",
+					text_size = "$font.size.sm",
 					color = "$text.tertiary",
 					tabular = true,
-				},
+				}),
 			}
 		)
 	end
@@ -1409,13 +1420,11 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 		local s = item.session
 		local inner: Node? = nil
 		if s then
-			inner = if s.agent
-				then Mark { name = s.agent, size = 14, bare = true }
-				else ui.div { w = 5, h = 5, rounded = "$radius.full", bg = "$text.disabled" }
+			inner = if s.status then StatusGlyph { kind = STANDING[s.status] or "idle", label = status.KINDS[s.status].long } else nil
 		elseif item.hue or item.src or item.emoji then
 			inner = Tile { label = item.label, hue = item.hue, src = item.src, emoji = item.emoji, size = SLOT, project = item.project }
 		elseif item.mark then
-			inner = Mark { name = item.mark, size = 14, bare = true }
+			inner = Mark { name = item.mark, size = 16, bare = true }
 		elseif item.icon then
 			inner = Icon { name = item.icon, size = 16 }
 		end
@@ -1430,27 +1439,41 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 			inner,
 		}
 	end
-	local function standing(s: Session): Node?
-		if s.status then
-			local k = status.KINDS[s.status]
-			return ui.div {
-				shrink = 0,
-				w = 16,
-				h = 16,
-				items = "center",
-				justify = "center",
-				color = `$zeron.status.{s.status}`,
-				tooltip = k.long,
-				label = k.long,
-				if k.glyph then status.StatusIcon { kind = s.status, size = 14 } else status.StatusDot { kind = s.status, size = 6 },
-			}
+	-- What a chat's row says at its end: what it wants of you, or where it is
+	-- and how long ago; or the branch or device the search found it by.
+	local function standing(item: Item, s: Session): Node
+		local function plain(): string
+			local out = {}
+			if s.project then
+				table.insert(out, s.project)
+			end
+			local t = s.time
+			local said = if type(t) == "number" then status.ago(status.since(t)) else t
+			if said then
+				table.insert(out, said)
+			end
+			return table.concat(out, " · ")
 		end
-		local t = s.time
-		local said = if type(t) == "number" then status.ago(status.since(t)) else t
-		if not said then
-			return nil
-		end
-		return ui.text { said, literal = true, shrink = 0, text_size = "$font.size.xs", color = "$text.tertiary", tabular = true }
+		local waits = s.status ~= nil and STANDING[s.status] == "waiting"
+		return ui.presence(function(): string
+			rev:get()
+			local hits = hits_of[item.id]
+			for _, key in { "branch", "device", "project" } do
+				if hits and hits[key] and (s :: any)[key] then
+					return `{key}:{table.concat(hits[key], ",")}`
+				end
+			end
+			return ""
+		end, function(sig: string): Node
+			local key = string.match(sig, "^(%a+):")
+			if key then
+				return marked((s :: any)[key], hits_of[item.id][key], { text_size = "$font.size.sm", color = "$text.tertiary", shrink = 1 })
+			end
+			if waits then
+				return ui.text { status.KINDS[s.status :: status.Kind].label, literal = true, text_size = "$font.size.sm", color = "$warning" }
+			end
+			return ui.text { plain, text_size = "$font.size.sm", color = "$text.tertiary", tabular = true }
+		end, { shrink = 0, max_w = 220 } :: any)
 	end
 	local function tag(text: string): Node
 		return ui.row {
@@ -1486,72 +1509,31 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 				w_full = true,
 				h_full = true,
 				px = "$space.3",
-				pb = "$zeron.space.tight",
 				gap = "$space.2",
-				items = "end",
-				Text {
+				items = "center",
+				ui.text {
 					function(): string
 						return title_text(r.title or "")
 					end,
-					style = "label",
-					tone = "tertiary",
-					grow = 1,
+					literal = true,
+					text_size = "$font.size.sm",
+					weight = "$font.weight.medium",
+					color = "$text.tertiary",
 				},
-				if r.count and r.count > 9
-					then ui.text { count(r.count), text_size = "$font.size.xs", color = "$text.disabled", tabular = true }
-					else nil,
 			}
 		end
 		if r.kind == "ghost" then
-			local widths = { 168, 120, 212, 144, 96 }
-			local breath = ui.use_state(0.4)
-			local waiting: (() -> ())? = nil
-			local breathing: any = nil
-			ui.on_cleanup(function()
-				if waiting then
-					waiting()
-					waiting = nil
-				end
-				if breathing then
-					breathing:cancel()
-					breathing = nil
-				end
-			end)
-			return ui.div {
-				w_full = true,
-				h = r.h,
-				px = "$space.1",
-				on_mount = function()
-					if motion.reduced_now() then
-						return
-					end
-					waiting = ui.after((r.count or 1) * 90, function()
-						waiting = nil
-						breathing = anime.animate(breath, { value = 0.9, duration = 700, ease = "inOutSine", loop = true, alternate = true })
-					end)
-				end,
-				ui.row {
-					w_full = true,
-					h = r.h - gap(),
-					px = "$space.2",
-					gap = "$space.2",
-					items = "center",
-					opacity = breath,
-					ui.div { w = SLOT, h = SLOT, shrink = 0, rounded = "$radius.sm", bg = "$zeron.secondary.bg" },
-					ui.div { w = widths[r.count or 1], h = 10, rounded = "$radius.sm", bg = "$zeron.secondary.bg" },
-				},
-			}
+			return ui.div { w_full = true, h = r.h, px = "$space.1", Skeleton.Row { title = 96 + (r.count or 1) * 47 % 120 } }
 		end
 		local key = r.key
 		local function lit(): boolean
 			return hi:get() == key
 		end
 		local content: { Node } = {}
-		local tall = false
 		local label: string? = nil
 		if r.kind == "more" then
 			label = locale.s("ds.command_palette.show_all_n", { n = count(r.count or 0), what = string.lower(title_text(r.title or "")) })
-			table.insert(content, ui.div { w = SLOT, h = SLOT, shrink = 0, items = "center", justify = "center", color = "$text.tertiary", Icon { name = "list", size = 14 } })
+			table.insert(content, ui.div { w = SLOT, h = SLOT, shrink = 0, items = "center", justify = "center", color = "$text.tertiary", Icon { name = "list", size = 16 } })
 			table.insert(content, FadeText { label, grow = 1, text_size = "$font.size.md", color = "$text.secondary" })
 			table.insert(content, Kbd { keys = "tab", tone = "quiet" })
 		else
@@ -1559,58 +1541,20 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 			label = item.label
 			local s = item.session
 			if s then
-				tall = true
-				local line: { Node } = {
-					live(item.id, "label", item.label, { text_size = "$font.size.md", color = if s.archived then "$text.secondary" else "$text.primary", grow = 1 }),
-				}
+				table.insert(content, glyph(item))
+				table.insert(content, live(item.id, "label", item.label, { text_size = "$font.size.md", color = if s.archived then "$text.secondary" else "$text.primary", grow = 1 }))
 				if s.archived then
-					table.insert(line, tag(locale.s("ds.command_palette.archived")))
+					table.insert(content, tag(locale.s("ds.command_palette.archived")))
 				end
 				if s.pr then
-					table.insert(line, pr_badge(s.pr))
+					table.insert(content, pr_badge(s.pr))
 				end
-				local corner = standing(s)
-				if corner then
-					table.insert(line, corner)
-				end
-				local detail: { Node } = {}
-				local function part(icon: Node, key: string, text: string, last: boolean)
-					table.insert(
-						detail,
-						ui.row {
-							gap = "$space.1",
-							items = "center",
-							shrink = if last then 1 else 0,
-							min_w = 0,
-							icon,
-							live(item.id, key, text, { text_size = "$font.size.xs", color = "$text.tertiary", shrink = if last then 1 else 0 }),
-						}
-					)
-				end
-				if s.project then
-					part(Tile { label = s.project, hue = s.hue, src = s.src, emoji = s.emoji, size = 12, project = s.project_id }, "project", s.project, s.branch == nil and s.device == nil)
-				end
-				if s.branch then
-					part(ui.div { color = "$text.tertiary", Icon { name = "git-branch", size = 11 } }, "branch", s.branch, s.device == nil)
-				end
-				if s.device then
-					part(ui.div { color = "$text.tertiary", Icon { name = if s.device == "Cloud" then "cloud" else "monitor", size = 11 } }, "device", s.device, true)
-				end
-				table.insert(content, glyph(item))
-				local detail_row: { [any]: any } = { w_full = true, h = 16, gap = "$space.3", items = "center", overflow = "hidden" }
-				for _, node in detail do
-					table.insert(detail_row, node)
-				end
-				local line_row: { [any]: any } = { w_full = true, h = SLOT, gap = "$space.2", items = "center" }
-				for _, node in line do
-					table.insert(line_row, node)
-				end
-				table.insert(content, ui.column { grow = 1, min_w = 0, gap = "$zeron.space.hair", ui.row(line_row), ui.row(detail_row) })
+				table.insert(content, standing(item, s))
 			else
 				table.insert(content, glyph(item))
 				table.insert(content, live(item.id, "label", item.label, { text_size = "$font.size.md", color = "$text.primary", grow = 1 }))
 				if item.hint then
-					table.insert(content, ui.text { item.hint, literal = true, shrink = 0, text_size = "$font.size.sm", color = "$text.tertiary" })
+					table.insert(content, FadeText { item.hint, text_size = "$font.size.sm", color = "$text.tertiary", max_w = 240 })
 				end
 				if item.shortcut then
 					table.insert(content, Kbd { keys = item.shortcut, tone = "quiet" })
@@ -1619,7 +1563,7 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 					table.insert(content, Menu.check(item.checked))
 				end
 				if item.toggle then
-					table.insert(content, ui.div { shrink = 0, scale = 0.75, pointer_events = "none", Switch { value = item.toggle, label = item.label } })
+					table.insert(content, ui.div { shrink = 0, pointer_events = "none", Switch { value = item.toggle, label = item.label } })
 				end
 				if item.page then
 					table.insert(content, Menu.chevron())
@@ -1628,12 +1572,11 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 		end
 		local body: { [any]: any } = {
 			w_full = true,
-			h = r.h - gap(),
+			h = r.h,
 			relative = true,
 			px = "$space.2",
-			py = if tall then "$space.2" else nil,
 			gap = "$space.2",
-			items = if tall then "start" else "center",
+			items = "center",
 			rounded = row_corner,
 			cursor = "pointer",
 			role = "option",
@@ -1661,8 +1604,6 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 					h_full = true,
 					rounded = row_corner,
 					bg = "$zeron.menu.selected",
-					border = 1,
-					border_color = "$border.subtle",
 				}
 			end, { absolute = true, left = 0, right = 0, top = 0, bottom = 0 }),
 		}
@@ -1702,6 +1643,14 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 		end,
 	}
 
+	local function scope_name(): string
+		for _, s in SCOPES do
+			if s.id == scope:get() then
+				return locale.s(s.label)
+			end
+		end
+		return ""
+	end
 	local function note(): Note
 		local q = query:get()
 		local d = depth:get()
@@ -1710,65 +1659,33 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 			return p.empty or { title = locale.s("ds.command_palette.empty.nothing_yet") }
 		end
 		local c = counts:get()
-		if d == 1 and scoped and scope:get() ~= "all" and c.all > 0 then
+		if d == 1 and scoped and scope:get() ~= "all" then
 			return {
-				title = locale.s("ds.command_palette.empty.nothing_in_scope"),
-				hint = locale.s("ds.command_palette.empty.elsewhere", { n = count(c.all) }),
+				title = locale.s("ds.command_palette.empty.nothing_in_page", { title = scope_name(), q = q }),
+				hint = if c.all > 0 then locale.s("ds.command_palette.empty.elsewhere", { n = count(c.all), count = c.all }) else nil,
 			}
 		elseif d > 1 then
-			return {
-				title = locale.s("ds.command_palette.empty.no_matches"),
-				hint = locale.s("ds.command_palette.empty.nothing_in_page", { title = control.text(p.title) or "", q = q }),
-			}
+			return { title = locale.s("ds.command_palette.empty.nothing_in_page", { title = control.text(p.title) or "", q = q }) }
 		end
 		return {
-			title = locale.s("ds.command_palette.empty.no_matches"),
-			hint = locale.s("ds.command_palette.empty.nothing_matches", { q = q }),
+			title = locale.s("ds.command_palette.empty.nothing_matches", { q = q }),
+			hint = locale.s("ds.command_palette.empty.try"),
 		}
 	end
 	local empty = ui.column {
 		w_full = true,
 		h = NOTE_H,
-		relative = true,
-		overflow = "hidden",
-		fade = { 24, 24 },
-		px = "$space.6",
-		gap = "$space.2",
-		items = "center",
 		justify = "center",
-		ui.div {
-			absolute = true,
-			left = 0,
-			right = 0,
-			top = 0,
-			bottom = 0,
-			pointer_events = "none",
-			bg_shader = ascii.QUIET,
-			shader_params = ascii.quiet("$text.tertiary", 0.12, { 220, 40 }),
-			on_mount = ascii.drift,
-		},
-		ui.text {
-			function(): string
-				return string.upper(control.text(note().title) or "")
+		EmptyState {
+			size = "sm",
+			icon = "palette-search",
+			title = function(): string
+				return control.text(note().title) or ""
 			end,
-			literal = true,
-			font = "$font.mono",
-			text_size = "$font.size.xs",
-			letter_spacing = 1,
-			color = "$text.secondary",
-		},
-		ui.show(function(): boolean
-			return note().hint ~= nil
-		end, Text {
-			function(): string
+			body = function(): string
 				return control.text(note().hint) or ""
 			end,
-			style = "caption",
-			tone = "tertiary",
-			align = "center",
-			wrap = true,
-			max_w = 380,
-		}),
+		},
 	}
 
 	local function verb(): string
@@ -1818,6 +1735,11 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 		gap = "$space.4",
 		items = "center",
 		ui.show(function(): boolean
+			return shown_rows:get() > 1
+		end, legend(ui.row { gap = "$zeron.space.hair", Kbd { keys = "up" }, Kbd { keys = "down" } }, function(): string
+			return locale.s("ds.command_palette.navigate")
+		end)),
+		ui.show(function(): boolean
 			return current() ~= nil
 		end, legend(Kbd { keys = "enter" }, verb, true)),
 		ui.show(function(): boolean
@@ -1825,33 +1747,16 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 		end, legend(Kbd { keys = "cmd+enter" }, function(): string
 			return alt_label() or ""
 		end)),
-		ui.div { grow = 1 },
-		ui.show(function(): boolean
-			return shown_rows:get() > 1
-		end, legend(ui.row { gap = "$zeron.space.hair", Kbd { keys = "up" }, Kbd { keys = "down" } }, function(): string
-			return locale.s("ds.command_palette.navigate")
-		end)),
-		legend(Kbd { text = "esc" }, way_out),
+		legend(Kbd { keys = "escape" }, way_out),
 	}
 
-	return ui.column {
+	return ui.column(glass.style({
 		id = "command-palette",
 		w_full = true,
 		gap = 0,
-		rounded = "$radius.xl",
 		overflow = "hidden",
-		bg = function()
-			return if material.see_through() then "$zeron.palette.tint" else "$zeron.palette.solid"
-		end,
-		backdrop_blur = function()
-			return if material.see_through() then "$zeron.menu.blur" else 0
-		end,
-		border = 1,
-		border_color = "$border",
-		inset_shadow = "$zeron.highlight",
-		shadow = "$zeron.menu.shadow",
 		on_mount = function(el)
-			local opening: ElementParams = { opacity = { 0, 1 }, scale = { 0.97, 1 }, duration = OPEN.duration, ease = OPEN.ease }
+			local opening: ElementParams = { opacity = { 0, 1 }, y = { -4, 0 }, duration = OPEN.duration, ease = OPEN.ease }
 			anime.animate(el, motion.params(opening))
 		end,
 		search,
@@ -1862,7 +1767,7 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 		end, list, empty),
 		rule(),
 		footer,
-	}
+	}) :: any)
 end)
 
 typing_paths = {}

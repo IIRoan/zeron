@@ -1035,7 +1035,7 @@
     "command_palette": {
       "scope": {
         "all": "All",
-        "sessions": "Sessions",
+        "sessions": "Chats",
         "commands": "Commands",
         "files": "Files",
         "settings": "Settings"
@@ -1047,17 +1047,16 @@
       "back_from": "Back from {title}",
       "back_tip": "Back  ⌫",
       "search": "Search",
-      "placeholder": "Search sessions, commands and settings…",
+      "placeholder": "Search chats, files and commands…",
       "next_scope": "Next scope",
       "show_all_n": "Show all {n} {what}",
       "archived": "Archived",
       "empty": {
         "nothing_yet": "Nothing here yet",
-        "nothing_in_scope": "Nothing in this scope",
-        "elsewhere": "{n} elsewhere. Backspace to search everything.",
-        "no_matches": "No matches",
-        "nothing_in_page": "Nothing in {title} matches “{q}”. Backspace goes back.",
-        "nothing_matches": "Nothing matches “{q}”. Try a title, a project, a branch or a device."
+        "elsewhere": "{n} in other scopes. Backspace to search everything.",
+        "nothing_in_page": "Nothing in {title} matches “{q}”",
+        "nothing_matches": "Nothing matches “{q}”",
+        "try": "Try a title, a project, a branch or a device."
       },
       "verb": {
         "open": "Open",
@@ -1069,7 +1068,7 @@
       "clear": "Clear",
       "back": "Back",
       "close": "Close",
-      "navigate": "Navigate",
+      "navigate": "Move",
       "label": "Command palette"
     },
     "visual": {
@@ -2880,7 +2879,7 @@
       }
     },
     "palette": {
-      "sessions": "Sessions",
+      "sessions": "Chats",
       "open": "Open",
       "unarchive": "Unarchive",
       "new_chat_in": "New chat in…",
@@ -2900,19 +2899,19 @@
       "use_theme": "Use theme: {name}",
       "themes": "Themes",
       "use": "Use",
-      "recent_files": "Recent files",
+      "recent_files": "Open files",
       "files": "Files",
-      "in_files": "In Files",
+      "in_files": "In files",
       "new_chat": "New chat",
       "actions": "Actions",
-      "new_project": "New project",
+      "new_project": "New project…",
       "toggle_sidebar": "Toggle sidebar",
-      "archive_session": "Archive session",
+      "archive_session": "Archive chat",
       "settings": "Settings",
       "settings_page": "Settings: {title}",
       "go_to": "Go to",
       "frosted_glass": "Frosted glass",
-      "search": "Search sessions, commands and files…",
+      "search": "Search chats, files and commands…",
       "app": "App",
       "reload_zeron": "Reload Zeron",
       "reload_interface": "Reload interface",
