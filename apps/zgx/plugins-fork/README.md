@@ -157,10 +157,31 @@ theme's solid menu colour, while retaining the window's glass setting. Git
 and Services apply the same popup tokens in their own views so their menus
 also remain opaque when Linux Workbench is disabled.
 
-The Files pane uses a flat tree beside the editor when its own width permits.
-Narrow panes use an edge-attached drawer sharing the Files toolbar, without
-an inset card, rounded outer frame, or floating shadow. File operations and
-editor state still use Zeron's existing workspace implementation.
+The Files pane is the tree and the editor side by side under one band: the
+tree's filter and tools at the left, the file's name and actions at the right.
+A file chosen in the tree opens in that tab, or in one of its own while the
+tab has unsaved edits. Narrow panes show one or the other. Find in Files takes
+the tree's place, with a replace across files that has one undo and never
+writes a file with unsaved edits (`screens/files_replace.luau`). File
+operations and editor state still use Zeron's existing workspace.
+
+## A tab's frame
+
+Every pane has one frame, `require("@ds/pane")`: a 36 toolbar, an optional
+strip, then 28 rows, or one state in their place (empty, loading, failed,
+waiting). A plugin gives the contents:
+
+```lua
+local Pane = require("@ds/pane")
+zeron.tab("services", Pane.tab {
+	toolbar = function(tab) return { Pane.Meta { "3 services" }, Pane.Space(), Button { "Start all", size = "sm" } } end,
+	state = function(tab) return if failed() then { kind = "error", title = "…", detail = "…", actions = { … } } else nil end,
+	body = function(tab) return Pane.List { … } end,
+})
+```
+
+`state` is asked again as what it reads changes. A function given to
+`zeron.tab` still draws its whole tab, as before.
 
 The [complete porting map](PORTING.md) accounts for all 34 fork-only commits,
 with individual feature destinations, validation boundaries and native
