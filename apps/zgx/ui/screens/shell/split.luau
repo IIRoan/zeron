@@ -307,7 +307,7 @@ end)
 -- with only have one if they had.
 local pins = steady(function(): { ready: boolean, list: { string } }
 	local now = sessions.now:get()
-	return { ready = now.places_ready == true, list = table.clone(now.places.pinned) }
+	return { ready = now.places_ready == true, list = table.clone(if now.places then now.places.pinned else {}) }
 end)
 local function is_pinned(id: string): boolean
 	return table.find(pins:get().list, id) ~= nil

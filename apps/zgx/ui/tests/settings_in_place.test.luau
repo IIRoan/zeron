@@ -377,10 +377,9 @@ test("Shortcuts lists the shell's shortcuts under their groups, each with its ke
 	if shows(app, PAGE, "No shortcuts yet") then
 		return
 	end
-	for _, title in { "New chat", "Search", "Settings" } do
-		expect(shows(app, PAGE, title)).to_be(true)
+	for _, title in { "Sessions", "New chat", "Panels", "Tabs", "New tab", "Reopen closed tab", "App", "Search", "Settings" } do
+		expect(`{title} {app:has(`{PAGE} >> "{title}"`)}`).to_be(`{title} true`)
 	end
-	expect(shows(app, PAGE, "Sessions")).to_be(true)
 end)
 
 test("Appearance's conversation width is a slider kept as set, within production's range", function()
@@ -665,6 +664,8 @@ end)
 test("a photo is placed in a circle, cut from the middle at first, and can be removed", function()
 	local app = open("Account")
 	expect(app:has(`{PAGE} >> role:button "Remove"`)).to_be(false)
+	app:scroll(`{PAGE} >> role:heading "Shortcuts"`, 3000)
+	app:frames(4)
 	app:click(`{PAGE} >> role:button "Change"`)
 	app:frames(10)
 	expect(app:has('role:dialog "Your photo"')).to_be(true)
@@ -691,6 +692,8 @@ end)
 
 test("zooming the photo cuts a smaller square, kept inside the picture", function()
 	local app = open("Account")
+	app:scroll(`{PAGE} >> role:heading "Shortcuts"`, 3000)
+	app:frames(4)
 	app:click(`{PAGE} >> role:button "Change"`)
 	app:frames(10)
 	app:set_state("settings_photo_zoom", 2)
@@ -923,6 +926,8 @@ test("your photo shows at both sidebars' feet once chosen, and goes when removed
 	expect(app:has(foot)).to_be(true)
 	local before = app:tree(foot)
 	expect(before).never.to_contain("img")
+	app:scroll(`{PAGE} >> role:heading "Shortcuts"`, 3000)
+	app:frames(4)
 	app:click(`{PAGE} >> role:button "Change"`)
 	app:frames(10)
 	app:click('role:dialog "Your photo" >> role:button "Use photo"')
@@ -945,6 +950,8 @@ end)
 
 test("a photo the edge won't take says why, and the dialog stays to try another", function()
 	local app = open("Account")
+	app:scroll(`{PAGE} >> role:heading "Shortcuts"`, 3000)
+	app:frames(4)
 	app:click(`{PAGE} >> role:button "Change"`)
 	app:frames(10)
 	app:set_state("settings_stub_photo_word", "too_large")
@@ -980,7 +987,7 @@ test("Shortcuts shows the Appshot hotkey while Appshots are on, as set, and send
 	expect(shows(app, PAGE, "Capture Appshot")).to_be(false)
 	app:set_state("appshots_enabled", true)
 	app:frames(10)
-	expect(shows(app, PAGE, "Capture Appshot")).to_be(true)
+	expect(app:has(`{PAGE} >> "Capture Appshot"`)).to_be(true)
 	expect(app:has(`{PAGE} >> "Control Option Space"`) or app:has(`{PAGE} >> "Ctrl Alt Space"`)).to_be(true)
 	app:set_state("appshots_shortcut", "cmd+shift+2")
 	app:frames(10)

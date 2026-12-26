@@ -84,7 +84,7 @@ test("wallpaper: a new chat's picture stays built while a session shows, and is 
 	local node, hidden = layer(app)
 	expect(node).never.to_be("")
 	expect(hidden).to_be(false)
-	app:command("shell.session_1")
+	app:command("shell.next_chat")
 	app:frames(30)
 	expect(app:state("shell_route_path")).never.to_be("/")
 	expect({ layer(app) }).to_equal({ node, true })

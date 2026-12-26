@@ -134,8 +134,7 @@ fn focus(w: &mut Window, focus: Focus) {
 #[test]
 fn the_shortcuts_reach_their_commands_from_any_focus() {
     let mut w = mount();
-    w.app.click("#shell-sidebar >> role:button \"Fix the build\"");
-    w.app.frames(20);
+    open_tabs(&mut w, &[("Tidy the tests", "a3"), ("Fix the build", "a1")]);
     w.app.click("#titlebar >> role:button \"Panel\"");
     w.app.frames(40);
     w.app.click("#panel-open-files");
@@ -364,8 +363,7 @@ fn open_tabs(w: &mut Window, chats: &[(&str, &str)]) {
     for (title, id) in chats {
         w.app.click(&format!("#shell-sidebar >> role:button \"{title}\""));
         w.app.frames(20);
-        w.app.click(&format!("#session-tab-{id}"));
-        w.app.click(&format!("#session-tab-{id}"));
+        w.app.double_click(&format!("#session-tab-{id}"));
         w.app.frames(20);
     }
 }
@@ -542,6 +540,7 @@ fn jump_hints_follow_command_held_alone() {
 #[test]
 fn jump_hints_want_the_platforms_command_not_the_other() {
     let mut w = mount();
+    open_tabs(&mut w, &[("Fix the build", "a1")]);
     let mac = cfg!(target_os = "macos");
     let other = zgx::input::Modifiers { control: mac, meta: !mac, ..Default::default() };
     zgx::input::set_held_modifiers(&w.app.ui.runtime, other);
