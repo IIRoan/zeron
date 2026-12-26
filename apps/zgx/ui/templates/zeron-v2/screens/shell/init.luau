@@ -526,6 +526,7 @@ return function(): Node
 			in_settings,
 			ui.column {
 				id = "shell-settings",
+				bg = "$zeron.sheet",
 				w_full = true,
 				h_full = true,
 				focusable = true,
