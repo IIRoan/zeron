@@ -399,7 +399,8 @@ return function(props: { width: () -> number }): Node
 		local function said(): (string, string)
 			local h = head:get()
 			local model, agent = named(h.model, h.harness)
-			return agent or h.agent or h.harness or "", model or h.model or ""
+			-- (Until the catalog says their names, the mark alone.)
+			return agent or "", model or ""
 		end
 		return chip {
 			id = "page-model",
