@@ -449,7 +449,6 @@ function M.close_focused_tab(): boolean
 end
 
 local BAND_H = 36
-local CARD_EDGE = 1
 
 local read = control.value :: (v: any) -> any
 local base_name = require("@app/screens/files/paths").base_name
@@ -866,7 +865,7 @@ M.Panel = ui.component(function(props: Props): Node
 	end
 	local strip = TabStrip.Bar {
 		key = "panel_tab",
-		id = "panel-strip",
+		name = "panel-strip",
 		label = ui.t("panel.strip.label") :: any,
 		scope = function(): string
 			return key:get() or ""
@@ -1049,6 +1048,8 @@ M.Panel = ui.component(function(props: Props): Node
 		h = "$zeron.size.bar",
 		shrink = 0,
 		px = "$space.1",
+		border_sides = { 0, 0, 1, 0 },
+		border_color = "$border",
 		gap = "$space.1",
 		items = "center",
 		window_drag = true,
@@ -1109,7 +1110,7 @@ M.Panel = ui.component(function(props: Props): Node
 			keys_on = function(): boolean
 				return visible() and (props.visible == nil or props.visible()) and levels.now:peek() == "panel"
 			end,
-			above = BAND_H + CARD_EDGE,
+			above = BAND_H,
 			open_kind = function(kind: string)
 				open_kind(kind :: state.Kind)
 			end,
@@ -1460,7 +1461,7 @@ M.Panel = ui.component(function(props: Props): Node
 		inner.w_full = nil
 		inner.w = function(): number
 			local v = if type(w) == "function" then w() else w
-			return ui.raw(math.max(v - 2 * CARD_EDGE, 0), "the width the shell lays it out at, inside the card's edge")
+			return ui.raw(math.max(v, 0), "the width the shell lays it out at")
 		end
 	end
 	box[#box + 1] = ui.column {
@@ -1471,8 +1472,6 @@ M.Panel = ui.component(function(props: Props): Node
 		overflow = "hidden",
 		rounded = "$zeron.inset.radius",
 		bg = "$zeron.sheet",
-		border = CARD_EDGE,
-		border_color = "$zeron.inset.edge",
 		ui.column(inner),
 	}
 	box[#box + 1] = dialogs.node

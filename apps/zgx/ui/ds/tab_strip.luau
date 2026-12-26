@@ -72,7 +72,8 @@ end
 export type Closed = { title: string, detail: string? }
 export type Props = {
 	key: string,
-	id: string?,
+	-- The strip's own id.
+	name: string?,
 	label: Label,
 	items: () -> { string },
 	active: () -> string?,
@@ -644,7 +645,8 @@ M.Bar = ui.component(function(props: Props): Node
 				return props.title(id)
 			end,
 			selected = active,
-			w_full = true,
+			grow = 1,
+			min_w = 0,
 			h = M.H,
 			px = function(): number
 				return if pinned() then ui.raw((model.PINNED - SLOT) / 2, "its lead in the middle") else PAD
@@ -849,6 +851,7 @@ M.Bar = ui.component(function(props: Props): Node
 		return ContextMenu {
 			label = locale.t("ds.tab_strip.actions"),
 			ring = "$radius.md",
+			direction = "row",
 			shrink = function(): number
 				return if active() or pinned() then 0 else 1
 			end,
@@ -932,7 +935,7 @@ M.Bar = ui.component(function(props: Props): Node
 	)
 
 	return ui.row {
-		id = props.id,
+		id = props.name,
 		role = "tablist",
 		label = props.label,
 		relative = true,
@@ -980,14 +983,13 @@ M.Bar = ui.component(function(props: Props): Node
 			min_w = 0,
 			h = M.H,
 			items = "center",
-			gap = GAP,
+			gap = ui.raw(GAP, "as the fit counts it (ds/tab_model)"),
 			ui.each(order, tab, {
 				key = function(id: string): string
 					return id
 				end,
-				direction = "row",
-				min_w = 0,
-				gap = GAP,
+				-- (The tabs are the strip's own items: they shrink against its width.)
+				display = "contents",
 				animate = motion.tab_slide(),
 			}),
 			more,

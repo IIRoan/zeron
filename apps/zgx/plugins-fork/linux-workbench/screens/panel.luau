@@ -46,19 +46,10 @@ do
 	end)
 end
 
--- (No card: the sheet's own colour and edges.)
+-- (No card: the sheet's own corners.)
 local Panel = original.Panel
 original.Panel = function(props: any): Node
-	return ui.column {
-		w_full = true,
-		h_full = true,
-		min_h = 0,
-		theme = {
-			["zeron.inset.edge"] = ui.raw("#00000000", "no card: no edge"),
-			["zeron.inset.radius"] = 0,
-		},
-		Panel(props),
-	}
+	return ui.column { w_full = true, h_full = true, min_h = 0, theme = { ["zeron.inset.radius"] = 0 }, Panel(props) }
 end
 
 return original

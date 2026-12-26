@@ -471,7 +471,7 @@ export type Props = { window_x: (() -> number)?, start: (() -> number)?, right: 
 function M.Strip(props: Props?): Node
 	local bar = TabStrip.Bar {
 		key = "session_tab",
-		id = "session-tabs",
+		name = "session-tabs",
 		label = locale.t("shell.tabs.label") :: any,
 		items = function(): { string }
 			return shown:get()

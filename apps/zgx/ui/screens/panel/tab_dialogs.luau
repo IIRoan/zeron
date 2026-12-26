@@ -5,23 +5,16 @@ local ds = require("@ds")
 
 local M = {}
 
-export type Ask = { title: string, why: "unsaved" | "running", yes: () -> (), no: (() -> ())? }
+export type Ask = { title: string, why: "unsaved" | "running", yes: () -> () }
 export type Dialogs = { ask: (ask: Ask) -> (), rename: (title: string, done: (title: string) -> ()) -> (), node: Node }
 
 function M.new(): Dialogs
 	local asking, naming = ui.use_state(false), ui.use_state(false)
-	local asked = ui.use_state(nil :: Ask?)
+	-- (What to do on yes stays out of the state, which holds no functions.)
+	local asked = ui.use_state({ title = "", why = "running" })
+	local yes: (() -> ())? = nil
 	local name = ui.use_state("")
 	local named: ((title: string) -> ())? = nil
-	ui.effect(function()
-		local now = asked:peek()
-		if not asking:get() and now then
-			asked:set(nil)
-			if now.no then
-				now.no()
-			end
-		end
-	end)
 	local function save()
 		naming:set(false)
 		if named then
@@ -30,7 +23,8 @@ function M.new(): Dialogs
 	end
 	return {
 		ask = function(ask: Ask)
-			asked:set(ask)
+			asked:set({ title = ask.title, why = ask.why })
+			yes = ask.yes
 			asking:set(true)
 		end,
 		rename = function(title: string, done: (title: string) -> ())
@@ -42,20 +36,16 @@ function M.new(): Dialogs
 			ds.Dialog {
 				open = asking,
 				title = function(): string
-					local a = asked:get()
-					return ui.t("panel.close_question.title", { title = if a then a.title else "" }):get()
+					return ui.t("panel.close_question.title", { title = asked:get().title }):get()
 				end,
 				body = function(): string
-					local a = asked:get()
-					return ui.t(`panel.close_question.{if a then a.why else "running"}`):get()
+					return ui.t(`panel.close_question.{asked:get().why}`):get()
 				end,
 				confirm = {
 					label = ui.t("panel.tab.close") :: any,
 					on_click = function()
-						local a = asked:peek()
-						asked:set(nil)
-						if a then
-							a.yes()
+						if yes then
+							yes()
 						end
 					end,
 				},
