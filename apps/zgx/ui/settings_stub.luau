@@ -280,7 +280,7 @@ local answers: { [string]: (arg: any) -> any } = {
 			end
 			if m == "SetCommitCredit" then
 				engine[get] = { enabled = arg.params.enabled, cloud = false }
-			elseif m == "SetWorktreeSettings" then
+			elseif m == "SetWorktreeLocationSettings" then
 				local w = table.clone(engine[get])
 				w.settings = arg.params
 				engine[get] = w

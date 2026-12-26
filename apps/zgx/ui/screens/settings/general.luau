@@ -102,7 +102,7 @@ local function load_all()
 		end
 	end, function() end)
 	load("credit", "GetCommitCredit", credit)
-	load("worktrees", "GetWorktreeSettings", worktrees)
+	load("worktrees", "GetWorktreeLocationSettings", worktrees)
 	load("titles", "GetTitleSettings", titles)
 	load("background", "GetBackgroundSettings", background)
 end
@@ -214,7 +214,7 @@ local function set_worktrees(on: boolean, dir: string?)
 	local settings = { useCustomDirectory = on, customDirectory = dir or w.settings.customDirectory }
 	local next = table.clone(w) :: any
 	next.settings = settings
-	change("worktrees", worktrees, next, "SetWorktreeSettings", settings)
+	change("worktrees", worktrees, next, "SetWorktreeLocationSettings", settings)
 end
 ui.effect(function()
 	local w = worktrees:get()
