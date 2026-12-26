@@ -1815,7 +1815,9 @@ return ui.component(function(props: Props): Node
 						project_name = if in_project then (outer :: Group).name :: string else nil,
 						sessions = on,
 						tile = function(hidden: () -> boolean, live: Sessions?): Node
-							return group_tile(QUIET, Icon { name = if d == ix.here then "laptop" else "remote-server", size = 16 }, live or on, hidden)
+							return group_tile(QUIET, Icon { name = function(): Icon.Name
+								return if d == index:get().here then "laptop" else "remote-server"
+							end, size = 16 }, live or on, hidden)
 						end,
 					})
 				end
@@ -3057,6 +3059,10 @@ return ui.component(function(props: Props): Node
 		}, "menu"))
 		return ui.row {
 			class = "section-header",
+			label = function(): string
+				local sec, n = now()
+				return if open() then sec.name else `{sec.name} {n}`
+			end,
 			w_full = true,
 			h = TITLE,
 			shrink = 0,

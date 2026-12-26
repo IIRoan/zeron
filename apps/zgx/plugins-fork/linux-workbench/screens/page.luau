@@ -1493,12 +1493,6 @@ return function(props: Props): Node
 					hidden = function(): boolean
 						return not away()
 					end,
-					-- (Its nav and page are the sheet's own, not cards on it.)
-					theme = {
-						["zeron.inset.bg"] = ui.raw("#00000000", "no card: the sheet's own colour"),
-						["zeron.inset.edge"] = ui.raw("#00000000", "no card: no edge"),
-						["zeron.inset.radius"] = 0,
-					},
 					props.settings(),
 				}
 				else nil,

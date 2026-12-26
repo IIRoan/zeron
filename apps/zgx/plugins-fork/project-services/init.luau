@@ -8,7 +8,6 @@ local PanelHome = require("@ds/panel_home")
 zeron.page {id="running-services",title="Running services",icon="widget",build=function(): Node
     return ui.scroll {w_full=true,h_full=true,
         ui.column {w_full=true,p="$space.4",max_w=900,gap="$space.3",
-            ui.text {"Running services",text_size="$font.size.lg",weight="$font.weight.semibold"},
             Running {}}}
 end}
 
@@ -49,7 +48,7 @@ zeron.place {at="slot:linux-workbench.rail.services",after=function(): Node
         for _,run in if snapshot then snapshot.runs or {} else {} do if run.status=="failed" then return true end end
         return false
     end
-    return ui.show(failed,ui.div {id="services-rail-failed",mt="$space.2",mr="$zeron.space.tight",w="$zeron.size.dot",h="$zeron.size.dot",rounded="$radius.full",bg="$zeron.status.failed"})
+    return ui.show(failed,ui.div {id="services-rail-failed",mt="$space.3",mr="$space.2",w="$zeron.size.dot",h="$zeron.size.dot",rounded="$radius.full",bg="$zeron.status.failed"})
 end}
 
 -- Its worktree settings, a section of the project's page in Settings →

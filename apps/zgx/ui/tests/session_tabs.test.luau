@@ -34,11 +34,9 @@ local function in_view(app: any, id: string)
 	expect(tab.x + tab.w <= room.x + room.w + 0.5).to_be(true)
 end
 
-test("the tabs start past the sidebar's menu, and past Back and Forward with it shut", function()
+test("the tabs start past Back and Forward, the sidebar open or shut", function()
 	local app = all_open()
-	local menu = box(app, 'role:button "Sidebar view options"')
 	local open_x = box(app, "#session-tabs").x
-	expect(open_x >= menu.x + menu.w).to_be(true)
 	expect(open_x < box(app, "#shell-page").x).to_be(true)
 
 	app:click('#titlebar >> "Toggle sidebar"')
@@ -46,7 +44,7 @@ test("the tabs start past the sidebar's menu, and past Back and Forward with it 
 	local forward = box(app, '#titlebar >> "Forward"')
 	local shut_x = box(app, "#session-tabs").x
 	expect(shut_x >= forward.x + forward.w).to_be(true)
-	expect(shut_x < open_x).to_be(true)
+	expect(shut_x).to_be(open_x)
 	expect(app:error()).to_be_nil()
 end)
 

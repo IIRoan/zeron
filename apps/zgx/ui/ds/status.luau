@@ -1,6 +1,7 @@
 local motion = require("@self/motion")
 local Icon = require("@self/icon")
 local prefers = require("@self/prefers")
+local StatusGlyph = require("@self/status_glyph")
 local locale = require("@self/locale")
 
 local M = {}
@@ -196,55 +197,9 @@ function M.Spinner(props: { size: number?, ink: string? }): Node
 	return ring(props.ink or "$zeron.status.working", props.size or 14)
 end
 
--- A dot in its halo, `size` the box it's drawn in: at work, the halo pulses.
-local function dot(look: Look, size: number): Node
-	local core = math.max(4, math.floor(size * 3 / 8 + 0.5))
-	local halo: ContainerProps = {
-		absolute = true,
-		left = (size - core * 2) / 2,
-		top = (size - core * 2) / 2,
-		w = core * 2,
-		h = core * 2,
-		rounded = "$radius.full",
-		bg = `$zeron.status.{look}`,
-		opacity = 0.28,
-	}
-	return ui.div {
-		relative = true,
-		w = size,
-		h = size,
-		shrink = 0,
-		if look == "working"
-			then looping(halo, function(el)
-				return anime.animate(el, {
-					opacity = { 0.36, 0.12 },
-					duration = 600,
-					ease = "steps(8)",
-					loop = true,
-					alternate = true,
-					loopDelay = 200,
-					frameRate = FPS,
-				})
-			end, 1600)
-			else ui.div(halo),
-		ui.div {
-			absolute = true,
-			left = (size - core) / 2,
-			top = (size - core) / 2,
-			w = core,
-			h = core,
-			rounded = "$radius.full",
-			bg = `$zeron.status.{look}`,
-		},
-	}
-end
-
-local function glyph(kind: Kind, size: number): Node?
-	local look = LOOK[kind]
-	if look == "working" or look == "approval" then
-		return dot(look, size)
-	end
-	return Icon { name = if look == "done" then "check" else "close", size = size }
+local DRAWN: { [Look]: StatusGlyph.Kind } = { working = "working", approval = "waiting", done = "done", failed = "failed" }
+local function glyph(kind: Kind, size: number): Node
+	return StatusGlyph { kind = DRAWN[LOOK[kind]], size = size }
 end
 
 function M.StatusIcon(props: { kind: Kind | () -> Kind, size: number? }): Node
@@ -260,11 +215,9 @@ function M.StatusIcon(props: { kind: Kind | () -> Kind, size: number? }): Node
 		color = function(): string
 			return `$zeron.status.{hue(kind())}`
 		end,
-		ui.presence(function(): string
-			return hue(kind())
-		end, function(look: string): Node
-			return glyph(look :: any, size) or ui.div {}
-		end),
+		StatusGlyph { kind = function(): StatusGlyph.Kind
+			return DRAWN[LOOK[kind()]]
+		end, size = size },
 	}
 end
 

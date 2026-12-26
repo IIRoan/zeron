@@ -4,16 +4,18 @@ local Icon = require("@self/icon")
 local motion = require("@self/motion")
 
 export type Kind = "working" | "waiting" | "done" | "failed" | "running" | "idle"
-export type Props = { kind: Kind | () -> Kind, label: Label? }
+-- `size`: its box, 16 unless asked otherwise; what is in it keeps its share.
+export type Props = { kind: Kind | () -> Kind, label: Label?, size: number? }
 
 local BOX, DOT, HALO = 16, 6, 12
 local PULSE = 1600
 
-local function circle(size: number, ink: string, extra: { [string]: any }?): Node
+local function circle(side: number, share: number, ink: string, extra: { [string]: any }?): Node
+	local size = math.max(4, math.floor(side * share / BOX + 0.5))
 	local p: { [any]: any } = {
 		absolute = true,
-		left = (BOX - size) / 2,
-		top = (BOX - size) / 2,
+		left = (side - size) / 2,
+		top = (side - size) / 2,
 		w = size,
 		h = size,
 		rounded = "$radius.full",
@@ -26,9 +28,9 @@ local function circle(size: number, ink: string, extra: { [string]: any }?): Nod
 end
 
 -- The one loop on screen, and only while it can be seen.
-local function pulse(ink: string): Node
+local function pulse(side: number, ink: string): Node
 	local playing = false
-	return circle(DOT, ink, {
+	return circle(side, DOT, ink, {
 		opacity = 0,
 		on_visible = function(visible: boolean, el: Element)
 			if visible and not playing and not motion.reduced_now() then
@@ -50,39 +52,39 @@ local function pulse(ink: string): Node
 	})
 end
 
-local function box(kind: Kind): Node
+local function box(kind: Kind, side: number): Node
 	if kind == "working" then
-		return ui.div { w = BOX, h = BOX, relative = true, pulse("$zeron.status.working"), circle(DOT, "$zeron.status.working") }
+		return ui.div { w = side, h = side, relative = true, pulse(side, "$zeron.status.working"), circle(side, DOT, "$zeron.status.working") }
 	elseif kind == "waiting" then
-		return ui.div { w = BOX, h = BOX, relative = true, circle(HALO, "$warning", { opacity = 0.25 }), circle(DOT, "$warning") }
+		return ui.div { w = side, h = side, relative = true, circle(side, HALO, "$warning", { opacity = 0.25 }), circle(side, DOT, "$warning") }
 	elseif kind == "running" then
-		return ui.div { w = BOX, h = BOX, relative = true, circle(DOT, "$success") }
+		return ui.div { w = side, h = side, relative = true, circle(side, DOT, "$success") }
 	elseif kind == "done" then
-		return ui.div { color = "$success", Icon { name = "check", size = BOX } }
+		return ui.div { color = "$success", Icon { name = "check", size = side } }
 	elseif kind == "failed" then
-		return ui.div { color = "$danger", Icon { name = "close", size = BOX } }
+		return ui.div { color = "$danger", Icon { name = "close", size = side } }
 	end
-	return ui.div { w = BOX, h = BOX }
+	return ui.div { w = side, h = side }
 end
 
 return function(props: Props): Node
-	local kind = props.kind
+	local kind, side = props.kind, props.size or BOX
 	return ui.div {
-		w = BOX,
-		h = BOX,
+		w = side,
+		h = side,
 		shrink = 0,
 		role = if props.label then "img" else nil,
 		label = props.label,
 		aria_hidden = if props.label then nil else true,
 		if type(kind) == "function"
 			then ui.switch(kind, {
-				working = box("working"),
-				waiting = box("waiting"),
-				running = box("running"),
-				done = box("done"),
-				failed = box("failed"),
-				idle = box("idle"),
+				working = box("working", side),
+				waiting = box("waiting", side),
+				running = box("running", side),
+				done = box("done", side),
+				failed = box("failed", side),
+				idle = box("idle", side),
 			})
-			else box(kind :: Kind),
+			else box(kind :: Kind, side),
 	}
 end

@@ -1540,12 +1540,7 @@ return function(props: Props): Node
 			end,
 			width = props.width,
 			start = function(): number
-				local past = ds.TitleBar.last_control_end() + 8
-				if sidebar_settled() <= 0 then
-					return past
-				end
-				local button = (ui.theme.get("zeron.icon_button.md") :: number?) or 24
-				return past + button + 8
+				return ds.TitleBar.last_control_end() + 8
 			end,
 			right = function(): number
 				local toggle = 34 + 8 - 10 + ds.TitleBar.actions_right()

@@ -359,7 +359,7 @@ return function(): Node
 						return false
 					end,
 					boundary.screen(boundary.named("shell.boundary.screen.settings"), "@app/screens/shell/settings", function(settings): Node
-						return settings.View({ inset = true, collapsed = collapsed :: any })
+						return settings.View({ flush = true, collapsed = collapsed :: any })
 					end),
 				}
 			)
