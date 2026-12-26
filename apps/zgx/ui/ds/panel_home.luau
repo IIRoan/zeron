@@ -673,7 +673,7 @@ function M.Lanes(props: LanesProps): Node
 								weight = "$font.weight.semibold",
 							}, badge, g.hue or "gray", g.src, g.emoji, g.project)
 						end
-						return SessionRow.tile(Icon { name = if g.here then "laptop" elseif g.cloud then "cloud" else "remote-server", size = 12 }, badge)
+						return SessionRow.tile(Icon { name = if g.here then "laptop" elseif g.cloud then "cloud" else "remote-server", size = 16 }, badge)
 					end,
 					count = function(): number
 						return (now:get() :: Item).n or 0

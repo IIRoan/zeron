@@ -581,7 +581,8 @@ function M.tile(inside: Node, badge: (() -> status.Kind?)?, hue: string?, src: s
 		relative = true,
 		w = 16,
 		h = 16,
-		Tile { hue = hue, inside = inside, size = 16, src = src, emoji = emoji, project = project },
+		-- (A glyph stands on no tile.)
+		if hue or src or emoji then Tile { hue = hue, inside = inside, size = 16, src = src, emoji = emoji, project = project } else inside,
 		if badge
 			then ui.presence(badge, function(kind: status.Kind): Node
 				return ui.div { absolute = true, right = -3, top = -3, status.StatusDot { kind = kind, size = 8 } }
@@ -862,7 +863,7 @@ function M.Header(props: HeaderProps): Node
 			if props.lead then
 				return props.lead(badge)
 			end
-			return M.tile(Icon { name = props.icon or "folder", size = 12 }, badge)
+			return M.tile(Icon { name = props.icon or "folder", size = 16 }, badge)
 		end)(),
 		words = M.header_words(
 			props.name,
