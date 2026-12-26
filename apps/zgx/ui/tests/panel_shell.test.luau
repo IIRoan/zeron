@@ -109,7 +109,8 @@ test("closing a chat's last tab closes its panel, easing shut; other chats keep 
 	show_chat(app, "Fix the build")
 	app:click('#titlebar >> role:button "Panel"')
 	expect(app:wait("#panel-empty", { timeout_ms = 15000 })).to_be(true)
-	expect(app:has("#panel-strip >> role:tab")).to_be(false)
+	expect(app:has('#panel-strip >> role:tab "New tab"')).to_be(true)
+	expect(app:has('#panel-strip >> role:tab "Files"')).to_be(false)
 	expect(eventually(app, function(): boolean
 		app:frames(5)
 		local page, block = box(app, "panel-empty"), box(app, "panel-home-block")
@@ -223,7 +224,8 @@ test("closing a chat's last tab, the panel shuts on what it showed: no frame of 
 	expect(seen > 3).to_be(true)
 	app:click('#titlebar >> role:button "Panel"')
 	expect(app:wait("#panel-empty", { timeout_ms = 15000 })).to_be(true)
-	expect(app:has("#panel-strip >> role:tab")).to_be(false)
+	expect(app:has('#panel-strip >> role:tab "New tab"')).to_be(true)
+	expect(app:has('#panel-strip >> role:tab "Files"')).to_be(false)
 end)
 
 test("the last terminal keeps its state while the panel eases shut", function()
@@ -328,6 +330,9 @@ test("switching the panel's tabs, Files or not, and its tree in or out, never mo
 	for _, size in { { 1440, 900 }, { 1100, 760 } } do
 		local app = mount("shell_fixture.luau")
 		app:resize(size[1], size[2])
+		-- (A panel's tabs outlive the window, the one before's too.)
+		app:set_state("shell_panel_open", {})
+		app:set_state("panel_sessions", {})
 		app:frames(30)
 		show_chat(app, "Fix the build")
 		open_files_tab(app)

@@ -1301,7 +1301,7 @@ M.Panel = ui.component(function(props: Props): Node
 			return "none"
 		end
 		local a = active()
-		if a then
+		if a and a ~= ALONE[1].id then
 			return `{k}\0{a}`
 		end
 		if closed() then

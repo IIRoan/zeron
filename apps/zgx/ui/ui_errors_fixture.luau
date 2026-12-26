@@ -277,28 +277,6 @@ local dropdown_items = ui.computed(function(): { Dropdown.Item }
 end)
 
 local Strips = ui.component(function(): Node
-	local tab_strip_offset = ui.use_state(0)
-	local tab_strip_content = ui.ref()
-	local dup_strip = TabStrip.new {
-		key = "ui_errors_dup_tab",
-		items = function(): { string }
-			return { "t1", "t1", "t2" }
-		end,
-		width = function(): number
-			return 80
-		end,
-		content = tab_strip_content,
-		offset = tab_strip_offset,
-		selected = function(): string?
-			return "t1"
-		end,
-		face = function(id: string): Node
-			return ui.text { id, literal = true }
-		end,
-		commit = function() end,
-		h = 28,
-		rounded = "$radius.lg",
-	}
 	return ui.column {
 		w_full = true,
 		gap = "$space.2",
@@ -325,16 +303,31 @@ local Strips = ui.component(function(): Node
 			session_tabs.Strip {},
 		},
 		ui.row {
-			ref = tab_strip_content,
-			gap = "$space.1",
-			ui.each(dup_strip.order, function(id: string): Node
-				return ui.text { `strip:{id}`, literal = true, class = "dup-strip-tab" }
-			end, {
-				key = function(id: string): string
-					return id
+			w_full = true,
+			h = 40,
+			-- (One key twice: one tab.)
+			TabStrip.Bar {
+				key = "dup",
+				label = "Doubled",
+				items = function(): { string }
+					return { "t1", "t1", "t2" }
 				end,
-				direction = "row",
-			}),
+				active = function(): string?
+					return "t1"
+				end,
+				title = function(id: string): string
+					return `strip:{id}`
+				end,
+				lead = function(): Node
+					return ui.div {}
+				end,
+				go = function() end,
+				close = function() end,
+				move = function() end,
+				extra = function(): { [string]: any }
+					return { class = "dup-strip-tab" }
+				end,
+			},
 		},
 	}
 end)

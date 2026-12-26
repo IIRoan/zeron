@@ -165,7 +165,7 @@ fn a_pane_just_added_only_fades_in_a_little_where_it_lands() {
 }
 
 #[test]
-fn command_w_closes_the_right_panel_tab_before_the_focused_split_chat() {
+fn command_w_closes_the_focused_side_while_the_composer_has_the_keys_and_the_panels_tab_from_the_panel() {
     let mut app = mount(&scratch("close-tab-before-chat"));
     open(&mut app, "Fix the build");
     split_right(&mut app, "Tidy the tests");
@@ -174,13 +174,15 @@ fn command_w_closes_the_right_panel_tab_before_the_focused_split_chat() {
     app.frames(40);
     app.click("#panel-open-files");
     app.frames(30);
-    assert!(app.find("#panel-strip >> role:tab").is_some());
-    app.click("#chat-composer >> role:textbox");
-    app.frames(10);
+    let files = "#panel-strip >> role:tab \"Files\"";
+    assert!(app.find(files).is_some());
+    app.click(files);
     assert!(app.host.run_command("shell.close"));
     app.frames(30);
-    assert!(app.find("#panel-strip >> role:tab").is_none(), "the panel tab closed");
+    assert!(app.find(files).is_none(), "the panel tab closed");
     assert_eq!(panes(&mut app), 2, "both split chats remain open");
+    app.click("#chat-composer >> role:textbox");
+    app.frames(10);
     assert!(app.host.run_command("shell.close"));
     app.frames(30);
     assert_eq!(panes(&mut app), 0, "one chat remains without split headers");
