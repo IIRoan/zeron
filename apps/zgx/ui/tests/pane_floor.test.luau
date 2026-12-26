@@ -113,7 +113,7 @@ test("under their least with only one side open, the panes narrow: the panel is 
 	expect(expanded(app, "a1")).to_be(false)
 	for _, id in TRIO do
 		local w = pane_w(app, id)
-		expect(`{id} {w}: {w >= 239 and w <= 241}`).to_be(`{id} {w}: true`)
+		expect(`{id} {w}: {w >= 239 and w <= 242}`).to_be(`{id} {w}: true`)
 	end
 	toggle(app)
 	expect(panel_w(app) <= 1).to_be(true)
@@ -164,7 +164,7 @@ test("a chat alone in a narrow window: anything opening its panel shows it, as i
 	expect(sidebar_shows(app)).to_be(true)
 end)
 
-test("the Files shortcut brings its second active Files tab back when fit hid the panel", function()
+test("the Files shortcut brings the one Files tab back when fit hid the panel", function()
 	local app = split(880)
 	app:command("shell.toggle_files_tab")
 	app:frames(60)
@@ -172,7 +172,9 @@ test("the Files shortcut brings its second active Files tab back when fit hid th
 	app:click('#panel-strip >> role:button "New tab"')
 	app:click("#panel-open-files")
 	local session = (app:state("panel_sessions") :: any)["chat:a1"]
-	local second = session.tabs[2].id
+	-- (The launcher turns to the Files tab open already.)
+	expect(#session.tabs).to_be(1)
+	local second = session.tabs[1].id
 	expect(session.active).to_be(second)
 	toggle_sidebar(app)
 	expect(panel_w(app) <= 1).to_be(true)

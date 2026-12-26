@@ -159,6 +159,17 @@ function M.go_at(n: number): boolean
 	return key ~= nil
 end
 
+-- The number whose key (⌘1…9) goes to a chat's tab: said on its row while ⌘ is held.
+function M.jump_of(chat: string): number?
+	local list = shown:get()
+	for i, key in list do
+		if table.find(splits.panes(key), chat) then
+			return if i < 9 then i elseif i == #list then 9 else nil
+		end
+	end
+	return nil
+end
+
 -- Picks a chat to put at the right of the one showing.
 function M.split_right()
 	if splits.focused:peek() then
