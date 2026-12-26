@@ -419,25 +419,14 @@ fn composer_character_typing_crosses_the_wrap_boundary_and_folds_back() {
     }
     c.watch(30);
     c.at_target();
-    let expanded_width = c.last().target.field.width;
-    let mut width = compact_width;
-    let mut changes = 0;
     for s in &c.trace {
-        let next = s.presented.field.width;
         assert!(
-            (next - compact_width).abs() < 1. || (next - expanded_width).abs() < 1.,
-            "mode change must not rewrap through intermediate widths: {s:?}"
+            (s.presented.field.width - compact_width).abs() < 0.5,
+            "growing must never rewrap the words: {s:?}"
         );
-        if (next - width).abs() >= 1. {
-            changes += 1;
-        }
-        width = next;
     }
-    assert_eq!(
-        changes, 1,
-        "the real editor changes width once at expansion"
-    );
-    assert!(c.last().presented.composer.height > compact + 20.);
+    let grown = c.last().presented.composer.height - compact;
+    assert!((grown - DRAFT_LINE).abs() < 0.5, "a second line adds one line: {grown}");
     while !text.is_empty() {
         c.act(|app| app.key(Key::Backspace));
         text.pop();
@@ -830,6 +819,9 @@ fn the_sidebar_s_content_stands_still_and_only_fades_as_it_folds() {
     }
 }
 
+/// A line of the draft (`zeron.composer.line`).
+const DRAFT_LINE: f32 = 20.;
+
 #[derive(Clone, Copy, Debug)]
 struct TextFrame {
     composer: Rect,
@@ -931,7 +923,7 @@ fn assert_no_top_clip(frame: TextFrame, context: &str) {
         frame.line_top_full,
         vis_y
     );
-    let first_visual_line = frame.line_height_full.min(22.0);
+    let first_visual_line = frame.line_height_full.min(DRAFT_LINE);
     assert!(
         frame.line_height_visible >= first_visual_line - 0.5,
         "{context}: first visual line clipped vertically (visible {} of {}): {frame:?}",
@@ -998,9 +990,9 @@ fn composer_resize_never_clips_top_of_text_and_keeps_text_position_stable() {
             }
             let settled = inspect_composer_text(&mut shell.app);
             assert!(
-                (settled.field.height - (n as f32) * 22.0).abs() <= 0.5,
+                (settled.field.height - (n as f32) * DRAFT_LINE).abs() <= 0.5,
                 "{mode} grow to {n} settled: expected field.height={}, got {:?}",
-                (n as f32) * 22.0,
+                (n as f32) * DRAFT_LINE,
                 settled.field
             );
         }
@@ -1023,9 +1015,11 @@ fn composer_resize_never_clips_top_of_text_and_keeps_text_position_stable() {
             );
         }
         let settled_shrink = inspect_composer_text(&mut shell.app);
+        // A new chat's box holds three lines at least, a docked one what it has.
+        let least = if session { 2. * DRAFT_LINE } else { 3. * DRAFT_LINE };
         assert!(
-            (settled_shrink.field.height - 56.0).abs() <= 0.5,
-            "{mode} shrink settled: expected min viewport 56, got {:?}",
+            (settled_shrink.field.height - least).abs() <= 0.5,
+            "{mode} shrink settled: expected {least}, got {:?}",
             settled_shrink.field
         );
     }
@@ -1301,7 +1295,7 @@ fn composer_writing_new_lines_never_clips_caret_at_bottom_or_text_at_top() {
 }
 
 #[test]
-fn composer_skinny_to_multiline_glides_text_and_caret_smoothly() {
+fn composer_growing_a_line_never_moves_its_text_or_caret_sideways() {
     let mut shell = Shell::new(false);
     shell.app.click(BUILD);
     shell.frames(60);
@@ -1319,8 +1313,6 @@ fn composer_skinny_to_multiline_glides_text_and_caret_smoothly() {
         (prev.line_left_full - compact.line_left_full).abs() <= 0.5,
         "frame 0 must start at compact text.left without jumping: prev={prev:?}, compact={compact:?}"
     );
-    let mut max_dx_text = 0.0_f32;
-    let mut max_dx_caret = 0.0_f32;
     for step in 1..=30 {
         shell.frames(1);
         let f = inspect_composer_text(&mut shell.app);
@@ -1340,23 +1332,17 @@ fn composer_skinny_to_multiline_glides_text_and_caret_smoothly() {
         );
         let dx_t = (f.line_left_full - prev.line_left_full).abs();
         let dx_c = (f.caret_full.x - prev.caret_full.x).abs();
-        max_dx_text = max_dx_text.max(dx_t);
-        max_dx_caret = max_dx_caret.max(dx_c);
         assert!(
-            dx_t <= 8.0 && dx_c <= 8.0,
-            "frame {step}: horizontal teleport detected (dx_text={dx_t}, dx_caret={dx_c}): prev={prev:?}, f={f:?}"
+            dx_t <= 0.5 && dx_c <= 0.5,
+            "frame {step}: moved sideways (dx_text={dx_t}, dx_caret={dx_c}): prev={prev:?}, f={f:?}"
         );
         prev = f;
     }
     assert!(
-        compact.line_left_full - prev.line_left_full > 25.0,
-        "expected full compact->expanded inset travel (~29.5px), got {} -> {}",
+        (compact.line_left_full - prev.line_left_full).abs() <= 0.5,
+        "the box only grows taller: {} -> {}",
         compact.line_left_full,
         prev.line_left_full
-    );
-    assert!(
-        max_dx_text > 1.0 && max_dx_caret > 1.0,
-        "expected smooth multi-frame glide, got max_dx_text={max_dx_text}, max_dx_caret={max_dx_caret}"
     );
 
     let expanded = prev;
@@ -1380,8 +1366,8 @@ fn composer_skinny_to_multiline_glides_text_and_caret_smoothly() {
         let dx_t = (f.line_left_full - prev.line_left_full).abs();
         let dx_c = (f.caret_full.x - prev.caret_full.x).abs();
         assert!(
-            dx_t <= 14.0 && dx_c <= 14.0,
-            "contraction frame {step}: horizontal teleport detected (dx_text={dx_t}, dx_caret={dx_c}): prev={prev:?}, f={f:?}"
+            dx_t <= 0.5 && dx_c <= 0.5,
+            "contraction frame {step}: moved sideways (dx_text={dx_t}, dx_caret={dx_c}): prev={prev:?}, f={f:?}"
         );
         prev = f;
     }
@@ -1409,14 +1395,12 @@ fn composer_skinny_to_multiline_glides_text_and_caret_smoothly() {
         let after_tick = inspect_composer_text(&mut shell.app);
         if after_tick.composer.height > compact_h + 0.5 {
             expanded_triggered = true;
-            assert!(
-                (before_tick.caret_full.y - before_tick.line_top_full).abs() <= 2.0,
-                "wrap trigger frame 0 falsely wrapped caret to line 2: {before_tick:?}"
-            );
-            assert!(
-                (after_tick.caret_full.y - after_tick.line_top_full).abs() <= 2.0,
-                "wrap trigger frame 1 falsely wrapped caret to line 2: {after_tick:?}"
-            );
+            // The box grows as the words wrap, not before: the caret is on the second line, in view.
+            for (f, when) in [(before_tick, "as it wraps"), (after_tick, "a frame on")] {
+                assert!((f.caret_full.y - f.line_top_full - DRAFT_LINE).abs() <= 2.0, "{when}: the caret isn't on line 2: {f:?}");
+                assert_no_top_clip(f, when);
+                assert_caret_unclipped(f, when);
+            }
             let mut prev = after_tick;
             for step in 2..=30 {
                 shell.frames(1);
@@ -1424,14 +1408,14 @@ fn composer_skinny_to_multiline_glides_text_and_caret_smoothly() {
                 assert_no_top_clip(f, &format!("auto-wrap skinny->expanded frame {step}"));
                 assert_caret_unclipped(f, &format!("auto-wrap skinny->expanded frame {step}"));
                 assert!(
-                    (f.caret_full.y - f.line_top_full).abs() <= 2.0,
-                    "auto-wrap frame {step}: caret jumped off line 1: {f:?}"
+                    (f.caret_full.y - f.line_top_full - DRAFT_LINE).abs() <= 2.0,
+                    "auto-wrap frame {step}: caret jumped off line 2: {f:?}"
                 );
                 let dx_t = (f.line_left_full - prev.line_left_full).abs();
                 let dx_c = (f.caret_full.x - prev.caret_full.x).abs();
                 assert!(
-                    dx_t <= 8.0 && dx_c <= 8.0,
-                    "auto-wrap frame {step}: horizontal teleport (dx_text={dx_t}, dx_caret={dx_c}): prev={prev:?}, f={f:?}"
+                    dx_t <= 0.5 && dx_c <= 0.5,
+                    "auto-wrap frame {step}: moved sideways (dx_text={dx_t}, dx_caret={dx_c}): prev={prev:?}, f={f:?}"
                 );
                 prev = f;
             }

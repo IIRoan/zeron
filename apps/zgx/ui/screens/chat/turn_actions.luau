@@ -15,6 +15,7 @@ export type Bind = {
 	id: () -> string?,
 	session: () -> any,
 	messages: any,
+	switches: State<{ any }>,
 	-- The chat its tabs open beside: itself, or a side chat's own parent.
 	home: () -> string?,
 	-- Its transcript's name, when it isn't the page's.
@@ -95,6 +96,7 @@ function M.bind(b: Bind): any
 	end
 	local ACCESS = { supervised = true, edits = true, auto = true, full = true }
 	return {
+		switches = b.switches,
 		agent = function(): any
 			local s = b.session()
 			local id = T.session_harness(store.catalog:get(), s)

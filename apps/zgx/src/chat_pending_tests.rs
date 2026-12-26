@@ -23,6 +23,7 @@ fn pending_chat() -> (TestApp, Rc<View>, Sending) {
         open: RefCell::default(),
         pending: RefCell::default(),
         subagents: app.host.shared("test.subagents", Value::Nil),
+        switches: app.host.shared("test.switches", Value::Nil),
         generation: Cell::new(0),
         snapshot: Cell::new(false),
     });
@@ -268,6 +269,7 @@ fn switch_chat_view(chat_id: &str) -> (TestApp, Rc<View>, Vec<Json>) {
         open: RefCell::default(),
         pending: RefCell::default(),
         subagents: app.host.shared("test.subagents", Value::Nil),
+        switches: app.host.shared("test.switches", Value::Nil),
         generation: Cell::new(0),
         snapshot: Cell::new(false),
     });

@@ -570,6 +570,8 @@ type View = {
 	newest: (() -> boolean)?,
 	begins: (() -> boolean)?,
 	agent: (() -> Turn.Agent?)?,
+	-- What stands under it, to the foot of the list.
+	below: (() -> number)?,
 }
 
 local function thought_of(m: Message, now: () -> Message, draft: State<Draft>?): Activity.Writing
@@ -943,7 +945,8 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 		if fill_end then
 			local list_el = w.view:peek()
 			local opening = (if list_el and list_el.height and list_el.height > 0 then list_el.height else OPENING_VIEW) + RUN_OVERSCAN
-			local h = 0
+			-- (The room under a chat's last reply is in view as well.)
+			local h = if w.below then w.below() else 0
 			for i = #out, 1, -1 do
 				if h > opening then
 					break
@@ -2238,8 +2241,9 @@ local function Transcript(props: Props): Node
 		end
 		local agent = if props.turn and props.turn.agent
 			then function(): Turn.Agent?
-				local whose = Turn.before_switch(messages, index:get())
-				return whose or (props.turn :: any).agent()
+				local turn = props.turn :: any
+				local whose = if turn.switches then Turn.agent_at(messages, turn.switches:get(), index:get()) else nil
+				return whose or turn.agent()
 			end
 			else nil
 		if mine or m.role == "switch" then
@@ -2344,6 +2348,9 @@ local function Transcript(props: Props): Node
 						ask = props.ask,
 						turn = props.turn,
 						is_last = last,
+						below = function(): number
+							return if index:peek() == count:peek() then TAIL + foot_target() else 0
+						end,
 						newest = newest,
 						begins = begins,
 						agent = agent,

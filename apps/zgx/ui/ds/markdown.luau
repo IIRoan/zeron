@@ -401,14 +401,15 @@ local function opens(a: string): boolean
 	return string.match(a, "^https?://") ~= nil or string.match(a, "^mailto:") ~= nil
 end
 
-local CHIP_PADDING = { 2, 7, 2 }
-local CHIP_PADDING_TIGHT = { 2, 7, 3 }
+-- Twenty high, the icon's sixteen well two from every side: around 13px words, and 12px ones.
+local CHIP_PADDING = { 2, 7, 2.46 }
+local CHIP_PADDING_TIGHT = { 2, 7, 3.04 }
 local CHIP_RADIUS = 4
 local function chip_padding(span: { [any]: any }): { number }
 	return if span.text_size ~= nil then CHIP_PADDING_TIGHT else CHIP_PADDING
 end
 local function chip_icon(icon: { [string]: any }): { [string]: any }
-	icon.size = 13
+	icon.size = 12
 	icon.gap = 2
 	icon.bg = "$zeron.chip.well"
 	icon.radius = 3

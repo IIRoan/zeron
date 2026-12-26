@@ -622,7 +622,7 @@ fn a_show_visual_call_leaves_no_tool_row_and_its_visual_sits_in_place() {
     let mut app = transcript_of(entry);
     let tree = app.tree();
     assert!(!tree.contains("show_visual"), "a tool row for it:\n{tree}");
-    assert!(!tree.contains("called"), "counted in a group's line:\n{tree}");
+    assert!(!tree.contains("used 1 tool"), "counted in a group's line:\n{tree}");
     let y = |app: &mut TestApp, target: &str| app.bounds(target).y;
     let (before, visual, after) = (
         y(&mut app, "\"Counting them up.\""),
@@ -632,5 +632,5 @@ fn a_show_visual_call_leaves_no_tool_row_and_its_visual_sits_in_place() {
     assert!(before < visual && visual < after, "{before} {visual} {after}\n{tree}");
     assert!(app.find("\"Couldn't show this visual\"").is_some(), "{tree}");
     assert!(!tree.contains("attempt to index"), "the script's error in the reply:\n{tree}");
-    assert_eq!(tree.matches("Ran 1 command").count(), 2, "each command its own group, split by the visual:\n{tree}");
+    assert_eq!(tree.matches("button \"Worked · ran 1 command").count(), 2, "each command its own group, split by the visual:\n{tree}");
 }

@@ -284,6 +284,7 @@ fn starts_run(id: &str) -> bool {
     id.bytes().fold(0u64, |h, b| (h * 31 + u64::from(b)) % 1_000_003) % RUN == 0
 }
 
+/// How tall a block stands, as `guess_block` in ui/ds/transcript.luau has it.
 fn guess_block(block: &Value) -> f64 {
     let s = |key: &str| match block.field(key) {
         Some(Value::Str(s)) => Some(s.clone()),
@@ -294,7 +295,7 @@ fn guess_block(block: &Value) -> f64 {
             let (mut h, mut chars, mut code, mut fenced) = (0f64, 0usize, 0usize, false);
             let paragraph = |h: &mut f64, chars: &mut usize| {
                 if *chars > 0 {
-                    *h += (*chars as f64 / 85.).ceil() * 24. + 16.;
+                    *h += (*chars as f64 / 95.).ceil() * 20. + 12.;
                     *chars = 0;
                 }
             };
@@ -302,7 +303,7 @@ fn guess_block(block: &Value) -> f64 {
             for line in text.split('\n') {
                 if line.trim_start().starts_with("```") {
                     if fenced {
-                        h += code as f64 * 19. + 56. + 16.;
+                        h += code as f64 * 20. + 54. + 12.;
                         code = 0;
                     } else {
                         paragraph(&mut h, &mut chars);
@@ -317,14 +318,14 @@ fn guess_block(block: &Value) -> f64 {
                 }
             }
             paragraph(&mut h, &mut chars);
-            (h - 16.).max(24.)
+            (h - 12.).max(20.)
         }
         Some("tools" | "work") => {
             let live = matches!(block.field("live"), Some(Value::Bool(true)));
             let tools = block.field("tools").map_or(0, |t| t.list().len());
-            if live { 26. * tools.max(1) as f64 } else { 26. }
+            if live { 28. * tools.max(1) as f64 } else { 28. }
         }
-        Some("delegated") => 26. + 28. * block.field("tasks").map_or(0, |t| t.list().len()) as f64,
+        Some("delegated") => 36. + 28. * block.field("tasks").map_or(0, |t| t.list().len()) as f64,
         _ => 240.,
     }
 }
@@ -378,7 +379,7 @@ fn set_aside(row: Value) -> (Value, Option<Rc<Aside>>) {
     for (from, to) in cuts {
         let slice: List = blocks[from..to].iter().cloned().collect();
         let key = id_of(&slice[0]);
-        let guess = slice.iter().map(|b| guess_block(b) + 12.).sum::<f64>() - 12.;
+        let guess = slice.iter().map(|b| guess_block(b) + 8.).sum::<f64>() - 8.;
         let sum = slice.iter().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(block_sum(b)));
         listed.push(Value::record([
             ("key", Value::Str(key.clone())),
@@ -689,6 +690,8 @@ struct View {
     session: Shared,
     messages: Shared,
     subagents: Shared,
+    /// Where the chat changed agents, so no row is opened to look for it.
+    switches: Shared,
     draft: Shared,
     rpc: RefCell<Option<Rpc>>,
     open: RefCell<Option<Open>>,
@@ -969,6 +972,7 @@ pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
         session: host.shared("chat.session", Value::Nil),
         messages: host.shared("chat.messages", Value::List(zgx_script::List::from([]))),
         subagents: host.shared("chat.subagents", Value::List(zgx_script::List::from([]))),
+        switches: host.shared("chat.switches", Value::List(zgx_script::List::from([]))),
         draft: host.shared("chat.draft", draft_value("", "")),
         rpc: RefCell::default(),
         open: RefCell::default(),
@@ -1209,6 +1213,7 @@ fn lane_view(host: &ScriptHost, slot: &str) -> Rc<View> {
         session: host.shared(&format!("chat.lane.{slot}.session"), Value::Nil),
         messages: host.shared(&format!("chat.lane.{slot}.messages"), Value::List(zgx_script::List::from([]))),
         subagents: host.shared(&format!("chat.lane.{slot}.subagents"), Value::List(zgx_script::List::from([]))),
+        switches: host.shared(&format!("chat.lane.{slot}.switches"), Value::List(zgx_script::List::from([]))),
         draft: host.shared(&format!("chat.lane.{slot}.draft"), draft_value("", "")),
         rpc: RefCell::default(),
         open: RefCell::default(),
@@ -3317,6 +3322,7 @@ impl View {
         } else {
             self.messages.set(Value::List(zgx_script::List::from([])));
             self.subagents.set(Value::List(zgx_script::List::from([])));
+            self.switches.set(Value::List(zgx_script::List::from([])));
         }
         self.draft.set(draft_value("", ""));
         self.subscribe();
@@ -3340,6 +3346,7 @@ impl View {
         *self.open.borrow_mut() = Some(Open { id: id.clone(), ..Open::default() });
         self.messages.set(Value::List(zgx_script::List::from([])));
         self.subagents.set(Value::List(zgx_script::List::from([])));
+        self.switches.set(Value::List(zgx_script::List::from([])));
         self.draft.set(draft_value("", ""));
         self.publish_session();
         let generation = self.generation.get();
@@ -3653,7 +3660,7 @@ impl View {
                 .enumerate()
                 .take(whole_from)
                 .rev()
-                .filter(|(_, e)| !e.id.is_empty() && !built.contains_key(&e.id))
+                .filter(|(_, e)| !e.id.is_empty() && !built.contains_key(&e.id) && !e.json.as_ref().is_some_and(in_system))
                 .filter_map(|(at, e)| Some((at, e.id.to_string(), e.json.take()?)))
                 .collect();
             if !off.is_empty() {
@@ -3699,6 +3706,7 @@ impl View {
     fn publish_messages(&self) {
         let chats = CHATS.with(Rc::clone);
         let subagents;
+        let mut switches: Vec<Value> = Vec::new();
         let list = {
             let mut slot = self.open.borrow_mut();
             let Some(open) = slot.as_mut() else { return };
@@ -3715,6 +3723,11 @@ impl View {
                 if e.id.is_empty() {
                     list.extend(e.json.as_ref().and_then(|json| message(json, context.model.as_deref())));
                     continue;
+                }
+                if let Some(json) = &e.json
+                    && in_system(json)
+                {
+                    switches.extend(message(json, None).filter(|row| row.field("role") == Some(&Value::from("switch"))));
                 }
                 if let Some(json) = &e.json
                     && json["role"].as_str() == Some("user")
@@ -3773,9 +3786,13 @@ impl View {
             }
             one_row_per_id(&mut list);
             chats.apply_pending_switches(&open.id, &mut list);
+            if let Some(pending) = chats.pending_switches.borrow().get(&open.id) {
+                switches.extend(pending.iter().map(PendingSwitch::value));
+            }
             list
         };
         self.subagents.set(Value::List(subagents.into()));
+        self.switches.set(Value::List(switches.into()));
         self.messages.set(Value::List(list.into()));
         self.publish_draft();
         self.after_model_moved();
@@ -5675,8 +5692,13 @@ fn settle_off(open: &mut Open, folded: FoldedOff, context: &Rc<RowContext>) {
     built.insert(entry.id.clone(), Built { row, subagents, folded, aside: None });
 }
 
+/// The chat's own entries (a switch of agents, a fork): a few words each, never folded away.
+fn in_system(entry: &Json) -> bool {
+    entry["role"].as_str() == Some("system")
+}
+
 fn settle(entry: &mut Entry, at: usize, older_todo: &mut Option<(usize, Json)>) {
-    if entry.json.is_none() {
+    if entry.json.as_ref().is_none_or(in_system) {
         return;
     }
     entry.sum = entry.sum();
@@ -10439,6 +10461,7 @@ mod tests {
                 session: app.host.shared("t.session", Value::Nil),
                 messages: app.host.shared("t.messages", Value::List(zgx_script::List::from([]))),
                 subagents: app.host.shared("t.subagents", Value::List(zgx_script::List::from([]))),
+                switches: app.host.shared("t.switches", Value::List(zgx_script::List::from([]))),
                 draft: app.host.shared("t.draft", draft_value("", "")),
                 rpc: RefCell::default(),
                 open: RefCell::new(Some(open)),
@@ -10485,6 +10508,7 @@ mod tests {
             session: app.host.shared("t.session", Value::Nil),
             messages: app.host.shared("t.messages", Value::List(zgx_script::List::from([]))),
             subagents: app.host.shared("t.subagents", Value::List(zgx_script::List::from([]))),
+            switches: app.host.shared("t.switches", Value::List(zgx_script::List::from([]))),
             draft: app.host.shared("t.draft", draft_value("", "")),
             rpc: RefCell::default(),
             open: RefCell::new(Some(Open { id: "c".into(), ..Open::default() })),
@@ -10523,6 +10547,7 @@ mod tests {
             session: app.host.shared("t.session", Value::Nil),
             messages: app.host.shared("t.messages", Value::List(zgx_script::List::from([]))),
             subagents: app.host.shared("t.subagents", Value::List(zgx_script::List::from([]))),
+            switches: app.host.shared("t.switches", Value::List(zgx_script::List::from([]))),
             draft: app.host.shared("t.draft", draft_value("", "")),
             rpc: RefCell::default(),
             open: RefCell::new(Some(Open { id: "c".into(), entries: held, heard: true, has_whole: true, ..Open::default() })),
@@ -10602,6 +10627,7 @@ mod tests {
             session: app.host.shared("t.session", Value::Nil),
             messages: app.host.shared("t.messages", Value::List(zgx_script::List::from([]))),
             subagents: app.host.shared("t.subagents", Value::List(zgx_script::List::from([]))),
+            switches: app.host.shared("t.switches", Value::List(zgx_script::List::from([]))),
             draft: app.host.shared("t.draft", draft_value("", "")),
             rpc: RefCell::default(),
             open: RefCell::new(Some(Open { id: "c".into(), entries: held, heard: true, has_whole: true, ..Open::default() })),
@@ -10642,6 +10668,7 @@ mod tests {
             session: app.host.shared("t.session", Value::Nil),
             messages: app.host.shared("t.messages", Value::List(zgx_script::List::from([]))),
             subagents: app.host.shared("t.subagents", Value::List(zgx_script::List::from([]))),
+            switches: app.host.shared("t.switches", Value::List(zgx_script::List::from([]))),
             draft: app.host.shared("t.draft", draft_value("", "")),
             rpc: RefCell::default(),
             open: RefCell::new(Some(Open { id: "c".into(), entries: held, heard: true, has_whole: true, ..Open::default() })),
@@ -10690,6 +10717,7 @@ mod tests {
             session: app.host.shared("t.session", Value::Nil),
             messages: app.host.shared("t.messages", Value::List(zgx_script::List::from([]))),
             subagents: app.host.shared("t.subagents", Value::List(zgx_script::List::from([]))),
+            switches: app.host.shared("t.switches", Value::List(zgx_script::List::from([]))),
             draft: app.host.shared("t.draft", draft_value("", "")),
             rpc: RefCell::default(),
             open: RefCell::new(Some(Open { id: "c".into(), entries: held, heard: true, has_whole: true, ..Open::default() })),
@@ -10722,6 +10750,17 @@ mod tests {
         view.heard_frame(json!({ "reset": [reply("a0"), prompt("u1")], "historyPending": true, "count": 2 }));
         assert_eq!(ids(), ["u0", "a0", "u1"], "once, the engine's copy");
         assert!(view.pending.borrow().get("c").is_none(), "the copy pending here is let go");
+    }
+
+    #[test]
+    fn switches_of_agent_are_listed_and_never_folded_away() {
+        let entry = json!({ "id": "sw", "role": "system", "createdAt": 1, "parts": [{ "id": "p", "kind": "switch", "from": "A", "to": "B", "fromHarness": "codex", "toHarness": "claude-code" }] });
+        let mut kept = super::Entry::new(entry);
+        super::settle(&mut kept, 0, &mut None);
+        assert!(kept.json.as_ref().is_some_and(super::in_system), "still there to be listed");
+        let mut reply = super::Entry::new(json!({ "id": "a", "role": "assistant", "parts": [] }));
+        super::settle(&mut reply, 1, &mut None);
+        assert!(reply.json.is_none(), "a reply is let go");
     }
 
     #[test]

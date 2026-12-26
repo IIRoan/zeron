@@ -148,3 +148,18 @@ test("a search with nothing found says so, its steps off", function()
 	expect(app:has('#chat-find >> "No results"')).to_be(true)
 	expect(app:tree('#chat-find >> role:button "Next match"')).to_contain("disabled")
 end)
+
+test("each reply is headed by the agent that wrote it, on both sides of a switch", function()
+	local app = chat("s6")
+	app:scroll("#transcript", -2000)
+	settle(app)
+	local heads = {}
+	for line in app:tree("#transcript"):gmatch("[^\n]+") do
+		local name = line:match('text "(Claude Code)"') or line:match('text "(Codex)"')
+		if name and not line:find(" hidden", 1, true) then
+			table.insert(heads, name)
+		end
+	end
+	-- The reply's own, then the divider's two, then the replies after it.
+	expect(table.concat(heads, ","):sub(1, 35)).to_be("Claude Code,Claude Code,Codex,Codex")
+end)

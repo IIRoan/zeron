@@ -37,7 +37,7 @@ fn unsupported_auto_is_labelled_unavailable_and_sends_nothing_until_changed() {
             .iter()
             .any(|text| text.contains("Choose another access mode or agent."))
     );
-    app.click("role:option \"Full access Run commands and edits without asking.\"");
+    app.click("role:option \"Full access\"");
     app.frames(30);
     assert_eq!(access.get(), Value::from("full"));
     assert!(app.wait_until(|app| !app.texts().concat().contains("Auto unavailable")));

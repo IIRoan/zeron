@@ -1098,6 +1098,7 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 		end,
 		session = chat_session,
 		messages = messages,
+		switches = ui.shared(`chat.lane.{slot}.switches`, {} :: { any }),
 		home = home_session,
 		name = `lane.{slot}`,
 	}

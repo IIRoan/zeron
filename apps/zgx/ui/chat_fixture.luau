@@ -356,6 +356,13 @@ stub.open = function(id: string?)
 	end
 	local function arrive()
 		local whole = TRANSCRIPTS[id] or {}
+		local switches: { any } = {}
+		for _, m in whole do
+			if m.role == "switch" then
+				table.insert(switches, m)
+			end
+		end
+		ui.shared("chat.switches", {} :: { any }):set(switches)
 		local tail = TAIL_FIRST:peek()
 		if tail > 0 and #whole > tail then
 			pending_history = whole

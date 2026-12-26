@@ -89,7 +89,7 @@ local function ui_glyph_of(data: ChipData): string
 	return "paperclip"
 end
 
-local CHIP_PADDING = { 2, 7, 2.4 }
+local CHIP_PADDING = { 2, 7, 2.46 }
 local CHIP_RADIUS = 4
 
 -- A chip's inks as a reply shows it (ds/markdown): a file, a command, the rest.
@@ -110,7 +110,7 @@ function M.style_of(data: ChipData): { [string]: any }
 		local fname = data.file_icon or data.label
 		icon = {
 			src = `assets/icons/files/{icon_set()}/{FileIcon.of(fname, data.dir == true)}.svg`,
-			size = 13,
+			size = 12,
 			gap = 2,
 			bg = "$zeron.chip.well",
 			radius = 3,
@@ -119,7 +119,7 @@ function M.style_of(data: ChipData): { [string]: any }
 	else
 		icon = {
 			src = `assets/icons/ui/{ui_glyph_of(data)}.svg`,
-			size = 13,
+			size = 12,
 			gap = 2,
 			bg = "$zeron.chip.well",
 			radius = 3,

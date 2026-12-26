@@ -25,6 +25,8 @@ export type Said = {
 -- Each is offered only where it's given.
 export type Actions = {
 	agent: (() -> Agent?)?,
+	-- Where the chat changed agents: those messages, as they are.
+	switches: State<{ any }>?,
 	hints: (() -> { { keys: string, label: string } })?,
 	-- The access mode the chat runs in, said beside the last turn's time.
 	access: (() -> string?)?,
@@ -40,26 +42,23 @@ export type Actions = {
 	on_account: (() -> ())?,
 }
 
--- The agent before a switch further down, or after the last one above.
--- Nil: the chat has none, so it's the chat's own.
-local LOOK = 200
-function M.before_switch(messages: any, at: number): Agent?
-	if not messages:index_of("role", "switch") then
-		return nil
-	end
-	for i = at - 1, math.max(1, at - LOOK), -1 do
-		local m = messages:at(i)
-		if m and m.role == "switch" then
-			return { name = m.to or "", mark = m.to_mark }
+-- The agent of the reply at `at`: whom the switch above it turned to, or whom the one below it
+-- left. Nil: the chat never switched. (`switches` says where they are; to look for them among the
+-- messages would open every folded one.)
+function M.agent_at(messages: any, switches: { any }, at: number): Agent?
+	local above, below = 0, math.huge
+	local agent: Agent? = nil
+	for _, s in switches do
+		local i = messages:index_of("id", s.id)
+		if i and i < at and i > above then
+			above = i
+			agent = { name = s.to or "", mark = s.to_mark }
+		elseif i and i > at and above == 0 and i < below then
+			below = i
+			agent = { name = s.from or "", mark = s.from_mark }
 		end
 	end
-	for i = at + 1, math.min(messages:len(), at + LOOK) do
-		local m = messages:at(i)
-		if m and m.role == "switch" then
-			return { name = m.from or "", mark = m.from_mark }
-		end
-	end
-	return nil
+	return agent
 end
 
 function M.Head(props: { agent: () -> Agent?, model: () -> string? }): Node
