@@ -194,22 +194,23 @@ test("Zeron's own says so, shows what it can do, and can be turned off, not remo
 	local tree = app:tree()
 	expect(tree).to_contain("by Zeron")
 	expect(tree).to_contain("Your sessions' pull requests.")
-	expect(tree).to_contain('"by Zeron"')
-	expect(tree).to_contain('text "It can see your pull')
+	expect(tree).to_contain('"by Zeron · ')
+	expect(tree).to_contain('img "It can see your pull')
 	expect(app:has('role:switch "GitHub"')).to_be(true)
 	expect(app:has('role:button "Remove GitHub"')).to_be(false)
 	expect(app:has('role:button "Remove Focus"')).to_be(true)
 end)
 
-test("narrow, one of Zeron's own still shows all it's allowed, wrapped under its description", function()
+test("narrow, one of Zeron's own still says all it's allowed, beside its switch", function()
 	local app = open()
 	app:command("builtin")
 	app:frames(20)
 	app:resize(560, 900)
 	app:frames(20)
-	local line = string.match(app:tree(), '[^\n]*text "It can see your pull[^\n]*') or ""
-	local h = tonumber(string.match(line, " %-?%d+,%-?%d+ %d+x(%d+)")) or 0
-	expect(h > 20).to_be(true)
+	local line = app:tree():match('[^\n]*img "It can see your pull[^\n]*') or ""
+	expect(line).never.to_be("")
+	expect(line).never.to_contain("hidden")
+	expect(app:has('role:switch "GitHub"')).to_be(true)
 end)
 
 test("the page checks sources as it opens, and a found update says what it asks and updates", function()

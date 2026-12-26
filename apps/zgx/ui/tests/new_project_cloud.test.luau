@@ -156,7 +156,7 @@ test("a step shows what it is, never ⌘K's scope tabs, and Esc gives ⌘K its t
 	expect(app:has('"Next scope"')).to_be(true)
 	app:type('role:textbox "Search"', "New project")
 	app:frames(30)
-	app:click(`{LIST} >> role:option "New project"`)
+	app:click(`{LIST} >> role:option "New project…"`)
 	expect(app:wait(`{LIST} >> role:option ~"MacBook Pro"`, { timeout_ms = 2000 })).to_be(true)
 	expect(app:has('role:button "All"')).to_be(false)
 	expect(app:has('"Next scope"')).to_be(false)

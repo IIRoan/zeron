@@ -1420,7 +1420,11 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 		local s = item.session
 		local inner: Node? = nil
 		if s then
-			inner = if s.status then StatusGlyph { kind = STANDING[s.status] or "idle", label = status.KINDS[s.status].long } else nil
+			-- (At rest, whose it is; a state of its own says more.)
+			inner = if s.status
+				then StatusGlyph { kind = STANDING[s.status] or "idle", label = status.KINDS[s.status].long }
+				elseif s.agent then Mark { name = s.agent, size = 14, bare = true }
+				else nil
 		elseif item.hue or item.src or item.emoji then
 			inner = Tile { label = item.label, hue = item.hue, src = item.src, emoji = item.emoji, size = SLOT, project = item.project }
 		elseif item.mark then
