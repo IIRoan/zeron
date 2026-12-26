@@ -1140,6 +1140,7 @@ local function form_dialog(): Node
 				w_full = true,
 			},
 			ds.Select {
+				size = "sm",
 				value = form_auth,
 				label = ui.t("settings.mcp.form.auth"),
 				w_full = true,

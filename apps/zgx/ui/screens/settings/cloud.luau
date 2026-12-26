@@ -391,6 +391,7 @@ local function default_reach(): Node
 							else ui.t("ds.composer.reach.devices_hint"):get()
 					end,
 					control = ds.Select {
+						size = "sm",
 						value = chosen,
 						name = ui.t("settings.cloud.reach.title"),
 						w = 160,

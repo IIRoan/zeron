@@ -32,6 +32,8 @@ local GAP = 2
 return ui.component(function(props: Props): Node
 	local size: control.Size = props.size or "md"
 	local value = props.value
+	-- A small one sits at a row's end, as wide as what it says (`w` its most).
+	local hugs = size == "sm" and not props.w_full
 	local open = ui.use_state(false)
 	local hovered = ui.use_state(false)
 	local lit = ui.use_state(0)
@@ -74,7 +76,7 @@ return ui.component(function(props: Props): Node
 		px = control.PAD[size],
 		pr = "$zeron.space.tight",
 		gap = "$space.2",
-		w_full = true,
+		w_full = not hugs,
 		rounded = control.RADIUS[size],
 		border = 1,
 		cursor = function(): any
@@ -149,7 +151,8 @@ return ui.component(function(props: Props): Node
 				local o = chosen()
 				return if o then (control.text(o.label) or "") else (control.text(props.placeholder) or locale.s("ds.select.placeholder"))
 			end,
-			grow = 1,
+			grow = if hugs then nil else 1,
+			shrink = 1,
 			text_size = control.TEXT[size],
 			color = function()
 				return if chosen() then "$text.primary" else "$zeron.field.placeholder"
@@ -296,7 +299,8 @@ return ui.component(function(props: Props): Node
 		size = size,
 		box = menu,
 		disabled = props.disabled,
-		w = if props.w_full then nil else (props.w or 240),
+		w = if props.w_full or hugs then nil else (props.w or 240),
+		max_w = if hugs then (props.w or 240) else nil,
 		w_full = props.w_full,
 	}
 end)

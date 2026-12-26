@@ -1990,8 +1990,8 @@
       "back": "Back to chats",
       "heading": "Settings",
       "group": {
-        "personal": "Personal",
-        "devices": "Devices",
+        "personal": "You",
+        "devices": "Agents and devices",
         "organization": "Organization",
         "workspace": "Workspace",
         "cloud": "Cloud",

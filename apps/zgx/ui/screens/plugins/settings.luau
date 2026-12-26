@@ -221,7 +221,7 @@ local Control = ui.component(function(props: { plugin: string, setting: Setting,
 		if s.style == "segmented" then
 			return ds.Segmented { value = bound(plugin, s), options = options, label = label }
 		end
-		return ds.Select { value = bound(plugin, s), options = options, name = label, w = 168 }
+		return ds.Select { size = "sm", value = bound(plugin, s), options = options, name = label, w = 168 }
 	elseif s.kind == "text" then
 		local text = ui.use_state(tostring(value_of(plugin, s.id) or ""))
 		local pending: (() -> ())? = nil

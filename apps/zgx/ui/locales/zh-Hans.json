@@ -1990,8 +1990,8 @@
       "back": "返回对话",
       "heading": "设置",
       "group": {
-        "personal": "个人",
-        "devices": "设备",
+        "personal": "你",
+        "devices": "智能体与设备",
         "organization": "组织",
         "workspace": "工作区",
         "cloud": "Cloud",

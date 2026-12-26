@@ -16,23 +16,7 @@ local cloud = require("@account/cloud")
 
 local M = {}
 
-local function settings_rule(): Node
-	if ds.Settings.Rule then
-		return ds.Settings.Rule()
-	end
-	return ui.div {
-		class = "settings-rule",
-		h = 1,
-		w_full = true,
-		shrink = 0,
-		bg = "$zeron.settings.rule",
-		aria_hidden = true,
-	}
-end
-
-local later = ds.Settings.Later or function(on: () -> boolean, row: Node): Node
-	return ui.show(on, ui.column { w_full = true, settings_rule(), row })
-end
+local later = ds.Settings.Later
 
 M.ID = "providers"
 M.TITLE = "Providers"
@@ -514,10 +498,6 @@ end
 
 local function more(): Node
 	local list = ui.computed(missing)
-	local function top(): string?
-		local l = list:get()
-		return if l[1] then l[1].id else nil
-	end
 	local function others(): number
 		local n = 0
 		for _, a in registry.now:get().agents do
@@ -535,23 +515,18 @@ local function more(): Node
 			ds.Settings.Group {
 				ui.column {
 					w_full = true,
+					gap = "$space.1",
 					ui.each(list, function(_a: agents.Agent, _i: number, row: State<agents.Agent>): Node
 						local a = row:peek()
 						return ui.column {
 							w_full = true,
-							ui.show(function()
-								return top() ~= a.id
-							end, settings_rule()),
 							ds.ProviderCard.InstallRow({ id = a.id, name = a.name, mark = a.mark, icon = a.icon, manual = not a.can_install }, function()
 								return row:get().installing
 							end, function()
 								agents.install(a.id)
 							end),
 						}
-					end, { key = by_id }),
-					ui.show(function()
-						return #list:get() > 0
-					end, settings_rule()),
+					end, { key = by_id, w_full = true, gap = "$space.1" }),
 					ds.Settings.Row {
 						label = ui.t("settings.providers.add.row_label"),
 						description = function(): string

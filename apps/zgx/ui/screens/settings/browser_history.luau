@@ -245,7 +245,7 @@ function M.view(): Node
 						items = "center",
 						ui.div {
 							id = "settings-browser-span",
-							ds.Select { value = span, name = ui.t("settings.browser.clear_history.span"), w = 144, options = span_options },
+							ds.Select { size = "sm", value = span, name = ui.t("settings.browser.clear_history.span"), w = 144, options = span_options },
 						},
 						ds.Button {
 							id = "settings-browser-clear",
