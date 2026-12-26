@@ -36,6 +36,8 @@ end
 local old_order = ui.persist("shell_session_tabs", {} :: { string })
 
 M.dragging = ui.shared("split.dragging", false)
+-- The palette is open to pick the chat a split takes at its right.
+M.picking = ui.state("split.picking", false)
 
 M.grouped = ui.shared("split.grouped", {} :: { string })
 
