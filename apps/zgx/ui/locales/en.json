@@ -3042,6 +3042,11 @@
       "waiting_on_chat": "Another chat",
       "stop_delegated": "Stop subagents",
       "stop_delegated_failed": "Couldn't stop the subagents"
+    },
+    "chat_notice": {
+      "done": "{title} finished",
+      "request": "{title} needs you",
+      "attention": "{title} failed"
     }
   },
   "onboarding": {

@@ -3042,6 +3042,11 @@
       "waiting_on_chat": "另一个对话",
       "stop_delegated": "停止子代理",
       "stop_delegated_failed": "无法停止子代理"
+    },
+    "chat_notice": {
+      "done": "{title}已完成",
+      "request": "{title}需要你处理",
+      "attention": "{title}失败了"
     }
   },
   "onboarding": {
