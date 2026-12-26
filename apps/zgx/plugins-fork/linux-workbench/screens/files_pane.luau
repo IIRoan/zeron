@@ -35,6 +35,7 @@ local SidebarIcon = require("@ds/sidebar_icon")
 local IconButton = require("@ds/icon_button").IconButton
 local motion = require("@ds/motion")
 local locale = require("@ds/locale")
+local Search = require("./files_search")
 
 export type Props = {
 	shown: State<boolean>,
@@ -47,10 +48,12 @@ export type Props = {
 	over: State<boolean>?,
 	-- (The tree with no file beside it: it has the whole pane.)
 	alone: boolean?,
+	-- Opens a search's match beside it.
+	open_at: ((path: string, at: any) -> ())?,
 	[any]: any,
 }
 
-local OWN = { shown = true, tree = true, viewer = true, head = true, width = true, commands = true, room = true, over = true, alone = true, children = true }
+local OWN = { shown = true, tree = true, viewer = true, head = true, width = true, commands = true, room = true, over = true, alone = true, open_at = true, children = true }
 
 local SLIDE = { duration = 260, ease = "out(3)" }
 local INK = { duration = 160 }
@@ -66,17 +69,24 @@ M.keys = KEYS
 
 local made = ui.component(function(props: Props): Node
 	local shown = props.shown
-	local tree_w = props.width or num("zeron.files.tree", 288)
+	-- Its files, or its search in their place (./files_search), each at the
+	-- width it was dragged to.
+	local function tree_w(): number
+		local search = Search.mode:get() == "code"
+		local kept = (if search then Search.search_w else Search.tree_w):get()
+		return if kept > 0 then kept else (props.width or num(if search then "zeron.files.search" else "zeron.files.tree", 248))
+	end
 	-- (The Linux fork's: no band at all (`head = "none"`), its toggle the
 	-- caller's to place, by `commands.toggle`.)
 	local bare = props.head == "none"
-	local head_h = if bare then 0 else num(if props.head == "stack" then "zeron.files.stack" else "zeron.files.head", 40)
-	local square = num("zeron.icon_button.lg", 28)
+	local head_h = if bare then 0 else num(if props.head == "stack" then "zeron.files.stack" else "zeron.files.head", 36)
+	local square = num("zeron.icon_button.md", 24)
 	local pad = num("space.2", 8)
-	local lead_w = pad + square + pad
+	local lead_w = pad + square
 
 	local room = props.room or ui.use_state(0)
 	local settled = false
+	local drag: { x: number, w: number }? = nil
 	local doc = props.viewer.doc :: any
 	local function open_doc(): any
 		return if type(doc) == "function" then doc() else doc:get()
@@ -86,7 +96,7 @@ local made = ui.component(function(props: Props): Node
 			return true
 		end
 		local w = room:get()
-		return w > 0 and w < tree_w + FILE_LEAST
+		return w > 0 and w < tree_w() + FILE_LEAST
 	end
 	local over = props.over or ui.use_state(false)
 	local function overlaying(): boolean
@@ -122,7 +132,7 @@ local made = ui.component(function(props: Props): Node
 		end
 	end)
 	local function dock_target(): number
-		return if whole() then room:get() elseif out() then tree_w else 0
+		return if whole() then room:get() elseif out() then tree_w() else 0
 	end
 	local dock_w = ui.use_state(dock_target())
 	local dock_easing: any = nil
@@ -142,7 +152,7 @@ local made = ui.component(function(props: Props): Node
 			dock_easing:cancel()
 			dock_easing = nil
 		end
-		if not settled or follows then
+		if not settled or follows or drag then
 			dock_w:set(to)
 		else
 			dock_easing = anime.animate(dock_w, motion.params({ value = to, duration = SLIDE.duration, ease = SLIDE.ease }))
@@ -177,7 +187,7 @@ local made = ui.component(function(props: Props): Node
 	end
 
 	local function tree_now(): number
-		return math.max(tree_w, dock_w:get())
+		return math.max(tree_w(), dock_w:get())
 	end
 	local function tree_props(): FileTree.Props
 		local tp: FileTree.Props = table.clone(props.tree)
@@ -222,10 +232,10 @@ local made = ui.component(function(props: Props): Node
 			-- (The Linux fork's Explorer: its files, or its Code search in
 			-- their place, as the desktop app's (./files_search).)
 			ui.presence(function(): string
-				return require("./files_search").mode:get()
+				return Search.mode:get()
 			end, function(mode: string): Node
 				-- (Files and Code take each other's place with a fade.)
-				return if mode == "code" then require("./code_search")({ head = if bare then nil else head_h, lead = if bare then nil else lead_w }) else FileTree(tree_props())
+				return if mode == "code" then require("./code_search")({ head = if bare then nil else head_h, lead = if bare then nil else lead_w, open = props.open_at }) else FileTree(tree_props())
 			end, require("../ui/fork_motion").swap { w_full = true, h_full = true }),
 			-- Its edge, from under the band (the band's hairline runs across
 			-- both heads).
@@ -236,11 +246,40 @@ local made = ui.component(function(props: Props): Node
 				top = head_h,
 				bottom = 0,
 				w = 1,
-				bg = "$border.subtle",
+				bg = "$border",
 				opacity = function(): number
 					return if dock_w:get() >= room:get() - 0.5 then 0 else 1
 				end,
 			},
+			-- Dragged, it is that wide from then on; a double click puts it back.
+			ui.show(function(): boolean
+				return dock_w:get() < room:get() - 0.5
+			end, ui.div {
+				absolute = true,
+				right = 0,
+				top = head_h,
+				bottom = 0,
+				w = 6,
+				cursor = "col_resize",
+				label = "Resize the file list",
+				on_press = function(e: any)
+					local kept = if Search.mode:peek() == "code" then Search.search_w else Search.tree_w
+					if e.clicks == 2 then
+						kept:set(0)
+						return
+					end
+					drag = { x = e.x, w = tree_w() }
+				end,
+				on_pointer_move = function(e: any)
+					if drag then
+						local kept = if Search.mode:peek() == "code" then Search.search_w else Search.tree_w
+						kept:set(math.clamp(drag.w + e.x - drag.x, 200, math.max(200, math.min(560, room:peek() - FILE_LEAST))))
+					end
+				end,
+				on_release = function()
+					drag = nil
+				end,
+			}),
 		}
 	end
 	local tree = ui.div { absolute = true, left = 0, top = 0, right = 0, bottom = 0, pointer_events = "none", beside() }
@@ -267,7 +306,7 @@ local made = ui.component(function(props: Props): Node
 			label = locale.t("ds.files_pane.toggle_tree"),
 			tooltip = locale.s("ds.files_pane.toggle_tree_tip", { keys = ui.shortcut_text(KEYS) }),
 			tooltip_side = "bottom",
-			size = "lg",
+			size = "md",
 			tone = "quiet",
 			on_click = toggle,
 			SidebarIcon { open = lit, size = 16 },

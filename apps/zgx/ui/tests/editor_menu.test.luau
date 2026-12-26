@@ -48,10 +48,12 @@ end
 test("editor menu: a secondary click in an editor opens the design system's menu", function()
 	local app = mounted()
 	local rows = open(app, "#plain", FULL)
-	expect(names(rows)).to_be("Look Up “hello” | Cut | Copy | Paste | Select All")
+	expect(names(rows)).to_be("Look up “hello” | Cut | Copy | Paste | Select all")
 	local panel = string.match(app:tree("role:menu"), "^[^\n]*") or ""
-	expect(string.find(panel, " 232x", 1, true) ~= nil).to_be(true)
-	expect(string.find(app:tree('role:menuitem "Cut"'), " 222x28", 1, true) ~= nil).to_be(true)
+	-- (Wider where the keys are words: "Ctrl+Shift+C".)
+	local wide = tonumber(string.match(panel, " (%d+)x%d+"))
+	expect(wide == 248 or wide == 288).to_be(true)
+	expect(string.find(app:tree('role:menuitem "Cut"'), ` {(wide :: number) - 10}x28`, 1, true) ~= nil).to_be(true)
 	local function keyed(item: string, key: string): boolean
 		return app:has(`role:menuitem "{item}" >> "⌘{key}"`) or app:has(`role:menuitem "{item}" >> "Ctrl+{key}"`)
 	end
@@ -64,18 +66,18 @@ end)
 
 test("editor menu: each item is enabled as zgx's own menu enabled it", function()
 	local app = mounted()
-	expect(names(open(app, "#plain", with({ selected = "", copyable = false })))).to_be("Cut (off) | Copy (off) | Paste | Select All")
-	expect(names(open(app, "#plain", with({ editable = false })))).to_be("Look Up “hello” | Cut (off) | Copy | Paste (off) | Select All")
-	expect(names(open(app, "#plain", with({ selected = "", copyable = false })))).to_be("Cut (off) | Copy (off) | Paste | Select All")
-	expect(names(open(app, "#plain", with({ clipboard = false })))).to_be("Look Up “hello” | Cut | Copy | Paste (off) | Select All")
-	expect(names(open(app, "#pictures", with({ clipboard = false })))).to_be("Look Up “hello” | Cut | Copy | Paste | Select All | Mention")
-	expect(names(open(app, "#plain", with({ looks_up = false })))).to_be("Cut | Copy | Paste | Select All")
+	expect(names(open(app, "#plain", with({ selected = "", copyable = false })))).to_be("Cut (off) | Copy (off) | Paste | Select all")
+	expect(names(open(app, "#plain", with({ editable = false })))).to_be("Look up “hello” | Cut (off) | Copy | Paste (off) | Select all")
+	expect(names(open(app, "#plain", with({ selected = "", copyable = false })))).to_be("Cut (off) | Copy (off) | Paste | Select all")
+	expect(names(open(app, "#plain", with({ clipboard = false })))).to_be("Look up “hello” | Cut | Copy | Paste (off) | Select all")
+	expect(names(open(app, "#pictures", with({ clipboard = false })))).to_be("Look up “hello” | Cut | Copy | Paste | Select all | Mention")
+	expect(names(open(app, "#plain", with({ looks_up = false })))).to_be("Cut | Copy | Paste | Select all")
 	expect(app:error()).to_be(nil)
 end)
 
 test("editor menu: each item does its action through the host", function()
 	local app = mounted()
-	for _, case in { { "Cut", "cut" }, { "Copy", "copy" }, { "Paste", "paste" }, { "Select all", "select_all" }, { "Look Up “hello”", "look_up" } } do
+	for _, case in { { "Cut", "cut" }, { "Copy", "copy" }, { "Paste", "paste" }, { "Select all", "select_all" }, { "Look up “hello”", "look_up" } } do
 		app:set_state("test_editor_calls", "")
 		open(app, "#plain", FULL)
 		app:click(`role:menuitem "{case[1]}"`)

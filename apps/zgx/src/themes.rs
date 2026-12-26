@@ -311,6 +311,8 @@ mod tests {
                     failures.push(format!("{what}: the focus ring isn't the accent's"));
                 }
                 let window = color(&resolved["zeron.window"]);
+                // (The window is the frame; pages, panels and code are the sheet on it.)
+                let sheet = color(&resolved["surface.base"]);
                 let menu = color(&resolved["zeron.menu.solid"]);
                 let mut check = |role: &str, on: Color, min: f32| {
                     let c = color(&resolved[role]).contrast(on);
@@ -318,26 +320,26 @@ mod tests {
                         failures.push(format!("{what}: {role} reads {c:.2}:1 (wants {min})"));
                     }
                 };
-                for under in [window, menu] {
+                for under in [window, sheet, menu] {
                     check("text.primary", under, 4.5);
                     check("text.secondary", under, 4.5);
                     check("text.tertiary", under, 3.0);
                 }
-                check("accent", window, 3.0);
+                check("accent", sheet, 3.0);
                 for role in [
                     "zeron.diff.added", "zeron.diff.removed", "zeron.git.modified", "zeron.git.added", "zeron.git.deleted",
                     "zeron.pr.open", "zeron.pr.merged", "zeron.status.approval", "zeron.status.failed", "zeron.status.dot.done",
                     "zeron.tone.accent.ink", "zeron.tone.danger.ink", "zeron.tone.success.ink", "zeron.tone.warning.ink", "zeron.tone.info.ink",
                 ] {
-                    check(role, window, 4.5);
+                    check(role, sheet, 4.5);
                 }
                 for s in SYNTAX_ROLES {
-                    check(&format!("zeron.syntax.{s}"), window, if QUIET.contains(s) { 3.0 } else { 4.5 });
+                    check(&format!("zeron.syntax.{s}"), sheet, if QUIET.contains(s) { 3.0 } else { 4.5 });
                 }
                 check("zeron.primary.text", color(&resolved["zeron.primary.bg"]), 4.5);
                 check("accent.text", accent, 3.0);
                 check("zeron.destructive.text", color(&resolved["zeron.destructive.bg"]), 3.0);
-                for under in [window, menu] {
+                for under in [sheet, menu] {
                     check("terminal.foreground", under, 4.5);
                     for n in 0..16 {
                         let dim = if kind == "dark" { n == 0 || n == 8 } else { n == 7 || n == 15 };
@@ -371,9 +373,9 @@ mod tests {
         let slots = json!({ "light": palette(find_builtin("gruvbox").unwrap().variant(false).unwrap(), "gruvbox"),
                             "dark": palette(find_builtin("tokyo-night").unwrap().variant(true).unwrap(), "tokyo-night") });
         let light = rig.wear(&slots, "light");
-        assert!(same(light["resolved"]["zeron.window"].as_str().unwrap(), "#fbf1c7"), "{}", light["resolved"]["zeron.window"]);
+        assert!(same(light["resolved"]["surface.base"].as_str().unwrap(), "#fbf1c7"), "{}", light["resolved"]["surface.base"]);
         let dark = rig.wear(&slots, "dark");
-        assert!(same(dark["resolved"]["zeron.window"].as_str().unwrap(), "#1a1b26"));
+        assert!(same(dark["resolved"]["surface.base"].as_str().unwrap(), "#1a1b26"));
         let dracula = rig.wear(&slots_of(&find_builtin("dracula").unwrap()), "light");
         assert_eq!(dracula["current"], "theme-light");
         let own_light = rig.wear(&json!({}), "light");
@@ -431,27 +433,17 @@ mod tests {
     }
 
     #[test]
-    fn a_field_on_dark_glass_is_a_wash_the_glass_shows_through() {
+    fn a_field_is_a_solid_well_in_every_theme() {
         let rig = Rig::new();
-        let mut worn = vec![("Zeron".to_string(), rig.wear(&json!({}), "dark"))];
-        for theme in builtin().into_iter().filter(|b| b.id != "zeron") {
-            if let Some(v) = theme.variant(true) {
-                worn.push((v.name.clone(), rig.wear(&slots_of(&theme), "dark")));
+        for theme in builtin() {
+            for dark in [true, false] {
+                let Some(v) = theme.variant(dark) else { continue };
+                let slots = if theme.id == "zeron" { json!({}) } else { slots_of(&theme) };
+                let report = rig.wear(&slots, if dark { "dark" } else { "light" });
+                let (field, sheet) = (color(&report["resolved"]["zeron.field.bg"]), color(&report["resolved"]["surface.base"]));
+                assert_eq!(field.a, 0xff, "{}: nothing shows through a field: {field}", v.name);
+                assert_ne!((field.r, field.g, field.b), (sheet.r, sheet.g, sheet.b), "{}: a field stands out from its page", v.name);
             }
         }
-        for (what, report) in &worn {
-            let rest = color(&report["asked"]["zeron.field.glass"]);
-            let hover = color(&report["asked"]["zeron.field.glass_hover"]);
-            for (state, c) in [("rest", rest), ("hover", hover)] {
-                assert!(c.a <= 0x20, "{what}: a field on glass ({state}) is a wash, not a slab: {c}");
-                let ink = (c.r as u32 + c.g as u32 + c.b as u32) / 3;
-                assert!(ink >= 0x80, "{what}: a field on glass ({state}) is a wash of the light ink: {c}");
-            }
-            assert!(hover.a > rest.a, "{what}: it lifts under the pointer: {rest} → {hover}");
-        }
-        assert!(same(&color(&worn[0].1["asked"]["zeron.field.glass"]).to_string(), "#ebebeb0f"));
-        let light = rig.wear(&json!({}), "light");
-        assert!(same(&color(&light["asked"]["zeron.field.glass"]).to_string(), "#ffffff59"), "light's field on glass as it was");
-        assert!(same(&color(&light["asked"]["zeron.field.glass_hover"]).to_string(), "#ffffffcc"));
     }
 }

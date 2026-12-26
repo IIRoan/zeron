@@ -966,7 +966,7 @@ local fake = {{
 }}
 -- (The app's own, @ds/tokens: without them a row has no height to click, a
 -- toolbar's button no size and a dialog no width.)
-ui.theme.tokens {{ zeron = {{ menu = {{ row = 28 }}, icon_button = {{ sm = 24 }}, dialog = {{ sm = 400 }} }} }}
+ui.theme.tokens {{ zeron = {{ size = {{ row = 28, two = 44, bar = 36, button = 28, button_sm = 24, icon = 16, dot = 6 }}, menu = {{ row = 28 }}, icon_button = {{ sm = 24 }}, dialog = {{ sm = 400 }} }} }}
 local zeron = require("./fork_sdk")(fake, "{plugin}")
 local Model = require("./model")(zeron)
 local shown
@@ -1558,17 +1558,17 @@ fn find_in_files_is_the_explorer_s_code_view() {
     assert!(app.wait_until(|_| asked.borrow().last().unwrap().1["options"]["matchCase"] == true));
     // Nothing found is said in words.
     app.fill("#fork-code-search >> role:textbox \"Search code\"", "nothing");
-    assert!(app.wait_until(|a| shows(a, "No matches")), "{}", app.tree());
-    // Files: the tree again.
-    app.click("#fork-code-search >> role:button \"Search files\"");
+    assert!(app.wait_until(|a| shows(a, "No results for “nothing”")), "{}", app.tree());
+    // Files: the tree again, the filter and tools in the band over it.
+    app.click("#fork-code-search >> role:radio \"Files\"");
     assert!(app.wait_until(|a| a.find("fork-code-search").is_none()), "{}", app.tree());
-    // No band over the tree and the file (its filter, tools and the file's
-    // name); the tree's toggle is the directory bar's.
-    assert!(app.find("#files-pane >> role:textbox \"Filter files\"").is_none(), "{}", app.tree());
-    assert!(!app.shown("file-viewer-head"), "{}", app.tree());
+    assert!(app.wait_until(|a| a.find("#files-pane >> role:textbox \"Filter files\"").is_some()), "{}", app.tree());
+    app.frames(30);
     // Refresh lists the folder again (Workspace.resync): a file added since
     // shows. (The shell fixture answers the listing in Luau.)
-    app.click("#fork-files-directory >> role:button \"Refresh\"");
+    app.click("#fork-files-directory >> role:button \"Folder actions\"");
+    app.frames(30);
+    app.click("role:button \"Refresh files\"");
     app.frames(30);
     assert_eq!(app.error(), None);
     assert!(app.find("#file-tree >> role:treeitem \"README.md\"").is_some(), "{}", app.tree());
@@ -1578,19 +1578,16 @@ fn find_in_files_is_the_explorer_s_code_view() {
         zgx_script::driver::find_all(&app.ui, &app.handle, &tabs).unwrap().len()
     };
     assert_eq!(count(&mut app), 1);
-    for pick in 0..2 {
-        if pick == 1 {
-            app.click("#fork-activity >> role:button \"Explorer\"");
-            app.frames(60);
-        }
-        app.click("#file-tree >> role:treeitem \"README.md\"");
-        app.frames(60);
-        assert_eq!(app.error(), None);
-        assert_eq!(count(&mut app), 2, "{}", app.tree());
-        assert!(app.find("role:tab \"README.md\"").is_some(), "{}", app.tree());
-        assert!(!app.shown("file-tree"), "{}", app.tree());
-    }
-    app.click("#fork-files-directory >> role:button \"Toggle file tree\"");
+    // A file chosen in the tree opens beside it, in this tab.
+    app.click("#file-tree >> role:treeitem \"README.md\"");
+    app.frames(60);
+    assert_eq!(app.error(), None);
+    assert_eq!(count(&mut app), 1, "{}", app.tree());
+    assert!(app.find("role:tab \"README.md\"").is_some(), "{}", app.tree());
+    // (This panel hasn't the room for both: the file has it, and the toggle
+    // brings the tree back over it.)
+    assert!(app.shown("file-viewer-head") && !app.shown("file-tree"), "{}", app.tree());
+    app.click("#files-pane >> role:button \"Toggle file tree\"");
     app.frames(60);
     assert!(app.shown("file-tree"), "{}", app.tree());
     assert_eq!(app.error(), None);

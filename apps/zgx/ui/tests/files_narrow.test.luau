@@ -1,4 +1,4 @@
-local TREE = 288
+local TREE = 248
 
 local function settle(app: any)
 	app:frames(60)
