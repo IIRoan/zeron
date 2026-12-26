@@ -421,6 +421,7 @@ local function Composer(): Node
 			project:get()
 			checkout:get()
 			branch:get()
+			where.work.existing:get()
 			if where.blocked:peek() then
 				return nil
 			end
@@ -985,6 +986,8 @@ local function Composer(): Node
 				T.sent_here(req.message_id :: string)
 				req.cwd = plan.cwd
 				req.worktree = plan.worktree
+				req.worktree_name, req.worktree_branch = plan.name, plan.own_branch
+				where.sent()
 				own_notice:set(nil)
 				store.open(id)
 				slide_to = id
@@ -1178,6 +1181,7 @@ local function Composer(): Node
 			branch = branch,
 			branches = where.branches,
 			branches_empty = where.branches_empty,
+			work = where.work,
 			branch_fixed = branch_fixed,
 			on_reach = function(r: string)
 				local s = open()

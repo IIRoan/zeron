@@ -1160,6 +1160,23 @@
       "done": "已完成",
       "failed": "失败",
       "stopped": "已停止"
+    },
+    "where": {
+      "main": "主检出",
+      "new": "新建工作树",
+      "new_hint": "隔离副本",
+      "existing": "现有工作树",
+      "search": "搜索工作树…",
+      "needs_git": "工作树需要 Git。对话将在项目文件夹中进行。",
+      "from": "起点",
+      "from_branch": "基于 {branch}",
+      "name": "名称",
+      "another_name": "换一个名称",
+      "renamed": "首次回复后将根据对话标题重命名。输入名称即可保留。",
+      "folder": "文件夹",
+      "setup": "准备",
+      "edit": "编辑",
+      "edit_setup": "编辑准备步骤"
     }
   },
   "settings": {
@@ -3274,6 +3291,16 @@
       "blocked": {
         "project_gone": "该项目已不存在。请选择其他项目或不选择项目。",
         "cloud_needs_project": "Cloud 对话需要在项目中运行。请选择 Cloud 可以打开的项目。"
+      },
+      "checkout": {
+        "chats": "{n, plural, other {# 个对话}}",
+        "changed": "{n} 处更改",
+        "clean": "无更改",
+        "on_top": "{n, plural, other {有 # 处未提交的更改，此对话将在其基础上工作。}}",
+        "shared": "{n, plural, other {有 # 个对话在此工作。同时工作的智能体可能会覆盖彼此的修改。}}",
+        "taken": "该名称已被占用，或不能用作文件夹名。",
+        "left_behind": "{n, plural, other {不包含 {name} 中 # 处未提交的更改。}}",
+        "no_setup": "无需准备"
       }
     },
     "composer": {

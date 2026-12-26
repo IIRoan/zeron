@@ -1160,6 +1160,23 @@
       "done": "Done",
       "failed": "Failed",
       "stopped": "Stopped"
+    },
+    "where": {
+      "main": "Main checkout",
+      "new": "New worktree",
+      "new_hint": "an isolated copy",
+      "existing": "Existing worktree",
+      "search": "Search worktrees…",
+      "needs_git": "Worktrees need Git. The chat works in the project's folder.",
+      "from": "From",
+      "from_branch": "from {branch}",
+      "name": "Name",
+      "another_name": "Another name",
+      "renamed": "Renamed from the chat's title after the first reply. Type a name to keep it.",
+      "folder": "Folder",
+      "setup": "Setup",
+      "edit": "Edit",
+      "edit_setup": "Edit setup"
     }
   },
   "settings": {
@@ -3274,6 +3291,16 @@
       "blocked": {
         "project_gone": "That project is no longer there. Pick another, or none.",
         "cloud_needs_project": "Cloud chats work in a project. Pick one Cloud can open."
+      },
+      "checkout": {
+        "chats": "{n, plural, one {# chat} other {# chats}}",
+        "changed": "{n} changed",
+        "clean": "clean",
+        "on_top": "{n, plural, one {It has # uncommitted change. This chat works on top of it.} other {It has # uncommitted changes. This chat works on top of them.}}",
+        "shared": "{n, plural, one {Another chat works here. Agents working at the same time can overwrite each other's edits.} other {# chats work here. Agents working at the same time can overwrite each other's edits.}}",
+        "taken": "That name is taken, or can't name a folder.",
+        "left_behind": "{n, plural, one {# uncommitted change in {name} isn't included.} other {# uncommitted changes in {name} aren't included.}}",
+        "no_setup": "nothing to set up"
       }
     },
     "composer": {

@@ -201,6 +201,8 @@ pub enum ProjectWorktreesOp {
     Restore { path: String, branch: String },
     /// Merges the base branch into the worktree's.
     Update { path: String },
+    /// Gives up a merge that stopped on conflicts.
+    Abort { path: String },
     /// Updates the worktree's branch, then moves the base branch forward to it.
     Merge {
         path: String,

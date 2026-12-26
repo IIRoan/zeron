@@ -54,6 +54,8 @@ pub const BLOCKED: &[&str] = &[
     "home.run_action",
     "home.save_action",
     "sessions.delete",
+    "sessions.move",
+    "worktrees.call",
     "sessions.remove_device",
     "projects.clone",
     "projects.delete",

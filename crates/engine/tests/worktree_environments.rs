@@ -3157,6 +3157,9 @@ async fn a_merge_conflict_stays_in_the_worktree() {
     let row = ask(serde_json::json!({"op": "status", "path": wt.path})).await.unwrap();
     assert_eq!(row["conflicts"], 1);
     assert!(ask(merge.clone()).await.unwrap_err().contains("merge in this worktree first"));
+    ask(serde_json::json!({"op": "abort", "path": wt.path})).await.unwrap();
+    assert_eq!(git(path, &["status", "--porcelain"]), "");
+    assert_eq!(ask(merge.clone()).await.unwrap()["state"], "conflicts");
     std::fs::write(path.join("README"), "both").unwrap();
     git(path, &["commit", "-am", "resolved"]);
     assert_eq!(ask(merge).await.unwrap()["state"], "merged");

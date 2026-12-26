@@ -45,10 +45,20 @@ local function pick(app: any, row: string, option: string)
 	settle(app)
 end
 
+local function main_checkout(app: any)
+	app:click('role:button "Branch"')
+	settle(app)
+	app:click('role:radio "Main checkout"')
+	settle(app)
+	app:key("Escape")
+	app:key("Escape")
+	settle(app)
+end
+
 local function local_checkout(app: any)
 	app:command("go_home")
 	settle(app)
-	pick(app, "Checkout", "Local checkout Work in")
+	main_checkout(app)
 	app:command("go_s2")
 	settle(app)
 end
@@ -179,7 +189,7 @@ test("a new chat that will run on another device starts nothing early", function
 	app:command("go_home")
 	settle(app)
 	pick(app, "Device", "Build box")
-	pick(app, "Checkout", "Local checkout Work in")
+	main_checkout(app)
 	app:type(BOX, "On the box")
 	settle(app)
 	expect(calls(app)).to_contain("refs:/srv/borealis:box")

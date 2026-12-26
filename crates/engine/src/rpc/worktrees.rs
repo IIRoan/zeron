@@ -46,7 +46,7 @@ impl EngineRpc {
         let root = PathBuf::from(&space.path);
         let (repos, failed) = (&self.repos, |e: crate::EngineError| RpcError::Failed(e.to_string()));
         // An agent mid-turn would have its files changed under it.
-        if let Op::Update { path } | Op::Merge { path, .. } | Op::PullRequest { path, .. } = &op
+        if let Op::Update { path } | Op::Abort { path } | Op::Merge { path, .. } | Op::PullRequest { path, .. } = &op
             && self.agents_working(&self.chats_in(Path::new(path))?)
         {
             return Err(RpcError::Failed(
@@ -70,6 +70,10 @@ impl EngineRpc {
             }
             Op::Update { path } => {
                 RpcReply::value(&repos.update_worktree(&root, Path::new(&path)).await.map_err(failed)?)
+            }
+            Op::Abort { path } => {
+                repos.abort_merge(&root, Path::new(&path)).await.map_err(failed)?;
+                RpcReply::value(&serde_json::json!({ "ok": true }))
             }
             Op::Merge { path, push } => {
                 RpcReply::value(&repos.merge_worktree(&root, Path::new(&path), push).await.map_err(failed)?)

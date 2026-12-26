@@ -324,6 +324,15 @@ impl Repos {
         Ok(WorktreeFinish::Updated { base })
     }
 
+    /// Back to before a merge that stopped on conflicts.
+    pub(crate) async fn abort_merge(&self, root: &Path, path: &Path) -> Result<(), EngineError> {
+        let path = self
+            .workspace_checkout(root, path)
+            .await
+            .ok_or_else(|| fail("That folder isn't a checkout of this project."))?;
+        run(&path, &["merge", "--abort"], None).await.map(drop)
+    }
+
     pub(crate) async fn merge_worktree(
         &self,
         root: &Path,

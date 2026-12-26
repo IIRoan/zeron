@@ -5,6 +5,7 @@ local cloud = require("@account/cloud")
 local route = require("@app/screens/shell/route")
 local cloud_projects = require("@app/screens/shell/cloud_projects")
 local store = require("@app/screens/chat/store")
+local Worktrees = require("@app/screens/worktrees/data")
 
 local M = {}
 
@@ -22,6 +23,7 @@ export type Choices = {
 	project: State<string?>,
 	checkout: State<string?>,
 	branch: State<string?>,
+	existing: State<string?>?,
 	active: () -> boolean,
 	slot: string?,
 	remember: boolean?,
@@ -33,6 +35,8 @@ export type Plan = {
 	branch: string?,
 	cwd: string?,
 	worktree: boolean,
+	name: string?,
+	own_branch: string?,
 	cloud: boolean?,
 }
 
@@ -459,6 +463,247 @@ function M.bind(c: Choices)
 		return { title = ui.t("chat.where.branches_empty.none"), hint = ui.t("chat.where.branches_empty.none_hint") }
 	end
 
+	-- The checkouts the project has already, and what a new one would be.
+	local slot = c.slot or "main"
+	local existing = c.existing or ui.state(`chat_where_existing.{slot}`, nil :: string?)
+	local wanted = ui.state(`chat_where_name.{slot}`, "")
+	local name_error = ui.state(`chat_where_name_error.{slot}`, false)
+	local own_branch = ui.state(`chat_where_own_branch.{slot}`, "")
+	local proposal = ui.state(`chat_where_proposal.{slot}`, nil :: { project: string, name: string, prefix: string, folder: string, base: string }?)
+
+	local function here(): sessions.Project?
+		local p = project_row(c.project:get())
+		return if p and p.git and not on_cloud() then p else nil
+	end
+	local function main_ref(): store.Ref?
+		for _, ref in refs:get().list do
+			if ref.current then
+				return ref
+			end
+		end
+		return nil
+	end
+	local worktrees = ui.computed(function(): { any }
+		local out = {}
+		local p = here()
+		if p then
+			for _, ref in refs:get().list do
+				if ref.worktree and ref.worktree ~= p.path and not ref.current then
+					local chats = #Worktrees.chats_in(p.device, ref.worktree)
+					table.insert(out, {
+						value = ref.worktree,
+						label = Worktrees.folder(ref.worktree),
+						hint = ref.name,
+						icon = "worktree",
+						tag = if chats > 0 then ui.t("chat.where.checkout.chats", { n = chats }):get() else nil,
+					})
+				end
+			end
+		end
+		return out
+	end)
+	-- Joining a worktree is its own choice now. It used to be made by picking
+	-- a branch that was checked out in one, and is still saved that way.
+	ui.effect(function()
+		local r, p = refs:get(), here()
+		if not c.active() or r.state ~= "ready" or not p then
+			return
+		end
+		local kind = c.checkout:get()
+		if kind == "local" and existing:peek() == nil then
+			for _, ref in r.list do
+				if ref.name == c.branch:peek() and ref.worktree and ref.worktree ~= p.path and not ref.current then
+					existing:set(ref.worktree)
+					c.checkout:set("existing")
+					return
+				end
+			end
+		elseif kind == "existing" then
+			for _, item in worktrees:get() do
+				if item.value == existing:get() then
+					return
+				end
+			end
+			c.checkout:set("worktree")
+		end
+	end)
+
+	local function propose(asked: string?)
+		local p = here()
+		if not p then
+			return
+		end
+		Worktrees.ask(p, "propose", { name = asked }, function(made: any)
+			if type(made) ~= "table" or c.project:peek() ~= p.id then
+				return
+			end
+			if asked and asked ~= wanted:peek() then
+				return
+			end
+			local at = table.clone(made)
+			at.project = p.id
+			if asked then
+				name_error:set(made.taken == true)
+				at.name = asked
+				at.folder = string.gsub(made.folder, "[^/\\]+$", (string.gsub(asked, "%%", "%%%%")))
+			else
+				name_error:set(false)
+			end
+			proposal:set(at)
+			if not asked then
+				wanted:set(made.name)
+			end
+		end)
+	end
+	-- A name to show as soon as a new worktree is what sending would make.
+	ui.effect(function()
+		local p = here()
+		if not c.active() or not p or c.checkout:get() == "local" or c.checkout:get() == "existing" then
+			return
+		end
+		local now = proposal:peek()
+		if not now or now.project ~= p.id then
+			ui.after(0, function()
+				own_branch:set("")
+				wanted:set("")
+				propose(nil)
+			end)
+		end
+	end)
+	ui.effect(function()
+		local typed = wanted:get()
+		local now = proposal:peek()
+		if now and typed ~= now.name and typed ~= "" then
+			ui.after(250, function()
+				if wanted:peek() == typed then
+					propose(typed)
+				end
+			end)
+		end
+	end)
+
+	-- The project's own default for new chats, once each time one is begun
+	-- there, and only while nothing was picked meanwhile.
+	local defaulted: string? = nil
+	ui.effect(function()
+		local p = here()
+		if not c.active() then
+			defaulted = nil
+			return
+		end
+		if not p or c.remember == false then
+			return
+		end
+		ui.after(0, function()
+			Worktrees.read_settings(p)
+		end)
+		local s = Worktrees.settings(p.id)
+		if not s or defaulted == p.id then
+			return
+		end
+		defaulted = p.id
+		local starts = s.defaults and s.defaults.newChatsIn
+		if starts then
+			c.checkout:set(if starts == "main" then "local" else "worktree")
+		end
+	end)
+
+	local function main_row(): Worktrees.Row?
+		local p = here()
+		return if p then Worktrees.row(p.id, p.path) else nil
+	end
+	local function main_chats(): number
+		local p = here()
+		return if p then #Worktrees.chats_in(p.device, p.path) else 0
+	end
+	local work = {
+		existing = existing,
+		worktrees = function(): { any }
+			return worktrees:get()
+		end,
+		main_branch = function(): string?
+			local ref = main_ref()
+			return if ref then ref.name else nil
+		end,
+		main = function(): string
+			local said: { string } = {}
+			local ref, row, chats = main_ref(), main_row(), main_chats()
+			if ref then
+				table.insert(said, ref.name)
+			end
+			if row and not row.error then
+				table.insert(said, if row.changes > 0
+					then ui.t("chat.where.checkout.changed", { n = row.changes }):get()
+					else ui.t("chat.where.checkout.clean"):get())
+			end
+			if chats > 0 then
+				table.insert(said, ui.t("chat.where.checkout.chats", { n = chats }):get())
+			end
+			return table.concat(said, " · ")
+		end,
+		main_warning = function(): string?
+			local row, chats = main_row(), main_chats()
+			if row and row.changes > 0 then
+				return ui.t("chat.where.checkout.on_top", { n = row.changes }):get()
+			end
+			return if chats > 0 then ui.t("chat.where.checkout.shared", { n = chats }):get() else nil
+		end,
+		shared = function(): string?
+			local p, path = here(), existing:get()
+			local chats = if p and path then #Worktrees.chats_in(p.device, path) else 0
+			return if chats > 0 then ui.t("chat.where.checkout.shared", { n = chats }):get() else nil
+		end,
+		name = wanted,
+		name_error = function(): string?
+			return if name_error:get() then ui.t("chat.where.checkout.taken"):get() else nil
+		end,
+		reroll = function()
+			propose(nil)
+		end,
+		own_branch = own_branch,
+		prefix = function(): string
+			local now = proposal:get()
+			return if now then now.prefix else ""
+		end,
+		renames = function(): boolean
+			local p = here()
+			local s = if p then Worktrees.settings(p.id) else nil
+			return s == nil or s.defaults == nil or s.defaults.renameFromTitle ~= false
+		end,
+		folder = function(): string?
+			local now = proposal:get()
+			return if now then now.folder else nil
+		end,
+		-- Another worktree's branch is taken as committed.
+		from_note = function(): string?
+			local p, base = here(), c.branch:get()
+			local list = if p then Worktrees.list(p.id) else nil
+			for _, row in if list then list.rows else {} do
+				if row.branch == base and row.changes > 0 then
+					return ui.t("chat.where.checkout.left_behind", { n = row.changes, name = if row.main then ui.t("ds.where.main"):get() else row.name }):get()
+				end
+			end
+			return nil
+		end,
+		setup = function(): string?
+			local p = here()
+			return if p then M.setup_words(Worktrees.settings(p.id)) else nil
+		end,
+		on_setup = function()
+			local p = here()
+			if p then
+				route.settings(`project:{p.id}`)
+			end
+		end,
+		on_open = function()
+			local p = here()
+			if p then
+				Worktrees.refresh(p.id)
+				Worktrees.read_settings(p)
+			end
+		end,
+	}
+
 	local blocked = ui.computed(function(): string?
 		if not c.active() then
 			return nil
@@ -484,15 +729,21 @@ function M.bind(c: Choices)
 		if c.device:peek() == M.CLOUD and cloud_repo(p) then
 			return { project = p.id, device = nil, branch = name, cwd = nil, worktree = false, cloud = true }
 		end
-		if c.checkout:peek() == "worktree" and p.git then
-			return { project = p.id, device = p.device, branch = name, cwd = p.path, worktree = true }
-		end
-		for _, ref in refs:peek().list do
-			if ref.name == name and ref.worktree then
-				return { project = p.id, device = p.device, branch = name, cwd = ref.worktree, worktree = false }
+		local kind = c.checkout:peek()
+		if kind == "existing" and existing:peek() then
+			for _, item in worktrees:peek() do
+				if item.value == existing:peek() then
+					return { project = p.id, device = p.device, branch = item.hint, cwd = item.value, worktree = false }
+				end
 			end
 		end
-		return { project = p.id, device = p.device, branch = name, cwd = p.path, worktree = false }
+		if kind ~= "local" and p.git then
+			local shown = if wanted:peek() ~= "" and not name_error:peek() then wanted:peek() else nil
+			local own = string.match(own_branch:peek(), "^%s*(.-)%s*$")
+			return { project = p.id, device = p.device, branch = name, cwd = p.path, worktree = true, name = shown, own_branch = if own ~= "" then own else nil }
+		end
+		local ref = main_ref()
+		return { project = p.id, device = p.device, branch = if ref then ref.name else name, cwd = p.path, worktree = false }
 	end
 
 	return {
@@ -503,7 +754,46 @@ function M.bind(c: Choices)
 		blocked = blocked,
 		plan = plan,
 		refs = refs,
+		work = work,
+		-- Sent: the next new chat gets a name of its own.
+		sent = function()
+			proposal:set(nil)
+			own_branch:set("")
+		end,
 	}
+end
+
+-- What preparing a worktree will do, in a line. Nil until it's known.
+function M.setup_words(snapshot: any?): string?
+	if not snapshot then
+		return nil
+	end
+	local s = snapshot.defaults or snapshot.settings or {}
+	local out: { string } = {}
+	for _, d in snapshot.databases or {} do
+		table.insert(out, d.name)
+	end
+	for _, file in s.envFiles or {} do
+		if file.mode ~= "skip" then
+			table.insert(out, file.path)
+		end
+	end
+	if s.dependencies == "install" then
+		table.insert(out, if (s.installCommand or "") ~= "" then s.installCommand else snapshot.detectedInstallCommand or "")
+	elseif s.dependencies ~= "skip" then
+		for _, path in s.dependencyPaths or {} do
+			table.insert(out, path)
+		end
+	end
+	if (s.setupCommand or "") ~= "" then
+		table.insert(out, (string.match(s.setupCommand, "^%s*([^\r\n]+)")))
+	end
+	for i = #out, 1, -1 do
+		if out[i] == "" then
+			table.remove(out, i)
+		end
+	end
+	return if #out > 0 then table.concat(out, " · ") else ui.t("chat.where.checkout.no_setup"):get()
 end
 
 return M

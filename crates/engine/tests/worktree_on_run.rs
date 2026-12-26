@@ -733,3 +733,63 @@ async fn worktree_location_rejects_unlaunchable_windows_destinations() {
             .all(|branch| !branch.starts_with("zeron/"))
     );
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_worktree_is_named_before_its_setup_which_runs_once_and_never_holds_the_agent_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-b", "main"]);
+    git(&root, &["config", "user.email", "t@example.com"]);
+    git(&root, &["config", "user.name", "Test"]);
+    std::fs::write(root.join("README.md"), "hello\n").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-m", "init"]);
+    let cwds = Arc::new(Mutex::new(Vec::new()));
+    let registry = HarnessRegistry::new();
+    registry.register(Arc::new(RecordingHarness { cwds: cwds.clone() }));
+    let core = EngineCore::assemble(&tmp.path().join("data"), Arc::new(registry), HarnessId::Mock, None).unwrap();
+    core.workspace.create_space("p", &core.device_id, &root.to_string_lossy(), None, true).unwrap();
+    core.workspace.create_chat(CHAT, Some("p"), None, None, None).unwrap();
+    core.workspace.rename_chat(CHAT, "Titled").unwrap();
+    zeron_rpc::memory_client(core.rpc_service()).call(
+        zeron_rpc::methods::SET_WORKTREE_LOCATION_SETTINGS,
+        serde_json::json!({"useCustomDirectory":true,"customDirectory":tmp.path().join("worktrees")}),
+    ).await.unwrap();
+    core.repos.worktree_settings().save(&root, None, Some(zeron_proto::WorktreeSettings {
+        dependencies: zeron_proto::WorktreeDependencyMode::Skip,
+        setup_command: "echo ran >> \"$projectroot/setup.runs\"; while ! test -f \"$projectroot/go\"; do sleep .02; done; exit 3".into(),
+        ..Default::default()
+    })).unwrap();
+    let mut payload = run_payload("first", &root.to_string_lossy(), Some("p"));
+    if let SessionCommandPayload::Run { request, .. } = &mut payload {
+        let spec = request.worktree.as_mut().unwrap();
+        (spec.name, spec.branch) = (Some("quiet-harbour".into()), Some("fix/tides".into()));
+    }
+    core.doc_host.queue_command(CHAT, payload).unwrap();
+    wait_for(|| root.join("setup.runs").exists(), "setup").await;
+    // The chat can already show which worktree is being set up.
+    let chat = core.workspace.chat(CHAT).unwrap().unwrap();
+    assert!(chat.cwd.unwrap().ends_with("/quiet-harbour"));
+    assert_eq!(chat.branch.as_deref(), Some("fix/tides"));
+    assert!(cwds.lock().unwrap().is_empty(), "the agent waits for its setup");
+    std::fs::write(root.join("go"), "").unwrap();
+    wait_for(|| complete_assistant_count(&core) == 1, "the agent after a failed setup").await;
+    assert_eq!(std::fs::read_to_string(root.join("setup.runs")).unwrap(), "ran\n");
+
+    // Moved to another checkout, the conversation goes with the chat.
+    core.workspace.set_chat_cwd(CHAT, &root.to_string_lossy()).unwrap();
+    let mut payload = run_payload("second", &root.to_string_lossy(), None);
+    if let SessionCommandPayload::Run { request, .. } = &mut payload {
+        request.worktree = None;
+        request.prompt = "and now here".into();
+    }
+    core.doc_host.queue_command(CHAT, payload).unwrap();
+    wait_for(|| complete_assistant_count(&core) == 2, "the turn after the move").await;
+    assert_eq!(cwds.lock().unwrap().last().unwrap(), &*root.to_string_lossy());
+    let entries = core.doc_host.open(CHAT).unwrap().doc().read_entries().unwrap();
+    let reply = serde_json::to_string(entries.last().unwrap()).unwrap();
+    assert!(reply.contains("moved to another checkout") && reply.contains("isolated please"), "{reply}");
+    core.shutdown().await;
+}

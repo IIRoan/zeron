@@ -306,6 +306,7 @@ function M.send_first(id: string, text: string, picks: { [string]: any }?, place
 		if place then
 			req.project, req.branch, req.cwd = place.project, place.branch, place.cwd
 			req.worktree = place.worktree or nil
+			req.worktree_name, req.worktree_branch = place.name, place.own_branch
 		end
 		store.send(req :: any):after(function()
 			settle(true, nil)
