@@ -6,6 +6,9 @@
 local M = {
 	-- What the Explorer shows: its files ("files") or code matches ("code").
 	mode = ui.state("fork.explorer.mode", "files"),
+	-- How wide each stands beside the file (0: its own width).
+	tree_w = ui.persist("fork_files_tree_w", 0),
+	search_w = ui.persist("fork_files_search_w", 0),
 	query = ui.state("fork.search.query", ""),
 	folder = ui.state("fork.files.search_folder", ""),
 	include = ui.state("fork.search.include", ""),
@@ -15,6 +18,12 @@ local M = {
 	regex = ui.state("fork.search.regex", false),
 	ignored = ui.state("fork.search.ignored", false),
 	filters_open = ui.state("fork.search.filters_open", false),
+	-- What the matches become, once replacing (./files_replace).
+	replacing = ui.state("fork.search.replacing", false),
+	with = ui.state("fork.search.with", ""),
+	keep_case = ui.state("fork.search.keep_case", false),
+	-- The files the Explorer has open now: what has unsaved edits.
+	workspace = nil :: any,
 	-- Moved to put the keys in the search field.
 	focus = ui.state("fork.search.focus", 0),
 }

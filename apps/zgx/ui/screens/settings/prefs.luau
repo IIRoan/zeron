@@ -52,7 +52,7 @@ function M.AUTOSAVE_DELAYS(): { { value: number, label: string } }
 	}
 end
 
-M.code_font_size = ui.persist("settings_code_font_size", 13)
+M.code_font_size = ui.persist("settings_code_font_size", 12)
 M.CODE_FONT_SIZES = { 11, 12, 13, 14, 15, 16 }
 
 M.CONVERSATION_WIDTH = { min = 560, max = 1200, step = 20 }

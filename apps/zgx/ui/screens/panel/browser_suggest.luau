@@ -11,8 +11,8 @@ local motion = require("@ds/motion")
 local M = {}
 
 local MOST = 8
-local ROW = 32
-local ROW_RADIUS = 10
+local ROW = 28
+local ROW_RADIUS = "$radius.md"
 
 export type Row = {
 	key: string,
@@ -538,9 +538,9 @@ function M.use(opts: Options): { [string]: any }
 		end
 		local lead: Node
 		if r.kind == "search" then
-			lead = ui.div { w = 16, h = 16, shrink = 0, items = "center", justify = "center", color = "$text.secondary", Icon { name = "search", size = 14 } }
+			lead = ui.div { w = 16, h = 16, shrink = 0, items = "center", justify = "center", color = "$text.secondary", Icon { name = "search", size = 16 } }
 		elseif r.kind == "preview" then
-			lead = ui.div { w = 16, h = 16, shrink = 0, items = "center", justify = "center", color = "$text.secondary", Icon { name = "action-play", size = 14 } }
+			lead = ui.div { w = 16, h = 16, shrink = 0, items = "center", justify = "center", color = "$text.secondary", Icon { name = "action-play", size = 16 } }
 		else
 			lead = Tile {
 				size = 16,
@@ -579,7 +579,7 @@ function M.use(opts: Options): { [string]: any }
 			items = "center",
 			gap = "$space.1",
 			if r.kind == "preview"
-				then ui.text { ui.t("panel.browser.suggest.dev_server"), shrink = 0, text_size = "$font.size.xs", color = "$text.tertiary" }
+				then ui.text { ui.t("panel.browser.suggest.dev_server"), shrink = 0, text_size = "$font.size.sm", color = "$text.tertiary" }
 				else nil,
 			if r.visit
 				then IconButton {
@@ -617,7 +617,7 @@ function M.use(opts: Options): { [string]: any }
 			rounded = ROW_RADIUS,
 			cursor = "pointer",
 			bg = function(): string
-				return if lit() or over:get() then "$hover" else "#00000000"
+				return if lit() then "$zeron.menu.selected" elseif over:get() then "$hover" else "#00000000"
 			end,
 			on_hover = function(inside: boolean)
 				over:set(inside)

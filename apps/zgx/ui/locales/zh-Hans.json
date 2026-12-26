@@ -2906,7 +2906,7 @@
       "use_theme": "使用主题：{name}",
       "themes": "主题",
       "use": "使用",
-      "recent_files": "打开的文件",
+      "recent_files": "最近使用的文件",
       "files": "文件",
       "in_files": "在文件中",
       "new_chat": "新建对话",
@@ -2924,7 +2924,8 @@
       "reload_interface": "重新加载界面",
       "commands": "命令",
       "run": "运行",
-      "default_interface": "使用 Zeron v3"
+      "default_interface": "使用 Zeron v3",
+      "open_files": "打开的文件"
     },
     "add_project": {
       "something_went_wrong": "出错了",
@@ -3613,7 +3614,29 @@
         "dismiss": "关闭 {name}",
         "saving": "正在保存…"
       },
-      "dismiss_error": "关闭"
+      "dismiss_error": "关闭",
+      "agent": {
+        "allow": "允许此对话的智能体使用此标签页",
+        "name": "智能体",
+        "using": "{name} 正在使用此页面",
+        "ago": "{n} 秒前",
+        "take_over": "接管",
+        "take_over_tip": "关闭此标签页的智能体控制。本轮会继续。",
+        "stop": "停止",
+        "stop_tip": "停止智能体的本轮",
+        "did": {
+          "read": "正在阅读页面",
+          "navigate": "打开了页面",
+          "reload": "重新加载了页面",
+          "click": "点击了",
+          "type": "输入了文字",
+          "key": "按了一个键",
+          "select": "选择了选项",
+          "scroll": "滚动了页面",
+          "screenshot": "截取了屏幕",
+          "evaluate": "运行了脚本"
+        }
+      }
     },
     "browser_api": {
       "empty": "输入网站或 localhost 地址。",
@@ -3724,6 +3747,61 @@
       "not_deleted": "无法删除 {name}",
       "not_revealed": "无法在{platform, select, linux {文件管理器} windows {资源管理器} other {访达}}中显示 {name}",
       "not_opened": "无法打开 {name}"
+    },
+    "root": {
+      "actions": "文件夹操作",
+      "find": "在文件中查找",
+      "refresh": "刷新文件",
+      "copy_path": "复制目录路径",
+      "find_in_folder": "在文件夹中查找…"
+    },
+    "search": {
+      "mode": "文件或搜索",
+      "files": "文件",
+      "title": "搜索",
+      "query": "搜索代码",
+      "match_case": "区分大小写",
+      "whole_word": "全字匹配",
+      "regex": "使用正则表达式",
+      "filters": "搜索筛选",
+      "collapse": "折叠所有结果",
+      "expand": "展开所有结果",
+      "refresh": "刷新搜索",
+      "copy": "复制结果",
+      "clear": "清除搜索",
+      "folder": "文件夹",
+      "folder_hint": "整个项目",
+      "include": "包含",
+      "exclude": "排除",
+      "ignored": "包含被忽略的文件",
+      "searching": "正在搜索…",
+      "indexing": "正在为项目建立索引…",
+      "found": "{files, plural, other {# 个文件}}中有 {n, plural, other {# 行匹配}}",
+      "limited": "结果到此为止。",
+      "limited_body": "缩小搜索范围以查看其余结果。",
+      "closed": "打开对话以搜索",
+      "closed_body": "在文件中查找会搜索当前对话的检出目录。",
+      "idle": "搜索此项目的代码",
+      "idle_body": "输入文字，或开启 .* 使用模式。",
+      "none": "没有“{q}”的结果",
+      "none_in": "已搜索 {where}。",
+      "none_ignored": "被忽略的文件不在搜索范围内。",
+      "replace": {
+        "toggle": "替换",
+        "with": "替换为",
+        "keep_case": "保留大小写",
+        "all": "全部替换",
+        "delete_all": "全部删除",
+        "this": "替换此处",
+        "file": "在文件中替换",
+        "skip": "跳过",
+        "undo": "撤销",
+        "done": "已在 {files, plural, other {# 个文件}}中替换 {n} 处",
+        "skipped": "未改动（有未保存的编辑或已变化）：{files}",
+        "none": "没有替换任何内容",
+        "undone": "已撤销替换",
+        "not_undone": "已有改动，未撤销：{files}"
+      }
     }
   },
   "engine": {

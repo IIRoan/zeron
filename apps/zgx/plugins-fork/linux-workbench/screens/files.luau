@@ -22,6 +22,7 @@ local Prefs=require("./prefs")
 local ds = require("@ds")
 local control = require("@ds/control")
 local token = require("@ds/token")
+local Menu = require("@ds/menu")
 -- The workbench owns its flat pane; file operations stay in the stock workspace.
 local FilesPane = require("./files_pane")
 local Workspace = require("@app/screens/files/workspace")
@@ -31,7 +32,6 @@ local api = require("@app/screens/files/api")
 local paths = require("@app/screens/files/paths")
 local Search = require("./files_search")
 local fm = require("../ui/fork_motion")
-local Notice = require("../ui/fork_notice")
 
 type Workspace = Workspace.Workspace
 type View = Workspace.View
@@ -169,41 +169,33 @@ local function notice(w: Workspace): Node
 	local function dismiss()
 		w.problem:set(nil)
 	end
-	-- (Linux fork) In the directory's bar (fork_notice), not over the files.
-	return ui.div { hook = "files.notice", shrink = 0, Notice {
-		id = "files-problem",
-		items = function(): { Notice.Item }
-			local p = w.problem:get()
-			if not p then
-				return {}
-			end
-			return { {
-				tone = "warning",
-				title = title(),
-				body = body(),
-				action = if p.retry == true
-					then {
-						label = ui.t("common.try_again") :: any,
-						on_click = function()
-							local retry = w.retry
-							w.problem:set(nil)
-							if retry then
-								retry()
-							end
-						end,
-					}
-					else nil,
-				dismiss = dismiss,
-			} }
-		end,
-		-- (Saved by itself as you type: never opened over your typing.)
-		eager = function(): boolean
-			return not prefs.autosave:get()
-		end,
-	} }
+	return ui.div { hook = "files.notice", w_full = true, shrink = 0, ui.show(function(): boolean
+		return w.problem:get() ~= nil
+	end, function(): Node
+		return ds.Banner {
+			edge = true,
+			tone = "warning",
+			title = title,
+			body = body,
+			actions = if (w.problem:peek() or {} :: any).retry == true
+				then { {
+					label = ui.t("common.try_again") :: any,
+					on_click = function()
+						local retry = w.retry
+						w.problem:set(nil)
+						if retry then
+							retry()
+						end
+					end,
+				} }
+				else nil,
+			on_dismiss = dismiss,
+		}
+	end) }
 end
 
 local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): Node
+	Search.workspace = w
     local find_open=ui.use_state(false)
     local finder={open=find_open,doc=v.doc};finders[v.id]=finder
     ui.on_cleanup(function() if finders[v.id]==finder then finders[v.id]=nil end end)
@@ -294,7 +286,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		local entries = if menus then menus.entries("file", { path = path, kind = kind, session = session_id() }) else {}
 		if kind == "folder" then
 			entries = table.clone(entries)
-			table.insert(entries, {label="Find in Folder…",icon="magnifer",on_select=function() Search.show(path) end})
+			table.insert(entries, {label=ui.t("files.root.find_in_folder"):get(),icon="magnifer",on_select=function() Search.show(path) end})
 		end
 		return entries
 	end
@@ -304,34 +296,97 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 	local function open_external(path: string)
 		Workspace.open_external(w, path)
 	end
-	-- In a panel a file chosen in the tree opens in a tab of its own. The tab
-	-- with no file of its own is the tree, the whole of it; a file's tab is
-	-- the file, the whole of it, its tree hidden until asked for. The tree
-	-- marks its own pick: the tab's file, or in the tree's tab the last one.
-	local open_tab = props.on_open_in_new_tab
-	local tabbed = open_tab ~= nil
-	local tree_tab = tabbed and props.initial == nil
-	local shown = if tabbed and not tree_tab then ui.state(`files_tree_shown:{v.id}`, false) else tree_shown
-	local picked = if tabbed then ui.use_state(v.active:peek()) else v.active
-	if tabbed then
-		ui.effect(function()
-			picked:set(v.active:get())
-		end)
+	-- The tree stands beside the file in every tab: a file chosen in it opens
+	-- in this tab, or in one of its own while this one has unsaved edits (the
+	-- effect over `v.active`) or when asked for (⌘⏎, a middle click).
+	local shown = tree_shown
+	-- What folder this is, over its files, with what acts on all of them.
+	local function refresh()
+		Workspace.resync(w)
+		again:set(again:peek() + 1)
 	end
-	-- (The pane's toggle, for the directory bar's button.)
-	local pane_commands: { [string]: any } = {}
+	local where = w.target.root or w.name
+	local root_open = ui.use_state(false)
+	local root_menu = ds.IconButton {
+		icon = "more-horizontal",
+		label = ui.t("files.root.actions"),
+		size = "md",
+		tone = "quiet",
+		tooltip = false,
+		lit = root_open,
+		on_click = function()
+			root_open:toggle()
+		end,
+	}
+	local function choice(icon: any, label: any, run: () -> (), shortcut: string?): Node
+		return Menu.Row {
+			icon = icon,
+			label = label,
+			shortcut = shortcut,
+			on_click = function()
+				root_open:set(false)
+				run()
+			end,
+		}
+	end
+	local root_row = ui.row {
+		id = "fork-files-directory",
+		w_full = true,
+		h = "$zeron.size.row",
+		shrink = 0,
+		pl = "$space.3",
+		pr = "$space.1",
+		gap = "$space.2",
+		items = "center",
+		tooltip = where,
+		ui.div { shrink = 0, color = "$text.tertiary", ds.Icon { name = "folder", size = 16 } },
+		ui.text { w.name, literal = true, shrink = 0, text_size = "$font.size.md", weight = "$font.weight.medium", color = "$text.primary" },
+		ds.FadeText {
+			function(): string
+				for _, c in require("@account/sessions").now:get().chats do
+					if c.id == w.target.chat then
+						return c.branch or ""
+					end
+				end
+				return ""
+			end,
+			grow = 1,
+			min_w = 0,
+			font = "$font.mono",
+			text_size = "$font.size.sm",
+			color = "$text.tertiary",
+		},
+		ui.menu(Menu.panel {
+			open = root_open,
+			anchor = root_menu,
+			placement = { side = "bottom", align = "end", offset = 4 },
+			w = "$zeron.menu.width",
+			Menu.Group {
+				choice("magnifer", ui.t("files.root.find"), function() Search.show() end, "cmd+shift+f"),
+				choice("refresh", ui.t("files.root.refresh"), refresh),
+				choice("copy", ui.t("files.root.copy_path"), function() ui.clipboard.write(where) end),
+			},
+		}),
+	}
 	local pane = FilesPane {
 		id = "files-pane",
 		hook = "files.pane",
 		shown = shown,
-		alone = tree_tab,
-		commands = pane_commands,
 		-- Narrow with a file open, the tree over it: kept by the view, so a
 		-- pane made again shows it as it was.
 		over = ui.state(`files_tree_over:{v.id}`, false),
 		room = w.pane_room,
-		-- (No band: its tree's toggle is in the directory bar.)
-		head = "none",
+		head = "line",
+		-- A match opens here, as a file chosen in the tree does.
+		open_at = function(path: string, at: any)
+			if v.dirty:peek() and path ~= v.active:peek() then
+				local s: any = control.value(props.session)
+				require("@app/screens/panel").open_file(s, path, control.value(props.project), at)
+				return
+			end
+			Workspace.show_line(v.id, path, at)
+			v.active:set(path)
+		end,
 		w_full = true,
 		grow = 1,
 		min_h = 0,
@@ -339,17 +394,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		theme = if radius then { zeron = { icon_button = { radius = control.nest(radius, 1, 6) } } } else nil,
 		tree = {
 			model = w.model,
-			active = picked,
-			on_open = if open_tab
-				then function(path: string)
-					if path ~= v.active:peek() then
-						if not tree_tab then
-							picked:set(v.active:peek())
-						end
-						open_tab(path)
-					end
-				end
-				else nil,
+			active = v.active,
 			reveal = v.reveal,
 			offset = w.offset,
 			folds = w.folds,
@@ -357,6 +402,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			revision = w.revision,
 			trash = false,
 			hooks = { tools = "files.tree.tools" },
+			top = root_row,
 			loading = function(): boolean
 				w.revision:get()
 				return w.status:get() == "loading" or not w.listed
@@ -543,23 +589,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		w_full = true,
 		h_full = true,
 		min_h = 0,
-		ui.row {id="fork-files-directory",w_full=true,h=30,shrink=0,px="$space.2",gap="$space.2",items="center",border_sides={0,0,1,0},border_color="$border.subtle",
-			-- (The file tree's toggle, the pane having no band of its own; none
-			-- in the tree's own tab.)
-			ui.show(function(): boolean return not tree_tab end, ds.IconButton {label="Toggle file tree",tooltip="Toggle file tree",size="sm",tone="quiet",
-				on_click=function() if pane_commands.toggle then pane_commands.toggle() end end,
-				-- (The glyph's parts are placed absolutely: held in a box of
-				-- its own, or they go to the bar's corner.)
-				ui.div {relative=true,w=14,h=14,shrink=0,ds.SidebarIcon {open=shown,size=14}}}),
-			ds.FadeText {w.target.root or w.name,grow=1,min_w=0,text_size="$font.size.xs",color="$text.secondary",tooltip=w.target.root or w.name},
-			notice(w),
-			ds.IconButton {icon="copy",label="Copy directory path",size="sm",tone="quiet",on_click=function() ui.clipboard.write(w.target.root or w.name) end},
-			ds.IconButton {icon="magnifer",label="Find in Files",size="sm",tone="quiet",on_click=function() Search.show() end},
-			ds.IconButton {icon="refresh",label="Refresh",tooltip="Refresh files",size="sm",tone="quiet",on_click=function()
-				Workspace.resync(w)
-				again:set(again:peek()+1)
-			end},
-		},
+		notice(w),
 		ui.presence(function(): string
 			local s = w.status:get()
 			return if s == "offline" or s == "failed" then s else "pane"
@@ -569,6 +599,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			end
 			return ds.EmptyState {
 				icon = "folder",
+				tone = "danger",
 				size = "sm",
 				fill = true,
 				title = (if kind == "offline" then ui.t("files.unreachable.title") else ui.t("files.unreadable.title")) :: any,
