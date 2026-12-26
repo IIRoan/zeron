@@ -1112,10 +1112,6 @@ local function Composer(): Node
 			open_model = shared.open_model,
 			model_open = model_open,
 			tray = TRAY,
-			aside = function(): number?
-				return shared.pill_width_of("jump", shared.at_foot:get()):get()
-			end,
-			on_pill_width = shared.pill_teller("waiting", "window"),
 			value = shared.text,
 			atoms = shared.atoms,
 			placeholder = ui.t("chat.composer.placeholder"),
@@ -1334,9 +1330,13 @@ local function Composer(): Node
 			on_close_question = asks.on_close_question,
 			on_back = asks.on_back,
 			approval = asks.approval,
-			can_always = asks.can_always,
 			on_approve = asks.on_approve,
 			on_deny = asks.on_deny,
+			on_instead = function(text: string)
+				asks.instead(function()
+					send(text)
+				end)
+			end,
 			notice = notice,
 			on_dismiss_notice = function()
 				own_notice:set(nil)

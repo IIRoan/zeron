@@ -49,7 +49,7 @@ fn num(v: &Value, field: &str) -> f64 {
 }
 
 #[test]
-fn composer_transition_rules_cover_width_clip_headers_and_interruption() {
+fn composer_transition_rules_cover_headers_the_cap_and_interruption() {
     let ui = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui");
     let report = zgx_script::test_runner::run(&ui, Some("composer transition:"), |outcome| {
         if let Some(failure) = &outcome.failure {
@@ -57,7 +57,7 @@ fn composer_transition_rules_cover_width_clip_headers_and_interruption() {
         }
     })
     .unwrap();
-    assert_eq!(report.outcomes.len(), 7);
+    assert_eq!(report.outcomes.len(), 4);
     assert_eq!(report.failed(), 0, "{report:?}");
 }
 

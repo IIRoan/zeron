@@ -5,6 +5,7 @@ local ReplyPicture = require("@self/reply_picture")
 local Markdown = require("@self/markdown")
 local FadeText = require("@self/fade_text")
 local locale = require("@self/locale")
+local control = require("@self/control")
 
 export type Attachment = { kind: "image" | "file" | "chat", name: string, src: string?, meta: string?, icon: string?, chat: string?, mark: string?, appshot: { app: string, title: string?, bundle: string? }? }
 export type Now = { attachments: { Attachment }?, here: boolean? }
@@ -115,8 +116,8 @@ local unnamed = 0
 local function chip(a: Attachment, open: ((target: string) -> ())?): Node
 	local chat = a.kind == "chat" and a.chat or nil
 	local glyph = if a.kind == "chat"
-		then (if a.mark then Mark { name = a.mark, size = 18, bare = true } else Icon { name = "side-chat", size = 18 })
-		else Icon { name = (a.icon or "document") :: any, size = 18 }
+		then (if a.mark then Mark { name = a.mark, size = 16, bare = true } else Icon { name = "side-chat", size = 16 })
+		else Icon { name = (a.icon or "document") :: any, size = 16 }
 	return ui.row {
 		role = if chat and open then "button" else nil,
 		cursor = if chat and open then "pointer" else nil,
@@ -125,39 +126,42 @@ local function chip(a: Attachment, open: ((target: string) -> ())?): Node
 				(open :: (string) -> ())(`zeron-chat:{chat}`)
 			end
 			else nil,
-		h = 56,
-		max_w = 260,
-		pl = "$space.3",
-		pr = "$space.4",
-		gap = "$space.3",
+		h = 40,
+		max_w = 240,
+		pl = ui.raw(3, "four from the outer edge, its hairline counted"),
+		pr = "$space.3",
+		gap = "$space.2",
 		items = "center",
-		rounded = "$zeron.prose.thumb.radius",
+		rounded = "$radius.xl",
+		border = 1,
+		border_color = "$border",
 		bg = "$zeron.prose.bubble.bg",
 		label = a.name,
 		ui.row {
-			w = 36,
-			h = 36,
+			w = 32,
+			h = 32,
 			shrink = 0,
 			items = "center",
 			justify = "center",
-			rounded = "$radius.lg",
-			bg = "$hover",
-			color = "$text.secondary",
+			rounded = "$radius.md",
+			bg = "$surface.sunken",
+			color = "$text.tertiary",
 			glyph,
 		},
 		ui.column {
 			min_w = 0,
 			grow = 1,
-			gap = "$zeron.space.hair",
-			FadeText { a.name, literal = true, text_size = "$font.size.md", color = "$text.primary", weight = "$font.weight.medium" },
+			gap = 0,
+			FadeText { a.name, literal = true, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.primary", weight = "$font.weight.medium" },
 			if a.meta
-				then ui.text { a.meta, literal = true, text_size = "$font.size.xs", color = "$text.tertiary" }
+				then ui.text { a.meta, literal = true, truncate = true, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" }
 				else nil,
 		},
 	}
 end
 
 local LINES = 5
+local MOST = 540
 local FADE_LINES = 1.5
 
 return ui.component(function(props: Props): Node
@@ -258,14 +262,16 @@ return ui.component(function(props: Props): Node
 		role = "article",
 		label = locale.t("ds.user_message.you"),
 		if #attachments > 0
-			then ui.row { selectable = false, max_w = "80%", flex_wrap = true, justify = "end", gap = "$space.2", attachments }
+			then ui.row { selectable = false, max_w = MOST, flex_wrap = true, justify = "end", gap = "$space.2", attachments }
 			else nil,
 		if props.text == "" then nil else ui.column {
 			min_w = 0,
-			max_w = "80%",
-			px = "$space.4",
-			py = "$zeron.space.snug",
+			max_w = MOST,
+			px = "$space.3",
+			py = "$space.2",
 			rounded = "$zeron.prose.bubble.radius",
+			border = 1,
+			border_color = "$border",
 			bg = "$zeron.prose.bubble.bg",
 			ui.column {
 				w_full = true,
@@ -287,41 +293,37 @@ return ui.component(function(props: Props): Node
 					Markdown { text = props.text, breaks = true, open = props.open, link_menu = props.link_menu, find = props.find, attached = attached_by_name(props.attachments) },
 				},
 			},
-			ui.show(
-				long,
-				ui.button {
-					label = function()
-						return if is_open() then locale.s("ds.user_message.collapse") else locale.s("ds.user_message.expand")
-					end,
-					expanded = is_open,
-					self = "start",
-					p = 0,
-					bg = "#00000000",
-					active = { bg = "#00000000" },
-					mt = "$space.2",
-					gap = "$space.1",
-					items = "center",
-					cursor = "pointer",
-					selectable = false,
-					text_size = "$font.size.md",
-					line_height = "$font.line.md",
-					color = "$text.secondary",
-					hover = { color = "$text.primary", bg = "#00000000" },
-					focus = { border = 0 },
-					on_click = function()
-						set_open(not is_open())
-					end,
-					ui.text(function()
-						return if is_open() then locale.s("ds.user_message.show_less") else locale.s("ds.user_message.show_more")
-					end),
-					Icon {
-						name = function()
-							return if is_open() then "alt-arrow-up" else "alt-arrow-down"
-						end,
-						size = 12,
-					},
-				}
-			),
 		},
+		if props.text == "" then nil else ui.show(long, ui.button {
+			label = function()
+				return if is_open() then locale.s("ds.user_message.collapse") else locale.s("ds.user_message.expand")
+			end,
+			expanded = is_open,
+			h = "$zeron.size.button_sm",
+			px = "$space.2",
+			gap = "$space.1",
+			items = "center",
+			rounded = "$radius.md",
+			bg = "#00000000",
+			cursor = "pointer",
+			selectable = false,
+			text_size = "$font.size.sm",
+			color = "$text.secondary",
+			hover = { color = "$text.primary", bg = "$hover" },
+			active = { bg = "$pressed" },
+			focus = control.ring,
+			on_click = function()
+				set_open(not is_open())
+			end,
+			ui.text(function()
+				return if is_open() then locale.s("ds.user_message.show_less") else locale.s("ds.user_message.show_more")
+			end),
+			Icon {
+				name = function()
+					return if is_open() then "alt-arrow-up" else "alt-arrow-down"
+				end,
+				size = 14,
+			},
+		}),
 	}
 end)

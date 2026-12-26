@@ -38,15 +38,15 @@ M.KEEP_BYTES = 32 * 1024
 M.KEEP_LINES = 400
 local LINE_CHARS = 2000
 local TAB = 8
-local OUT_LINE = 19
+local OUT_LINE = 20
 local MAX_VISIBLE_LINES = 14
-local MAX_OUTPUT_HEIGHT = MAX_VISIBLE_LINES * OUT_LINE + 20
-local MAX_DIFF_HEIGHT = 340
-local FOOTER_HEIGHT = 26
+local MAX_OUTPUT_HEIGHT = MAX_VISIBLE_LINES * OUT_LINE + 16
+local DIFF_LINES = 16
+local FOOTER_HEIGHT = 28
 local HIGHLIGHT_MAX_BYTES = 16384
 local HIGHLIGHT_MAX_LINES = 200
-local LINE = 21
-local NUM, SIGN = 34, 16
+local LINE = 20
+local NUM, SIGN = 36, 16
 
 local BLOBS = ui.state("tool_blobs", {} :: { [string]: Blob })
 local WHOLE_OUTPUTS = ui.state("tool_whole_outputs", {} :: { [string]: Blob })
@@ -453,12 +453,18 @@ local WHY = {
 	running = "ds.tool_detail.whole_running",
 }
 
-local function divider(): Node
+-- What a card holds: the command, its output, the diff.
+local function well(inside: Node): Node
 	return ui.div {
+		class = "tool-well",
 		w_full = true,
-		h = 1,
-		bg = "$border.subtle",
-		shrink = 0,
+		mt = "$space.1",
+		overflow = "hidden",
+		rounded = "$radius.md",
+		border = 1,
+		border_color = "$border",
+		bg = "$surface.sunken",
+		inside,
 	}
 end
 
@@ -781,7 +787,7 @@ local function output_view(source: () -> Source, tool: () -> Tool, affordance: (
 	local function body_column(): Node
 		return ui.column {
 			w_full = true,
-			py = "$zeron.space.snug",
+			py = "$space.2",
 			gap = "$space.1",
 			ui.show(function(): boolean
 				return cleaned:get().earlier or source().earlier == true
@@ -840,27 +846,31 @@ local function output_view(source: () -> Source, tool: () -> Tool, affordance: (
 	return ui.column {
 		w_full = true,
 		class = "tool-output",
-		ui.show(
-			function(): boolean
-				return #cleaned:get().lines > MAX_VISIBLE_LINES
-			end,
-			function(): Node
-				return ui.scroll {
-					w_full = true,
-					h = ui.raw(MAX_OUTPUT_HEIGHT, "bounded scrollable terminal output well"),
-					fade = { 14, 14 },
-					fade_overflow = true,
-					body_column(),
-				}
-			end,
-			body_column
-		),
+		ui.show(function(): boolean
+			return #cleaned:get().lines > 0 or more() > 0
+		end, function(): Node
+			return well(ui.show(
+				function(): boolean
+					return #cleaned:get().lines > MAX_VISIBLE_LINES
+				end,
+				function(): Node
+					return ui.scroll {
+						w_full = true,
+						h = ui.raw(MAX_OUTPUT_HEIGHT, "14 lines, then it scrolls"),
+						fade = { 14, 14 },
+						fade_overflow = true,
+						body_column(),
+					}
+				end,
+				body_column
+			))
+		end),
 		ui.show(
 			has_footer,
 			function(): Node
 				return ui.column {
 					w_full = true,
-					divider(),
+					pt = "$space.1",
 					ui.row {
 						w_full = true,
 						h = FOOTER_HEIGHT,
@@ -1043,16 +1053,25 @@ local function diff_line(l: Line): Node
 	}
 end
 
-local function diff_view(d: Diff, hide_header: boolean): Node
-	local rows: { Node } = {}
+local DiffView = ui.component(function(props: { diff: Diff, hide_header: boolean }): Node
+	local d = props.diff
+	local lines: { Line } = {}
 	if type(d.lines) == "table" then
 		for _, l in d.lines do
 			if type(l) == "table" then
-				table.insert(rows, diff_line(l))
+				table.insert(lines, l)
 			end
 		end
 	end
-	local has_head = not hide_header and type(d.path) == "string" and d.path ~= ""
+	local full = ui.use_state(#lines <= DIFF_LINES + 2)
+	local shown = ui.computed(function(): { { i: number, line: Line } }
+		local out = {}
+		for i = 1, if full:get() then #lines else DIFF_LINES do
+			table.insert(out, { i = i, line = lines[i] })
+		end
+		return out
+	end)
+	local has_head = not props.hide_header and type(d.path) == "string" and d.path ~= ""
 	return ui.column {
 		w_full = true,
 		class = "tool-diff",
@@ -1060,57 +1079,89 @@ local function diff_view(d: Diff, hide_header: boolean): Node
 			then locale.t("ds.tool_detail.diff_of", { path = d.path })
 			else locale.t("ds.tool_detail.diff_of_file"),
 		if has_head
-			then ui.column {
+			then ui.row {
 				w_full = true,
-				ui.row {
-					w_full = true,
-					h = 30,
-					px = "$space.3",
-					gap = "$space.2",
-					items = "center",
-					selectable = false,
-					ui.text {
-						d.path :: string,
-						literal = true,
-						truncate = true,
-						grow = 1,
-						min_w = 0,
-						font = "$font.mono",
-						text_size = "$font.size.xs",
-						color = "$text.secondary",
-					},
-					if type(d.added) == "number" and d.added > 0
-						then ui.text { `+{d.added}`, shrink = 0, tabular = true, font = "$font.mono", text_size = "$font.size.xs", color = "$zeron.diff.added" }
-						else nil,
-					if type(d.removed) == "number" and d.removed > 0
-						then ui.text { `−{d.removed}`, shrink = 0, tabular = true, font = "$font.mono", text_size = "$font.size.xs", color = "$zeron.diff.removed" }
-						else nil,
+				h = 28,
+				px = "$space.2",
+				gap = "$space.2",
+				items = "center",
+				selectable = false,
+				ui.text {
+					d.path :: string,
+					literal = true,
+					truncate = true,
+					grow = 1,
+					min_w = 0,
+					font = "$font.mono",
+					text_size = "$font.size.sm",
+					color = "$text.secondary",
 				},
-				divider(),
+				if type(d.added) == "number" and d.added > 0
+					then ui.text { `+{d.added}`, shrink = 0, tabular = true, font = "$font.mono", text_size = "$font.size.sm", color = "$zeron.diff.added" }
+					else nil,
+				if type(d.removed) == "number" and d.removed > 0
+					then ui.text { `−{d.removed}`, shrink = 0, tabular = true, font = "$font.mono", text_size = "$font.size.sm", color = "$zeron.diff.removed" }
+					else nil,
 			}
 			else nil,
-		if #rows > 16
-			then ui.scroll {
+		well(ui.scroll_x {
+			w_full = true,
+			fade_x = { 0, 32 },
+			fade_overflow = true,
+			ui.column {
+				min_w = "100%",
+				ui.each(shown, function(it: { i: number, line: Line }): Node
+					return diff_line(it.line)
+				end, { key = "i" }),
+			},
+		}),
+		ui.show(function(): boolean
+			return not full:get()
+		end, function(): Node
+			return ui.row {
 				w_full = true,
-				h = ui.raw(MAX_DIFF_HEIGHT, "bounded scrollable diff well"),
-				fade = { 14, 14 },
-				fade_overflow = true,
-				ui.scroll_x {
-					w_full = true,
-					fade_x = { 16, 32 },
-					fade_overflow = true,
-					ui.column { w_full = true, py = "$space.2", table.unpack(rows) },
+				h = FOOTER_HEIGHT,
+				mt = "$space.1",
+				px = "$space.2",
+				gap = "$space.2",
+				items = "center",
+				selectable = false,
+				ui.text {
+					locale.t("ds.tool_detail.more_lines", { n = #lines - DIFF_LINES + (d.more or 0) }),
+					grow = 1,
+					text_size = "$font.size.sm",
+					color = "$text.tertiary",
+				},
+				ui.button {
+					class = "tool-diff-all",
+					h = 24,
+					px = "$zeron.space.tight",
+					rounded = "$radius.sm",
+					bg = "#00000000",
+					color = "$text.secondary",
+					hover = { bg = "$hover", color = "$text.primary" },
+					active = { bg = "$pressed" },
+					focus = control.ring,
+					cursor = "pointer",
+					text_size = "$font.size.sm",
+					weight = "$font.weight.medium",
+					label = locale.t("ds.tool_detail.show_full", { what = "diff" }),
+					on_click = function()
+						full:set(true)
+					end,
+					ui.text { locale.t("ds.tool_detail.show_full", { what = "diff" }) },
 				},
 			}
-			else ui.scroll_x {
-				w_full = true,
-				fade_x = { 16, 32 },
-				fade_overflow = true,
-				ui.column { w_full = true, py = "$space.2", table.unpack(rows) },
-			},
-		more_line(d.more),
+		end, function(): Node
+			return more_line(d.more) or ui.div {}
+		end),
 	}
+end)
+
+local function diff_view(d: Diff, hide_header: boolean): Node
+	return DiffView { diff = d, hide_header = hide_header }
 end
+M.diff_view = diff_view
 
 local function stats_view(stats: { Stat }, affordance: () -> (string?, string?)): Node
 	local rows: { Node } = {}
@@ -1132,12 +1183,7 @@ local function stats_view(stats: { Stat }, affordance: () -> (string?, string?))
 	return ui.column {
 		w_full = true,
 		class = "tool-stats",
-		ui.column {
-			w_full = true,
-			px = "$space.3",
-			py = "$space.2",
-			table.unpack(rows),
-		},
+		well(ui.column { w_full = true, px = "$space.3", py = "$space.1", table.unpack(rows) }),
 		ui.show(
 			function(): boolean
 				local r = affordance()
@@ -1146,7 +1192,6 @@ local function stats_view(stats: { Stat }, affordance: () -> (string?, string?))
 			function(): Node
 				return ui.column {
 					w_full = true,
-					divider(),
 					ui.row {
 						w_full = true,
 						h = FOOTER_HEIGHT,
@@ -1281,26 +1326,14 @@ M.ToolDetail = ui.component(function(props: { tool: () -> Tool, embedded: boolea
 	local function has_output_section(): boolean
 		return output_shown:get().key ~= "none"
 	end
-	local function has_body(): boolean
-		if has_diff_section() or has_output_section() then
-			return true
-		end
-		local r = combined_affordance()
-		return r ~= nil
-	end
 	local container_props: { [any]: any } = {
 		w_full = true,
 		min_w = 0,
 		class = "tool-detail",
-		ui.show(function(): boolean
-			return embedded and (has_call_block() or has_body())
-		end, divider),
 		ui.show(has_call_block, function(): Node
-			return call_header(now, embedded)
+			local header = call_header(now, embedded)
+			return if embedded then well(header) else header
 		end),
-		ui.show(function(): boolean
-			return has_call_block() and has_body()
-		end, divider),
 		ui.presence(function(): string
 			return diff_shown:get().key
 		end, function(key: string): Node
@@ -1343,7 +1376,6 @@ M.ToolDetail = ui.component(function(props: { tool: () -> Tool, embedded: boolea
 						function(): Node
 							return ui.column {
 								w_full = true,
-								divider(),
 								ui.row {
 									w_full = true,
 									h = FOOTER_HEIGHT,
@@ -1359,9 +1391,6 @@ M.ToolDetail = ui.component(function(props: { tool: () -> Tool, embedded: boolea
 			end
 			return view
 		end),
-		ui.show(function(): boolean
-			return has_diff_section() and has_output_section()
-		end, divider),
 		ui.presence(function(): string
 			return output_shown:get().key
 		end, function(key: string): Node
@@ -1424,10 +1453,11 @@ M.ToolDetail = ui.component(function(props: { tool: () -> Tool, embedded: boolea
 		end),
 	}
 	if not embedded then
-		container_props.rounded = "$radius.lg"
-		container_props.bg = "$zeron.prose.code.bg"
+		container_props.rounded = "$radius.xl"
+		container_props.p = ui.raw(3, "four from the outer edge, its hairline counted")
+		container_props.bg = "$surface.raised"
 		container_props.border = 1
-		container_props.border_color = "$zeron.prose.code.edge"
+		container_props.border_color = "$border"
 		container_props.overflow = "hidden"
 	end
 	return ui.column(container_props)

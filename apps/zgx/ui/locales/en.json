@@ -127,30 +127,8 @@
     "working": {
       "label": "Working",
       "sending": "Sending…",
-      "word": "{word}…",
-      "words": {
-        "zeroning": "Zeroning",
-        "thinking": "Thinking",
-        "pondering": "Pondering",
-        "scheming": "Scheming",
-        "brewing": "Brewing",
-        "weaving": "Weaving",
-        "tinkering": "Tinkering",
-        "musing": "Musing",
-        "composing": "Composing",
-        "sifting": "Sifting",
-        "untangling": "Untangling",
-        "distilling": "Distilling",
-        "sketching": "Sketching",
-        "plotting": "Plotting",
-        "riffing": "Riffing",
-        "combobulating": "Combobulating",
-        "percolating": "Percolating",
-        "marinating": "Marinating",
-        "noodling": "Noodling",
-        "puzzling": "Puzzling",
-        "conjuring": "Conjuring"
-      }
+      "waiting": "Waiting for you",
+      "stop": "to stop"
     },
     "badge": {
       "remove": "Remove {name}",
@@ -505,8 +483,8 @@
       "done": "Done",
       "working": "Working",
       "asleep": "Asleep",
-      "needs_you": "Needs you",
-      "archive_working": "Stop it first: its agent is still working"
+      "archive_working": "Stop it first: its agent is still working",
+      "needs_you": "Needs you"
     },
     "git": {
       "pull_request": "Pull request",
@@ -672,7 +650,12 @@
         "capacity": "{n} token capacity",
         "waiting": "Waiting for context usage",
         "unreported": "Context usage not reported by this agent yet"
-      }
+      },
+      "deny_and_send": "Deny and send",
+      "queue_hint": "Queue, sends after this turn",
+      "after_answer": "Attach and dictate return after you answer",
+      "editing_queued": "Editing queued message {n}",
+      "save_queued": "Save"
     },
     "markdown": {
       "fit_content": "Fit content",
@@ -727,14 +710,15 @@
         "web": "{n, plural, one {searched the web} other {searched the web # times}}",
         "todo": "{n, plural, one {updated the plan} other {updated the plan # times}}",
         "agent": "{n, plural, one {ran a subagent} other {ran # subagents}}",
-        "workflow": "{n, plural, one {ran a workflow} other {ran # workflows}}"
+        "workflow": "{n, plural, one {ran a workflow} other {ran # workflows}}",
+        "used": "{n, plural, one {used 1 tool} other {used # tools}}"
       },
       "failed": "{n} failed",
       "show_fewer_lines": "Show fewer lines",
       "show_all_lines": "Show all {n} lines",
       "open_subagent": "Open subagent {title}",
       "subagent": "Subagent",
-      "worked_for": "Worked for {secs}s · {summary}",
+      "worked_for": "Worked for {time}",
       "review": {
         "reviewing": "Reviewing…",
         "approved": "Auto-approved",
@@ -745,13 +729,42 @@
         "denied_hint": "The agent's reviewer stopped this. It didn't run.",
         "timed-out_hint": "The agent's reviewer didn't decide in time, so this didn't run.",
         "risk": "Risk: {risk}"
+      },
+      "working": "Working",
+      "worked": "Worked",
+      "thinking": "Thinking",
+      "thought": "Thought",
+      "thought_for": "Thought for {time}",
+      "not_run": "not run",
+      "exit": "exit {code}",
+      "in_place": "in {place}",
+      "read_files": "{n, plural, one {Read 1 file} other {Read # files}}",
+      "going": {
+        "exec": "Running",
+        "used": "Using",
+        "read": "Reading",
+        "edit": "Editing",
+        "write": "Writing",
+        "search": "Searching",
+        "glob": "Listing",
+        "web": "Fetching",
+        "web_search": "Searching the web",
+        "todo": "Updating the plan",
+        "agent": "Running a subagent"
+      },
+      "asked": {
+        "allowed": "Allowed",
+        "approved": "Approved",
+        "denied": "Denied",
+        "answered": "Answered",
+        "skipped": "Skipped"
       }
     },
     "transcript": {
       "copy_message": "Copy message",
       "switched": "Switched from {from} to {to}",
       "message_from": "Message from",
-      "not_delivered": "Not delivered — send again",
+      "not_delivered": "Not delivered",
       "reply": "Reply",
       "you": "You",
       "agent": "Agent",
@@ -783,7 +796,10 @@
         "asks": "Has a question",
         "failed": "Failed",
         "untitled": "Subagent"
-      }
+      },
+      "send_again": "Send again",
+      "forked_here": "Forked here",
+      "forked_from": "Forked here from {title}"
     },
     "user_message": {
       "open_named": "Open {name}",
@@ -836,7 +852,19 @@
       "approval": "Approval",
       "close": "Close without answering",
       "close_esc": "Close without answering · Esc",
-      "multi": "Select one or more options."
+      "multi": "Select one or more options.",
+      "plan_ready": "Plan ready",
+      "needs_you": "Needs you",
+      "approve": "Approve",
+      "approve_plan": "Approve plan",
+      "keep_planning": "Keep planning",
+      "always_allow": "Always allow {scope}",
+      "page": "{page} of {pages}",
+      "picked": "{n} picked",
+      "instead": "Or type what to do instead. Sending it denies this and passes your words on.",
+      "instead_plan": "Or type what to change. Sending it keeps planning and passes your words on.",
+      "own_words": "Or type your own answer in the composer.",
+      "own_words_multi": "Pick one or more, or type your own answer in the composer."
     },
     "composer_cargo": {
       "remove": "Remove {name}",
@@ -877,9 +905,9 @@
       "stop_named": "Stop {name}",
       "stop": "Stop",
       "all_done": "All done",
-      "dismiss_todos": "Dismiss todo list",
+      "dismiss_todos": "Dismiss the plan",
       "dismiss": "Dismiss",
-      "todo": "Todo",
+      "todo": "Plan",
       "nothing_running": "Nothing running",
       "more_running": "{n} more",
       "stop_all": "Stop all",
@@ -1162,39 +1190,51 @@
       "failed": "Failed",
       "stopped": "Stopped"
     },
-    "tab_strip": {
-      "actions": "Tab actions",
-      "close": "Close tab",
-      "more": "{n} more",
-      "more_label": "All tabs",
-      "filter": "Filter tabs",
-      "none": "No tabs match",
-      "hidden": "Not shown",
-      "shown": "Shown",
-      "closed": "Recently closed",
-      "dot": {
-        "unsaved": "Unsaved changes",
-        "failed": "Failed",
-        "running": "Running",
-        "waiting": "Needs you"
-      }
+    "turn": {
+      "files": "{n, plural, one {1 file} other {# files}}",
+      "changed": "{n, plural, one {1 file changed} other {# files changed}}, {added} added, {removed} removed",
+      "review": "Review changes",
+      "stopped": "Interrupted",
+      "again": "Retry",
+      "fork": "Fork from here",
+      "limit": "Usage limit reached",
+      "resets": "resets {at}",
+      "failed": "The agent stopped with an error",
+      "other_account": "Use another account"
     },
     "where": {
-      "setup": "Setup",
-      "from": "From",
-      "edit_setup": "Edit setup",
-      "existing": "Existing worktree",
-      "renamed": "Renamed from the chat's title after the first reply. Type a name to keep it.",
-      "search": "Search worktrees…",
-      "edit": "Edit",
-      "needs_git": "Worktrees need Git. The chat works in the project's folder.",
-      "main": "Main checkout",
       "new_hint": "an isolated copy",
-      "from_branch": "from {branch}",
-      "another_name": "Another name",
-      "folder": "Folder",
+      "renamed": "Renamed from the chat's title after the first reply. Type a name to keep it.",
       "new": "New worktree",
-      "name": "Name"
+      "from": "From",
+      "from_branch": "from {branch}",
+      "edit_setup": "Edit setup",
+      "another_name": "Another name",
+      "edit": "Edit",
+      "folder": "Folder",
+      "needs_git": "Worktrees need Git. The chat works in the project's folder.",
+      "setup": "Setup",
+      "existing": "Existing worktree",
+      "name": "Name",
+      "search": "Search worktrees…",
+      "main": "Main checkout"
+    },
+    "tab_strip": {
+      "dot": {
+        "waiting": "Needs you",
+        "running": "Running",
+        "failed": "Failed",
+        "unsaved": "Unsaved changes"
+      },
+      "none": "No tabs match",
+      "shown": "Shown",
+      "closed": "Recently closed",
+      "more_label": "All tabs",
+      "close": "Close tab",
+      "more": "{n} more",
+      "actions": "Tab actions",
+      "hidden": "Not shown",
+      "filter": "Filter tabs"
     }
   },
   "settings": {
@@ -2873,8 +2913,8 @@
       "show_details": "Show session details",
       "panel": "Panel",
       "panel_tooltip": "Panel  {key}",
-      "search": "Search or run a command",
-      "list": "Chat list"
+      "list": "Chat list",
+      "search": "Search or run a command"
     },
     "page": {
       "plugin": "Plugin",
@@ -2908,19 +2948,19 @@
         "shell_reload_interface": "Reload interface",
         "shell_dictate": "Hold to dictate",
         "shell_focus_composer": "Focus composer",
-        "shell_find_in_files": "Find in Files",
-        "shell_source_control": "Source control",
-        "shell_services": "Project services",
-        "last_tab": "Last tab",
-        "shell_new_tab": "New tab",
-        "shell_reopen_tab": "Reopen closed tab",
-        "shell_split_right": "Split right",
-        "shell_next_side": "Next side of a split",
-        "shell_previous_side": "Previous side of a split",
         "shell_next_level": "Focus page, panel or dock",
+        "shell_reopen_tab": "Reopen closed tab",
+        "shell_source_control": "Source control",
+        "shell_find_in_files": "Find in Files",
+        "last_tab": "Last tab",
+        "shell_split_right": "Split right",
         "shell_previous_level": "Focus page, panel or dock, backwards",
-        "shell_next_chat": "Next chat in the list",
-        "shell_previous_chat": "Previous chat in the list"
+        "shell_services": "Project services",
+        "shell_new_tab": "New tab",
+        "shell_previous_chat": "Previous chat in the list",
+        "shell_previous_side": "Previous side of a split",
+        "shell_next_side": "Next side of a split",
+        "shell_next_chat": "Next chat in the list"
       },
       "group": {
         "sessions": "Sessions",
@@ -3095,49 +3135,49 @@
       "stop_delegated": "Stop subagents",
       "stop_delegated_failed": "Couldn't stop the subagents"
     },
-    "chat_notice": {
-      "done": "{title} finished",
-      "request": "{title} needs you",
-      "attention": "{title} failed"
-    },
     "rail": {
-      "label": "Tools",
-      "explorer": "Explorer",
-      "find": "Find in Files",
       "source_control": "Source control",
-      "review": "PR Review",
-      "browser": "Browser",
-      "services": "Project services",
-      "sandbox": "Sandbox",
       "vm": "Windows VM",
-      "terminal": "Shell terminal",
       "needs": {
         "checkout": "open a chat to use its checkout",
+        "vm": "open a chat to see its project's Windows machine",
         "search": "open a chat to search its checkout",
         "browse": "open a chat to browse beside it",
-        "sandbox": "open a chat to see its project's sandbox",
-        "vm": "open a chat to see its project's Windows machine"
-      }
+        "sandbox": "open a chat to see its project's sandbox"
+      },
+      "browser": "Browser",
+      "review": "PR Review",
+      "explorer": "Explorer",
+      "find": "Find in Files",
+      "services": "Project services",
+      "sandbox": "Sandbox",
+      "terminal": "Shell terminal",
+      "label": "Tools"
     },
-    "header": {
-      "project": "Project: {name}",
-      "worktree": "Worktree",
-      "worktree_tip": "Runs in its own worktree: {path}",
-      "branch_tip": "Open Source control on this branch",
-      "model_tip": "Choose model",
-      "more": "Chat actions",
-      "page_more": "Page actions"
+    "chat_notice": {
+      "request": "{title} needs you",
+      "done": "{title} finished",
+      "attention": "{title} failed"
     },
     "tabs": {
+      "new_chat": "New chat",
+      "split_right": "Split right",
+      "split": "{n} chats side by side",
+      "show_in_list": "Show in chat list",
       "label": "Open chats",
+      "unpin": "Unpin tab",
       "keep": "Keep open",
       "pin": "Pin tab",
-      "unpin": "Unpin tab",
-      "split_right": "Split right",
-      "show_in_list": "Show in chat list",
-      "new_chat": "New chat",
-      "split": "{n} chats side by side",
       "pick": "Pick a chat to put on the right…"
+    },
+    "header": {
+      "model_tip": "Choose model",
+      "worktree_tip": "Runs in its own worktree: {path}",
+      "page_more": "Page actions",
+      "branch_tip": "Open Source control on this branch",
+      "worktree": "Worktree",
+      "more": "Chat actions",
+      "project": "Project: {name}"
     }
   },
   "onboarding": {
@@ -3300,7 +3340,8 @@
       "need_conversation": "Start a conversation before creating a side chat.",
       "new_side_chat": "New side chat",
       "side_chat": "Side chat",
-      "couldnt_create": "Couldn't create the side chat."
+      "couldnt_create": "Couldn't create the side chat.",
+      "fork": "Fork"
     },
     "zeron_commands": {
       "model": "Zeron: choose agent, model, and reasoning",
@@ -3371,14 +3412,14 @@
         "cloud_needs_project": "Cloud chats work in a project. Pick one Cloud can open."
       },
       "checkout": {
-        "taken": "That name is taken, or can't name a folder.",
-        "on_top": "{n, plural, one {It has # uncommitted change. This chat works on top of it.} other {It has # uncommitted changes. This chat works on top of them.}}",
-        "no_setup": "nothing to set up",
-        "clean": "clean",
         "chats": "{n, plural, one {# chat} other {# chats}}",
+        "clean": "clean",
+        "no_setup": "nothing to set up",
+        "taken": "That name is taken, or can't name a folder.",
         "shared": "{n, plural, one {Another chat works here. Agents working at the same time can overwrite each other's edits.} other {# chats work here. Agents working at the same time can overwrite each other's edits.}}",
+        "left_behind": "{n, plural, one {# uncommitted change in {name} isn't included.} other {# uncommitted changes in {name} aren't included.}}",
         "changed": "{n} changed",
-        "left_behind": "{n, plural, one {# uncommitted change in {name} isn't included.} other {# uncommitted changes in {name} aren't included.}}"
+        "on_top": "{n, plural, one {It has # uncommitted change. This chat works on top of it.} other {It has # uncommitted changes. This chat works on top of them.}}"
       }
     },
     "composer": {
@@ -3532,6 +3573,10 @@
       "other": "Something else",
       "failed": "Couldn't answer that subagent",
       "stop_failed": "Couldn't stop that subagent"
+    },
+    "turn": {
+      "new_side_chat": "New side chat",
+      "fork_whole": "Fork whole chat"
     }
   },
   "panel": {
@@ -3547,13 +3592,13 @@
       "close_left": "Close tabs to the left",
       "close_right": "Close tabs to the right",
       "unsaved": "Unsaved changes",
-      "reopen": "Reopen closed tab",
-      "rename": "Rename tab",
       "name": "Name",
-      "to_dock": "Move to the dock",
-      "to_panel": "Move to the panel",
+      "rename_save": "Rename",
+      "reopen": "Reopen closed tab",
       "restart": "Restart",
-      "rename_save": "Rename"
+      "to_panel": "Move to the panel",
+      "rename": "Rename tab",
+      "to_dock": "Move to the dock"
     },
     "strip": {
       "label": "Panel tabs",
@@ -3753,13 +3798,13 @@
       "open_now": "Open"
     },
     "dock": {
-      "label": "Terminals",
       "new": "New terminal",
-      "hide": "Hide the dock",
-      "maximise": "Maximise the dock",
       "restore": "Restore the dock",
+      "maximise": "Maximise the dock",
+      "resize": "Resize the dock",
+      "hide": "Hide the dock",
       "empty": "No terminal open",
-      "resize": "Resize the dock"
+      "label": "Terminals"
     }
   },
   "files": {

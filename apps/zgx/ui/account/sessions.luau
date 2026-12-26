@@ -99,8 +99,8 @@ function M.create(req: { [string]: any }): any
 	return ui.call("sessions.create", req)
 end
 
-function M.fork(source: string, parent: string?, id: string?): any
-	return ui.call("sessions.fork", { source = source, parent = parent, id = id })
+function M.fork(source: string, parent: string?, id: string?, through: string?): any
+	return ui.call("sessions.fork", { source = source, parent = parent, id = id, through = through })
 end
 
 function M.children(id: string?): { Child }

@@ -5,6 +5,7 @@ local Dictation = require("@app/screens/chat/dictation")
 local T = require("@ds/transcript")
 local lanes = require("@app/screens/chat/lanes")
 local TurnGlue = require("@app/screens/chat/turn_glue")
+local TurnActions = require("@app/screens/chat/turn_actions")
 local store = require("@app/screens/chat/store")
 local prefs = require("@app/screens/settings/prefs")
 local locale = require("@ds/locale")
@@ -214,7 +215,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 			end
 		end
 	end
-	local chosen = if split then ui.use_state({} :: { [string]: boolean }) else ui.state(`chat_lane_chosen_{chat}`, {} :: { [string]: boolean })
+	local chosen = ui.state(`chat_lane_chosen_{chat}`, {} :: { [string]: boolean })
 	if split then
 		local pulled, pushed, known = nil :: number?, nil :: number?, -1
 		ui.effect(function()
@@ -621,6 +622,94 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 			or (current ~= nil and (current.state == "missing" or current.state == "offline"))
 			or (focused ~= nil and not focused())
 	end, name)
+	local function send(text: string)
+		if editing:peek() then
+			edits.finish("commit")
+			return
+		end
+		local command = if completions then completions.command_of(draft:peek()) else nil
+		if command then
+			ui.batch(function()
+				draft:set("")
+				atoms:set({})
+			end)
+			run_command(command)
+			return
+		end
+		local said_quotes = quotes:peek()
+		local said_atoms = ComposerAtoms.live(atoms)
+		local encoded = ComposerAtoms.encode(text, said_atoms)
+		local words = string.match(Quote.expand(encoded, Quote.kept(encoded, said_quotes)), "^%s*(.-)%s*$") or ""
+		if words == "" and #carried:peek() == 0 then
+			return
+		end
+		local is_unsent = lanes.unsent:peek()[chat] ~= nil
+		if is_unsent and where.blocked:peek() then
+			notice:set({ tone = "danger", text = where.blocked:peek(), dismissable = true })
+			return
+		end
+		ui.batch(function()
+			draft:set("")
+			atoms:set({})
+			quotes:set({})
+		end)
+		notice:set(nil)
+		local chips = Shared.take_cargo_of(chat)
+		local pack = Carried.pack(chips, words, words)
+		local typed = Carried.settle(Invocations.encode(pack.typed), chips)
+		local prompt = Carried.text(typed, pack)
+		local queued = not is_unsent and running:peek()
+		local req: { [string]: any } = picks()
+		req.attachments = pack.attachments
+		req.appshots = Appshots.of_cargo(chips)
+		local function failed(err: any)
+			ui.batch(function()
+				ComposerAtoms.apply(draft, atoms, text, said_atoms)
+				quotes:set(said_quotes)
+			end)
+			Shared.restore_cargo_of(chat, chips)
+			local why = if type(err) == "table" and err.message then tostring(err.message) elseif type(err) == "string" then err else nil
+			notice:set({
+				tone = "danger",
+				text = if why == "too_large"
+					then locale.s("chat.lane_tab.file_too_large")
+					elseif is_unsent and why then why
+					else locale.s("chat.lane_tab.didnt_send"),
+				dismissable = true,
+			})
+		end
+		if queued then
+			req.session, req.text = chat, prompt
+			store.send(req :: any):after(function() end, failed)
+			return
+		end
+		local mid = store.new_id()
+		req.message_id = mid
+		local catalog = store.catalog:peek()
+		local from_h = T.session_harness(catalog, session:peek())
+		local to_h = req.harness or (if type(req.model) == "string" then string.match(req.model, "^([^/]+)/") else nil)
+		local sw = if not is_unsent then T.switch_row(catalog, from_h, to_h, mid) else nil
+		local sent: any = nil
+		T.send(function()
+			local here = view.messages:index_of("id", mid) ~= nil
+			if not here then
+				if sw and view.messages:len() > 0 then
+					local tail = view.messages:at(view.messages:len())
+					if (not tail or tail.role ~= "switch") and view.messages:index_of("id", sw.id) == nil then
+						view.messages:push(sw)
+					end
+				end
+				view.messages:push { id = mid, role = "user", text = typed, attachments = Carried.shown(pack), waiting = "sending" }
+			end
+		end, mid, name)
+		if is_unsent then
+			sent = lanes.send_first(chat, prompt, req, place())
+		else
+			req.session, req.text = chat, prompt
+			sent = store.send(req :: any)
+		end
+		sent:after(function() end, failed)
+	end
 	return ds.Composer {
 		dictation = dictation,
 		on_sizes = if dock_target
@@ -633,10 +722,6 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		value = draft,
 		atoms = atoms,
 		snap = if split then snap else nil,
-		aside = function(): number?
-			return Shared.pill_width_of("jump", name):get()
-		end,
-		on_pill_width = Shared.pill_teller("waiting", name),
 		cargo = carried,
 		on_remove_cargo = remove_carried,
 		cargo_chip = Carried.chip_spec,
@@ -679,7 +764,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 			return prefs.send_with:get()
 		end,
 		on_escape = function(): boolean
-			return store.escape_chat(chat, running:peek())
+			return store.escape_chat(chat, running:peek(), Draft.has_text(draft))
 		end,
 		disabled = function(): boolean
 			local s = session:get()
@@ -740,94 +825,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 				add.open()
 			end
 		end,
-		on_send = function(text: string)
-			if editing:peek() then
-				edits.finish("commit")
-				return
-			end
-			local command = if completions then completions.command_of(draft:peek()) else nil
-			if command then
-				ui.batch(function()
-					draft:set("")
-					atoms:set({})
-				end)
-				run_command(command)
-				return
-			end
-			local said_quotes = quotes:peek()
-			local said_atoms = ComposerAtoms.live(atoms)
-			local encoded = ComposerAtoms.encode(text, said_atoms)
-			local words = string.match(Quote.expand(encoded, Quote.kept(encoded, said_quotes)), "^%s*(.-)%s*$") or ""
-			if words == "" and #carried:peek() == 0 then
-				return
-			end
-			local is_unsent = lanes.unsent:peek()[chat] ~= nil
-			if is_unsent and where.blocked:peek() then
-				notice:set({ tone = "danger", text = where.blocked:peek(), dismissable = true })
-				return
-			end
-			ui.batch(function()
-				draft:set("")
-				atoms:set({})
-				quotes:set({})
-			end)
-			notice:set(nil)
-			local chips = Shared.take_cargo_of(chat)
-			local pack = Carried.pack(chips, words, words)
-			local typed = Carried.settle(Invocations.encode(pack.typed), chips)
-			local prompt = Carried.text(typed, pack)
-			local queued = not is_unsent and running:peek()
-			local req: { [string]: any } = picks()
-			req.attachments = pack.attachments
-			req.appshots = Appshots.of_cargo(chips)
-			local function failed(err: any)
-				ui.batch(function()
-					ComposerAtoms.apply(draft, atoms, text, said_atoms)
-					quotes:set(said_quotes)
-				end)
-				Shared.restore_cargo_of(chat, chips)
-				local why = if type(err) == "table" and err.message then tostring(err.message) elseif type(err) == "string" then err else nil
-				notice:set({
-					tone = "danger",
-					text = if why == "too_large"
-						then locale.s("chat.lane_tab.file_too_large")
-						elseif is_unsent and why then why
-						else locale.s("chat.lane_tab.didnt_send"),
-					dismissable = true,
-				})
-			end
-			if queued then
-				req.session, req.text = chat, prompt
-				store.send(req :: any):after(function() end, failed)
-				return
-			end
-			local mid = store.new_id()
-			req.message_id = mid
-			local catalog = store.catalog:peek()
-			local from_h = T.session_harness(catalog, session:peek())
-			local to_h = req.harness or (if type(req.model) == "string" then string.match(req.model, "^([^/]+)/") else nil)
-			local sw = if not is_unsent then T.switch_row(catalog, from_h, to_h, mid) else nil
-			local sent: any = nil
-			T.send(function()
-				local here = view.messages:index_of("id", mid) ~= nil
-				if not here then
-					if sw and view.messages:len() > 0 then
-						local tail = view.messages:at(view.messages:len())
-						if (not tail or tail.role ~= "switch") and view.messages:index_of("id", sw.id) == nil then
-							view.messages:push(sw)
-						end
-					end
-					view.messages:push { id = mid, role = "user", text = typed, attachments = Carried.shown(pack), waiting = "sending" }
-				end
-			end, mid, name)
-			if is_unsent then
-				sent = lanes.send_first(chat, prompt, req, place())
-			else
-				req.session, req.text = chat, prompt
-				sent = store.send(req :: any)
-			end
-			sent:after(function() end, failed)
-		end,
+		on_send = send,
 		on_stop = function()
 			store.interrupt(chat)
 		end,
@@ -844,9 +842,13 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		on_close_question = asks.on_close_question,
 		on_back = asks.on_back,
 		approval = asks.approval,
-		can_always = asks.can_always,
 		on_approve = asks.on_approve,
 		on_deny = asks.on_deny,
+		on_instead = function(text: string)
+			asks.instead(function()
+				send(text)
+			end)
+		end,
 		queue = asks.queue,
 		can_steer = function(): boolean
 			local s = session:get()
@@ -1063,26 +1065,46 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 		Shared.attach_quote(q, chat)
 		focus:add(1)
 	end
+	local function chat_session(): any
+		return view.session:get()
+	end
+	local ask = if tab.kind == "subagent"
+		then nil
+		else Asks.view({
+			id = function(): string?
+				return chat
+			end,
+			session = chat_session,
+			chosen = ui.state(`chat_lane_chosen_{chat}`, {} :: { [string]: boolean }),
+			asked = ui.state(`chat_split_asked_{chat}`, nil :: any),
+		}, if split then ui.state(`chat_split_draft_{chat}`, "") else draft)
+	local whole = TurnActions.bind {
+		id = function(): string?
+			return chat
+		end,
+		session = chat_session,
+		messages = messages,
+		home = home_session,
+		name = `lane.{slot}`,
+	}
+	-- A subagent's transcript is only read: nothing in it acts.
+	local turn = if tab.kind == "subagent" then { more = nil } else whole
 	local function make_transcript(): Node
 		return T.Transcript {
 		name = `lane.{slot}`,
 		measure = function(): number
-			return prefs.conversation_width:get() + (if split then 24 else 0)
+			return prefs.conversation_width:get()
 		end,
-		side = if split then 20 else nil,
+		side = Dock.SIDE,
 		fade_lead = if split then 12 else nil,
+		ask = if tab.kind == "subagent" then nil else ask,
+		turn = turn,
 		messages = messages,
 		draft = reply,
 		offset = offset,
 		keep = anchor,
 		foot = if tab.kind == "subagent" then nil else room.foot,
 		foot_target = if tab.kind == "subagent" then nil else room.foot_target,
-		beside = if tab.kind == "subagent"
-			then nil
-			else function(): number?
-				return Shared.pill_width_of("waiting", if split and focused_now() then "window" else `lane.{slot}`):get()
-			end,
-		on_jump_width = Shared.pill_teller("jump", `lane.{slot}`),
 		compact = function(): boolean
 			return prefs.compact_transcript:get()
 		end,
@@ -1200,7 +1222,7 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 				body.on_key = function(e: any): boolean
 					if e.key == "Escape" and not e.shift and not e.cmd and not e.alt then
 						local s = view.session:peek()
-						return store.escape_chat(chat, s ~= nil and s.running == true)
+						return store.escape_chat(chat, s ~= nil and s.running == true, Draft.has_text(draft))
 					end
 					return false
 				end

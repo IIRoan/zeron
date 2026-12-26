@@ -127,30 +127,8 @@
     "working": {
       "label": "运行中",
       "sending": "正在发送…",
-      "word": "{word}…",
-      "words": {
-        "zeroning": "归零",
-        "thinking": "思考",
-        "pondering": "琢磨",
-        "scheming": "筹划",
-        "brewing": "酝酿",
-        "weaving": "编织",
-        "tinkering": "捣鼓",
-        "musing": "沉思",
-        "composing": "构思",
-        "sifting": "筛拣",
-        "untangling": "解结",
-        "distilling": "提炼",
-        "sketching": "勾勒",
-        "plotting": "谋划",
-        "riffing": "即兴发挥",
-        "combobulating": "奇思妙想",
-        "percolating": "灵感冒泡",
-        "marinating": "慢慢入味",
-        "noodling": "胡思妙想",
-        "puzzling": "破解谜题",
-        "conjuring": "施展魔法"
-      }
+      "waiting": "等待你回应",
+      "stop": "停止"
     },
     "badge": {
       "remove": "移除 {name}",
@@ -505,8 +483,8 @@
       "done": "已完成",
       "working": "进行中",
       "asleep": "已休眠",
-      "needs_you": "需要你处理",
-      "archive_working": "请先停止：其代理仍在运行"
+      "archive_working": "请先停止：其代理仍在运行",
+      "needs_you": "需要你处理"
     },
     "git": {
       "pull_request": "拉取请求",
@@ -672,7 +650,12 @@
         "capacity": "容量 {n} tokens",
         "waiting": "正在等待上下文用量",
         "unreported": "此智能体尚未报告上下文用量"
-      }
+      },
+      "deny_and_send": "拒绝并发送",
+      "queue_hint": "加入队列，本轮结束后发送",
+      "after_answer": "回答后可继续附加和听写",
+      "editing_queued": "正在编辑队列中的第 {n} 条消息",
+      "save_queued": "保存"
     },
     "markdown": {
       "fit_content": "适合内容",
@@ -727,14 +710,15 @@
         "web": "{n, plural, =1 {搜索了网页} other {搜索了 # 次网页}}",
         "todo": "{n, plural, =1 {更新了计划} other {更新了 # 次计划}}",
         "agent": "{n, plural, other {运行了 # 个子智能体}}",
-        "workflow": "{n, plural, other {运行了 # 个工作流}}"
+        "workflow": "{n, plural, other {运行了 # 个工作流}}",
+        "used": "{n, plural, other {使用了 # 个工具}}"
       },
       "failed": "{n} 个失败",
       "show_fewer_lines": "显示更少行",
       "show_all_lines": "显示全部 {n} 行",
       "open_subagent": "打开子智能体 {title}",
       "subagent": "子智能体",
-      "worked_for": "运行了 {secs} 秒 · {summary}",
+      "worked_for": "工作了 {time}",
       "review": {
         "reviewing": "审查中…",
         "approved": "已自动批准",
@@ -745,13 +729,42 @@
         "denied_hint": "智能体的审查拦截了此操作，它没有执行。",
         "timed-out_hint": "智能体的审查未能及时做出判断，此操作没有执行。",
         "risk": "风险：{risk}"
+      },
+      "working": "工作中",
+      "worked": "已完成",
+      "thinking": "思考中",
+      "thought": "思考过程",
+      "thought_for": "思考了 {time}",
+      "not_run": "未运行",
+      "exit": "退出码 {code}",
+      "in_place": "在 {place} 中",
+      "read_files": "{n, plural, other {读取了 # 个文件}}",
+      "going": {
+        "exec": "正在运行",
+        "used": "正在使用",
+        "read": "正在读取",
+        "edit": "正在编辑",
+        "write": "正在写入",
+        "search": "正在搜索",
+        "glob": "正在列出",
+        "web": "正在获取",
+        "web_search": "正在搜索网页",
+        "todo": "正在更新计划",
+        "agent": "正在运行子智能体"
+      },
+      "asked": {
+        "allowed": "已允许",
+        "approved": "已批准",
+        "denied": "已拒绝",
+        "answered": "已回答",
+        "skipped": "已跳过"
       }
     },
     "transcript": {
       "copy_message": "拷贝消息",
       "switched": "已从 {from} 切换到 {to}",
       "message_from": "消息来自",
-      "not_delivered": "未送达——重新发送",
+      "not_delivered": "未送达",
       "reply": "回复",
       "you": "你",
       "agent": "智能体",
@@ -783,7 +796,10 @@
         "asks": "有问题",
         "failed": "失败",
         "untitled": "子代理"
-      }
+      },
+      "send_again": "重新发送",
+      "forked_here": "在此处分叉",
+      "forked_from": "在此处从“{title}”分叉"
     },
     "user_message": {
       "open_named": "打开 {name}",
@@ -836,7 +852,19 @@
       "approval": "批准",
       "close": "关闭而不回答",
       "close_esc": "关闭而不回答 · Esc",
-      "multi": "选择一个或多个选项。"
+      "multi": "选择一个或多个选项。",
+      "plan_ready": "计划已就绪",
+      "needs_you": "需要你",
+      "approve": "批准",
+      "approve_plan": "批准计划",
+      "keep_planning": "继续规划",
+      "always_allow": "始终允许 {scope}",
+      "page": "第 {page} 页，共 {pages} 页",
+      "picked": "已选 {n} 项",
+      "instead": "或者输入你想让它做什么。发送会拒绝此操作并转达你的话。",
+      "instead_plan": "或者输入要修改的内容。发送会继续规划并转达你的话。",
+      "own_words": "或者在输入框中写下你自己的回答。",
+      "own_words_multi": "选择一项或多项，或在输入框中写下你自己的回答。"
     },
     "composer_cargo": {
       "remove": "移除 {name}",
@@ -877,9 +905,9 @@
       "stop_named": "停止 {name}",
       "stop": "停止",
       "all_done": "全部完成",
-      "dismiss_todos": "关闭待办事项列表",
+      "dismiss_todos": "关闭计划",
       "dismiss": "关闭",
-      "todo": "待办事项",
+      "todo": "计划",
       "nothing_running": "没有运行中的项目",
       "more_running": "另外 {n} 项",
       "stop_all": "全部停止",
@@ -1162,39 +1190,51 @@
       "failed": "失败",
       "stopped": "已停止"
     },
-    "tab_strip": {
-      "actions": "标签页操作",
-      "close": "关闭标签页",
-      "more": "另外 {n} 个",
-      "more_label": "所有标签页",
-      "filter": "筛选标签页",
-      "none": "没有匹配的标签页",
-      "hidden": "未显示",
-      "shown": "已显示",
-      "closed": "最近关闭",
-      "dot": {
-        "unsaved": "未保存的更改",
-        "failed": "失败",
-        "running": "运行中",
-        "waiting": "需要你处理"
-      }
+    "turn": {
+      "files": "{n, plural, other {# 个文件}}",
+      "changed": "{n, plural, other {更改了 # 个文件}}，新增 {added} 行，删除 {removed} 行",
+      "review": "查看更改",
+      "stopped": "已中断",
+      "again": "重试",
+      "fork": "从这里分叉",
+      "limit": "已达到用量上限",
+      "resets": "{at} 重置",
+      "failed": "智能体因错误而停止",
+      "other_account": "使用其他账户"
     },
     "where": {
-      "setup": "准备",
-      "from": "起点",
-      "edit_setup": "编辑准备步骤",
-      "existing": "现有工作树",
-      "renamed": "首次回复后将根据对话标题重命名。输入名称即可保留。",
-      "search": "搜索工作树…",
-      "edit": "编辑",
-      "needs_git": "工作树需要 Git。对话将在项目文件夹中进行。",
-      "main": "主检出",
       "new_hint": "隔离副本",
-      "from_branch": "基于 {branch}",
-      "another_name": "换一个名称",
-      "folder": "文件夹",
+      "renamed": "首次回复后将根据对话标题重命名。输入名称即可保留。",
       "new": "新建工作树",
-      "name": "名称"
+      "from": "起点",
+      "from_branch": "基于 {branch}",
+      "edit_setup": "编辑准备步骤",
+      "another_name": "换一个名称",
+      "edit": "编辑",
+      "folder": "文件夹",
+      "needs_git": "工作树需要 Git。对话将在项目文件夹中进行。",
+      "setup": "准备",
+      "existing": "现有工作树",
+      "name": "名称",
+      "search": "搜索工作树…",
+      "main": "主检出"
+    },
+    "tab_strip": {
+      "dot": {
+        "waiting": "需要你处理",
+        "running": "运行中",
+        "failed": "失败",
+        "unsaved": "未保存的更改"
+      },
+      "none": "没有匹配的标签页",
+      "shown": "已显示",
+      "closed": "最近关闭",
+      "more_label": "所有标签页",
+      "close": "关闭标签页",
+      "more": "另外 {n} 个",
+      "actions": "标签页操作",
+      "hidden": "未显示",
+      "filter": "筛选标签页"
     }
   },
   "settings": {
@@ -2873,8 +2913,8 @@
       "show_details": "显示会话详情",
       "panel": "面板",
       "panel_tooltip": "面板  {key}",
-      "search": "搜索或运行命令",
-      "list": "对话列表"
+      "list": "对话列表",
+      "search": "搜索或运行命令"
     },
     "page": {
       "plugin": "插件",
@@ -2908,19 +2948,19 @@
         "shell_reload_interface": "重新加载界面",
         "shell_dictate": "按住听写",
         "shell_focus_composer": "聚焦输入框",
-        "shell_find_in_files": "在文件中查找",
-        "shell_source_control": "源代码管理",
-        "shell_services": "项目服务",
-        "last_tab": "最后一个标签页",
-        "shell_new_tab": "新建标签页",
-        "shell_reopen_tab": "重新打开已关闭的标签页",
-        "shell_split_right": "向右拆分",
-        "shell_next_side": "下一个拆分窗格",
-        "shell_previous_side": "上一个拆分窗格",
         "shell_next_level": "切换焦点：页面、面板或终端栏",
+        "shell_reopen_tab": "重新打开已关闭的标签页",
+        "shell_source_control": "源代码管理",
+        "shell_find_in_files": "在文件中查找",
+        "last_tab": "最后一个标签页",
+        "shell_split_right": "向右拆分",
         "shell_previous_level": "反向切换焦点：页面、面板或终端栏",
-        "shell_next_chat": "列表中的下一个对话",
-        "shell_previous_chat": "列表中的上一个对话"
+        "shell_services": "项目服务",
+        "shell_new_tab": "新建标签页",
+        "shell_previous_chat": "列表中的上一个对话",
+        "shell_previous_side": "上一个拆分窗格",
+        "shell_next_side": "下一个拆分窗格",
+        "shell_next_chat": "列表中的下一个对话"
       },
       "group": {
         "sessions": "会话",
@@ -3095,49 +3135,49 @@
       "stop_delegated": "停止子代理",
       "stop_delegated_failed": "无法停止子代理"
     },
-    "chat_notice": {
-      "done": "{title}已完成",
-      "request": "{title}需要你处理",
-      "attention": "{title}失败了"
-    },
     "rail": {
-      "label": "工具",
-      "explorer": "资源管理器",
-      "find": "在文件中查找",
       "source_control": "源代码管理",
-      "review": "PR 审查",
-      "browser": "浏览器",
-      "services": "项目服务",
-      "sandbox": "沙盒",
       "vm": "Windows 虚拟机",
-      "terminal": "Shell 终端",
       "needs": {
         "checkout": "打开一个对话以使用其检出目录",
+        "vm": "打开一个对话以查看其项目的 Windows 虚拟机",
         "search": "打开一个对话以搜索其检出目录",
         "browse": "打开一个对话以在旁边浏览",
-        "sandbox": "打开一个对话以查看其项目的沙盒",
-        "vm": "打开一个对话以查看其项目的 Windows 虚拟机"
-      }
+        "sandbox": "打开一个对话以查看其项目的沙盒"
+      },
+      "browser": "浏览器",
+      "review": "PR 审查",
+      "explorer": "资源管理器",
+      "find": "在文件中查找",
+      "services": "项目服务",
+      "sandbox": "沙盒",
+      "terminal": "Shell 终端",
+      "label": "工具"
     },
-    "header": {
-      "project": "项目：{name}",
-      "worktree": "工作树",
-      "worktree_tip": "在自己的工作树中运行：{path}",
-      "branch_tip": "在此分支上打开源代码管理",
-      "model_tip": "选择模型",
-      "more": "对话操作",
-      "page_more": "页面操作"
+    "chat_notice": {
+      "request": "{title}需要你处理",
+      "done": "{title}已完成",
+      "attention": "{title}失败了"
     },
     "tabs": {
+      "new_chat": "新建对话",
+      "split_right": "向右拆分",
+      "split": "{n} 个并排对话",
+      "show_in_list": "在对话列表中显示",
       "label": "打开的对话",
+      "unpin": "取消固定标签页",
       "keep": "保持打开",
       "pin": "固定标签页",
-      "unpin": "取消固定标签页",
-      "split_right": "向右拆分",
-      "show_in_list": "在对话列表中显示",
-      "new_chat": "新建对话",
-      "split": "{n} 个并排对话",
       "pick": "选择要放在右侧的对话…"
+    },
+    "header": {
+      "model_tip": "选择模型",
+      "worktree_tip": "在自己的工作树中运行：{path}",
+      "page_more": "页面操作",
+      "branch_tip": "在此分支上打开源代码管理",
+      "worktree": "工作树",
+      "more": "对话操作",
+      "project": "项目：{name}"
     }
   },
   "onboarding": {
@@ -3300,7 +3340,8 @@
       "need_conversation": "开始对话后才能创建侧边对话。",
       "new_side_chat": "新建侧边对话",
       "side_chat": "侧边对话",
-      "couldnt_create": "无法创建侧边对话。"
+      "couldnt_create": "无法创建侧边对话。",
+      "fork": "分叉"
     },
     "zeron_commands": {
       "model": "Zeron：选择智能体、模型和推理强度",
@@ -3371,14 +3412,14 @@
         "cloud_needs_project": "Cloud 对话需要在项目中运行。请选择 Cloud 可以打开的项目。"
       },
       "checkout": {
-        "taken": "该名称已被占用，或不能用作文件夹名。",
-        "on_top": "{n, plural, other {有 # 处未提交的更改，此对话将在其基础上工作。}}",
-        "no_setup": "无需准备",
-        "clean": "无更改",
         "chats": "{n, plural, other {# 个对话}}",
+        "clean": "无更改",
+        "no_setup": "无需准备",
+        "taken": "该名称已被占用，或不能用作文件夹名。",
         "shared": "{n, plural, other {有 # 个对话在此工作。同时工作的智能体可能会覆盖彼此的修改。}}",
+        "left_behind": "{n, plural, other {不包含 {name} 中 # 处未提交的更改。}}",
         "changed": "{n} 处更改",
-        "left_behind": "{n, plural, other {不包含 {name} 中 # 处未提交的更改。}}"
+        "on_top": "{n, plural, other {有 # 处未提交的更改，此对话将在其基础上工作。}}"
       }
     },
     "composer": {
@@ -3532,6 +3573,10 @@
       "other": "其他",
       "failed": "无法回复该子代理",
       "stop_failed": "无法停止该子代理"
+    },
+    "turn": {
+      "new_side_chat": "新建侧边对话",
+      "fork_whole": "分叉整个对话"
     }
   },
   "panel": {
@@ -3547,13 +3592,13 @@
       "close_left": "关闭左侧标签页",
       "close_right": "关闭右侧标签页",
       "unsaved": "未保存的更改",
-      "reopen": "重新打开已关闭的标签页",
-      "rename": "重命名标签页",
       "name": "名称",
-      "to_dock": "移到终端栏",
-      "to_panel": "移到面板",
+      "rename_save": "重命名",
+      "reopen": "重新打开已关闭的标签页",
       "restart": "重新启动",
-      "rename_save": "重命名"
+      "to_panel": "移到面板",
+      "rename": "重命名标签页",
+      "to_dock": "移到终端栏"
     },
     "strip": {
       "label": "面板标签页",
@@ -3753,13 +3798,13 @@
       "open_now": "已打开"
     },
     "dock": {
-      "label": "终端",
       "new": "新建终端",
-      "hide": "隐藏终端栏",
-      "maximise": "最大化终端栏",
       "restore": "还原终端栏",
+      "maximise": "最大化终端栏",
+      "resize": "调整终端栏大小",
+      "hide": "隐藏终端栏",
       "empty": "没有打开的终端",
-      "resize": "调整终端栏大小"
+      "label": "终端"
     }
   },
   "files": {

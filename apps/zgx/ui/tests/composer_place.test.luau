@@ -69,17 +69,17 @@ test("composer place: short of room the branch gives way first, then the project
 	local branch_wide = width(app, "#composer-place-branch")
 	expect(project_wide).to_be(140)
 	expect(branch_wide).to_be(180)
-	app:set_state("test_place_w", 440)
+	app:set_state("test_place_w", 340)
 	rested(app)
 	expect(width(app, "#composer-place-project")).to_be(project_wide)
 	local b = width(app, "#composer-place-branch")
 	expect(b < branch_wide and b > 36).to_be(true)
-	app:set_state("test_place_w", 360)
+	app:set_state("test_place_w", 250)
 	rested(app)
 	expect(width(app, "#composer-place-branch")).to_be(36)
 	local p = width(app, "#composer-place-project")
 	expect(p < project_wide and p >= 44).to_be(true)
-	app:set_state("test_place_w", 270)
+	app:set_state("test_place_w", 170)
 	rested(app)
 	expect(showing(app, "#composer-place-project")).to_be(false)
 	expect(app:has("#composer-place-lead >> .place-lead-worktree")).to_be(true)
@@ -136,8 +136,7 @@ test("composer place: the footer's chips are one height, the ring one of them", 
 	expect(place).to_be(24)
 	expect(model).to_be(24)
 	expect(ring).to_be(24)
-	local w = box("#composer-context")
-	expect(w).to_be(24)
+	expect(app:has('#composer-context >> "41%"')).to_be(true)
 end)
 
 test("composer place: the context card is framed once, its layer hugging it", function()
@@ -158,7 +157,7 @@ test("composer place: the context card is framed once, its layer hugging it", fu
 	expect(app:error()).to_be(nil)
 end)
 
-test("composer place: on the tray the chips keep the pill's inset, lined up with + and Send", function()
+test("composer place: the bar holds + Access and Send, the line under it the place and the ring", function()
 	local app = mounted()
 	rested(app)
 	local function box(sel: string): { number }
@@ -168,13 +167,11 @@ test("composer place: on the tray the chips keep the pill's inset, lined up with
 	end
 	local plus, send = box('role:button "Attach"'), box('role:button "Send message"')
 	local access, ring = box('role:button "Access"'), box("#composer-context")
-	expect(access[2] - (plus[2] + plus[4])).to_be(18)
-	expect(access[1]).to_be(plus[1])
+	-- The bar's controls share a middle; where it runs is the line under.
+	expect(access[2] + access[4] / 2).to_be(plus[2] + plus[4] / 2)
+	expect(access[1]).to_be(plus[1] + plus[3] + 4)
 	expect(ring[1] + ring[3]).to_be(send[1] + send[3])
-	app:set_state("test_place_art", false)
-	rested(app)
-	access, plus = box('role:button "Access"'), box('role:button "Attach"')
-	expect(access[2] - (plus[2] + plus[4])).to_be(20)
+	expect(ring[2] > plus[2] + plus[4]).to_be(true)
 	expect(app:error()).to_be(nil)
 end)
 
@@ -209,7 +206,7 @@ test("composer footer: short of room the effort goes first, the model's name las
 	app:frames(60)
 	expect(chip_text(app, "Model")).to_contain("High")
 	local effort_gone, access_folded = nil :: number?, nil :: number?
-	for w = 600, 360, -4 do
+	for w = 600, 240, -4 do
 		app:resize(w, 500)
 		app:frames(10)
 		if not effort_gone and not chip_text(app, "Model"):find("High", 1, true) then
@@ -234,12 +231,11 @@ test("composer footer: the model's name goes only after everything else has fold
 	app:set_state("test_place_w", 800)
 	rested(app)
 	expect(chip_text(app, "Model")).to_contain("Opus")
-	app:set_state("test_place_w", 260)
+	app:set_state("test_place_w", 200)
 	rested(app)
 	expect(chip_text(app, "Access")).to_be("")
-	expect(chip_text(app, "Branch")).to_be("")
 	expect(chip_text(app, "Model")).to_contain("Opus")
-	app:set_state("test_place_w", 180)
+	app:set_state("test_place_w", 150)
 	rested(app)
 	expect(chip_text(app, "Model")).to_be("")
 	expect(width(app, 'role:button "Model"')).to_be(24)

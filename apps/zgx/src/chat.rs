@@ -6119,6 +6119,8 @@ pub(crate) fn message(entry: &Json, model: Option<&str>) -> Option<Value> {
                 ("attachments", crate::appshots::tag_attachments(carried_value(&paths, &quotes, &picks, &comments, &chats), &shots)),
                 ("at", stamp(created as i64).map_or(Value::Nil, |at| Value::from(at.as_str()))),
                 ("copy", copy_value(&words)),
+                // Its words with what it carried, to send it again.
+                ("sent", if words == body { Value::Nil } else { Value::from(body) }),
                 ("sender", sender),
             ]))
         }
@@ -6157,6 +6159,12 @@ pub(crate) fn message(entry: &Json, model: Option<&str>) -> Option<Value> {
             if let Some(ms) = entry["durationMs"].as_f64() {
                 fields.push(("worked", Value::Num((ms / 1000.).round().max(1.))));
             }
+            if entry["status"].as_str() == Some("aborted") {
+                fields.push(("stopped", Value::Bool(true)));
+            }
+            if !streaming && let Some(changed) = changed_value(entry) {
+                fields.push(("changed", changed));
+            }
             if (COMPACT_SHOWN.get() || (COMPACT_ANYWAY.get() && !streaming))
                 && let Some(compact) = compact_blocks(entry)
             {
@@ -6165,10 +6173,18 @@ pub(crate) fn message(entry: &Json, model: Option<&str>) -> Option<Value> {
             Some(Value::record(fields))
         }
         "system" => {
-            let part = entry["parts"]
-                .as_array()
-                .into_iter()
-                .flatten()
+            let parts = || entry["parts"].as_array().into_iter().flatten();
+            if let Some(fork) = parts().find(|p| p["kind"].as_str() == Some("fork")) {
+                let made = entry["createdAt"].as_f64().unwrap_or(0.) / 1000.;
+                return Some(Value::record([
+                    ("id", Value::from(id)),
+                    ("role", Value::from("fork")),
+                    ("text", Value::from("")),
+                    ("title", Value::from(single_line(fork["sourceTitle"].as_str().unwrap_or_default()).as_str())),
+                    ("at", stamp(made as i64).map_or(Value::Nil, |at| Value::from(at.as_str()))),
+                ]));
+            }
+            let part = parts()
                 .find(|p| p["kind"].as_str() == Some("switch"))?;
             let side = |name: &str, harness: &str| {
                 let mark = part[harness].as_str().and_then(switch_mark);
@@ -6191,6 +6207,28 @@ pub(crate) fn message(entry: &Json, model: Option<&str>) -> Option<Value> {
         }
         _ => None,
     }
+}
+
+/// The files a reply's steps edited, each once, and their lines.
+fn changed_value(entry: &Json) -> Option<Value> {
+    let stats = || {
+        entry["parts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|p| p["isError"].as_bool() != Some(true))
+            .flat_map(|p| p["diffStats"].as_array().into_iter().flatten())
+    };
+    let files: std::collections::HashSet<&str> = stats().filter_map(|s| s["path"].as_str()).collect();
+    if files.is_empty() {
+        return None;
+    }
+    let sum = |key: &str| stats().filter_map(|s| s[key].as_f64()).sum::<f64>();
+    Some(Value::record([
+        ("files", Value::Num(files.len() as f64)),
+        ("added", Value::Num(sum("additions"))),
+        ("removed", Value::Num(sum("deletions"))),
+    ]))
 }
 
 fn switch_mark(harness: &str) -> Option<String> {
@@ -6279,8 +6317,61 @@ fn delegated_block(parts: &mut Vec<&Json>) -> Option<Value> {
     ]))
 }
 
+fn error_block(part: &Json) -> Value {
+    Value::record([
+        ("id", Value::from(part["id"].as_str().unwrap_or_default())),
+        ("kind", Value::from("error")),
+        ("text", Value::from(part["message"].as_str().unwrap_or_default().trim())),
+    ])
+}
+
+/// The step an ask is about: the last one before it still waiting, or among
+/// those the one whose command it quotes.
+fn asking_step<'a>(before: &[&'a Json], ask: &Json) -> Option<&'a Json> {
+    let questions = ask["questions"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let command = is_approval(questions)
+        .then(|| approval_parts(questions[0]["question"].as_str().unwrap_or_default(), questions[0]["note"].as_str()).0)
+        .flatten();
+    let steps = || before.iter().rev().take_while(|p| p["kind"].as_str() != Some("text")).filter(|p| p["kind"].as_str() == Some("tool"));
+    command
+        .and_then(|c| steps().find(|p| p["call"]["command"].as_str().is_some_and(|whole| whole.trim() == c)))
+        .or_else(|| steps().next())
+        .copied()
+}
+
+/// What came of each ask, by the step it was about: a tag, and the words of
+/// an answer.
+fn answered_asks<'a>(parts: &[&'a Json]) -> Vec<(&'a str, &'static str, String)> {
+    parts
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p["kind"].as_str() == Some("input") && p["resolved"].as_bool() == Some(true))
+        .filter_map(|(at, ask)| {
+            let step = asking_step(&parts[..at], ask)?["id"].as_str()?;
+            let labels: Vec<&str> =
+                ask["answers"].as_array().into_iter().flatten().flat_map(|a| a["labels"].as_array().into_iter().flatten()).filter_map(Json::as_str).collect();
+            let questions = ask["questions"].as_array().map(Vec::as_slice).unwrap_or_default();
+            if !is_approval(questions) {
+                return Some((step, if labels.is_empty() { "skipped" } else { "answered" }, labels.join(" · ")));
+            }
+            let yes = labels.iter().any(|l| l.eq_ignore_ascii_case("yes"));
+            let tag = match (yes, asks_for_plan(questions)) {
+                (true, true) => "approved",
+                (true, false) => "allowed",
+                (false, _) => "denied",
+            };
+            Some((step, tag, String::new()))
+        })
+        .collect()
+}
+
+fn asks_for_plan(questions: &[Json]) -> bool {
+    questions.first().is_some_and(|q| q["header"].as_str() == Some("Approve plan"))
+}
+
 fn blocks_of(parts: &[&Json], streaming: bool) -> Value {
     let last_ix = parts.len().saturating_sub(1);
+    let asked = answered_asks(parts);
     let mut out: Vec<Value> = Vec::new();
     let mut group: Vec<&Json> = Vec::new();
     let mut group_last = 0usize;
@@ -6293,7 +6384,14 @@ fn blocks_of(parts: &[&Json], streaming: bool) -> Value {
         let tools: Vec<Value> = group
             .iter()
             .enumerate()
-            .filter_map(|(i, p)| tool_live(p, live && i + 1 == group.len()))
+            .filter_map(|(i, p)| {
+                let row = tool_live(p, live && i + 1 == group.len())?;
+                let id = p["id"].as_str().unwrap_or_default();
+                Some(match asked.iter().find(|(tool, ..)| *tool == id) {
+                    Some((_, tag, said)) => with_fields(row, [("asked", Value::from(*tag)), ("said", Value::from(said.as_str()))]),
+                    None => row,
+                })
+            })
             .collect();
         out.push(Value::record([
             ("id", Value::from(format!("g:{first}").as_str())),
@@ -6358,9 +6456,12 @@ fn blocks_of(parts: &[&Json], streaming: bool) -> Value {
                     out.push(visual_block(part));
                     continue;
                 }
+                if kind == Some("error") {
+                    out.push(error_block(part));
+                    continue;
+                }
                 let words = match kind {
                     Some("text") => part["text"].as_str().unwrap_or_default().to_owned(),
-                    Some("error") => format!("> {}", part["message"].as_str().unwrap_or_default()),
                     _ => continue,
                 };
                 if words.trim().is_empty() {
@@ -6409,7 +6510,7 @@ fn compact_blocks(entry: &Json) -> Option<Value> {
         return None;
     }
     let work_parts: Vec<&Json> =
-        parts.iter().enumerate().filter(|(ix, p)| is_work(*ix, p)).map(|(_, p)| p).collect();
+        parts.iter().enumerate().filter(|(ix, p)| is_work(*ix, p) || p["kind"].as_str() == Some("input")).map(|(_, p)| p).collect();
     let worked = (!streaming)
         .then(|| entry["durationMs"].as_f64())
         .flatten()
@@ -6448,7 +6549,10 @@ fn compact_blocks(entry: &Json) -> Option<Value> {
         }
         let words = match part["kind"].as_str() {
             Some("text") => part["text"].as_str().unwrap_or_default().to_owned(),
-            Some("error") => format!("> {}", part["message"].as_str().unwrap_or_default()),
+            Some("error") => {
+                out.push(error_block(part));
+                continue;
+            }
             Some("visual") => {
                 out.push(visual_block(part));
                 continue;
@@ -7218,9 +7322,10 @@ fn approval_parts<'a>(words: &'a str, note: Option<&str>) -> (Option<&'a str>, O
     (command, Some(detail))
 }
 
-fn ask_value(part: &Json, answered: usize) -> Option<Value> {
+fn ask_value(part: &Json, answered: usize, step: Option<&Json>) -> Option<Value> {
     let request = part["requestId"].as_str()?;
     let questions = part["questions"].as_array()?;
+    let tool = step.and_then(|p| p["id"].as_str()).map_or(Value::Nil, Value::from);
     if is_approval(questions) {
         let q = &questions[0];
         let words = q["question"].as_str().unwrap_or_default();
@@ -7237,8 +7342,14 @@ fn ask_value(part: &Json, answered: usize) -> Option<Value> {
         if let Some(d) = detail {
             fields.push(("detail", Value::from(d.as_str())));
         }
+        if asks_for_plan(questions)
+            && let Some(plan) = step.and_then(|p| p["call"]["input"]["plan"].as_str())
+        {
+            fields.push(("plan", Value::from(plan)));
+        }
         return Some(Value::record([
             ("request", Value::from(request)),
+            ("tool", tool),
             ("kind", Value::from("approval")),
             ("approval", Value::record(fields)),
         ]));
@@ -7264,6 +7375,7 @@ fn ask_value(part: &Json, answered: usize) -> Option<Value> {
     }
     Some(Value::record([
         ("request", Value::from(request)),
+        ("tool", tool),
         ("kind", Value::from("question")),
         ("question", Value::record(question)),
     ]))
@@ -7305,7 +7417,14 @@ fn session_value(chats: &Chats, open: &Open, offline: bool) -> Value {
     let fast = fast_in(&config["modelOptions"]);
     let options = options_value(&config["modelOptions"]);
     let answered = if open.answering.is_some() { open.answers.len() } else { 0 };
-    let ask = asked(open.entries.iter().rev().filter_map(|e| e.json.as_ref())).and_then(|p| ask_value(p, answered)).unwrap_or(Value::Nil);
+    let newest = || open.entries.iter().rev().filter_map(|e| e.json.as_ref());
+    let ask = asked(newest())
+        .and_then(|ask| {
+            let reply = newest().find(|e| e["role"].as_str() == Some("assistant"))?;
+            let before: Vec<&Json> = reply["parts"].as_array()?.iter().take_while(|p| !std::ptr::eq(*p, ask)).collect();
+            ask_value(ask, answered, asking_step(&before, ask))
+        })
+        .unwrap_or(Value::Nil);
     let session = chats.sessions.borrow().get(&open.id).cloned().unwrap_or(Json::Null);
     let live = chats.running(&open.id);
     let tasks = background_tasks(&session);
@@ -9580,6 +9699,63 @@ mod tests {
         assert_eq!((words.as_str(), quotes.len()), ("", 1));
         let plain = "See: Selected from this conversation: is a header";
         assert_eq!(split_quotes(plain), (plain.to_owned(), Vec::new()));
+    }
+
+    #[test]
+    fn an_ask_is_told_by_its_step_then_leaves_a_tag_on_it() {
+        let step = |id: &str, call: Json| json!({ "id": id, "kind": "tool", "call": call, "resolved": true, "isError": false });
+        let bash = |id: &str, command: &str| step(id, json!({ "kind": "exec", "command": command }));
+        let ask = |header: &str, question: &str, options: Json, answers: Json| {
+            json!({ "id": "r", "kind": "input", "resolved": !answers.is_null(), "answers": answers,
+                "questions": [{ "id": "q", "header": header, "question": question, "options": options, "multiSelect": false }] })
+        };
+        let say = |labels: Json| json!([{ "questionId": "q", "labels": labels }]);
+        let yes_no = || json!(["Yes", "No"]);
+        let run = |answers| ask("Approve command", "Claude wants to run `bun add x`. Allow it?", yes_no(), answers);
+        let tag = |parts: Vec<Json>, id: &str| {
+            let parts: Vec<&Json> = parts.iter().collect();
+            let rows: Vec<Value> = blocks_of(&parts, false).list().iter().flat_map(|b| b.field("tools").map(Value::list).unwrap_or_default().to_vec()).collect();
+            let row = rows.into_iter().find(|t| t.field("id").map(text).as_deref() == Some(id)).expect("the step shows");
+            (row.field("asked").map(text), row.field("said").map(text))
+        };
+        let two = || vec![bash("a", "bun add x"), bash("b", "ls")];
+        let with = |last: Json| two().into_iter().chain([last]).collect::<Vec<_>>();
+        assert_eq!(tag(with(run(say(json!(["Yes"])))), "a").0.as_deref(), Some("allowed"), "the one whose command it quotes");
+        assert_eq!(tag(with(run(say(json!(["Yes"])))), "b").0, None);
+        assert_eq!(tag(with(run(say(json!(["No"])))), "a").0.as_deref(), Some("denied"));
+        assert_eq!(tag(with(run(Json::Null)), "a").0, None, "nothing yet while it's open");
+        let question = |answers| ask("Table", "Which?", json!(["Office", "Almanac"]), answers);
+        assert_eq!(tag(with(question(say(json!(["Office"])))), "b"), (Some("answered".into()), Some("Office".into())));
+        assert_eq!(tag(with(question(json!([]))), "b").0.as_deref(), Some("skipped"));
+
+        let plan = step("p", json!({ "kind": "unknown", "name": "ExitPlanMode", "input": { "plan": "1. Look" } }));
+        let approve = ask("Approve plan", "Claude wants to start. Allow it?", yes_no(), Json::Null);
+        let shown = ask_value(&{ let mut a = approve.clone(); a["requestId"] = json!("r"); a }, 0, Some(&plan)).expect("an ask");
+        assert_eq!(shown.field("tool").map(text).as_deref(), Some("p"));
+        assert_eq!(shown.field("approval").and_then(|a| a.field("plan")).map(text).as_deref(), Some("1. Look"));
+        assert_eq!(tag(vec![plan, ask("Approve plan", "…", yes_no(), say(json!(["Yes"])))], "p").0.as_deref(), Some("approved"));
+    }
+
+    #[test]
+    fn a_finished_reply_says_what_it_changed_and_an_error_is_a_block_of_its_own() {
+        let edit = |id: &str, path: &str, add: u64, del: u64, failed: bool| {
+            json!({ "id": id, "kind": "tool", "call": { "kind": "editFile", "path": path }, "resolved": true, "isError": failed,
+                "diffStats": [{ "path": path, "additions": add, "deletions": del }] })
+        };
+        let mut entry = json!({ "id": "m", "role": "assistant", "status": "complete", "createdAt": 1, "parts": [
+            edit("a", "/w/a.rs", 3, 1, false), edit("b", "/w/a.rs", 2, 0, false), edit("c", "/w/c.rs", 1, 4, false), edit("d", "/w/d.rs", 9, 9, true),
+            { "id": "e", "kind": "error", "message": "overloaded" },
+        ] });
+        let row = message(&entry, None).expect("a reply");
+        let changed = row.field("changed").expect("its changes");
+        let n = |key: &str| changed.field(key).and_then(Value::as_f64);
+        assert_eq!((n("files"), n("added"), n("removed")), (Some(2.), Some(6.), Some(5.)));
+        let last = row.field("blocks").unwrap().list().last().cloned().unwrap();
+        assert_eq!((last.field("kind").map(text).as_deref(), last.field("text").map(text).as_deref()), (Some("error"), Some("overloaded")));
+        entry["status"] = json!("streaming");
+        assert!(message(&entry, None).unwrap().field("changed").is_none(), "not until it's done");
+        entry["status"] = json!("aborted");
+        assert!(message(&entry, None).unwrap().field("stopped").is_some_and(Value::truthy));
     }
 
     #[test]

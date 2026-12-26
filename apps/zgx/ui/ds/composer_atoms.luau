@@ -90,11 +90,21 @@ local function ui_glyph_of(data: ChipData): string
 end
 
 local CHIP_PADDING = { 2, 7, 2.4 }
-local CHIP_RADIUS = 5
+local CHIP_RADIUS = 4
+
+-- A chip's inks as a reply shows it (ds/markdown): a file, a command, the rest.
+function M.inks(data: ChipData): (string, string)
+	if data.file_icon or data.kind == "file" then
+		return "$accent", "$zeron.tone.accent.wash"
+	elseif data.kind == "command" or data.kind == "skill" then
+		return "$zeron.composer.token.action", "$hover"
+	end
+	return "$text.primary", "$zeron.selected.flat.bg"
+end
 
 function M.style_of(data: ChipData): { [string]: any }
 	local is_action = data.kind == "command" or data.kind == "skill"
-	local color = if is_action then "$zeron.composer.token.action" else "$text.primary"
+	local color, bg = M.inks(data)
 	local icon: { [string]: any }
 	if data.file_icon or data.kind == "file" then
 		local fname = data.file_icon or data.label
@@ -118,7 +128,7 @@ function M.style_of(data: ChipData): { [string]: any }
 		}
 	end
 	return {
-		bg = "$zeron.chip.bg",
+		bg = bg,
 		color = color,
 		padding = CHIP_PADDING,
 		radius = CHIP_RADIUS,
@@ -145,7 +155,7 @@ end
 function M.chip_preview(data: ChipData?): Node
 	local d: ChipData = data or { kind = "attachment", label = "Item" }
 	local is_action = d.kind == "command" or d.kind == "skill"
-	local ink = if is_action then "$zeron.composer.token.action" else "$text.primary"
+	local ink, bg = M.inks(d)
 	local lead: Node
 	if d.file_icon or d.kind == "file" then
 		lead = FileIcon { name = d.file_icon or d.label, dir = d.dir == true, size = 13 }
@@ -162,8 +172,8 @@ function M.chip_preview(data: ChipData?): Node
 		pr = ui.raw(7, "inline chip drag preview right inset"),
 		gap = ui.raw(2, "inline chip drag preview icon gap"),
 		items = "center",
-		rounded = ui.raw(5, "inline chip drag preview corner"),
-		bg = "$zeron.chip.bg",
+		rounded = "$radius.sm",
+		bg = bg,
 		border = 1,
 		border_color = "$zeron.composer.edge",
 		shadow = "$zeron.composer.shadow",

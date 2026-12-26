@@ -116,6 +116,9 @@ zeron.place {
 	end,
 }
 
+-- Source control: under its commit line, the branch's pull request.
+zeron.place { at = "slot:zeron-git.branch", after = require("./pr_row").new(zeron, Auth, review) }
+
 -- A chat's menu: its pull request, full screen.
 zeron.menu {
 	kind = "session",

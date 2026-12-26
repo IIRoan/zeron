@@ -3882,6 +3882,10 @@ impl RpcService for EngineRpc {
                     source_chat_id: String,
                     #[serde(default)]
                     parent_chat_id: Option<String>,
+                    /// The reply the copy ends with; the newest finished one
+                    /// when it isn't named.
+                    #[serde(default)]
+                    through_message_id: Option<String>,
                 }
                 let p: ForkParams = parse_params(params)?;
                 let parent_chat_id = p
@@ -3920,6 +3924,7 @@ impl RpcService for EngineRpc {
                     .rposition(|entry| {
                         entry.role == zeron_doc::MessageRole::Assistant
                             && entry.status == Some(zeron_doc::MessageStatus::Complete)
+                            && p.through_message_id.as_ref().is_none_or(|id| *id == entry.id)
                     })
                     .ok_or_else(|| {
                         RpcError::Failed(

@@ -4,6 +4,7 @@ local store = require("@app/screens/chat/store")
 local Carried = require("@app/screens/chat/carried")
 local ComposerAtoms = require("@ds/composer_atoms")
 local T = require("@ds/transcript")
+local Draft = require("@ds/draft_text")
 
 local M = {}
 
@@ -146,8 +147,59 @@ function M.bind(b: Bind): { [string]: any }
 			end
 		end
 	end
+	-- Words said instead of an approval: it is turned down, and they go to
+	-- the agent in the same turn if it takes a word mid-turn, else after it.
+	local passing: { [string]: boolean }? = nil
+	ui.effect(function()
+		local items = queue:get()
+		local s = b.session()
+		local known = passing
+		if not known then
+			return
+		elseif not s or not s.running then
+			passing = nil
+			return
+		end
+		for _, q in items do
+			if not known[q.id] then
+				passing = nil
+				local id = b.id()
+				if id and s.steers then
+					store.queue(id, { op = "send", item = q.id })
+				end
+				return
+			end
+		end
+	end)
+	local function submit(text: string): boolean
+		local id, a = b.id(), ask:peek()
+		if not id or not a or not a.question then
+			return false
+		end
+		local values: { string } = {}
+		for _, o in a.question.options do
+			if b.chosen:peek()[o.value] then
+				table.insert(values, o.value)
+			end
+		end
+		if #values == 0 and not string.find(text, "%S") then
+			return false
+		end
+		store.answer(id, a.request, { values = values, text = text })
+		return true
+	end
 	return {
 		ask = ask,
+		submit = submit,
+		instead = function(deliver: () -> ())
+			local known: { [string]: boolean } = {}
+			for _, q in queue:peek() do
+				known[q.id] = true
+			end
+			passing = known
+			on_ask(store.deny)()
+			deliver()
+		end,
 		question = question,
 		approval = approval,
 		chosen = b.chosen,
@@ -177,7 +229,6 @@ function M.bind(b: Bind): { [string]: any }
 				b.chosen:set(now)
 			end, function() end)
 		end),
-		can_always = false,
 		on_approve = function(scope: string)
 			local id, a = b.id(), ask:peek()
 			if id and a then
@@ -213,6 +264,31 @@ function M.bind(b: Bind): { [string]: any }
 		end,
 		todos = list("todos"),
 		tasks = list("tasks"),
+	}
+end
+
+-- The same ask as a card in the transcript, answered with the chat's own
+-- draft too (`typed`).
+function M.view(b: Bind, typed: State<string>): any
+	local asks = M.bind(b)
+	return {
+		ask = function(): any
+			return asks.ask:get()
+		end,
+		chosen = asks.chosen,
+		typed = function(): boolean
+			return Draft.has_text(typed)
+		end,
+		on_pick = asks.on_pick,
+		on_submit = function()
+			if asks.submit(typed:peek()) then
+				typed:set("")
+			end
+		end,
+		on_back = asks.on_back,
+		on_close = asks.on_close_question,
+		on_approve = asks.on_approve,
+		on_deny = asks.on_deny,
 	}
 end
 

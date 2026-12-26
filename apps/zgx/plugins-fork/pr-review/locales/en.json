@@ -534,5 +534,11 @@
     "changes": "Changes requested on #{number}",
     "failed": "Checks failing on #{number}",
     "asked": "Your review is asked for on #{number}"
+  },
+  "branch": {
+    "none": "No pull request yet",
+    "ahead": "{n, plural, one {1 commit} other {# commits}} ahead of {base}",
+    "create": "Create pull request",
+    "review": "Review"
   }
 }

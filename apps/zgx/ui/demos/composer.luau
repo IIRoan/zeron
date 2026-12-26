@@ -833,12 +833,6 @@ local page: Page = {
 							}),
 						},
 						Composer {
-							aside = function(): number?
-								return if jump:get() then jump_w:get() else nil
-							end,
-							on_pill_width = function(w: number?)
-								pill_w:set(w or 0)
-							end,
 							alerts = alerts,
 							on_alert_action = function(id: string)
 								local list = {}
