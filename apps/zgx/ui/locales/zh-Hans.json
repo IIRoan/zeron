@@ -2837,7 +2837,9 @@
       "hide_details": "隐藏会话详情",
       "show_details": "显示会话详情",
       "panel": "面板",
-      "panel_tooltip": "面板  {key}"
+      "panel_tooltip": "面板  {key}",
+      "search": "搜索或运行命令",
+      "list": "对话列表"
     },
     "page": {
       "plugin": "插件",
@@ -2870,7 +2872,10 @@
         "shell_reload": "重新启动 Zeron",
         "shell_reload_interface": "重新加载界面",
         "shell_dictate": "按住听写",
-        "shell_focus_composer": "聚焦输入框"
+        "shell_focus_composer": "聚焦输入框",
+        "shell_find_in_files": "在文件中查找",
+        "shell_source_control": "源代码管理",
+        "shell_services": "项目服务"
       },
       "group": {
         "sessions": "会话",
@@ -3043,6 +3048,34 @@
       "waiting_on_chat": "另一个对话",
       "stop_delegated": "停止子代理",
       "stop_delegated_failed": "无法停止子代理"
+    },
+    "rail": {
+      "label": "工具",
+      "explorer": "资源管理器",
+      "find": "在文件中查找",
+      "source_control": "源代码管理",
+      "review": "PR 审查",
+      "browser": "浏览器",
+      "services": "项目服务",
+      "sandbox": "沙盒",
+      "vm": "Windows 虚拟机",
+      "terminal": "Shell 终端",
+      "needs": {
+        "checkout": "打开一个对话以使用其检出目录",
+        "search": "打开一个对话以搜索其检出目录",
+        "browse": "打开一个对话以在旁边浏览",
+        "sandbox": "打开一个对话以查看其项目的沙盒",
+        "vm": "打开一个对话以查看其项目的 Windows 虚拟机"
+      }
+    },
+    "header": {
+      "project": "项目：{name}",
+      "worktree": "工作树",
+      "worktree_tip": "在自己的工作树中运行：{path}",
+      "branch_tip": "在此分支上打开源代码管理",
+      "model_tip": "选择模型",
+      "more": "对话操作",
+      "page_more": "页面操作"
     }
   },
   "onboarding": {

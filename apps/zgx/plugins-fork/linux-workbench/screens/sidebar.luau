@@ -1176,7 +1176,8 @@ local function ask_delete(ids: { string })
 	end
 end
 
-local function menu_of(wanted: { string }): { any }?
+-- (`page`: what the page's own menu adds, above Archive.)
+local function menu_of(wanted: { string }, page: { any }?): { any }?
 	local ids: { string } = {}
 	local chats: { sessions.Chat } = {}
 	local busy = 0
@@ -1232,10 +1233,13 @@ local function menu_of(wanted: { string }): { any }?
 		not side and activity.on:peek() and sleep_entry(chats),
 		stop_waiting_entry(chats),
 		stop_delegated_entry(chats),
+		page ~= nil and { separator = true },
+		{ page = true },
 		{ separator = true },
 		{
 			label = locale.s("common.archive"),
 			icon = "archive-minimalistic",
+			shortcut = if one then "cmd+shift+a" else nil,
 			disabled = if busy == 0
 				then nil
 				elseif one then locale.s("shell.sidebar.menu.archive_working")
@@ -1257,7 +1261,11 @@ local function menu_of(wanted: { string }): { any }?
 	}
 	local entries: { any } = {}
 	for _, e in all do
-		if e then
+		if e and e.page then
+			for _, own in page or {} do
+				table.insert(entries, own)
+			end
+		elseif e then
 			table.insert(entries, e)
 		end
 	end
@@ -1269,8 +1277,8 @@ local function menu_of(wanted: { string }): { any }?
 	end
 	return entries
 end
-local function menu(id: string): { any }?
-	return menu_of({ id })
+local function menu(id: string, page: { any }?): { any }?
+	return menu_of({ id }, page)
 end
 
 M.session_menu = menu
@@ -1292,6 +1300,13 @@ local function project_menu(id: string): { any }?
 		return nil
 	end
 	return {
+		{
+			label = locale.s("ds.sidebar.new_chat_in", { name = p.name }),
+			icon = "plus",
+			on_select = function()
+				route.new_chat(checkout_here(id))
+			end,
+		},
 		{label="Choose image…",icon="gallery",on_select=function() require("./project_icons").choose(p) end},
 		{label="Reset icon",icon="refresh",disabled=require("./project_icons").of(p)==nil,on_select=function() require("./project_icons").reset(p) end},
 		{label="Project settings…",icon="settings",on_select=function() require("@app/screens/settings/projects").open(id) end},
@@ -1321,6 +1336,7 @@ local function project_menu(id: string): { any }?
 		},
 	}
 end
+M.project_menu = project_menu
 local function project_dialogs(): Node
 	local function acting_checkouts(): { any }
 		local p = project_of(project_acting:get())
@@ -1575,7 +1591,6 @@ M.Sidebar = ui.component(function(props: Props): Node
 		width = shared.width,
 		default_width = fit.SIDEBAR_DEFAULT,
 		shown = if card then view.sidebar_shown else nil,
-		before = if card then 5 else nil,
 		on_reset = function()
 			view.seam_reset:set(view.seam_reset:peek() + 1)
 		end,
@@ -1665,25 +1680,7 @@ M.Sidebar = ui.component(function(props: Props): Node
 		h_full = true,
 		shrink = 0,
 		relative = true,
-		pl = if card
-			then function(): number
-				local shown = view.sidebar_shown:get()
-				return ui.raw(math.min(5, shown), "the window's gap before its card")
-			end
-			else nil,
 	}
-	if card then
-		table.insert(holder, ui.div {
-			absolute = true,
-			left = 0,
-			top = 0,
-			w = ui.raw(5, "the window's gap"),
-			h = function(): number
-				return ui.raw(ds.TitleBar.bar_height(), "the top bar")
-			end,
-			window_drag = true,
-		})
-	end
 	table.insert(holder, bar)
 	table.insert(holder, rename_dialog())
 	table.insert(holder, delete_dialog())

@@ -194,6 +194,12 @@ return function(): Node
 	runs["shell.toggle_terminal"] = function()
         fork_layout.toggle_terminal()
     end
+	-- (The rail's tools with a key of their own.)
+	for id, tool in { find_in_files = "find", source_control = "git", services = "services" } do
+		runs[`shell.{id}`] = function()
+			require("./rail").run(tool)
+		end
+	end
 	-- ⌘/: the composer's model picker (a focused code editor keeps ⌘/ for
 	-- its comments: it takes the key first).
 	runs["shell.model_picker"] = function()
@@ -361,7 +367,7 @@ return function(): Node
 	return ui.column {
 		ref = root,
 		on_resize = function(size)
-			fit.set_viewport(math.max(0,size.w-44))
+			fit.set_viewport(math.max(0, size.w - fork_layout.RAIL))
 		end,
 		id = "shell",
 		on_aux_click = route.aux_click,
@@ -427,69 +433,46 @@ return function(): Node
 				(panel.focus_moved :: any)()
 			end
 		end,
-		-- The Linux fork's window: the theme's chrome (its `shell`, which
-		-- the menus' tint is made of), opaque, as the desktop app's was;
-		-- the chats on it with no card of their own.
-		bg = function(): string
-			local tint = tostring(ui.theme.get("zeron.menu.tint") or "")
-			local rgb = string.match(tint, "^#(%x%x%x%x%x%x)")
-			return if rgb then ui.raw(`#{rgb}`, "the theme's chrome, opaque: its menus' tint without the alpha") else "$zeron.window"
-		end,
-		-- The chats: the sidebar, the page (its composer, a session's files),
-		-- the rail and the title bar. Kept while settings shows, out of
-		-- sight and out of the way, so they come back as they were (scroll,
-		-- draft, files and all).
-		ui.column {
+		bg = "$zeron.window",
+		-- The frame: the tools rail, the title bar across the rest, and under it
+		-- the sheet (the page, the panel, the dock) and the chat list. The rail
+		-- and the bar stay over settings; the chats are kept while those show,
+		-- so they come back as they were (scroll, draft, files and all).
+		ui.row {
 			id = "shell-chats",
 			w_full = true,
 			h_full = true,
 			relative = true,
-			ui.row {
+			require("./rail") {},
+			ui.column {
 				grow = 1,
-				min_h = 0,
-				w_full = true,
-				fork_layout.Activity(),
-				boundary.screen(boundary.named("shell.boundary.screen.page"), "@app/screens/shell/page", function(Page): Node
-					return Page {
-						files = files,
-						width = function() return math.max(0, window_w() - 44) end,
-						away = in_settings,
-						settings = settings_view,
-					}
+				min_w = 0,
+				h_full = true,
+				boundary.screen(boundary.named("shell.boundary.screen.title_bar"), "@app/screens/shell/title_bar", function(TitleBar): Node
+					return TitleBar { collapsed = collapsed :: any, files = files, width = window_w }
 				end, { pass = true }),
-				-- The chat list at the right (the Linux fork's layout); Settings
-				-- stand in its place and the page's, under the top bar.
-				ui.div {
-					h_full = true,
-					shrink = 0,
-					hidden = in_settings,
-					boundary.screen(boundary.named("shell.boundary.screen.sidebar"), "@app/screens/shell/sidebar", function(Sidebar): Node
-						return Sidebar { collapsed = collapsed :: any, limit = sidebar_limit, direct = sidebar_direct, top = ds.TitleBar.bar_height }
-					end),
+				ui.row {
+					grow = 1,
+					min_h = 0,
+					w_full = true,
+					boundary.screen(boundary.named("shell.boundary.screen.page"), "@app/screens/shell/page", function(Page): Node
+						return Page {
+							files = files,
+							width = function() return math.max(0, window_w() - fork_layout.RAIL) end,
+							away = in_settings,
+							settings = settings_view,
+						}
+					end, { pass = true }),
+					ui.div {
+						h_full = true,
+						shrink = 0,
+						hidden = in_settings,
+						boundary.screen(boundary.named("shell.boundary.screen.sidebar"), "@app/screens/shell/sidebar", function(Sidebar): Node
+							return Sidebar { collapsed = collapsed :: any, limit = sidebar_limit, direct = sidebar_direct }
+						end),
+					},
 				},
 			},
-			if view.rail
-				then ui.div {
-					id = "shell-rail",
-					absolute = true,
-					hidden = in_settings,
-					left = ds.island.metrics().inset,
-					bottom = ds.island.metrics().inset,
-					boundary.screen(boundary.named("shell.boundary.screen.rail"), "@app/screens/shell/sidebar", function(Sidebar): Node
-						return Sidebar { collapsed = collapsed :: any, island = true }
-					end, { pass = true }),
-				}
-				else nil,
-			boundary.screen(boundary.named("shell.boundary.screen.title_bar"), "@app/screens/shell/title_bar", function(TitleBar): Node
-				return TitleBar {
-					collapsed = collapsed :: any,
-					files = files,
-					art = function(): boolean
-						return false
-					end,
-					panel_on_home = true,
-				}
-			end, { pass = true }),
 		},
 		ui.div {
 			absolute = true,

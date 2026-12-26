@@ -69,6 +69,61 @@ zeron.place {
 	after = require("./branch_row")(zeron, Repo),
 }
 
+-- On the tools rail (Linux Workbench's): how many files the open chat's
+-- checkout has uncommitted. Read as the chat shows and as its turns start and
+-- end, and with the tab whenever that reads; never on a timer.
+zeron.place {
+	at = "slot:linux-workbench.rail.git",
+	after = function(): Node
+		local asked = ""
+		local function current(): any
+			local s = zeron.read("session")
+			return if s and s.id then Repo.get(s.id) else nil
+		end
+		ui.effect(function()
+			local s = zeron.read("session")
+			local record = if s and s.id then zeron.sessions()[s.id] else nil
+			if not record or not record.cwd or record.cwd == "" then
+				return
+			end
+			local key = `{s.id}|{record.cwd}|{record.branch or ""}|{record.status or ""}`
+			if key ~= asked then
+				asked = key
+				Repo.get(s.id).refresh()
+			end
+		end)
+		local function count(): number
+			local m = current()
+			local s = if m then m.status:get() else nil
+			return if s then s.changes or 0 else 0
+		end
+		return ui.show(function(): boolean
+			return count() > 0
+		end, ui.row {
+			id = "git-rail-count",
+			h = 16,
+			min_w = 16,
+			px = "$space.1",
+			items = "center",
+			justify = "center",
+			rounded = "$radius.full",
+			bg = "$zeron.accent.fill",
+			border = 2,
+			border_color = "$zeron.window",
+			ui.text {
+				function(): string
+					local n = count()
+					return if n > 99 then "99+" else tostring(n)
+				end,
+				text_size = "$font.size.xs",
+				weight = "$font.weight.medium",
+				color = "$zeron.primary.text",
+				tabular = true,
+			},
+		})
+	end,
+}
+
 do
 	local was: { [string]: string } = {}
 	local function new(s: any): boolean

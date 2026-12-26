@@ -128,7 +128,7 @@ export type Props = {
 }
 
 local WIDE, PAD, SLOT = 256, 8, 30
-local MIN_W, MAX_W = 242, 400
+local MIN_W, MAX_W = 240, 400
 local TALL = 46
 local TITLE = 24
 local OPTICAL = -0.5
