@@ -303,29 +303,29 @@ ui.effect(function()
 	end
 end)
 
--- One pin for the chat list and the tabs: a tab is pinned while its chats are. One pinned here or there gets a tab; those pinned before
--- the window opened only have one if they had.
-local pins = steady(function(): { string }?
+-- One pin for the chat list and the tabs: a tab is pinned while its chats are. One pinned here or there gets a tab; those the list came
+-- with only have one if they had.
+local pins = steady(function(): { ready: boolean, list: { string } }
 	local now = sessions.now:get()
-	return if now.places_ready then table.clone(now.places.pinned) else nil
+	return { ready = now.places_ready == true, list = table.clone(now.places.pinned) }
 end)
 local function is_pinned(id: string): boolean
-	local list = pins:get()
-	return list ~= nil and table.find(list, id) ~= nil
+	return table.find(pins:get().list, id) ~= nil
 end
-local seen_pins: { string }? = nil
+local seen_pins = pins:peek()
 ui.effect(function()
 	local now, was = pins:get(), seen_pins
-	seen_pins = now or was
-	if not now or not was then
-		return
-	end
+	seen_pins = now
 	local list = trees:peek()
 	local out = list
-	for _, id in now do
-		if not table.find(was, id) then
+	for _, id in now.list do
+		if not table.find(was.list, id) then
 			local t = list_of.with_chat(out, id)
-			out = if t then list_of.kept(out, key_of(t)) else list_of.opened(out, id, true)
+			if t then
+				out = list_of.kept(out, key_of(t))
+			elseif was.ready then
+				out = list_of.opened(out, id, true)
+			end
 		end
 	end
 	if out ~= list then
