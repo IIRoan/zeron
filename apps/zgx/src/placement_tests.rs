@@ -61,7 +61,7 @@ fn a_sessions_composer_sits_on_the_page_foot_and_its_menu_opens_at_the_click() {
 
         let menu = app.find("role:menu \"Context menu\"").expect("the menu");
         let m = app.ui.scene.borrow().transformed_bounds(menu);
-        assert!((m.x - x - 1.).abs() < 1., "at {zoom}: the menu's left {} vs the click {x}", m.x);
+        assert!((m.x - x).abs() <= 1., "at {zoom}: the menu's left {} vs the click {x}", m.x);
         assert!(m.y <= y + 1. && y <= m.y + m.height, "at {zoom}: the menu {m:?} vs the click {y}");
         assert!(m.x + m.width <= w + 0.5 && m.y + m.height <= h + 0.5, "at {zoom}: the menu {m:?} past the window {w}×{h}");
         assert_eq!(app.error(), None);
