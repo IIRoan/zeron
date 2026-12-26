@@ -29,6 +29,7 @@ function M.view(): Node
 			ds.Settings.Group {
 				ui.column {
 					w_full = true,
+					gap = "$space.1",
 					row("autosave", {
 						label = ui.t("settings.files.autosave.label"),
 						description = ui.t("settings.files.autosave.description"),
@@ -38,8 +39,8 @@ function M.view(): Node
 						return prefs.autosave:get()
 					end, ui.column {
 						w_full = true,
-						ds.Settings.Rule(),
 						row("autosave_delay", {
+							nested = true,
 							label = ui.t("settings.files.autosave_delay.label"),
 							description = ui.t("settings.files.autosave_delay.description"),
 							control = ds.Select {

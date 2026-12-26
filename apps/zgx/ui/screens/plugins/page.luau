@@ -366,28 +366,43 @@ local function row(p: state.Item, _i: number, now: State<any>): Node
 			return words.about(it)
 		end,
 		byline = function(): string
-			return words.author(now:get())
+			return `{words.author(now:get())} · {now:get().version}`
 		end,
-		lead = words.tile(p, 32),
+		lead = words.tile(p, 20),
 		detail = function(): string?
-			local it = now:get()
-			return words.grants(it) or words.update(it)
+			return words.update(now:get())
 		end,
 		detail_action = UpdateLink { now = now },
 		truncate = true,
 		control = ui.row {
-			gap = "$space.3",
+			gap = "$space.2",
 			items = "center",
 			ui.show(function(): boolean
 				return words.unverified(now:get())
 			end, ds.Badge { ui.t("plugins.words.unverified"), tone = "warning", class = "plugin-unverified" }),
-			ds.Badge {
-				function(): string
-					return now:get().version
+			-- (What it can do, at a glance; its page lists it.)
+			ui.show(function(): boolean
+				return words.grants(now:get()) ~= nil
+			end, ui.div {
+				w = 24,
+				h = 24,
+				shrink = 0,
+				items = "center",
+				justify = "center",
+				color = "$text.tertiary",
+				role = "img",
+				focusable = true,
+				focus = { outline = "$zeron.focus.width", outline_color = "$zeron.focus.ring", outline_offset = "$zeron.focus.offset" },
+				rounded = "$radius.md",
+				class = "plugin-grants",
+				label = function(): string
+					return words.grants(now:get()) or ""
 				end,
-				tone = "neutral",
-				tabular = true,
-			},
+				tooltip = ds.Tooltip { function(): string
+					return words.grants(now:get()) or ""
+				end },
+				ds.Icon { name = "info-circle", size = 16 },
+			}),
 			Control { now = now, on = device_now() },
 		},
 	}

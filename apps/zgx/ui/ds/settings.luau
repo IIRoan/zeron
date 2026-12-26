@@ -328,6 +328,8 @@ export type RowProps = {
 	detail_action: Node?,
 	-- Only means something while the row above is on: a step in.
 	nested: boolean?,
+	-- Something is happening to it: its row in that tone's wash.
+	tone: ("accent" | "warning" | "danger")?,
 }
 
 -- What a row says beside its name, on the one line there is. A sentence that
@@ -352,8 +354,12 @@ local Meta = ui.component(function(props: { text: any, private: boolean? }): Nod
 			min_w = 0,
 			items = "center",
 			justify = "end",
-			tooltip = Tooltip.of(props.text),
-			FadeText { props.text, shrink = 1, min_w = 0, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" },
+			ui.row {
+				shrink = 1,
+				min_w = 0,
+				tooltip = Tooltip.of(props.text),
+				FadeText { props.text, shrink = 1, min_w = 0, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" },
+			},
 		}
 	end
 	local function over(): boolean
@@ -408,7 +414,7 @@ function M.Row(props: RowProps): Node
 	end
 	local lead: Node? = props.lead
 	if not lead and props.icon then
-		lead = ui.div { shrink = 0, color = "$text.secondary", Icon { name = props.icon, size = 16 } }
+		lead = ui.row { w = 20, h = 20, shrink = 0, items = "center", justify = "center", color = "$text.secondary", Icon { name = props.icon, size = 16 } }
 	end
 	local trail: Node? = props.control
 	if props.on_click then
@@ -449,6 +455,7 @@ function M.Row(props: RowProps): Node
 		pl = if props.nested then "$space.5" else "$space.2",
 		pr = "$space.2",
 		rounded = "$radius.md",
+		bg = if props.tone then `$zeron.tone.{props.tone}.wash` else nil,
 		disabled = props.disabled,
 		opacity = if props.disabled
 			then function(): any

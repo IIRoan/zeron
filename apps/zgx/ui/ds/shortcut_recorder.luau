@@ -1,6 +1,7 @@
 --!strict
 
 local Button = require("@self/button")
+local Kbd = require("@self/kbd")
 local control = require("@self/control")
 local locale = require("@self/locale")
 
@@ -108,8 +109,9 @@ M.Recorder = ui.component(function(props: Props): Node
 		relative = true,
 		Button {
 			ref = button,
-			tone = "secondary",
+			tone = "ghost",
 			size = "sm",
+			px = 0,
 			label = function(): string
 				if listening:get() then
 					return locale.s("ds.shortcut_recorder.press")
@@ -123,11 +125,25 @@ M.Recorder = ui.component(function(props: Props): Node
 					props.on_listening(true)
 				end
 			end,
-			ui.text {
-				function(): string
-					return if listening:get() then locale.s("ds.shortcut_recorder.press_waiting") else M.shown(props.value())
-				end,
-			},
+			ui.presence(function(): string
+				return if listening:get() then "\0" else props.value()
+			end, function(keys: string): Node
+				if keys == "\0" then
+					return ui.row {
+						h = "$zeron.size.button_sm",
+						px = "$space.2",
+						items = "center",
+						rounded = "$radius.md",
+						bg = "$zeron.field.bg",
+						border = 1,
+						border_color = "$zeron.field.edge_focus",
+						ui.text { locale.t("ds.shortcut_recorder.press_waiting"), color = "$text.primary" },
+					}
+				elseif keys == "" then
+					return ui.text { locale.t("ds.shortcut_recorder.none"), px = "$space.2", color = "$text.tertiary" }
+				end
+				return Kbd { keys = keys, size = "md" }
+			end),
 		},
 		ui.show(listening, ui.div {
 			capture_keys = true,

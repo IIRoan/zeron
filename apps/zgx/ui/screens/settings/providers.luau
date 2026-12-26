@@ -726,6 +726,7 @@ local function settings_dialog(): Node
 		ds.Settings.Group {
 			ui.column {
 				w_full = true,
+				gap = "$space.1",
 				ui.div {
 					w_full = true,
 					opacity = function()

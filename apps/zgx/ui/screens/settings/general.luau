@@ -380,8 +380,8 @@ function M.view(): Node
 					end),
 				}), ui.show(custom, ui.column {
 					w_full = true,
-					ds.Settings.Rule(),
 					ds.Settings.Row {
+					nested = true,
 					label = ui.t("settings.general.worktrees.folder"),
 					description = ui.t("settings.general.worktrees.folder_hint"),
 					stacked = true,

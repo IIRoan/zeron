@@ -321,7 +321,7 @@ end
 local function lead(m: () -> any): Node?
 	local list = m().marks or {}
 	if #list == 0 then return nil end
-	local size = 32
+	local size = 20
 	return ui.row {
 		w = ui.raw(2 * size - math.floor(size * 0.3), "two overlapping marks, on every row"),
 		shrink = 0,

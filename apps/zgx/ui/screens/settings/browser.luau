@@ -99,8 +99,8 @@ function M.view(): Node
 						return data.engine:get() == "custom"
 					end, ui.column {
 						w_full = true,
-						ds.Settings.Rule(),
 						ds.Settings.Row {
+							nested = true,
 							label = ui.t("settings.browser.search_engine.custom_label"),
 							description = function(): string
 								local t = data.custom_engine:get()

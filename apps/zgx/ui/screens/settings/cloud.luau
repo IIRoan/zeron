@@ -176,6 +176,7 @@ local function usage(): Node
 			ds.Settings.Group {
 				ui.column {
 					w_full = true,
+					gap = "$space.1",
 					ds.Settings.Row {
 						label = function(): string
 							local u = data:get()
@@ -345,6 +346,7 @@ local function default_machine(): Node
 			ds.Settings.Group {
 				ui.column {
 					w_full = true,
+					gap = "$space.1",
 					px = "$space.2",
 					py = "$space.2",
 					gap = "$space.2",
@@ -435,7 +437,7 @@ local function account_row(first: github.Account, _i: number, now: State<github.
 	return ds.Settings.Row {
 		lead = ds.Avatar {
 			seed = first.login,
-			size = 32,
+			size = 20,
 			label = first.login,
 			src = function(): string?
 				return now:get().avatar
