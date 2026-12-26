@@ -304,7 +304,6 @@ local function Session(id: Id?): Node
 				},
 			}
 		end, { w_full = true, grow = 1, min_h = 0 }),
-		lanes.Overlay(),
 	}
 end
 

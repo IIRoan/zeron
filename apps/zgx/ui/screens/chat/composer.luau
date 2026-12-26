@@ -1483,6 +1483,61 @@ local function Composer(): Node
 			end)
 		end
 	end)
+	local HINTS = {
+		{ keys = "cmd+k", words = "chat.home.hint.search" },
+		{ text = "@", words = "chat.home.hint.mention" },
+		{ text = "/", words = "chat.home.hint.commands" },
+		{ keys = "shift+enter", words = "chat.home.hint.newline" },
+	}
+	-- Around the new chat's composer: the greeting over it, the keys and plugins' cards under it.
+	local function around(): Node
+		local hints: { [any]: any } = { gap = "$space.5", items = "center", justify = "center", wrap = true, selectable = false }
+		for _, h in HINTS do
+			table.insert(hints, ui.row {
+				gap = "$zeron.space.tight",
+				items = "center",
+				shrink = 0,
+				ds.Kbd { keys = h.keys, text = h.text, tone = "quiet" },
+				ui.text { ui.t(h.words), text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" },
+			})
+		end
+		return ui.overlay {
+			absolute = true,
+			left = 0,
+			right = 0,
+			top = 0,
+			bottom = 0,
+			pointer_events = "none",
+			ui.column {
+				id = "chat-greeting",
+				absolute = true,
+				left = 0,
+				right = 0,
+				bottom = "100%",
+				pb = "$space.4",
+				items = "center",
+				ui.text {
+					ui.t("chat.home.greeting"),
+					role = "heading",
+					text_size = "$zeron.prose.h1.size",
+					line_height = "$zeron.prose.h1.line",
+					weight = "$font.weight.semibold",
+					color = "$text.primary",
+					align = "center",
+				},
+			},
+			ui.column {
+				absolute = true,
+				left = 0,
+				right = 0,
+				top = "100%",
+				pt = "$space.5",
+				gap = "$space.8",
+				ui.row(hints),
+				ui.slot("chat.home", { w_full = true, items = "center", gap = "$space.3", pointer_events = "auto" }),
+			},
+		}
+	end
 	return ui.overlay {
 		ref = page,
 		opacity = function(): number
@@ -1548,6 +1603,9 @@ local function Composer(): Node
 				ui.show(function(): boolean
 					return not route.needs_project:get() and route.current:get().name ~= "plugin"
 				end, composer()),
+				ui.show(function(): boolean
+					return new_chat() and not route.needs_project:get() and route.current:get().name ~= "plugin"
+				end, around),
 			},
 		},
 		DropOverlay { shown = shared.carrying, id = "chat-drop" },

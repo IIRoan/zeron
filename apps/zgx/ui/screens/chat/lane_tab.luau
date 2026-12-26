@@ -1155,7 +1155,30 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 		end, { w_full = true, grow = 1, min_h = 0 })
 		else make_transcript()
 	if tab.kind == "subagent" then
-		return ui.column { id = `lane-{slot}`, class = "lane-tab subagent-tab", provide = { session = chat }, grow = 1, w_full = true, min_h = 0, relative = true, transcript, find.Bar() }
+		return ui.column {
+			id = `lane-{slot}`,
+			class = "lane-tab subagent-tab",
+			provide = { session = chat },
+			grow = 1,
+			w_full = true,
+			min_h = 0,
+			relative = true,
+			ui.column { w_full = true, grow = 1, min_h = 0, relative = true, transcript, find.Bar() },
+			ui.row {
+				h = 36,
+				w_full = true,
+				shrink = 0,
+				px = "$space.3",
+				gap = "$space.2",
+				items = "center",
+				border_top = 1,
+				border_color = "$border.subtle",
+				color = "$text.tertiary",
+				text_size = "$font.size.sm",
+				ds.Icon { name = "info-circle" :: any, size = 14 },
+				ui.text { ui.t("chat.lanes.read_only"), min_w = 0, truncate = true },
+			},
+		}
 	end
 	return ui.column {
 		id = `lane-{slot}`,

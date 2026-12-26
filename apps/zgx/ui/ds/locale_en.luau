@@ -985,6 +985,8 @@ return {
 	["ds.activity.asked.denied"] = "Denied",
 	["ds.activity.asked.answered"] = "Answered",
 	["ds.activity.asked.skipped"] = "Skipped",
+	["ds.activity.proposed_plan"] = "Proposed a plan",
+	["ds.activity.asked_you"] = "Asked you",
 	["ds.turn.files"] = "{n, plural, one {1 file} other {# files}}",
 	["ds.turn.changed"] = "{n, plural, one {1 file changed} other {# files changed}}, {added} added, {removed} removed",
 	["ds.turn.review"] = "Review changes",

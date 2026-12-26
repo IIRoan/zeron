@@ -756,7 +756,9 @@
         "denied": "已拒绝",
         "answered": "已回答",
         "skipped": "已跳过"
-      }
+      },
+      "proposed_plan": "提出了计划",
+      "asked_you": "向你提问"
     },
     "transcript": {
       "copy_message": "拷贝消息",
@@ -3221,7 +3223,14 @@
     "home": {
       "title": "添加项目以开始使用",
       "body": "项目是你的一台设备上的文件夹。",
-      "action": "添加项目"
+      "action": "添加项目",
+      "greeting": "我们来做点什么？",
+      "hint": {
+        "search": "搜索与命令",
+        "mention": "提及文件或对话",
+        "commands": "命令与技能",
+        "newline": "换行"
+      }
     },
     "link_notice": {
       "offline_intent": "离线中——恢复连接后将发送消息。",
@@ -3247,7 +3256,8 @@
       "new_side_chat": "新建侧边对话",
       "side_chat": "侧边对话",
       "couldnt_create": "无法创建侧边对话。",
-      "fork": "分叉"
+      "fork": "分叉",
+      "read_only": "子代理不接收消息，请在主对话中书写。"
     },
     "zeron_commands": {
       "model": "Zeron：选择智能体、模型和推理强度",

@@ -383,13 +383,4 @@ function M.Card(): Node
 	}
 end
 
-function M.Overlay(): Node
-	return ui.show(M.shown, ui.column {
-		absolute = true,
-		top = ui.raw(12, "the card's inset from the page's corner"),
-		right = ui.raw(12, "the card's inset from the page's corner"),
-		M.Card(),
-	})
-end
-
 return M
