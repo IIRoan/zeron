@@ -1,46 +1,41 @@
--- (Linux Workbench) The Explorer's Code view, as the desktop app's
--- (crates/ui/src/files/repo_search.rs): the search field; Files | Code,
--- then Aa (case), ab (whole word), .* (regular expression) and Filters
--- (a folder, files to include and exclude, ignored files); a line saying
--- what was found, with refresh, collapse all, expand all, copy and clear;
--- then the matches under their files, each line's number and its text
--- with the match lit. A match opens its file at that line.
+-- (Linux Workbench) Find in Files: the Explorer's other mode, in the tree's
+-- place. Files | Search and the search's own actions in the band; the query
+-- with Aa (case), ab (whole word) and .* (regular expression) inside it, its
+-- replacement under it when asked for; a folder and globs to include and
+-- exclude; what was found; then the matching lines under their files, each
+-- line trimmed to its match. With a replacement, a line shows what it becomes,
+-- and can be replaced or skipped alone, with its file, or all at once: one
+-- undo for the lot (./files_replace). ↑ ↓ move from the field, ⏎ opens,
+-- ← → fold.
 local route = require("@app/screens/shell/route")
 local Icon = require("@ds/icon")
 local IconButton = require("@ds/icon_button").IconButton
+local Button = require("@ds/button")
 local FileIcon = require("@ds/file_icons")
 local ToggleButton = require("@ds/toggle_button")
+local Segmented = require("@ds/segmented")
 local Checkbox = require("@ds/checkbox")
+local TextField = require("@ds/text_field")
+local Badge = require("@ds/badge")
+local Banner = require("@ds/banner").Banner
+local Menu = require("@ds/menu")
+local Pane = require("@ds/pane")
+local control = require("@ds/control")
+local toast = require("@ds/toast")
+local StatusGlyph = require("@ds/status_glyph")
+local FadeText = require("@ds/fade_text")
+local api = require("@app/screens/files/api")
 local S = require("./files_search")
+local Replace = require("./files_replace")
 local fm = require("../ui/fork_motion")
 
--- (The file tree's row height: they take each other's place.)
-local ROW = 26
+local ROW = 28
+local LIMIT, PER_FILE = 300, 20
 -- Bytes of a line shown before its match, when it starts further in.
 local LEAD = 24
 
--- A small toggle of the toolbar, lit while on.
-local function toggle(text: string, name: string, on: () -> boolean, flip: () -> ()): Node
-	return ui.button {
-		label = name,
-		tooltip = name,
-		selected = on,
-		h = 22,
-		px = "$space.2",
-		rounded = "$radius.sm",
-		bg = function(): string
-			return if on() then "$zeron.selected.flat.bg" else "#00000000"
-		end,
-		hover = { bg = "$hover" },
-		on_click = flip,
-		ui.text {
-			text,
-			text_size = "$font.size.xs",
-			color = function(): string
-				return if on() then "$text.primary" else "$text.secondary"
-			end,
-		},
-	}
+local function t(key: string, args: { [string]: any }?): string
+	return ui.t(`files.search.{key}`, args):get()
 end
 
 -- Where a match's line is shown from (a byte, 1-based), and whether words
@@ -63,13 +58,14 @@ local function starts_at(text: string, ranges: { any }): (number, boolean)
 	return from, true
 end
 
--- A match's line with what matched lit (`ranges`: 0-based bytes).
-local function preview(hit: any): Node
+-- A match's line with what matched lit (`ranges`: 0-based bytes); with a
+-- replacement, what goes struck out before what comes.
+local function preview(hit: any, with: string?, keep: boolean): Node
 	local text = tostring(hit.text or "")
 	local spans: { [any]: any } = {
 		literal = true,
 		font = "$font.mono",
-		text_size = "$font.size.xs",
+		text_size = "$font.size.sm",
 		color = "$text.secondary",
 	}
 	local at, cut = starts_at(text, hit.ranges or {})
@@ -82,7 +78,16 @@ local function preview(hit: any): Node
 			table.insert(spans, ui.span { string.sub(text, at, from - 1), literal = true })
 		end
 		if to >= from then
-			table.insert(spans, ui.span { string.sub(text, from, to), literal = true, bg = "$selection", color = "$text.primary" })
+			local was = string.sub(text, from, to)
+			if with then
+				table.insert(spans, ui.span { was, literal = true, strike = true, color = "$danger", bg = "$zeron.tone.danger.wash" })
+				local now = Replace.cased(was, with, keep)
+				if now ~= "" then
+					table.insert(spans, ui.span { now, literal = true, color = "$success", bg = "$zeron.tone.success.wash" })
+				end
+			else
+				table.insert(spans, ui.span { was, literal = true, bg = "$zeron.editor.match", color = "$text.primary" })
+			end
 		end
 		at = math.max(at, to + 1)
 	end
@@ -94,7 +99,7 @@ end
 
 -- (`head`, `lead`: the pane's band, its height and the room its tree
 -- toggle keeps at its start, so the field stands where the tree's filter does.)
-return ui.component(function(props: { head: number?, lead: number? }): Node
+return ui.component(function(props: { head: number?, lead: number?, open: ((path: string, at: any) -> ())? }): Node
 	local delayed = ui.debounced(S.query, 180)
 	local again = ui.use_state(0)
 	local collapsed = ui.use_state({} :: { [string]: boolean })
@@ -108,6 +113,10 @@ return ui.component(function(props: { head: number?, lead: number? }): Node
 			end
 		end)
 	end)
+	local function target_of(): any
+		local c = route.session:peek()
+		return if c then { chat = c.id, space = c.project, device = c.device, root = c.cwd } else nil
+	end
 	local result = ui.resource(function(): any
 		again:get()
 		local c = route.session:get()
@@ -116,10 +125,10 @@ return ui.component(function(props: { head: number?, lead: number? }): Node
 			return nil
 		end
 		return ui.call("files.search_content", {
-			target = { chat = c.id, space = c.project, device = c.device, root = c.cwd },
+			target = target_of(),
 			query = q,
-			limit = 300,
-			per_file = 20,
+			limit = LIMIT,
+			per_file = PER_FILE,
 			options = {
 				matchCase = S.match_case:get(),
 				wholeWord = S.whole:get(),
@@ -131,10 +140,8 @@ return ui.component(function(props: { head: number?, lead: number? }): Node
 			},
 		}):await()
 	end)
-	-- What the last search failed with (a regular expression that doesn't
-	-- parse, say), as the desktop app's: the results gone, the whole message
-	-- in their place. (The last answer's matches are kept as a search fails:
-	-- they were listed under the error.)
+	-- What the last search failed with (a pattern that doesn't parse, say). The
+	-- results before it stay under it until it does.
 	local function failure(): string?
 		local e = result.error:get()
 		if S.query:get() == "" or not e or tostring(e) == "superseded" then
@@ -142,9 +149,46 @@ return ui.component(function(props: { head: number?, lead: number? }): Node
 		end
 		return (string.gsub(tostring(e), "^bad params: ", ""))
 	end
+	local last: any = nil
+	local function answer(): any
+		if S.query:get() == "" then
+			last = nil
+			return nil
+		end
+		last = result.data:get() or last
+		return last
+	end
+	local skipped = ui.use_state({} :: { [string]: boolean })
+	ui.effect(function()
+		result.data:get()
+		skipped:set({})
+	end)
+	local function id_of(m: any): string
+		return `{m.path}:{m.line}:{m.column}`
+	end
 	local function matches(): { any }
-		local r = if S.query:get() ~= "" and not failure() then result.data:get() else nil
-		return (r and r.matches) or {}
+		local r = answer()
+		local gone = skipped:get()
+		local out = {}
+		for _, m in (r and r.matches) or {} do
+			if not gone[id_of(m)] then
+				table.insert(out, m)
+			end
+		end
+		return out
+	end
+	local function files_in(list: { any }): number
+		local seen, n = {}, 0
+		for _, m in list do
+			if not seen[m.path] then
+				seen[m.path] = true
+				n += 1
+			end
+		end
+		return n
+	end
+	local function replacing(): boolean
+		return S.replacing:get()
 	end
 	-- Files in the order their matches came, each then its lines.
 	local rows = ui.computed(function(): { any }
@@ -158,12 +202,14 @@ return ui.component(function(props: { head: number?, lead: number? }): Node
 			table.insert(by[m.path], m)
 		end
 		local shut = collapsed:get()
+		local with = if replacing() then S.with:get() else nil
+		local keep = S.keep_case:get()
 		local out = {}
 		for _, path in order do
 			table.insert(out, { key = `f:{path}`, path = path, count = #by[path] })
 			if not shut[path] then
 				for _, m in by[path] do
-					table.insert(out, { key = `m:{path}:{m.line}:{m.column}`, hit = m })
+					table.insert(out, { key = `m:{id_of(m)}`, hit = m, with = with, keep = keep })
 				end
 			end
 		end
@@ -172,38 +218,17 @@ return ui.component(function(props: { head: number?, lead: number? }): Node
 	local function filtered(): boolean
 		return S.folder:get() ~= "" or S.include:get() ~= "" or S.exclude:get() ~= ""
 	end
-	local function status(): string
-		if not route.session:get() then
-			return "Open a chat to search its checkout."
-		end
-		if S.query:get() == "" then
-			return "Search the checkout's code."
-		end
+	local function searching(): boolean
 		local r = result.data:get()
-		if result.loading:get() and not r then
-			return "Searching…"
+		return S.query:get() ~= "" and not failure() and (result.loading:get() or (r ~= nil and r.indexing == true) or S.query:get() ~= delayed:get())
+	end
+	local function status(): string
+		local r = answer()
+		if searching() and (not r or #(r.matches or {}) == 0) then
+			return t(if r and r.indexing then "indexing" else "searching")
 		end
-		if failure() then
-			return "Search failed"
-		end
-		if not r then
-			return "Searching…"
-		end
-		if r.indexing then
-			return "Indexing workspace…"
-		end
-		local lines = #(r.matches or {})
-		if lines == 0 then
-			return if filtered() then "No matches with these filters" else "No matches"
-		end
-		local seen, files = {}, 0
-		for _, m in r.matches or {} do
-			if not seen[m.path] then
-				seen[m.path] = true
-				files += 1
-			end
-		end
-		return `{lines} matching line{if lines == 1 then "" else "s"} in {files} file{if files == 1 then "" else "s"}{if r.truncated then " · Results limited; narrow your search" else ""}`
+		local list = matches()
+		return if #list == 0 then "" else t("found", { n = #list, files = files_in(list) })
 	end
 	local function all_collapsed(shut: boolean)
 		local next = {}
@@ -212,6 +237,11 @@ return ui.component(function(props: { head: number?, lead: number? }): Node
 				next[m.path] = true
 			end
 		end
+		collapsed:set(next)
+	end
+	local function fold(path: string, shut: boolean)
+		local next = table.clone(collapsed:peek())
+		next[path] = if shut then true else nil
 		collapsed:set(next)
 	end
 	local function copy()
@@ -224,233 +254,552 @@ return ui.component(function(props: { head: number?, lead: number? }): Node
 		end
 	end
 	local function open(hit: any)
+		if props.open then
+			props.open(hit.path, { line = hit.line, column = hit.column })
+			return
+		end
 		local c = route.session:peek()
 		if c then
 			require("@app/screens/panel").open_file(c, hit.path, nil, { line = hit.line, column = hit.column })
 		end
 	end
-	local function filter_field(label: string, value: any, placeholder: string): Node
-		return ui.column {
+
+	-- Replacing. A file open with unsaved edits is never written.
+	local busy = ui.use_state(false)
+	local function edited(path: string): boolean
+		local w = S.workspace
+		return w ~= nil and (w.dirty[path] == true or w.drafts:peek()[path] ~= nil)
+	end
+	local function names(paths: { string }): string
+		local out = {}
+		for _, path in paths do
+			table.insert(out, string.match(path, "([^/]+)$") or path)
+		end
+		return table.concat(out, ", ")
+	end
+	local function replace(hits: { any })
+		local target = target_of()
+		if busy:peek() or #hits == 0 or not target then
+			return
+		end
+		busy:set(true)
+		ui.task(function()
+			local done = Replace.run(api, target, hits, S.with:peek(), S.keep_case:peek(), edited)
+			busy:set(false)
+			again:set(again:peek() + 1)
+			local left = if #done.skipped > 0 then t("replace.skipped", { files = names(done.skipped) }) else nil
+			if #done.written == 0 then
+				toast.show { title = t("replace.none"), body = left, tone = "warning" }
+				return
+			end
+			toast.show {
+				title = t("replace.done", { n = done.matches, files = #done.written }),
+				body = left,
+				tone = if left then "warning" else "success",
+				duration = 12000,
+				action = {
+					label = t("replace.undo"),
+					run = function()
+						ui.task(function()
+							local stuck = Replace.undo(api, target, done.written, edited)
+							again:set(again:peek() + 1)
+							toast.show(if #stuck == 0
+								then { title = t("replace.undone"), tone = "success" }
+								else { title = t("replace.not_undone", { files = names(stuck) }), tone = "warning" })
+						end)
+					end,
+				},
+			}
+		end)
+	end
+	local function in_file(path: string): { any }
+		local out = {}
+		for _, m in matches() do
+			if m.path == path then
+				table.insert(out, m)
+			end
+		end
+		return out
+	end
+
+	-- The row the keys are on, from the field.
+	local at = ui.use_state("")
+	local list = ui.ref()
+	local function step(by: number)
+		local now = rows:peek()
+		local i = 0
+		for n, row in now do
+			if row.key == at:peek() then
+				i = n
+			end
+		end
+		i = math.clamp(i + by, 1, math.max(1, #now))
+		if now[i] then
+			at:set(now[i].key)
+			local el = list:peek()
+			if el then
+				el:scroll_to_row(i, { align = "nearest" })
+			end
+		end
+	end
+	local function current(): any
+		for _, row in rows:peek() do
+			if row.key == at:peek() then
+				return row
+			end
+		end
+		return nil
+	end
+	local function act(row: any)
+		if row.path then
+			fold(row.path, not collapsed:peek()[row.path])
+		else
+			open(row.hit)
+		end
+	end
+	local function keys(e: any): boolean?
+		local row = current()
+		if e.key == "ArrowDown" or e.key == "ArrowUp" then
+			step(if e.key == "ArrowDown" then 1 else -1)
+			return true
+		elseif e.key == "Enter" and e.alt and (e.cmd or e.ctrl) then
+			if replacing() then
+				replace(matches())
+			end
+			return true
+		elseif e.key == "Enter" then
+			if not row then
+				step(1)
+				row = current()
+				if row and row.path then
+					step(1)
+					row = current()
+				end
+			end
+			if row then
+				act(row)
+			end
+			return true
+		elseif row and (e.key == "ArrowLeft" or e.key == "ArrowRight") and at:peek() ~= "" then
+			local path = row.path or row.hit.path
+			fold(path, e.key == "ArrowLeft")
+			if e.key == "ArrowLeft" then
+				at:set(`f:{path}`)
+			end
+			return true
+		elseif e.key == "Escape" then
+			if S.query:peek() ~= "" then
+				S.query:set("")
+			else
+				S.mode:set("files")
+			end
+			return true
+		end
+		return nil
+	end
+	ui.effect(function()
+		S.query:get()
+		at:set("")
+	end)
+
+	local function option(on: any, text: string, key: string): Node
+		return ToggleButton { on = on, text = text, label = ui.t(`files.search.{key}`), size = "sm", w = 20, h = 20 }
+	end
+	local focused = ui.use_state(false)
+	-- (The query's field holds its options, so it is drawn here.)
+	local query_field = ui.row {
+		grow = 1,
+		min_w = 0,
+		h = "$zeron.size.button",
+		pl = "$space.2",
+		pr = ui.raw(3, "a 20 option as far from the end as from the field's edges"),
+		gap = "$zeron.space.hair",
+		items = "center",
+		rounded = "$radius.md",
+		bg = "$zeron.field.bg",
+		border = 1,
+		border_color = function(): string
+			return if failure() then "$zeron.field.edge_error" elseif focused:get() then "$zeron.field.edge_focus" else "$zeron.field.edge"
+		end,
+		color = "$text.tertiary",
+		Icon { name = "search", size = 16 },
+		ui.input {
+			ref = field,
+			value = S.query,
+			label = ui.t("files.search.query"),
+			placeholder = ui.t("files.search.query"),
+			placeholder_color = "$zeron.field.placeholder",
+			grow = 1,
+			min_w = 0,
+			h_full = true,
+			px = "$space.1",
+			py = 0,
+			bg = "#00000000",
+			border = 0,
+			font = "$font.mono",
+			text_size = "$font.size.sm",
+			color = "$text.primary",
+			focus = { border = 0, outline = 0 },
+			on_focus = function()
+				focused:set(true)
+			end,
+			on_blur = function()
+				focused:set(false)
+			end,
+			on_key = keys,
+		},
+		option(S.match_case, "Aa", "match_case"),
+		option(S.whole, "ab", "whole_word"),
+		option(S.regex, ".*", "regex"),
+	}
+	local function filter_field(key: string, value: any, placeholder: any): Node
+		local label = ui.t(`files.search.{key}`)
+		return ui.row {
 			w_full = true,
-			gap = ui.raw(3, "a filter's label over its field"),
-			ui.text { label, text_size = "$font.size.xs", color = "$text.tertiary" },
-			ui.input {
-				value = value,
-				label = label,
-				placeholder = placeholder,
-				w_full = true,
-				h = 26,
-				px = "$space.2",
-				rounded = "$radius.sm",
-				bg = "$zeron.secondary.bg",
-				border = 0,
-				font = "$font.mono",
-				text_size = "$font.size.sm",
-			},
+			gap = "$space.2",
+			items = "center",
+			ui.text { label, w = 56, shrink = 0, text_size = "$font.size.sm", color = "$text.tertiary" },
+			TextField { value = value, name = label, placeholder = placeholder, size = "sm", grow = 1 },
 		}
 	end
+	local menu_open = ui.use_state(false)
+	local more = IconButton {
+		icon = "more-horizontal",
+		label = ui.t("common.more"),
+		size = "md",
+		tone = "quiet",
+		tooltip = false,
+		lit = menu_open,
+		on_click = function()
+			menu_open:toggle()
+		end,
+	}
+	local function choice(icon: any, key: string, run: () -> ()): Node
+		return Menu.Row {
+			icon = icon,
+			label = ui.t(`files.search.{key}`),
+			on_click = function()
+				menu_open:set(false)
+				run()
+			end,
+		}
+	end
+	local function found(): boolean
+		return #matches() > 0
+	end
+	local mode = ui.use_state("search")
+	ui.effect(function()
+		if mode:get() == "files" then
+			S.mode:set("files")
+		end
+	end)
+
+	local function result_row(row: any): Node
+		local function lit(): boolean
+			return at:get() == row.key
+		end
+		local over = ui.use_state(false)
+		local base: { [any]: any } = {
+			w_full = true,
+			h = ROW,
+			px = "$space.2",
+			gap = "$space.2",
+			items = "center",
+			justify = "start",
+			rounded = "$radius.md",
+			bg = function(): string
+				return if lit() then "$zeron.selected.flat.bg" else "#00000000"
+			end,
+			hover = { bg = "$hover" },
+			focus = control.ring,
+			on_click = function()
+				at:set(row.key)
+				act(row)
+			end,
+		}
+		local node: Node
+		local tools: { Node } = {}
+		if row.path then
+			local path = row.path
+			local name = string.match(path, "([^/]+)$") or path
+			base.class = "code-search-file"
+			base.label = path
+			base.expanded = function(): boolean
+				return not collapsed:get()[path]
+			end
+			table.insert(base, ui.div {
+				shrink = 0,
+				color = "$text.tertiary",
+				rotate = if collapsed:peek()[path] then 0 else 90,
+				Icon { name = "alt-arrow-right", size = 12 },
+			})
+			table.insert(base, FileIcon { name = name, size = 16 })
+			table.insert(base, ui.text { name, literal = true, shrink = 0, text_size = "$font.size.md", color = "$text.primary" })
+			table.insert(base, FadeText { string.match(path, "^(.*)/[^/]*$") or "", grow = 1, min_w = 0, font = "$font.mono", text_size = "$font.size.sm", color = "$text.tertiary" })
+			table.insert(base, Badge.Count { n = row.count })
+			tools = {
+				IconButton { icon = "pen", label = ui.t("files.search.replace.file"), size = "sm", tone = "quiet", on_click = function()
+					replace(in_file(path))
+				end },
+			}
+		else
+			local hit = row.hit
+			base.class = "code-search-match"
+			base.label = `{hit.path}:{hit.line} {hit.text or ""}`
+			table.insert(base, ui.text { tostring(hit.line), w = 28, shrink = 0, align = "right", font = "$font.mono", text_size = "$font.size.sm", color = "$text.tertiary", tabular = true })
+			table.insert(base, ui.row { grow = 1, min_w = 0, overflow = "hidden", fade_x = { 0, 12 }, preview(hit, row.with, row.keep) })
+			tools = {
+				IconButton { icon = "pen", label = ui.t("files.search.replace.this"), size = "sm", tone = "quiet", on_click = function()
+					replace({ hit })
+				end },
+				IconButton { icon = "close", label = ui.t("files.search.replace.skip"), size = "sm", tone = "quiet", on_click = function()
+					local next = table.clone(skipped:peek())
+					next[id_of(hit)] = true
+					skipped:set(next)
+				end },
+			}
+		end
+		node = ui.button(base)
+		if row.with == nil and not (row.path and S.replacing:peek()) then
+			return ui.div { w_full = true, h = ROW, px = "$space.1", node }
+		end
+		return ui.div {
+			w_full = true,
+			h = ROW,
+			px = "$space.1",
+			relative = true,
+			on_hover = function(inside: boolean)
+				over:set(inside)
+			end,
+			node,
+			ui.show(function(): boolean
+				return over:get() or lit()
+			end, ui.row {
+				absolute = true,
+				right = 8,
+				top = 2,
+				bottom = 2,
+				items = "center",
+				rounded = "$radius.md",
+				bg = "$surface.raised",
+				table.unpack(tools),
+			}),
+		}
+	end
+
 	return ui.column {
 		id = "fork-code-search",
 		w_full = true,
+		on_key = function(e: any): boolean?
+			if string.lower(e.key) == "f" and e.alt and (e.cmd or e.ctrl) then
+				S.replacing:set(not S.replacing:peek())
+				return true
+			end
+			return nil
+		end,
 		h_full = true,
 		min_h = 0,
-		-- The field, where the tree's filter is.
 		ui.row {
 			w_full = true,
 			shrink = 0,
-			h = ui.raw(props.head or 40, "the pane's band"),
+			h = ui.raw(props.head or 36, "the pane's band"),
 			pl = ui.raw(props.lead or 8, "past the pane's tree toggle"),
-			pr = "$space.2",
+			pr = "$zeron.space.tight",
+			gap = "$zeron.space.hair",
 			items = "center",
-			ui.row {
-				w_full = true,
-				h = 32,
-				px = "$space.2",
-				gap = "$space.2",
-				items = "center",
-				rounded = "$radius.md",
-				bg = "$zeron.secondary.bg",
-				color = "$text.tertiary",
-				Icon { name = "search", size = 14 },
-				ui.input {
-					ref = field,
-					value = S.query,
-					label = "Search code",
-					placeholder = "Search code",
-					grow = 1,
-					h = 28,
-					px = 0,
-					py = 0,
-					bg = "#00000000",
-					border = 0,
-					text_size = "$font.size.md",
-					focus = { border = 0 },
-					on_key = function(e: any): boolean?
-						if e.key == "Escape" then
-							if S.query:peek() ~= "" then
-								S.query:set("")
-							else
-								S.mode:set("files")
-							end
-							return true
-						end
-						return false
-					end,
-				},
+			border_sides = { 0, 0, 1, 0 },
+			border_color = "$border",
+			Segmented {
+				value = mode,
+				label = ui.t("files.search.mode"),
+				options = { { value = "files", label = ui.t("files.search.files") }, { value = "search", label = ui.t("files.search.title") } },
 			},
+			ui.div { grow = 1 },
+			IconButton {
+				icon = "tuning",
+				label = ui.t("files.search.filters"),
+				size = "md",
+				tone = "quiet",
+				lit = function(): boolean
+					return S.filters_open:get() or S.ignored:get() or filtered()
+				end,
+				on_click = function()
+					S.filters_open:set(not S.filters_open:peek())
+				end,
+			},
+			IconButton { icon = "collapse-arrows", label = ui.t("files.search.collapse"), size = "md", tone = "quiet", on_click = function()
+				all_collapsed(true)
+			end },
+			ui.menu(Menu.panel {
+				open = menu_open,
+				anchor = more,
+				placement = { side = "bottom", align = "end", offset = 4 },
+				w = "$zeron.menu.width",
+				Menu.Group {
+					choice("refresh", "refresh", function()
+						again:set(again:peek() + 1)
+					end),
+					choice("expand-arrows", "expand", function()
+						all_collapsed(false)
+					end),
+					choice("copy", "copy", copy),
+					choice("close", "clear", function()
+						S.query:set("")
+					end),
+				},
+			}),
 		},
-		-- Files | Code, then the code search's own toggles.
-		ui.row {
+		ui.column {
 			w_full = true,
 			shrink = 0,
 			px = "$space.2",
-			gap = ui.raw(2, "the toolbar's buttons, close"),
-			items = "center",
-			toggle("Files", "Search files", function(): boolean
-				return false
-			end, function()
-				S.mode:set("files")
-			end),
-			toggle("Code", "Search code", function(): boolean
-				return true
-			end, function() end),
-			ui.div { grow = 1 },
-			ToggleButton { on = S.match_case, text = "Aa", label = "Match case", size = "sm" },
-			ToggleButton { on = S.whole, text = "ab", label = "Match whole word", size = "sm" },
-			ToggleButton { on = S.regex, text = ".*", label = "Use regular expression", size = "sm" },
-			toggle("Filters", "Search details", function(): boolean
-				return S.filters_open:get() or S.ignored:get() or filtered()
-			end, function()
-				S.filters_open:set(not S.filters_open:peek())
-			end),
-		},
-		fm.show(function(): boolean
-			return S.filters_open:get()
-		end, ui.column {
-			id = "fork-code-search-filters",
-			w_full = true,
-			shrink = 0,
-			px = "$space.3",
 			pt = "$space.2",
-			gap = "$space.2",
-			filter_field("Search in folder", S.folder, "Project root"),
-			filter_field("Files to include", S.include, "e.g. src/**, *.rs"),
-			filter_field("Files to exclude", S.exclude, "e.g. tests/**"),
-			ui.text { "Comma-separated globs · ./ anchors to workspace", text_size = "$font.size.xs", color = "$text.tertiary" },
-			Checkbox { value = S.ignored, label = "Include ignored files" },
-		}),
-		-- What was found, and what to do with it.
-		ui.row {
-			w_full = true,
-			shrink = 0,
-			min_h = 26,
-			pl = "$space.3",
-			pr = "$space.2",
 			gap = "$space.1",
-			items = "center",
-			ui.text { status, grow = 1, min_w = 0, text_size = "$font.size.xs", color = "$text.tertiary", truncate = true },
-			fm.fade(function(): boolean
-				return #matches() > 0
-			end, ui.row {
-				shrink = 0,
+			ui.row {
+				w_full = true,
+				gap = "$space.1",
 				items = "center",
-				IconButton { icon = "refresh", label = "Refresh search", size = "sm", tone = "quiet", on_click = function()
-					again:set(again:peek() + 1)
-				end },
-				IconButton { icon = "alt-arrow-up", label = "Collapse all results", size = "sm", tone = "quiet", on_click = function()
-					all_collapsed(true)
-				end },
-				IconButton { icon = "alt-arrow-down", label = "Expand all results", size = "sm", tone = "quiet", on_click = function()
-					all_collapsed(false)
-				end },
-				IconButton { icon = "copy", label = "Copy search results", size = "sm", tone = "quiet", on_click = copy },
-				IconButton { icon = "close", label = "Clear search results", size = "sm", tone = "quiet", on_click = function()
-					S.query:set("")
-				end },
+				IconButton {
+					icon = function(): any
+						return if replacing() then "alt-arrow-down" else "alt-arrow-right"
+					end,
+					label = ui.t("files.search.replace.toggle"),
+					tooltip = ui.t("files.search.replace.toggle"),
+					keys = "cmd+alt+f",
+					size = "sm",
+					tone = "quiet",
+					on_click = function()
+						S.replacing:set(not S.replacing:peek())
+					end,
+				},
+				query_field,
+			},
+			ui.show(replacing, ui.row {
+				w_full = true,
+				pl = ui.raw(28, "under the query's field"),
+				TextField {
+					value = S.with,
+					name = ui.t("files.search.replace.with"),
+					placeholder = ui.t("files.search.replace.with"),
+					grow = 1,
+					trailing = option(S.keep_case, "AB", "replace.keep_case"),
+					on_key = function(e: any): boolean?
+						if e.key == "Enter" and e.alt and (e.cmd or e.ctrl) then
+							replace(matches())
+							return true
+						end
+						return nil
+					end,
+				},
+			}),
+			ui.show(function(): boolean
+				return failure() ~= nil
+			end, ui.text {
+				function(): string
+					return failure() or ""
+				end,
+				id = "fork-code-search-error",
+				literal = true,
+				wrap = true,
+				w_full = true,
+				pl = ui.raw(28, "under the query's field"),
+				font = "$font.mono",
+				text_size = "$font.size.sm",
+				line_height = "$font.line.sm",
+				color = "$danger",
+			}),
+			fm.show(function(): boolean
+				return S.filters_open:get()
+			end, ui.column {
+				id = "fork-code-search-filters",
+				w_full = true,
+				shrink = 0,
+				pl = ui.raw(28, "under the query's field"),
+				gap = "$space.1",
+				filter_field("folder", S.folder, ui.t("files.search.folder_hint")),
+				filter_field("include", S.include, "src/**, *.rs"),
+				filter_field("exclude", S.exclude, "tests/**"),
+				ui.div { pl = ui.raw(64, "under the filters' fields"), py = "$space.1", Checkbox { value = S.ignored, label = ui.t("files.search.ignored") } },
 			}),
 		},
-		-- The matches, under their files.
-		ui.scroll {
+		ui.show(function(): boolean
+			return S.query:get() ~= "" and status() ~= ""
+		end, ui.row {
+			w_full = true,
+			shrink = 0,
+			h = "$zeron.size.bar",
+			pl = "$space.3",
+			pr = "$space.2",
+			gap = "$space.2",
+			items = "center",
+			ui.show(function(): boolean
+				return searching() and not found()
+			end, StatusGlyph { kind = "working" }),
+			ui.text { status, literal = true, grow = 1, min_w = 0, text_size = "$font.size.sm", color = "$text.tertiary", truncate = true, tabular = true },
+			ui.show(function(): boolean
+				return replacing() and found()
+			end, Button {
+				function(): string
+					return t(if S.with:get() == "" then "replace.delete_all" else "replace.all")
+				end,
+				size = "sm",
+				keys = "alt+cmd+enter",
+				label = function(): string
+					return t(if S.with:get() == "" then "replace.delete_all" else "replace.all")
+				end,
+				busy = function(): boolean
+					return busy:get()
+				end,
+				on_click = function()
+					replace(matches())
+				end,
+			}),
+		}),
+		ui.show(function(): boolean
+			local r = answer()
+			return r ~= nil and r.truncated == true and found()
+		end, Banner {
+			edge = true,
+			tone = "warning",
+			title = ui.t("files.search.limited"),
+			body = ui.t("files.search.limited_body"),
+		}),
+		ui.show(found, ui.list {
 			id = "fork-code-search-results",
+			ref = list,
 			w_full = true,
 			grow = 1,
-			min_h = 0,
-			ui.column {
-				w_full = true,
-				ui.show(function(): boolean
-					return failure() ~= nil
-				end, ui.text {
-					function(): string
-						return failure() or ""
-					end,
-					id = "fork-code-search-error",
-					literal = true,
-					wrap = true,
-					w_full = true,
-					px = "$space.3",
-					py = "$space.2",
-					font = "$font.mono",
-					text_size = "$font.size.xs",
-					color = "$danger",
-				}),
-				-- (Files folding and new results: the rest slide into place.)
-				fm.each(rows, function(row: any): string
-					return row.key
-				end, function(row: any): Node
-					if row.path then
-						local path = row.path
-						local name = string.match(path, "([^/]+)$") or path
-						return ui.button {
-							class = "code-search-file",
-							label = path,
-							expanded = function(): boolean
-								return not collapsed:get()[path]
-							end,
-							w_full = true,
-							h = ROW,
-							px = "$space.3",
-							gap = ui.raw(5, "the row's chevron, icon and words"),
-							items = "center",
-							justify = "start",
-							bg = "#00000000",
-							hover = { bg = "$hover" },
-							on_click = function()
-								local next = table.clone(collapsed:peek())
-								next[path] = if next[path] then nil else true
-								collapsed:set(next)
-							end,
-							Icon {
-								name = function(): string
-									return if collapsed:get()[path] then "alt-arrow-right" else "alt-arrow-down"
-								end,
-								size = 10,
-								color = "$text.tertiary",
-							},
-							FileIcon { name = name, size = 14 },
-							ui.text { path, grow = 1, min_w = 0, truncate = true, text_size = "$font.size.sm", color = "$text.primary" },
-							ui.text { tostring(row.count), shrink = 0, text_size = "$font.size.xs", color = "$text.tertiary" },
-						}
-					end
-					local hit = row.hit
-					return ui.button {
-						class = "code-search-match",
-						label = `{hit.path}:{hit.line} {hit.text or ""}`,
-						w_full = true,
-						h = ROW,
-						px = "$space.3",
-						gap = ui.raw(5, "the line's number and its text"),
-						items = "center",
-						justify = "start",
-						bg = "#00000000",
-						hover = { bg = "$hover" },
-						on_click = function()
-							open(hit)
-						end,
-						ui.text { tostring(hit.line), w = 36, shrink = 0, align = "right", font = "$font.mono", text_size = "$font.size.xs", color = "$text.tertiary" },
-						ui.row { grow = 1, min_w = 0, overflow = "hidden", preview(hit) },
-					}
-				end),
-			},
-		},
+			h = 0,
+			height = ROW,
+			data = rows,
+			key = "key",
+			scrollbar = true,
+			row = function(row: any, _index: any): Node
+				return result_row(row)
+			end,
+		}),
+		ui.show(function(): boolean
+			return not found() and not searching() and failure() == nil
+		end, ui.presence(function(): string
+			return if not route.session:get() then "closed" elseif S.query:get() == "" then "idle" else `none:{S.query:get()}`
+		end, function(kind: string): Node
+			local where = {}
+			for _, v in { S.folder:peek(), S.include:peek() } do
+				if v ~= "" then
+					table.insert(where, v)
+				end
+			end
+			return Pane.State(if kind == "closed"
+				then { icon = "search", title = t("closed"), text = t("closed_body") }
+				elseif kind == "idle" then { icon = "search", title = t("idle"), text = t("idle_body") }
+				else {
+					icon = "search",
+					title = t("none", { q = S.query:peek() }),
+					text = if #where > 0
+						then t("none_in", { where = table.concat(where, " · ") })
+						elseif not S.ignored:peek() then t("none_ignored")
+						else nil,
+				})
+		end)),
 	}
 end)

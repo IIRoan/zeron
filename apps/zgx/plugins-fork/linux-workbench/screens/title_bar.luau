@@ -228,7 +228,7 @@ return function(props: Props): Node
 			shrink = 0,
 			gap = "$space.1",
 			items = "center",
-			ui.show(updates.shown, updates.Button {}),
+			ui.show(updates.shown, updates.Button { words = true }),
 			search(props.width),
 			details(),
 			ui.show(function(): boolean

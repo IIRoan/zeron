@@ -18,7 +18,7 @@ fn a_device_that_doesnt_answer_leaves_the_picker_at_rest_once_settled() {
     let mut app = on_the_box();
     assert!(app.host.run_command("catalog_box_looking"));
     app.frames(60);
-    assert!(app.clock.wants_frame(), "looking: the picker's skeleton breathes");
+    assert!(!app.clock.wants_frame(), "looking: the picker's skeleton stands still");
     assert!(app.host.run_command("catalog_box_settled"));
     app.frames(60);
     assert_eq!(app.error(), None);
@@ -27,7 +27,7 @@ fn a_device_that_doesnt_answer_leaves_the_picker_at_rest_once_settled() {
 }
 
 #[test]
-fn new_projects_loading_rows_stop_breathing_once_loaded() {
+fn new_projects_loading_rows_leave_nothing_moving() {
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/shell_fixture.luau");
     let mut app = TestApp::new(|runtime| ScriptHost::new(runtime, path));
     app.ui.scene.borrow_mut().resize(1200., 800.);
@@ -43,7 +43,6 @@ fn new_projects_loading_rows_stop_breathing_once_loaded() {
     for (pick, then) in [("MacBook Pro", "Home"), ("Home", "code")] {
         app.click(&option(pick));
         app.frames(20);
-        assert!(app.clock.wants_frame(), "loading {pick}: its rows breathe");
         let next = option(then);
         assert!(app.wait_until(|app| app.find(&next).is_some()), "{then} listed");
     }

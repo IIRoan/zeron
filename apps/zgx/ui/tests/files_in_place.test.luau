@@ -325,7 +325,7 @@ test("a row's menu reveals the file here, and carries plugins' items", function(
 	expect(app:has('"Line Counter"')).to_be(true)
 	expect(app:has('"Count Lines"')).to_be(true)
 	app:wait('"nothing"', { timeout_ms = 400 })
-	app:click('"Reveal in Finder"')
+	app:click('role:menuitem "Reveal in Finder"')
 	expect(eventually(app, function(): boolean
 		return string.find(calls(app), "reveal:zeta.txt", 1, true) ~= nil
 	end)).to_be(true)
@@ -800,7 +800,7 @@ test("with no file and no room for one, the tree takes the whole pane until a fi
 	app:frames(60)
 	expect(app:error()).to_be_nil()
 	local pane = width("#files-pane")
-	expect(pane < 288 + 240).to_be(true)
+	expect(pane < 248 + 240).to_be(true)
 	expect(math.abs(width("#files-tree-beside") - pane) <= 1).to_be(true)
 	app:click('"notes.md"')
 	app:frames(60)
@@ -809,7 +809,7 @@ test("with no file and no room for one, the tree takes the whole pane until a fi
 	expect(x + width("#files-tree-beside") <= 1).to_be(true)
 	app:resize(1000, 700)
 	app:frames(60)
-	expect(width("#files-tree-beside")).to_be(288)
+	expect(width("#files-tree-beside")).to_be(248)
 	expect(app:error()).to_be_nil()
 end)
 

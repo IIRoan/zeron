@@ -290,7 +290,8 @@
         "before": "Type ",
         "after": " to confirm.",
         "name": "Type {word} to confirm"
-      }
+      },
+      "close": "Close dialog"
     },
     "settings": {
       "nav": {
@@ -1032,7 +1033,8 @@
       "rename": "Rename",
       "rename_title": "Rename API key",
       "rename_hint": "Leave it blank for its default name.",
-      "key_name_optional": "Name (optional)"
+      "key_name_optional": "Name (optional)",
+      "credit": "Credit"
     },
     "command_palette": {
       "scope": {
@@ -2934,12 +2936,12 @@
       "use_theme": "Use theme: {name}",
       "themes": "Themes",
       "use": "Use",
-      "recent_files": "Open files",
+      "recent_files": "Recent files",
       "files": "Files",
       "in_files": "In files",
       "new_chat": "New chat",
       "actions": "Actions",
-      "new_project": "New project…",
+      "new_project": "New project",
       "toggle_sidebar": "Toggle sidebar",
       "archive_session": "Archive chat",
       "settings": "Settings",
@@ -2952,7 +2954,8 @@
       "reload_interface": "Reload interface",
       "commands": "Commands",
       "run": "Run",
-      "default_interface": "Use Zeron v3"
+      "default_interface": "Use Zeron v3",
+      "open_files": "Open files"
     },
     "add_project": {
       "something_went_wrong": "Something went wrong",
@@ -3659,7 +3662,29 @@
         "dismiss": "Dismiss {name}",
         "saving": "Saving…"
       },
-      "dismiss_error": "Dismiss"
+      "dismiss_error": "Dismiss",
+      "agent": {
+        "allow": "Let this chat's agent use this tab",
+        "name": "The agent",
+        "using": "{name} is using this page",
+        "ago": "{n}s ago",
+        "take_over": "Take over",
+        "take_over_tip": "Turn agent control off for this tab. The turn goes on.",
+        "stop": "Stop",
+        "stop_tip": "Stop the agent's turn",
+        "did": {
+          "read": "Reading the page",
+          "navigate": "Opened the page",
+          "reload": "Reloaded the page",
+          "click": "Clicked",
+          "type": "Typed text",
+          "key": "Pressed a key",
+          "select": "Chose an option",
+          "scroll": "Scrolled the page",
+          "screenshot": "Took a screenshot",
+          "evaluate": "Ran a script"
+        }
+      }
     },
     "browser_api": {
       "empty": "Enter a website or localhost address.",
@@ -3780,6 +3805,61 @@
       "not_deleted": "{name} couldn't be deleted",
       "not_revealed": "{name} couldn't be shown in {platform, select, linux {File Manager} windows {Explorer} other {Finder}}",
       "not_opened": "{name} couldn't be opened"
+    },
+    "root": {
+      "actions": "Folder actions",
+      "find": "Find in files",
+      "refresh": "Refresh files",
+      "copy_path": "Copy directory path",
+      "find_in_folder": "Find in folder…"
+    },
+    "search": {
+      "mode": "Files or search",
+      "files": "Files",
+      "title": "Search",
+      "query": "Search code",
+      "match_case": "Match case",
+      "whole_word": "Match whole word",
+      "regex": "Use regular expression",
+      "filters": "Search filters",
+      "collapse": "Collapse all results",
+      "expand": "Expand all results",
+      "refresh": "Refresh search",
+      "copy": "Copy results",
+      "clear": "Clear search",
+      "folder": "Folder",
+      "folder_hint": "Whole project",
+      "include": "Include",
+      "exclude": "Exclude",
+      "ignored": "Include ignored files",
+      "searching": "Searching…",
+      "indexing": "Indexing the project…",
+      "found": "{n, plural, one {# matching line} other {# matching lines}} in {files, plural, one {# file} other {# files}}",
+      "limited": "Results stop here.",
+      "limited_body": "Narrow the search to see the rest.",
+      "closed": "Open a chat to search",
+      "closed_body": "Find in files searches the checkout of the chat you have open.",
+      "idle": "Search this project's code",
+      "idle_body": "Words, or a pattern with .* on.",
+      "none": "No results for “{q}”",
+      "none_in": "Searched {where}.",
+      "none_ignored": "Ignored files are left out.",
+      "replace": {
+        "toggle": "Replace",
+        "with": "Replace with",
+        "keep_case": "Keep case",
+        "all": "Replace all",
+        "delete_all": "Delete all",
+        "this": "Replace this",
+        "file": "Replace in file",
+        "skip": "Skip",
+        "undo": "Undo",
+        "done": "Replaced {n} in {files, plural, one {# file} other {# files}}",
+        "skipped": "Left alone (unsaved edits, or changed since): {files}",
+        "none": "Nothing was replaced",
+        "undone": "Replacement undone",
+        "not_undone": "Changed since, so not undone: {files}"
+      }
     }
   },
   "engine": {

@@ -174,7 +174,7 @@ test("a group taller than the list folds and opens around a session in a state f
 	expect(shows(app, "Write the docs")).to_be(false)
 	expect(shows(app, "Show less")).to_be(false)
 	expect(order(app)).to_be("a1,y45,b1,b2")
-	expect(top(app, "Atlas 45") - top(app, "Fix the build")).to_be(top(app, "Borealis") - top(app, "Atlas 45"))
+	expect(top(app, "Atlas 45") - top(app, "Fix the build")).to_be(top(app, "Borealis") - top(app, "Atlas 45") - SPACE)
 
 	app:click(`{SIDE} >> role:button "Atlas"`)
 	for _ = 1, 60 do

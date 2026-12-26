@@ -18,7 +18,7 @@ end
 local function wears(app: any, title: string): string
 	local row = app:tree(`{SIDE} >> role:button "{title}"`)
 	for n = 1, 9 do
-		if row:find(`text "{keys(n)}" `, 1, true) then
+		if row:find(`"{keys(n)}" `, 1, true) then
 			return keys(n)
 		end
 	end

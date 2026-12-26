@@ -326,7 +326,7 @@ local DialogBody = ui.component(function(args: { props: DialogProps, close: () -
 				absolute = true,
 				top = 12,
 				right = 12,
-				IconButton { icon = "close", label = locale.t("common.dismiss"), tooltip = false, tone = "quiet", on_click = close },
+				IconButton { icon = "close", label = locale.t("ds.dialog.close"), tooltip = false, tone = "quiet", on_click = close },
 			}
 			else nil,
 	})

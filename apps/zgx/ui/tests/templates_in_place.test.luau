@@ -140,7 +140,7 @@ test("In use follows the name; Use's room holds, so a row's end holds still", fu
 	local name_x, name_w = box("zeron", 'text "Zeron"')
 	local in_x = box("zeron", 'text "In use"')
 	expect(in_x > name_x + name_w - 1).to_be(true)
-	expect(in_x < name_x + name_w + 40).to_be(true)
+	expect(in_x < name_x + name_w + 20).to_be(true)
 	expect(app:tree("#template-airy"):find('text "In use"', 1, true) ~= nil).to_be(false)
 	local more_x = box("zeron", 'button "More for Zeron"')
 	expect(more_x).to_be((box("airy", 'button "More for Airy"')))

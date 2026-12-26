@@ -207,8 +207,8 @@ const LIGHT: Ink = Ink {
     pressed: Color(0, 0, 0, 0x12),
 };
 
-const WIDTH: f32 = 340.;
-const RADIUS: f32 = 12.;
+const WIDTH: f32 = 360.;
+const RADIUS: f32 = 10.;
 const BORDER: f32 = 1.;
 const INSET: f32 = 8.;
 const INNER: f32 = RADIUS - BORDER - INSET;

@@ -55,6 +55,27 @@ function M.set_enabled(id: string, on: boolean)
 	enabled:set_key(id, if on then true else nil)
 end
 
+-- An agent acting on a tab, from its first action until 2s after its last:
+-- what it did, when, and (a click) where on the page.
+export type Driving = { action: string, at: number, x: number?, y: number? }
+local driving = ui.state("browser_agents_driving", {} :: { [string]: Driving })
+local QUIET = 2000
+
+function M.driving(id: string): Driving?
+	return driving:get()[id]
+end
+
+local function acting(id: string, action: string, point: { x: number, y: number }?)
+	local at = ui.now()
+	driving:set_key(id, { action = action, at = at, x = point and point.x, y = point and point.y })
+	ui.after(QUIET, function()
+		local now = driving:peek()[id]
+		if now and now.at == at then
+			driving:set_key(id, nil)
+		end
+	end)
+end
+
 function M.showing(id: string): () -> ()
 	shown:set_key(id, (shown:peek()[id] or 0) + 1)
 	return function()
@@ -142,6 +163,7 @@ local function page_work(r: any, web: any)
 				reply(r.id, nil, "browser_invalid_target")
 				return
 			end
+			acting(r.tab, "click", point)
 			web:click(point.x, point.y)
 			-- Answered once the page has had the click (it may navigate).
 			web:eval("({clicked:true})", function(done: any, e: string?)
@@ -173,6 +195,9 @@ local function run(r: any)
 	end
 	local c = r.command
 	local action = c.action
+	if action ~= "close" and action ~= "new_tab" then
+		acting(t.id, action)
+	end
 	if action == "new_tab" then
 		if not api.allowed(c.url) then
 			reply(r.id, nil, "Only explicit http and https links are supported.")
@@ -187,6 +212,7 @@ local function run(r: any)
 		table.insert(tabs, { id = id, kind = "browser", url = c.url })
 		state.sessions:set_key(key, { tabs = tabs, active = s.active, visited = s.visited })
 		enabled:set_key(id, true)
+		acting(id, "navigate")
 		reply(r.id, { tab = id, loading = true })
 		return
 	end

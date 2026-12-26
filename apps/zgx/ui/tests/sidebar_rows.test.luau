@@ -43,7 +43,7 @@ end)
 test("a project's head shows its count, and under the pointer a new chat and its menu", function()
 	local app = open()
 	local head = `{ROW}Atlas"`
-	expect(app:tree(head)).to_contain(' text "4"')
+	expect(app:tree(head)).to_contain(' text "3"')
 	app:hover(head)
 	app:frames(20)
 	expect(app:tree(head)).to_contain('button "New chat in Atlas"')

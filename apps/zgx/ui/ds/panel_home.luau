@@ -292,7 +292,7 @@ function M.Lanes(props: LanesProps): Node
 		end
 		return SessionRow.detail(
 			if l.project then l.project.name else nil,
-			if l.device then l.device.name else nil,
+			if l.device and not l.device.here then l.device.name else nil,
 			l.branch,
 			organize(),
 			on("location"),
@@ -598,7 +598,7 @@ function M.Lanes(props: LanesProps): Node
 		if g and g.kind == "project" and not on("project_icon") then
 			return 12.5
 		end
-		return SessionRow.SLOT / 2
+		return SessionRow.LEAD / 2
 	end
 	local function trunk_at(path: { LaneGroup }, depth: number): number
 		local x = 0
@@ -614,8 +614,10 @@ function M.Lanes(props: LanesProps): Node
 				return nil
 			end
 			local path = it.path or {}
-			local depth = if it.kind == "group" then #path else #path
-			if depth == 0 then
+			local depth = #path
+			-- (A group's own rows stand flush under its head, as the sidebar's:
+			-- the tree is for a group in a group.)
+			if depth == 0 or (depth == 1 and it.kind ~= "group") then
 				return nil
 			end
 			return {
@@ -710,7 +712,7 @@ function M.Lanes(props: LanesProps): Node
 								weight = "$font.weight.semibold",
 							}, badge, g.hue or "gray", g.src, g.emoji, g.project)
 						end
-						return SessionRow.tile(Icon { name = if g.here then "laptop" elseif g.cloud then "cloud" else "remote-server", size = 12 }, badge)
+						return SessionRow.tile(Icon { name = if g.here then "laptop" elseif g.cloud then "cloud" else "remote-server", size = 16 }, badge)
 					end,
 					count = function(): number
 						return (now:get() :: Item).n or 0
