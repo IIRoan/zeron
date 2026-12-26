@@ -215,31 +215,20 @@ return function(props: Props): Node
 		end,
 		step("arrow-left", "common.back", route.can_back, route.back),
 		step("arrow-right", "ds.title_bar.forward", route.can_forward, route.forward),
-		ui.div {
+		ui.row {
 			id = "titlebar-tabs",
 			grow = 1,
 			min_w = 0,
 			h_full = true,
 			mx = "$space.2",
-			relative = true,
-			-- (The strip stands on ds.TitleBar's line, this bar's is its middle.)
-			ui.div {
-				absolute = true,
-				left = 0,
-				right = 0,
-				top = function(): number
-					return ui.raw(BAR / 2 - ds.TitleBar.middle(), "the strip on this bar's line")
-				end,
-				h = BAR,
-				session_tabs.Strip {},
-			},
+			session_tabs.Strip {},
 		},
 		ui.row {
 			id = "titlebar-actions",
 			shrink = 0,
 			gap = "$space.1",
 			items = "center",
-			ui.show(updates.shown, updates.Button {}),
+			ui.show(updates.shown, updates.Button { words = true }),
 			search(props.width),
 			details(),
 			ui.show(function(): boolean

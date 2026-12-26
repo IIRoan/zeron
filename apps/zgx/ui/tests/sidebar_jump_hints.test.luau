@@ -18,7 +18,7 @@ end
 local function wears(app: any, title: string): string
 	local row = app:tree(`{SIDE} >> role:button "{title}"`)
 	for n = 1, 9 do
-		if row:find(`text "{keys(n)}" `, 1, true) then
+		if row:find(`"{keys(n)}" `, 1, true) then
 			return keys(n)
 		end
 	end
@@ -29,36 +29,19 @@ local function hold(app: any, on: boolean)
 	app:set_state("shell_jump_hints", on)
 end
 
-test("⌘ held alone shows the first nine rows' jumps, skipping those past Show N more", function()
+test("⌘ held alone says on a chat's row which key goes to its tab; a chat with no tab says nothing", function()
 	local app = open()
-	app:command("crowd_atlas")
-	app:frames(30)
 	expect(wears(app, "Fix the build")).to_be("")
-
+	app:set_state("inset_split_trees", {
+		{ kind = "leaf", id = "b1", kept = true },
+		{ kind = "row", children = { { kind = "leaf", id = "a1" }, { kind = "leaf", id = "a2" } } },
+	})
 	hold(app, true)
-	app:frames(2)
-	expect(app:has(".jump-hint")).to_be(true)
-	local want = {
-		["Fix the build"] = keys(1),
-		["Write the docs"] = keys(2),
-		["Tidy the tests"] = keys(3),
-		["Atlas 1"] = keys(4),
-		["Atlas 2"] = keys(5),
-		["Ship the release"] = keys(6),
-		["Answer the review"] = keys(7),
-	}
-	for title, keys in want do
-		expect(`{title} {wears(app, title)}`).to_be(`{title} {keys}`)
-	end
-	expect(app:has(`{SIDE} >> role:button "Atlas 3"`)).to_be(false)
-
-	app:click(`{SIDE} >> role:button "Show 4 more"`)
-	app:frames(40)
-	expect(wears(app, "Atlas 3")).to_be(keys(6))
-	expect(wears(app, "Atlas 6")).to_be(keys(9))
-	expect(wears(app, "Ship the release")).to_be("")
-	expect(wears(app, "Answer the review")).to_be("")
-
+	app:frames(4)
+	expect(wears(app, "Ship the release")).to_be(keys(1))
+	expect(wears(app, "Fix the build")).to_be(keys(2))
+	expect(wears(app, "Write the docs")).to_be(keys(2))
+	expect(wears(app, "Tidy the tests")).to_be("")
 	hold(app, false)
 	app:frames(2)
 	expect(wears(app, "Fix the build")).to_be("")
@@ -74,6 +57,7 @@ end
 
 test("a jump's keys take the corner's width, the pill beside it never under them", function()
 	local app = open()
+	app:set_state("inset_split_trees", { { kind = "leaf", id = "a1", kept = true } })
 	app:command("subagents_3")
 	app:frames(30)
 	local row = `{SIDE} >> role:button "Fix the build"`

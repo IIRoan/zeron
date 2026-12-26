@@ -134,8 +134,7 @@ fn focus(w: &mut Window, focus: Focus) {
 #[test]
 fn the_shortcuts_reach_their_commands_from_any_focus() {
     let mut w = mount();
-    w.app.click("#shell-sidebar >> role:button \"Fix the build\"");
-    w.app.frames(20);
+    open_tabs(&mut w, &[("Tidy the tests", "a3"), ("Fix the build", "a1")]);
     w.app.click("#titlebar >> role:button \"Panel\"");
     w.app.frames(40);
     w.app.click("#panel-open-files");
@@ -284,8 +283,9 @@ fn the_mouse_side_buttons_step_the_history() {
 }
 
 #[test]
-fn command_w_closes_the_visible_panels_tab_then_the_chats_tab_then_the_window() {
-    for at in [Focus::Nothing, Focus::Composer, Focus::Sidebar, Focus::Editor] {
+fn command_w_closes_the_focused_levels_tab_and_never_the_window() {
+    let tab = |w: &mut Window| w.app.find("#panel-strip >> role:tab \"Files\"").is_some();
+    for at in [Focus::Nothing, Focus::Composer, Focus::Sidebar] {
         let mut w = mount();
         w.app.click("#shell-sidebar >> role:button \"Fix the build\"");
         w.app.frames(20);
@@ -293,23 +293,30 @@ fn command_w_closes_the_visible_panels_tab_then_the_chats_tab_then_the_window() 
         w.app.frames(40);
         w.app.click("#panel-open-files");
         w.app.frames(40);
-        assert!(w.app.find("#panel-strip >> role:tab").is_some());
-        let session = w.route();
+        assert!(tab(&mut w));
 
+        // The page has the keys: its chat's tab goes, the panel's stays.
+        w.app.click("#chat-composer >> role:textbox");
+        w.app.frames(10);
         focus(&mut w, at);
         assert_eq!(w.press("cmd+w").as_deref(), Some("shell.close"));
         w.app.frames(30);
-        assert!(w.app.find("#panel-strip >> role:tab").is_none(), "{at:?}: tab left open");
-        assert!(!w.closed.get(), "{at:?}: window closed with the tab");
-        assert_eq!(w.route(), session, "{at:?}: chat changed");
-
-        assert_eq!(w.press("cmd+w").as_deref(), Some("shell.close"));
-        w.app.frames(30);
-        assert!(!w.closed.get(), "{at:?}: window closed with a chat open");
         assert_eq!(w.route(), "/", "{at:?}: the chat's tab stayed");
+        w.press("cmd+w");
+        w.press("cmd+w");
+        assert!(!w.closed.get(), "{at:?}: the window closed");
 
-        assert_eq!(w.press("cmd+w").as_deref(), Some("shell.close"));
-        assert!(w.closed.get(), "{at:?}: no chat, and the window stayed");
+        w.app.click("#shell-sidebar >> role:button \"Fix the build\"");
+        w.app.frames(40);
+        assert!(tab(&mut w), "{at:?}: the panel's tab went with the chat's");
+        // The panel has them: its tab goes, the chat's stays.
+        let session = w.route();
+        w.app.click("#panel-strip >> role:tab \"Files\"");
+        w.app.frames(10);
+        w.press("cmd+w");
+        w.app.frames(30);
+        assert!(!tab(&mut w), "{at:?}: tab left open");
+        assert_eq!(w.route(), session, "{at:?}: chat changed");
     }
 }
 
@@ -351,62 +358,48 @@ fn command_w_active_tab_preserves_visibility_and_unsaved_file_gates() {
     assert_eq!(report.failed(), 0, "{report:?}");
 }
 
+/// The chats open as tabs of their own, in this order; the last in front.
+fn open_tabs(w: &mut Window, chats: &[(&str, &str)]) {
+    for (title, id) in chats {
+        w.app.click(&format!("#shell-sidebar >> role:button \"{title}\""));
+        w.app.frames(20);
+        w.app.double_click(&format!("#session-tab-{id}"));
+        w.app.frames(20);
+    }
+}
+
 #[test]
-fn command_digits_jump_to_the_sidebars_sessions_in_order() {
+fn command_digits_go_to_the_tabs_in_order_and_nine_to_the_last() {
     let mut w = mount();
-    let ids = [
-        ("Fix the build", "a1"),
-        ("Write the docs", "a2"),
-        ("Tidy the tests", "a3"),
-        ("Ship the release", "b1"),
-        ("Answer the review", "b2"),
-    ];
-    let tree = w.app.tree();
-    let mut rows: Vec<(f32, &str)> = Vec::new();
-    for line in tree.lines() {
-        for (title, id) in ids {
-            if line.contains(&format!("button \"{title}\"")) {
-                let y: f32 = line.rsplit(' ').nth(1).and_then(|xy| xy.split(',').nth(1)).and_then(|y| y.parse().ok()).unwrap();
-                rows.push((y, id));
-            }
-        }
-    }
-    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
-    assert_eq!(rows.len(), ids.len(), "every session shows:\n{tree}");
-    for (i, (_, id)) in rows.iter().enumerate() {
+    let chats = [("Ship the release", "b1"), ("Fix the build", "a1"), ("Tidy the tests", "a3")];
+    open_tabs(&mut w, &chats);
+    for (i, (_, id)) in chats.iter().enumerate() {
         assert_eq!(w.press(&format!("cmd+{}", i + 1)).as_deref(), Some(format!("shell.session_{}", i + 1).as_str()));
-        assert_eq!(w.route(), format!("/session/{id}"), "⌘{} opens the row {}", i + 1, i + 1);
+        assert_eq!(w.route(), format!("/session/{id}"));
     }
-    let was = w.route();
-    w.press(&format!("cmd+{}", rows.len() + 1));
-    assert_eq!(w.route(), was, "a digit with no row does nothing");
-    w.app.click("#sidebar >> role:button \"Atlas\"");
-    w.app.frames(40);
     w.press("cmd+1");
-    assert_eq!(w.route(), "/session/a1", "Atlas folded, its working session is still ⌘1's");
-    w.press("cmd+2");
-    assert_eq!(w.route(), "/session/b1", "Atlas folded, ⌘2 is Borealis's first");
-    w.press("cmd+3");
-    assert_eq!(w.route(), "/session/b2", "Atlas's idle sessions are out of reach");
+    w.press("cmd+5");
+    assert_eq!(w.route(), "/session/b1", "a digit with no tab does nothing");
+    w.press("cmd+9");
+    assert_eq!(w.route(), "/session/a3", "⌘9 is the last tab");
 }
 
 #[test]
 fn the_next_previous_and_archive_shortcuts() {
     let mut w = mount();
-    let order = ["a1", "a2", "a3", "b1", "b2"];
+    open_tabs(&mut w, &[("Fix the build", "a1"), ("Tidy the tests", "a3"), ("Answer the review", "b2")]);
     assert_eq!(w.press("ctrl+tab").as_deref(), Some("shell.next_session"));
-    assert_eq!(w.route(), "/session/a1", "from a new chat, ⌃Tab opens the first");
-    for id in &order[1..] {
-        w.press("ctrl+tab");
-        assert_eq!(w.route(), format!("/session/{id}"));
-    }
-    w.press("ctrl+tab");
     assert_eq!(w.route(), "/session/a1", "past the last, round to the first");
+    w.press("ctrl+tab");
+    assert_eq!(w.route(), "/session/a3");
+    w.press("ctrl+shift+tab");
     w.press("ctrl+shift+tab");
     assert_eq!(w.route(), "/session/b2", "before the first, round to the last");
-    w.press("cmd+n");
-    w.press("ctrl+shift+tab");
-    assert_eq!(w.route(), "/session/b2", "from a new chat, ⌃⇧Tab opens the last");
+    // ⌥⌘↑ and ↓ go by the chat list.
+    assert_eq!(w.press("cmd+alt+arrowup").as_deref(), Some("shell.previous_chat"));
+    assert_eq!(w.route(), "/session/b1");
+    w.press("cmd+alt+arrowdown");
+    assert_eq!(w.route(), "/session/b2");
     assert_eq!(w.press("cmd+shift+a").as_deref(), Some("shell.archive"));
     assert_eq!(w.route(), "/", "the session archived, a new chat");
     w.press("cmd+1");
@@ -513,6 +506,7 @@ fn hints(w: &mut Window) -> bool {
 #[test]
 fn jump_hints_follow_command_held_alone() {
     let mut w = mount();
+    open_tabs(&mut w, &[("Fix the build", "a1")]);
     assert!(!hints(&mut w), "none before ⌘ goes down");
     hold(&mut w, true, false);
     assert!(hints(&mut w), "⌘ alone: at once");
@@ -546,6 +540,7 @@ fn jump_hints_follow_command_held_alone() {
 #[test]
 fn jump_hints_want_the_platforms_command_not_the_other() {
     let mut w = mount();
+    open_tabs(&mut w, &[("Fix the build", "a1")]);
     let mac = cfg!(target_os = "macos");
     let other = zgx::input::Modifiers { control: mac, meta: !mac, ..Default::default() };
     zgx::input::set_held_modifiers(&w.app.ui.runtime, other);

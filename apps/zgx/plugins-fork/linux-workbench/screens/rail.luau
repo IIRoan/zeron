@@ -67,10 +67,10 @@ end
 
 -- What each tool does, by the rail and by its key.
 local runs: { [string]: (chat: any) -> () } = {}
-local function plugin_tab(plugin: string, kind: string, title: string): (chat: any) -> ()
+local function plugin_tab(plugin: string, kind: string, title: string, icon: string): (chat: any) -> ()
 	return function(chat: any)
 		if chat and enabled(plugin) then
-			panel().open_plugin_tab(chat, { plugin = plugin, kind = kind, title = title, data = { session = chat.id, project = chat.project } })
+			panel().open_plugin_tab(chat, { plugin = plugin, kind = kind, title = title, icon = icon, data = { session = chat.id, project = chat.project } })
 		end
 	end
 end
@@ -81,7 +81,7 @@ end
 function runs.find()
 	search.show()
 end
-runs.git = plugin_tab("zeron-git", "git-changes", "Source control")
+runs.git = plugin_tab("zeron-git", "git-changes", "Source control", "git-branch")
 function runs.browser(chat: any)
 	if chat then
 		panel().open_url(chat, nil)
@@ -89,14 +89,14 @@ function runs.browser(chat: any)
 end
 function runs.services(chat: any)
 	if chat then
-		plugin_tab("project-services", "services", "Services")(chat)
+		plugin_tab("project-services", "services", "Services", "widget")(chat)
 	elseif enabled("project-services") then
 		-- (With no chat, the services running anywhere.)
 		route.plugin_page("project-services", "running-services")
 	end
 end
-runs.sandbox = plugin_tab("project-sandbox", "sandbox", "Sandbox")
-runs.vm = plugin_tab("windows-vm", "windows-vm", "Windows VM")
+runs.sandbox = plugin_tab("project-sandbox", "sandbox", "Sandbox", "shield-check")
+runs.vm = plugin_tab("windows-vm", "windows-vm", "Windows VM", "monitor")
 function runs.terminal()
 	fork_layout.toggle_terminal()
 end
@@ -205,8 +205,8 @@ local function mark(name: string): () -> Node
 	return function(): Node
 		return ui.div {
 			absolute = true,
-			right = ui.raw(3, "over the icon's top right"),
-			top = -3,
+			right = ui.raw(1, "over the icon's top right"),
+			top = -5,
 			pointer_events = "none",
 			ui.slot(`linux-workbench.rail.{name}`, { items = "end" }),
 		}
@@ -216,8 +216,6 @@ end
 local function rule(): Node
 	return ui.div { w = 16, h = 1, my = "$space.1", shrink = 0, bg = "$border" }
 end
-
-local GIT: Tool = { run = "git", icon = "git-branch", label = "shell.rail.source_control", needs = "shell.rail.needs.checkout", key = "shell.source_control", plugin = "zeron-git", on = plugin_in_front("zeron-git"), mark = mark("git") }
 
 function M.Rail(): Node
 	-- Buttons the desktop asks for at the left stand over the rail's top: the
@@ -261,17 +259,7 @@ function M.Rail(): Node
 		},
 		button { run = "explorer", icon = "folder", label = "shell.rail.explorer", needs = "shell.rail.needs.checkout", key = "shell.toggle_files_tab", on = exploring("files") },
 		button { run = "find", icon = "magnifer", label = "shell.rail.find", needs = "shell.rail.needs.search", key = "shell.find_in_files", on = exploring("code") },
-		button(GIT),
-		button {
-			run = "review",
-			icon = "pull-request",
-			label = "shell.rail.review",
-			plugin = "pr-review",
-			on = function(): boolean
-				local c = route.current:get()
-				return c.name == "plugin" and c.plugin == "pr-review"
-			end,
-		},
+		button { run = "git", icon = "git-branch", label = "shell.rail.source_control", needs = "shell.rail.needs.checkout", key = "shell.source_control", plugin = "zeron-git", on = plugin_in_front("zeron-git"), mark = mark("git") },
 		rule(),
 		button {
 			run = "browser",
@@ -287,6 +275,16 @@ function M.Rail(): Node
 		button { run = "services", icon = "widget", label = "shell.rail.services", key = "shell.services", plugin = "project-services", on = plugin_in_front("project-services"), mark = mark("services") },
 		button { run = "sandbox", icon = "shield-check", label = "shell.rail.sandbox", needs = "shell.rail.needs.sandbox", plugin = "project-sandbox", on = plugin_in_front("project-sandbox") },
 		button { run = "vm", icon = "monitor", label = "shell.rail.vm", needs = "shell.rail.needs.vm", plugin = "windows-vm", on = plugin_in_front("windows-vm") },
+		button {
+			run = "review",
+			icon = "pull-request",
+			label = "shell.rail.review",
+			plugin = "pr-review",
+			on = function(): boolean
+				local c = route.current:get()
+				return c.name == "plugin" and c.plugin == "pr-review"
+			end,
+		},
 		rule(),
 		button {
 			run = "terminal",

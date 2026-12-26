@@ -181,6 +181,18 @@ zgx. Engine-side work needs no port: zgx runs the same engine.
   had answered the fork's change itself (the panel's "+" placement, the
   narrow files pane without a floating card) upstream's stands. Every
   upstream merge now repeats this per file (see Updating from upstream).
+- Tabs (2.0). One strip for the chats in the title bar, a chat's panel and
+  the dock: `ui/ds/tab_strip.luau` over the plain rules in
+  `ui/ds/tab_model.luau` and `ui/screens/shell/tab_list.luau`. The
+  Workbench's `screens/panel.luau` no longer copies upstream's panel, it
+  wraps ours (`@app-original/screens/panel`): the panel is changed in
+  `ui/screens/panel`. Its tabs are kept in `panel_tabs`; the dock's are the
+  checkout's (`dock:<device>:<folder>`) and which chats show it is
+  `fork.terminal_docks`. `ui/screens/shell/levels.luau` says which level the
+  tab keys act on. A plugin's tab wears a count or a dot with
+  `panel.open_tab { …, badge = … }` or `zeron.badge(session, kind, badge)`
+  (`fork_sdk.luau`), and a launcher row's letter works by being a
+  `PanelHome.Choice`.
 - Project settings moved out of sheets onto a page, as the desktop app had
   them: Linux Workbench overrides `@app/screens/settings/projects` (copied
   from upstream v0.3.7, `ui/screens/settings/projects.luau` at

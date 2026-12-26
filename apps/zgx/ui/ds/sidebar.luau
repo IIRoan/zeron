@@ -116,6 +116,8 @@ export type Props = {
 	expanded: State<{ [string]: boolean }>?,
 	order: State<{ string }>?,
 	jump_hints: (() -> boolean)?,
+	-- The number whose key goes to a chat, if one does (its tab's place).
+	jump: ((id: string) -> number?)?,
 	archived: Live<{ Session }>?,
 	known: Live<{ Project }>?,
 	on_unarchive: ((id: string) -> ())?,
@@ -864,7 +866,6 @@ return ui.component(function(props: Props): Node
 	local folded = props.folded or ui.use_state({} :: { [string]: boolean })
 	local expanded = props.expanded or ui.use_state({} :: { [string]: boolean })
 	local keep_active: State<boolean> = details.keep_active or ui.use_state(true)
-	local slots = ui.use_state({} :: { [string]: number })
 	local function hinting(): boolean
 		return props.jump_hints ~= nil and props.jump_hints() and not railed()
 	end
@@ -1176,7 +1177,7 @@ return ui.component(function(props: Props): Node
 			if in_flyout or not hinting() or on_shelf:get() then
 				return nil
 			end
-			return slots:get()[s.id]
+			return if props.jump then props.jump(s.id) else nil
 		end
 		local card_ref = ui.ref()
 		if not in_flyout then
@@ -1815,7 +1816,9 @@ return ui.component(function(props: Props): Node
 						project_name = if in_project then (outer :: Group).name :: string else nil,
 						sessions = on,
 						tile = function(hidden: () -> boolean, live: Sessions?): Node
-							return group_tile(QUIET, Icon { name = if d == ix.here then "laptop" else "remote-server", size = 16 }, live or on, hidden)
+							return group_tile(QUIET, Icon { name = function(): Icon.Name
+								return if d == index:get().here then "laptop" else "remote-server"
+							end, size = 16 }, live or on, hidden)
 						end,
 					})
 				end
@@ -3057,6 +3060,10 @@ return ui.component(function(props: Props): Node
 		}, "menu"))
 		return ui.row {
 			class = "section-header",
+			label = function(): string
+				local sec, n = now()
+				return if open() then sec.name else `{sec.name} {n}`
+			end,
 			w_full = true,
 			h = TITLE,
 			shrink = 0,
@@ -3468,21 +3475,6 @@ return ui.component(function(props: Props): Node
 						break
 					end
 				end
-			end
-			local jumps: { [string]: number } = {}
-			for i = 1, math.min(#shown, 9) do
-				jumps[shown[i]] = i
-			end
-			local was = slots:peek()
-			local same = true
-			for id, n in jumps do
-				same = same and was[id] == n
-			end
-			for id in was do
-				same = same and jumps[id] ~= nil
-			end
-			if not same then
-				slots:set(jumps)
 			end
 		end)
 		local base_heights = ui.computed(function(): { compact_slot: number?, room_h: number, items: { number }? }

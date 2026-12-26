@@ -1206,6 +1206,23 @@
       "failed": "The agent stopped with an error",
       "other_account": "Use another account",
       "actions": "Message actions"
+    },
+    "tab_strip": {
+      "actions": "Tab actions",
+      "close": "Close tab",
+      "more": "{n} more",
+      "more_label": "All tabs",
+      "filter": "Filter tabs",
+      "none": "No tabs match",
+      "hidden": "Not shown",
+      "shown": "Shown",
+      "closed": "Recently closed",
+      "dot": {
+        "unsaved": "Unsaved changes",
+        "failed": "Failed",
+        "running": "Running",
+        "waiting": "Needs you"
+      }
     }
   },
   "settings": {
@@ -2907,27 +2924,38 @@
         "panel_new_browser_tab": "New browser tab",
         "panel_focus_address": "Open location",
         "panel_reload_page": "Reload page",
-        "shell_next_session": "Next session",
-        "shell_previous_session": "Previous session",
-        "session_n": "Session {i}",
+        "shell_next_session": "Next tab",
+        "shell_previous_session": "Previous tab",
+        "session_n": "Tab {i}",
         "shell_palette": "Search",
         "shell_check_updates": "Check for updates…",
         "shell_settings": "Settings",
         "shell_find": "Find",
-        "shell_close": "Close",
+        "shell_close": "Close tab",
         "shell_reload": "Reload Zeron",
         "shell_reload_interface": "Reload interface",
         "shell_dictate": "Hold to dictate",
         "shell_focus_composer": "Focus composer",
         "shell_find_in_files": "Find in Files",
         "shell_source_control": "Source control",
-        "shell_services": "Project services"
+        "shell_services": "Project services",
+        "last_tab": "Last tab",
+        "shell_new_tab": "New tab",
+        "shell_reopen_tab": "Reopen closed tab",
+        "shell_split_right": "Split right",
+        "shell_next_side": "Next side of a split",
+        "shell_previous_side": "Previous side of a split",
+        "shell_next_level": "Focus page, panel or dock",
+        "shell_previous_level": "Focus page, panel or dock, backwards",
+        "shell_next_chat": "Next chat in the list",
+        "shell_previous_chat": "Previous chat in the list"
       },
       "group": {
         "sessions": "Sessions",
         "panels": "Panels",
         "go": "Go",
-        "app": "App"
+        "app": "App",
+        "tabs": "Tabs"
       }
     },
     "palette": {
@@ -3128,6 +3156,28 @@
       "model_tip": "Choose model",
       "more": "Chat actions",
       "page_more": "Page actions"
+    },
+    "tabs": {
+      "label": "Open chats",
+      "keep": "Keep open",
+      "pin": "Pin tab",
+      "unpin": "Unpin tab",
+      "split_right": "Split right",
+      "show_in_list": "Show in chat list",
+      "new_chat": "New chat",
+      "split": "{n} chats side by side",
+      "pick": "Pick a chat to put on the right…"
+    },
+    "split": {
+      "grip": "Drag to move this side, or onto the tabs to give it its own",
+      "more": "Chat actions",
+      "close": "Close this side",
+      "drop": {
+        "left": "Split left · {title}",
+        "right": "Split right · {title}",
+        "top": "Split above · {title}",
+        "bottom": "Split below · {title}"
+      }
     }
   },
   "onboarding": {
@@ -3539,13 +3589,21 @@
       "close_others": "Close other tabs",
       "close_left": "Close tabs to the left",
       "close_right": "Close tabs to the right",
-      "unsaved": "Unsaved changes"
+      "unsaved": "Unsaved changes",
+      "reopen": "Reopen closed tab",
+      "rename": "Rename tab",
+      "name": "Name",
+      "to_dock": "Move to the dock",
+      "to_panel": "Move to the panel",
+      "restart": "Restart",
+      "rename_save": "Rename"
     },
     "strip": {
       "label": "Panel tabs",
       "new_tab": "New tab",
       "expand": "Expand panel",
-      "collapse": "Collapse panel"
+      "collapse": "Collapse panel",
+      "owner": "This panel is {title}’s"
     },
     "empty": {
       "browser": "Browser",
@@ -3570,15 +3628,15 @@
         "body": "Save the file again once it's fixed, and it comes back here as it was."
       }
     },
-    "escape_hint": "Escape moves to the file's tab",
+    "escape_hint": "Escape goes back to the chat",
     "nothing": {
       "title": "Nothing open",
       "body": "Open a session to use its panel."
     },
     "close_question": {
-      "title": "Close this tab?",
-      "running": "Something is still running in “{title}”. Closing the tab ends it.",
-      "unsaved": "“{title}” has unsaved changes. Closing the tab lets them go."
+      "title": "Close {title}?",
+      "running": "Something is still running in it. Closing the tab ends it.",
+      "unsaved": "It has unsaved changes. Closing the tab lets them go."
     },
     "terminal": {
       "no_session": "This tab has no session to run in.",
@@ -3757,7 +3815,17 @@
       "port_copy": "Copy URL",
       "port_copied": "URL copied",
       "port_closed": "Closed",
-      "previews_unavailable": "Local previews aren't available right now"
+      "previews_unavailable": "Local previews aren't available right now",
+      "open_now": "Open"
+    },
+    "dock": {
+      "label": "Terminals",
+      "new": "New terminal",
+      "hide": "Hide terminals",
+      "maximise": "Maximise terminals",
+      "restore": "Restore terminals",
+      "empty": "No terminal open",
+      "resize": "Resize the dock"
     }
   },
   "files": {

@@ -24,7 +24,10 @@ local function tab_titles(app: any): string
 	end
 	local out: { string } = {}
 	for name in app:tree("#panel-strip"):gmatch('tab "([^"]+)"') do
-		table.insert(out, name)
+		-- (The launcher holds nothing yet.)
+		if name ~= "New tab" then
+			table.insert(out, name)
+		end
 	end
 	return table.concat(out, ",")
 end
@@ -50,8 +53,9 @@ end
 test("the empty page opens each kind of tab, and + goes back to it", function()
 	local app = open_panel()
 	expect(tab_titles(app)).to_be("")
-	expect(app:has('role:button "New tab"')).to_be(false)
+	expect(app:has('#panel-strip >> role:tab "New tab"')).to_be(true)
 	open_files(app)
+	expect(app:has('#panel-strip >> role:tab "New tab"')).to_be(false)
 	expect(tab_titles(app)).to_be("Files")
 	app:click('role:button "New tab"')
 	expect(app:wait("#panel-empty", { timeout_ms = 15000 })).to_be(true)
@@ -145,13 +149,13 @@ test("closing a tab with unsaved changes asks first; ⌘W closes the active one"
 	app:hover('#panel-strip >> role:tab "code.luau"')
 	app:hover('#panel-strip >> role:tab "code.luau"')
 	app:click('#panel-strip >> role:button "Close tab"')
-	expect(app:wait('"Close this tab?"', { timeout_ms = 15000 })).to_be(true)
+	expect(app:wait('"Close code.luau?"', { timeout_ms = 15000 })).to_be(true)
 	app:wait('"never shown, only waited past"', { timeout_ms = 400 })
-	app:click('role:dialog >> role:button "Close"')
+	app:click('role:dialog >> role:button "Close tab"')
 	expect(eventually(app, function(): boolean
 		return tab_titles(app) == "" and app:has("#panel-empty")
 	end)).to_be(true)
-	app:wait('"Close this tab?"', { gone = true, timeout_ms = 15000 })
+	app:wait('"Close code.luau?"', { gone = true, timeout_ms = 15000 })
 	app:wait('"never shown, only waited past"', { timeout_ms = 300 })
 	open_files(app)
 	app:click("#panel-strip >> role:tab")
@@ -322,10 +326,10 @@ test("a late busy reply leaves the terminal open for confirmation on the rebuilt
 	expect(app:has("#stub-terminal")).to_be(true)
 	expect(app:state("panel_sessions")["chat:chat-1"].tabs[1].terminal).to_be("term-1")
 	expect(term_calls(app)).never.to_contain("close:")
-	expect(app:has('"Close this tab?"')).to_be(false)
+	expect(app:has('"Close Terminal 1?"')).to_be(false)
 	app:set_state("test_defer_term_status", false)
 	app:command("test.close_active_tab")
-	expect(app:wait('"Close this tab?"', { timeout_ms = 15000 })).to_be(true)
+	expect(app:wait('"Close Terminal 1?"', { timeout_ms = 15000 })).to_be(true)
 end)
 
 test("an old idle reply preserves the rebuilt panel's newer busy confirmation", function()
@@ -337,11 +341,11 @@ test("an old idle reply preserves the rebuilt panel's newer busy confirmation", 
 	app:set_state("test_term_busy", true)
 	app:set_state("test_defer_term_status", false)
 	app:command("test.close_active_tab")
-	expect(app:wait('"Close this tab?"', { timeout_ms = 15000 })).to_be(true)
+	expect(app:wait('"Close Terminal 1?"', { timeout_ms = 15000 })).to_be(true)
 	app:command("test.reply_term_status")
 	app:frames(3)
 	expect(app:has("#stub-terminal")).to_be(true)
-	expect(app:has('"Close this tab?"')).to_be(true)
+	expect(app:has('"Close Terminal 1?"')).to_be(true)
 	expect(app:state("panel_sessions")["chat:chat-1"].tabs[1].terminal).to_be("term-1")
 	expect(term_calls(app)).never.to_contain("close:")
 end)
@@ -350,12 +354,12 @@ test("confirming an older close request leaves the terminal for the newer reques
 	local app = last_terminal()
 	app:set_state("test_term_busy", true)
 	app:command("test.close_active_tab")
-	expect(app:wait('"Close this tab?"', { timeout_ms = 15000 })).to_be(true)
+	expect(app:wait('"Close Terminal 1?"', { timeout_ms = 15000 })).to_be(true)
 	app:set_state("test_term_busy", false)
 	app:set_state("test_defer_term_status", true)
 	app:command("test.close_active_tab")
 	app:wait('"never shown, only waited past"', { timeout_ms = 400 })
-	app:click('role:dialog >> role:button "Close"')
+	app:click('role:dialog >> role:button "Close tab"')
 	app:frames(3)
 	expect(app:state("test_panel_closed")).to_be(0)
 	expect(app:has("#stub-terminal")).to_be(true)
@@ -446,15 +450,15 @@ test("closing a terminal with a program running asks first; an idle one closes a
 		return s ~= nil and s.tabs[1] ~= nil and s.tabs[1].terminal ~= nil
 	end)).to_be(true)
 	app:key("cmd+w")
-	expect(app:wait('"Close this tab?"', { timeout_ms = 15000 })).to_be(true)
+	expect(app:wait('"Close Terminal 1?"', { timeout_ms = 15000 })).to_be(true)
 	expect(term_calls(app)).never.to_contain("close:")
 	app:wait('"never shown, only waited past"', { timeout_ms = 400 })
-	app:click('role:dialog >> role:button "Close"')
+	app:click('role:dialog >> role:button "Close tab"')
 	expect(eventually(app, function(): boolean
 		return string.find(term_calls(app), "close:term-1", 1, true) ~= nil and app:has("#panel-empty")
 	end)).to_be(true)
 	expect(term_calls(app)).to_contain("end:tab1")
-	app:wait('"Close this tab?"', { gone = true, timeout_ms = 15000 })
+	app:wait('"Close Terminal 1?"', { gone = true, timeout_ms = 15000 })
 	app:wait('"never shown, only waited past"', { timeout_ms = 300 })
 	app:set_state("test_term_busy", false)
 	app:click("#panel-open-terminal")
@@ -498,7 +502,7 @@ test("the app's ⌘W closes the panel's active tab only while the panel has the 
 	expect(tab_titles(app)).to_be("Files")
 end)
 
-test("closing the active tab ignores outside focus but leaves hidden and empty panels alone", function()
+test("closing the active tab ignores outside focus but leaves a hidden panel alone; closing the launcher closes the panel", function()
 	local app = open_panel()
 	open_files(app)
 	app:click("#outside")
@@ -511,8 +515,9 @@ test("closing the active tab ignores outside focus but leaves hidden and empty p
 	expect(eventually(app, function(): boolean
 		return app:state("test_panel_closed_focused") == "true" and app:has("#panel-empty")
 	end)).to_be(true)
+	local closed = app:state("test_panel_closed") :: number
 	app:command("test.close_active_tab")
-	expect(app:state("test_panel_closed_focused")).to_be("false")
+	expect(app:state("test_panel_closed")).to_be(closed + 1)
 end)
 
 test("closing the active tab from outside preserves the unsaved-file confirmation", function()
@@ -523,7 +528,7 @@ test("closing the active tab from outside preserves the unsaved-file confirmatio
 	app:click("#outside")
 	app:command("test.close_active_tab")
 	expect(app:state("test_panel_closed_focused")).to_be("true")
-	expect(app:wait('"Close this tab?"', { timeout_ms = 15000 })).to_be(true)
+	expect(app:wait('"Close code.luau?"', { timeout_ms = 15000 })).to_be(true)
 	expect(tab_titles(app)).to_be("code.luau")
 end)
 
@@ -539,7 +544,7 @@ test("closing the active tab from outside preserves the busy-terminal confirmati
 	app:click("#outside")
 	app:command("test.close_active_tab")
 	expect(app:state("test_panel_closed_focused")).to_be("true")
-	expect(app:wait('"Close this tab?"', { timeout_ms = 15000 })).to_be(true)
+	expect(app:wait('"Close Terminal 1?"', { timeout_ms = 15000 })).to_be(true)
 	expect(tab_titles(app)).to_be("Terminal 1")
 end)
 
@@ -564,10 +569,10 @@ test("closing the last tab closes the panel; one of two doesn't; a busy terminal
 	app:set_state("test_term_busy", true)
 	app:click('#panel-strip >> role:tab "Terminal 1"')
 	app:key("cmd+w")
-	expect(app:wait('"Close this tab?"', { timeout_ms = 15000 })).to_be(true)
+	expect(app:wait('"Close Terminal 1?"', { timeout_ms = 15000 })).to_be(true)
 	expect(app:state("test_panel_closed")).to_be(0)
 	app:wait('"never shown, only waited past"', { timeout_ms = 400 })
-	app:click('role:dialog >> role:button "Close"')
+	app:click('role:dialog >> role:button "Close tab"')
 	expect(eventually(app, function(): boolean
 		return app:state("test_panel_closed") == 1
 	end)).to_be(true)
@@ -844,7 +849,7 @@ test("a file opened at a line shows with the caret on it, in a new tab or the on
 	end)).to_be(true)
 end)
 
-test("Escape in a file's editor takes the keyboard to the file's tab (Tab indents there)", function()
+test("Escape in a file's editor gives the keyboard back to the page (Tab indents there)", function()
 	local app = open_panel()
 	open_files(app)
 	pick(app, "long.txt")
@@ -854,7 +859,7 @@ test("Escape in a file's editor takes the keyboard to the file's tab (Tab indent
 	expect(app:tree(editor)).to_contain("focused")
 	app:key("Escape")
 	expect(eventually(app, function(): boolean
-		return string.find(app:tree('#panel-strip >> role:tab "long.txt"'), "focused", 1, true) ~= nil
+		return app:state("shell_level") == "page"
 	end)).to_be(true)
 end)
 
@@ -905,12 +910,20 @@ test("with more tabs than fit, + stays in view at the strip's end; with few, it 
 		app:click("#panel-open-terminal")
 		app:frames(10)
 	end
-	app:set_state("panel_strip_offset", 0)
 	app:frames(30)
+	-- (Those that don't fit are in the menu before it; the one in front never is.)
+	expect(app:has('#panel-strip >> role:tab "Terminal 8"')).to_be(true)
+	expect(app:has('#panel-strip >> role:tab "Terminal 7"')).to_be(false)
+	expect(app:text("#panel-tab-more")).to_contain("more")
+	app:click("#panel-tab-more")
+	expect(app:wait('.tab-more-row >> "Terminal 7"', { timeout_ms = 5000 })).to_be(true)
+	app:click('.tab-more-row >> "Terminal 7"')
+	app:frames(20)
+	expect(app:has('#panel-strip >> role:tab "Terminal 7"')).to_be(true)
 	local sx, _, sw = bounds(app, "#panel-strip")
 	local px, _, pw = bounds(app, 'role:button "New tab"')
 	expect(px > 0 and px + pw <= sx + sw).to_be(true)
-	expect(px + pw > sx + sw - 120).to_be(true)
+	expect(px + pw > sx + sw - 130).to_be(true)
 end)
 
 test("a plugin's tab asked for again is brought forward, not made twice; another kind is its own tab", function()

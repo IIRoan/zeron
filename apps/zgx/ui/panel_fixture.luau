@@ -41,14 +41,15 @@ tapi.command = function(id: string, _device: string?): any
 	return settle(`bridge {id}`)
 end
 local defer_status = ui.state("test_defer_term_status", false)
-local reply_status: (() -> ())? = nil
+-- (Every call waits: the strip asks too.)
+local reply_status: { () -> () } = {}
 ui.command {
 	id = "test.reply_term_status",
 	title = "Reply to Terminal Status",
 	run = function()
-		local reply = reply_status
-		reply_status = nil
-		if reply then
+		local replies = reply_status
+		reply_status = {}
+		for _, reply in replies do
 			reply()
 		end
 	end,
@@ -57,9 +58,9 @@ tapi.status = function(_id: string, _device: string?): any
 	local status = { busy = busy:peek(), exited = false }
 	if defer_status:peek() then
 		return { after = function(_, done: (any) -> ())
-			reply_status = function()
+			table.insert(reply_status, function()
 				done(status)
-			end
+			end)
 		end }
 	end
 	return settle(status)

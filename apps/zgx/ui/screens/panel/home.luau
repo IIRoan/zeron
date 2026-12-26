@@ -114,6 +114,8 @@ end
 export type Props = {
 	key: string,
 	session: string?,
+	-- The kinds of tab open beside it: "files", a plugin's kind.
+	open_now: (() -> { [string]: boolean })?,
 	open_kind: (kind: string) -> (),
 	open_plugin_tab: (session: string, tab: { [string]: any }) -> (),
 	open_action: (title: string, run: { [string]: any }) -> (),
@@ -1103,18 +1105,28 @@ M.Page = ui.component(function(props: Props): Node
 	end
 	if sid and props.new_side_chat and props.fork then
 		local new_side, fork = props.new_side_chat, props.fork
-		table.insert(choices, { id = "panel-open-side-chat", icon = "side-chat", label = "panel.empty.side_chat", key = "S", run = function()
+		table.insert(choices, { id = "panel-open-side-chat", icon = "side-chat", label = "panel.empty.side_chat", key = "A", run = function()
 			new_side(sid)
 		end })
 		table.insert(choices, { id = "panel-open-fork", icon = "git-branch", label = "panel.empty.fork", key = "K", run = function()
 			fork(sid)
 		end })
 	end
+	local kinds = ui.computed(function(): { [string]: boolean }
+		return if props.open_now then props.open_now() else {}
+	end)
+	-- Zeron's own letters: a plugin's row that asks for one of them goes without.
+	local own: { [string]: string } = {}
+	for _, c in choices do
+		own[c.key] = c.id
+	end
+	local claims = ui.state(`panel_home_letters.{props.key}`, own)
+	claims:set(own)
 	local letters: { [string]: () -> () } = {}
 	local rows: { Node } = {}
 	for _, c in choices do
 		letters[c.key] = c.run
-		table.insert(rows, PanelHome.Choice { id = c.id, icon = c.icon, label = locale.t(c.label), key = c.key, on_click = c.run })
+		table.insert(rows, PanelHome.Choice { id = c.id, icon = c.icon, label = locale.t(c.label), key = c.key, kind = if c.key == "F" then "files" else nil, on_click = c.run })
 	end
 	local mine: Live = {
 		letters = letters,
@@ -1173,7 +1185,7 @@ M.Page = ui.component(function(props: Props): Node
 		overscroll = "contain",
 		fade = { 24, 24 },
 		fade_overflow = true,
-		provide = { session = sid, panel_key = passed },
+		provide = { session = sid, panel_key = passed, panel_letters = claims, panel_kinds = kinds },
 		on_resize = function(size: { w: number, h: number })
 			if math.abs(room:peek() - size.h) >= 0.5 then
 				room:set(size.h)

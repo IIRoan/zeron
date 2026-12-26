@@ -7,7 +7,8 @@ local M = {}
 M.rail = false
 
 M.collapsed = ui.persist("shell_collapsed", false)
-M.panels = ui.state("shell_panel_open", {} :: { [string]: boolean })
+-- (Kept too, with the panel's tabs: screens/panel/state.)
+M.panels = ui.persist("shell_panel_open", {} :: { [string]: boolean })
 M.expanded_panels = ui.state("shell_panel_expanded", {} :: { [string]: boolean })
 local function owner(c: any): string?
 	if c.name == "plugin" and c.plugin and c.page then

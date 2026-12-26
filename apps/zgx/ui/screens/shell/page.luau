@@ -13,6 +13,7 @@ local art = require("@app/screens/shell/art")
 local boundary = require("@app/screens/shell/boundary")
 local updates = require("@app/screens/shell/updates")
 local splits = require("@app/screens/shell/split")
+local SplitHead = require("@app/screens/shell/split_header")
 local session_tabs = require("@app/screens/shell/session_tabs")
 local lanes = require("@app/screens/chat/lanes")
 local LaneTab = require("@app/screens/chat/lane_tab")
@@ -986,7 +987,7 @@ return function(props: Props): Node
 			},
 	}
 
-	local over = ui.use_state(nil :: { id: string, side: string }?)
+	local over = ui.use_state(nil :: { id: string, side: string, chat: string? }?)
 	ui.effect(function()
 		if not splits.dragging:get() and over:peek() ~= nil then
 			over:set(nil)
@@ -1034,10 +1035,10 @@ return function(props: Props): Node
 			local d = splits.dragged(payload)
 			return d ~= nil and d ~= id and splits.can_take(d)
 		end
-		props.on_drag_over = function(_payload: any)
+		props.on_drag_over = function(payload: any)
 			local o = over:peek()
 			if not o or o.id ~= id or o.side ~= side then
-				over:set({ id = id, side = side })
+				over:set({ id = id, side = side, chat = splits.dragged(payload) })
 			end
 		end
 		props.on_drag_leave = function()
@@ -1077,8 +1078,6 @@ return function(props: Props): Node
 		local function focused(): boolean
 			return splits.focused:get() == id
 		end
-		local hovered = ui.use_state(false)
-		local near = ui.use_state(false)
 		local card_ref = ui.ref()
 		local files_zone = chat_shared.drop_zone(`split-{id}`)
 		local carrying = ui.use_state(nil :: string?)
@@ -1110,9 +1109,6 @@ return function(props: Props): Node
 			border = 1,
 			border_color = function(): string
 				return if focused() then "$zeron.inset.focus_edge" else "$zeron.inset.edge"
-			end,
-			on_hover = function(inside: boolean)
-				hovered:set(inside)
 			end,
 			on_file_hover = function(inside: boolean)
 				if focused() then
@@ -1174,13 +1170,20 @@ return function(props: Props): Node
 					end)
 				end
 			end,
+			SplitHead.Header {
+				chat = id,
+				focused = focused,
+				preview = function(): Node
+					return head_preview(id, card_ref)
+				end,
+			},
 			ui.column((function()
 				local lane: { [any]: any } = {
 					id = `split-lane-{id}`,
 					absolute = true,
 					left = 0,
 					right = 0,
-					top = 0,
+					top = SplitHead.H,
 					bottom = 0,
 					LaneTab.Tab {
 						tab = {
@@ -1191,18 +1194,12 @@ return function(props: Props): Node
 							data = { split = true, focused = focused },
 						},
 					},
-					pane_grip(function(): string?
-						return id
-					end, function(): boolean
-						return near:get()
-					end, card_ref),
 				}
 				lane.on_mount = function(el: any)
 					if splits.just_added(id) then
 						anime.animate(el, motion.content(true, false, true))
 					end
 				end
-				tracks_near(lane, near)
 				return lane
 			end)()),
 			ui.div {
@@ -1212,11 +1209,9 @@ return function(props: Props): Node
 				top = 0,
 				bottom = 0,
 				pointer_events = "none",
-				bg = function(): string
-					if focused() then
-						return "#00000000"
-					end
-					return if hovered:get() then "$zeron.inset.dim_hover" else "$zeron.inset.dim"
+				border = 1,
+				border_color = function(): string
+					return if focused() then "$zeron.split.ring" else "#00000000"
 				end,
 			},
 			DropOverlay {
@@ -1276,6 +1271,30 @@ return function(props: Props): Node
 			border = 2,
 			border_color = "$zeron.inset.drop_edge",
 			rounded = "$zeron.inset.radius",
+			items = "center",
+			justify = "center",
+			ui.row {
+				h = 28,
+				max_w = "90%",
+				px = "$space.3",
+				items = "center",
+				rounded = "$radius.md",
+				bg = "$surface.overlay",
+				border = 1,
+				border_color = "$border.strong",
+				shadow = "$shadow.md",
+				ui.text {
+					function(): string
+						local o = over:get()
+						return if o then locale.s(`shell.split.drop.{o.side}`, { title = if o.chat then splits.title(o.chat) else "" }) else ""
+					end,
+					literal = true,
+					min_w = 0,
+					truncate = true,
+					text_size = "$font.size.sm",
+					weight = "$font.weight.medium",
+				},
+			},
 		})
 		local item: { [any]: any } = {
 			pointer_events = "none",
@@ -1290,7 +1309,7 @@ return function(props: Props): Node
 		end)
 		return ui.column(item)
 	end
-	local PANE_LEAST_WIDE, PANE_LEAST_TALL = 288, 160
+	local PANE_LEAST_WIDE, PANE_LEAST_TALL = 320, 160
 	local DIVIDER_REACH = seam.REACH - splits.GAP / 2
 	local function divider(id: string): Node
 		local function find(list: { any }): any
@@ -1540,12 +1559,7 @@ return function(props: Props): Node
 			end,
 			width = props.width,
 			start = function(): number
-				local past = ds.TitleBar.last_control_end() + 8
-				if sidebar_settled() <= 0 then
-					return past
-				end
-				local button = (ui.theme.get("zeron.icon_button.md") :: number?) or 24
-				return past + button + 8
+				return ds.TitleBar.last_control_end() + 8
 			end,
 			right = function(): number
 				local toggle = 34 + 8 - 10 + ds.TitleBar.actions_right()

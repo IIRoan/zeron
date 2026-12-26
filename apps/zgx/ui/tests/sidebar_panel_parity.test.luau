@@ -35,7 +35,9 @@ local function row(app: any, scope: string, label: string, title: string?): Row?
 			local hidden = line:find(" hidden", 1, true) ~= nil
 			if words then
 				local time = words == "now" or words:match("^%d+[smhdw]$") ~= nil
-				if words ~= title and not time and not hidden then
+				-- (A head's count is its own list's.)
+				local count = words:match("^%d+$") ~= nil
+				if words ~= title and not time and not count and not hidden then
 					table.insert(parts, `"{words}"@{at}`)
 				end
 			elseif line:find(" img ", 1, true) then

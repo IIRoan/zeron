@@ -31,6 +31,8 @@ local Find = require("@app/screens/chat/find")
 local Invocations = require("@app/screens/chat/invocations")
 local ZeronCommands = require("@app/screens/chat/zeron_commands")
 local look = require("@app/screens/shell/project_look")
+local SessionRow = require("@ds/session_row")
+local lanes_seen = require("@app/screens/panel/lanes_seen")
 local Appshots = require("@app/screens/chat/appshots")
 local DropOverlay = require("@ds/drop_overlay")
 
@@ -117,17 +119,18 @@ local function project_of(tab: any, picked: State<string?>): any
 	return nil
 end
 
-function M.tile(tab: any): Node
+function M.tile(tab: any, given: number?): Node
+	local size = given or 20
 	local picked = ui.state(`chat_lane_project_{tab.chat}`, nil :: string?)
 	return ui.presence(function(): string
 		local p = project_of(tab, picked)
 		return if p then p.id else ""
 	end, function(which: string): Node
 		if which == "" then
-			return ds.Tile { size = 20, inside = ds.Icon { name = "side-chat", size = 14 } }
+			return ds.Tile { size = size, inside = ds.Icon { name = "side-chat", size = 14 } }
 		end
 		return ds.Tile {
-			size = 20,
+			size = size,
 			label = function(): string?
 				local p = project_of(tab, picked)
 				return if p then p.name else nil
@@ -149,14 +152,25 @@ function M.tile(tab: any): Node
 				return if p then p.id else nil
 			end,
 		}
-	end, { w = 20, h = 20, shrink = 0 })
+	end, { w = size, h = size, shrink = 0 })
 end
 
-local TAB_STATES: { [string]: boolean } = { approval = true, input = true, working = true, connecting = true }
+-- What it's at, as a chat's tab says it: one that finished or failed until its tab is looked at.
+local function subagent(ref: string?): any
+	for _, a in lanes.subagents() do
+		if a.ref == ref then
+			return a
+		end
+	end
+	return nil
+end
 function M.state(tab: any): string?
-	local row = row_of(tab.chat)
+	local row: any = if tab.kind == "subagent" then subagent(tab.chat) else row_of(tab.chat)
 	local kind = if row then row.status else nil
-	return if kind and TAB_STATES[kind] then kind else nil
+	if not kind or not SessionRow.URGENCY[kind] then
+		return nil
+	end
+	return if (kind == "done" or kind == "failed") and not lanes_seen.unseen({ id = tab.chat, status = kind, at = row.updated or row.at }) then nil else kind
 end
 
 local finders: { [string]: any } = {}

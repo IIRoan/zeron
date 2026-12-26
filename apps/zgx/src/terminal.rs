@@ -37,6 +37,7 @@ pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
         Ok(Value::record([
             ("busy", Value::Bool(reply["busy"].as_bool().unwrap_or(false))),
             ("exited", Value::Bool(reply["exited"].as_bool().unwrap_or(false))),
+            ("command", reply["command"].as_str().map_or(Value::Nil, Value::from)),
         ]))
     });
     host.async_action("terminal.close", |arg| async move {
