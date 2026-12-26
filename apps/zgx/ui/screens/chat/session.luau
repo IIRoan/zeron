@@ -188,7 +188,9 @@ local function Session(id: Id?): Node
 			-- (A draft begun means Enter and Esc are the composer's.)
 			if a and a.approval and not ask.typed() then
 				if e.key == "Enter" then
-					ask.on_approve("once")
+					if ask.settled() then
+						ask.on_approve("once")
+					end
 					return true
 				elseif e.key == "Escape" then
 					ask.on_deny()

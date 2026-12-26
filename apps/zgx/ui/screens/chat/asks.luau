@@ -6,6 +6,7 @@ local ComposerAtoms = require("@ds/composer_atoms")
 local T = require("@ds/transcript")
 local Draft = require("@ds/draft_text")
 
+local ENTER_SETTLES = require("@ds/composer_ask").ENTER_SETTLES
 local M = {}
 
 export type Edits = {
@@ -271,9 +272,18 @@ end
 -- draft too (`typed`).
 function M.view(b: Bind, typed: State<string>): any
 	local asks = M.bind(b)
+	-- An Enter already on its way when the ask came isn't an answer to it.
+	local quiet_from = 0
+	ui.effect(function()
+		local _ = asks.ask:get(), typed:get()
+		quiet_from = ui.now() + ENTER_SETTLES
+	end)
 	return {
 		ask = function(): any
 			return asks.ask:get()
+		end,
+		settled = function(): boolean
+			return ui.now() >= quiet_from
 		end,
 		chosen = asks.chosen,
 		typed = function(): boolean
