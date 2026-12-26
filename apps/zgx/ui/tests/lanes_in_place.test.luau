@@ -70,6 +70,8 @@ test("a subagent opens as a tab to read, with no composer", function()
 	expect(app:tree()).to_contain("This is chat-1--sub--1")
 	expect(app:has(".subagent-tab")).to_be(true)
 	expect(app:has(".subagent-tab >> role:textbox")).to_be(false)
+	expect(app:has('.subagent-tab >> ~"Subagents take no messages"')).to_be(true)
+	expect(app:error()).to_be(nil)
 end)
 
 test("New side chat opens at once and is made by its first message, not before", function()

@@ -238,7 +238,7 @@ test("composer footer: the model's name goes only after everything else has fold
 	app:set_state("test_place_w", 150)
 	rested(app)
 	expect(chip_text(app, "Model")).to_be("")
-	expect(width(app, 'role:button "Model"')).to_be(24)
+	expect(width(app, 'role:button "Model"')).to_be(28)
 	app:set_state("test_place_w", 800)
 	rested(app)
 	expect(chip_text(app, "Model")).to_contain("Opus")

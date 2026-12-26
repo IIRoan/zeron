@@ -1164,6 +1164,7 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 			min_h = 0,
 			relative = true,
 			ui.column { w_full = true, grow = 1, min_h = 0, relative = true, transcript, find.Bar() },
+			ui.div { h = 1, w_full = true, shrink = 0, bg = "$border.subtle" },
 			ui.row {
 				h = 36,
 				w_full = true,
@@ -1171,8 +1172,6 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 				px = "$space.3",
 				gap = "$space.2",
 				items = "center",
-				border_top = 1,
-				border_color = "$border.subtle",
 				color = "$text.tertiary",
 				text_size = "$font.size.sm",
 				ds.Icon { name = "info-circle" :: any, size = 14 },
