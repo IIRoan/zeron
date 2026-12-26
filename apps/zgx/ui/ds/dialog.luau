@@ -139,7 +139,8 @@ local DialogBody = ui.component(function(args: { props: DialogProps, close: () -
 	-- keeps its content while closed, so each opening lands again.
 	local landing: Element? = nil
 	local function land()
-		ui.after(0, function()
+		-- (After the frame it shows in, which takes the focus itself.)
+		ui.after(48, function()
 			if landing and props.open:peek() then
 				landing:focus()
 			end
