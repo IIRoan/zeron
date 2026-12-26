@@ -36,6 +36,8 @@ function M.setup()
 			-- line, a bar (title bar, page header, pane header and toolbar),
 			-- a button (and in a row), an icon, a status dot.
 			size = { row = 28, two = 44, bar = 36, button = 28, button_sm = 24, icon = 16, dot = 6, rail = 44 },
+			-- The one size under 12: what sits in a 16 box (a key hint in a button, a count).
+			kbd = { sm = 11 },
 			sheet = "{surface.base}",
 			-- Something waiting for you, in place: an approval, a question.
 			ask = { wash = "{zeron.tone.warning.wash}", edge = "{zeron.tone.warning.edge}" },
@@ -70,7 +72,7 @@ function M.setup()
 				row = 28,
 				heading = 28,
 				glyph = { box = 18, size = 16 },
-				width = 232,
+				width = 248,
 				launcher = { width = 440, min_width = 320, tab = 24, time = 40, key = 18 },
 				blur = 0,
 			},
@@ -246,10 +248,10 @@ function M.setup()
 				},
 			},
 			slider = { track = "{surface.sunken}", tint = 0.14, ring = 0.3 },
-			segmented = { thumb = "{zeron.selected.flat.bg}" },
+			segmented = { track = "{surface.sunken}", thumb = "{zeron.selected.flat.bg}" },
 			switch = {
 				track = "{surface.sunken}",
-				on = "{accent}",
+				on = "{zeron.accent.fill}",
 				knob = "#ffffff",
 				knob_lift = "{shadow.sm}",
 			},
@@ -257,8 +259,9 @@ function M.setup()
 			secondary = { bg = "{hover}", hover = "{pressed}", active = "{pressed}" },
 			accent = { active = "{accent.hover}", fill = "{accent}" },
 			destructive = { bg = "{danger}", hover = "{danger}", active = "{danger}", text = "#ffffff" },
-			focus = { ring = "{focus.ring}", width = 2, offset = 1, error = "alpha({danger}, 0.5)" },
-			disabled = 0.4,
+			focus = { ring = "{focus.ring}", width = 2, offset = 0, error = "alpha({danger}, 0.5)" },
+			disabled = 0.5,
+			danger = { hover = "alpha({danger}, 0.18)", active = "alpha({danger}, 0.24)" },
 			field = {
 				bg = "{surface.sunken}",
 				hover = "{surface.sunken}",
@@ -271,7 +274,7 @@ function M.setup()
 				glass_hover = "{zeron.field.hover}",
 				line = 20,
 			},
-			check = { bg = "{zeron.field.bg}", edge = "{border.strong}", on = "{accent}", mark = "{accent.text}" },
+			check = { bg = "{zeron.field.bg}", edge = "{border.strong}", on = "{zeron.accent.fill}", mark = "#ffffff" },
 			tone = {
 				neutral = { ink = "{text.secondary}", wash = "{zeron.secondary.bg}", edge = "{border}" },
 				accent = { ink = "{accent}", wash = "alpha({accent}, 0.14)", edge = "alpha({accent}, 0.3)" },
@@ -299,7 +302,7 @@ function M.setup()
 				sm = 380,
 				md = 460,
 				lg = 560,
-				sheet = 400,
+				sheet = 512,
 			},
 			toast = { width = 360 },
 			lightbox = { inset = 40, foot = 72, island_inset = 16, blur = 24, scrim = "{backdrop}", shadow = "{zeron.dialog.stage}" },

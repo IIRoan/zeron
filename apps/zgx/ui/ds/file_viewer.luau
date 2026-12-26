@@ -1073,7 +1073,7 @@ local function component(props: Props): Node
 			if r.checked
 				then ui.show(r.checked, ui.div { color = "$text.secondary", shrink = 0, Icon { name = "check", size = 14 } })
 				else nil,
-			if r.keys then Kbd { keys = r.keys, look = "plain", size = "md", tone = "quiet" } else nil,
+			if r.keys then Kbd { keys = r.keys, tone = "quiet" } else nil,
 		}), i, menu_lit, menu_els)))
 	end
 	local function narrower(width: number, also: (() -> boolean)?): () -> boolean
@@ -1174,7 +1174,7 @@ local function component(props: Props): Node
 	local own_group = Menu.Group(menu_rows :: any)
 	local extras_list = ui.each(extras, function(item: Extra, i: number): Node
 		if item.heading then
-			return Menu.Heading { item.heading, first = i == 1 }
+			return Menu.Heading { item.heading }
 		end
 		local label = item.label or ""
 		return ui.menu_item(Menu.lights(Menu.look({

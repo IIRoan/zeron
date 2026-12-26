@@ -24,7 +24,7 @@ return ui.component(function(props: Props): Node
 	local look: Look = props.look or "underline"
 	local size = props.size or "md"
 	local pill = look == "pill"
-	local H = if pill then (if size == "sm" then 26 else 30) else (if size == "sm" then 32 else 36)
+	local H = if size == "sm" then "$zeron.size.button_sm" else "$zeron.size.row"
 	local refs: { any } = {}
 	local tabs: { Node } = {}
 	local index = ui.computed(function(): number
@@ -66,7 +66,7 @@ return ui.component(function(props: Props): Node
 					return tostring(if type(c) == "function" then c() else c)
 				end,
 				tabular = true,
-				text_size = "$font.size.xs",
+				text_size = "$zeron.tab.size",
 				weight = "$font.weight.medium",
 				color = function()
 					return if chosen() then "$text.secondary" else "$text.tertiary"
@@ -84,16 +84,16 @@ return ui.component(function(props: Props): Node
 				disabled = o.disabled,
 				cursor = if o.disabled then nil else "pointer",
 				h = H,
-				px = if pill then "$space.3" else "$space.1",
+				px = "$zeron.space.snug",
 				gap = "$zeron.space.tight",
 				items = "center",
 				shrink = 0,
-				rounded = if pill then "$radius.lg" else "$radius.sm",
+				rounded = "$radius.md",
 				relative = true,
 				color = ink,
 				hover = if o.disabled then nil else { color = "$text.primary" },
-				active = if pill and not o.disabled then { bg = "$pressed" } else nil,
-				on_hover = if pill and not o.disabled
+				active = if not o.disabled then { bg = "$pressed" } else nil,
+				on_hover = if not o.disabled
 					then function(inside: boolean)
 						hovered:set(inside)
 					end
@@ -105,16 +105,14 @@ return ui.component(function(props: Props): Node
 				on_focus = function()
 					choose(o)
 				end,
-				if pill
-					then TabStrip.Wash(function(): boolean
-						return hovered:get() and not chosen()
-					end)
-					else nil,
-				if o.icon then ui.div { y = -0.5, Icon { name = o.icon, size = if size == "sm" then 14 else 16 } } else nil,
+				TabStrip.Wash(function(): boolean
+					return hovered:get() and not chosen()
+				end),
+				if o.icon then ui.div { y = -0.5, Icon { name = o.icon, size = 16 } } else nil,
 				ui.text {
 					o.label,
 					literal = true,
-					text_size = if size == "sm" then "$font.size.sm" else "$font.size.md",
+					text_size = "$zeron.tab.size",
 					weight = "$font.weight.medium",
 				},
 				count,
@@ -124,7 +122,7 @@ return ui.component(function(props: Props): Node
 	local function width(i: number): number
 		return refs[i].width or 0
 	end
-	local GAP = if pill then 2 else 16
+	local GAP = 2
 	local function measured(): boolean
 		for i in refs do
 			if width(i) <= 0 then
@@ -143,34 +141,22 @@ return ui.component(function(props: Props): Node
 		end
 		return at
 	end), SPRING)
-	local indicator = if pill
-		then ui.div {
-			absolute = true,
-			left = 0,
-			top = 0,
-			h = H,
-			rounded = "$radius.lg",
-			bg = "$zeron.selected.flat.bg",
-			w = w,
-			x = x,
-			pointer_events = "none",
-		}
-		else ui.div {
-			absolute = true,
-			left = 0,
-			bottom = 0,
-			h = 2,
-			rounded = "$radius.full",
-			bg = "$text.primary",
-			w = w,
-			x = x,
-			pointer_events = "none",
-		}
+	local indicator = ui.div {
+		absolute = true,
+		left = 0,
+		top = 0,
+		h = H,
+		rounded = "$radius.md",
+		bg = "$zeron.tab.selected",
+		w = w,
+		x = x,
+		pointer_events = "none",
+	}
 	local row = ui.row {
 		role = "tablist",
 		label = props.label,
 		relative = true,
-		gap = if pill then "$zeron.space.hair" else "$space.4",
+		gap = "$zeron.space.hair",
 		items = "center",
 		shrink = 0,
 		ui.show(measured, indicator),
@@ -180,11 +166,13 @@ return ui.component(function(props: Props): Node
 		return row
 	end
 	local line = if props.trail or props.inset
-		then ui.row { w_full = true, px = props.inset, items = "center", gap = "$space.3", row, ui.div { grow = 1 }, props.trail }
+		then ui.row { w_full = true, h_full = true, px = props.inset, items = "center", gap = "$space.3", row, ui.div { grow = 1 }, props.trail }
 		else row
 	return ui.column {
 		relative = true,
 		w_full = true,
+		h = "$zeron.size.bar",
+		justify = "center",
 		ui.div { absolute = true, left = 0, right = 0, bottom = 0, h = 1, bg = "$border.subtle", pointer_events = "none" },
 		line,
 	}

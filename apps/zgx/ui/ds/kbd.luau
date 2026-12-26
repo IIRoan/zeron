@@ -9,17 +9,19 @@ local recipe = ui.variants {
 	},
 	variants = {
 		look = {
-			cap = { px = "$space.1", rounded = "$radius.sm", bg = "$zeron.secondary.bg" },
+			cap = { px = "$space.1", rounded = "$radius.sm", border = 1, border_color = "$border.strong", bg = "$hover" },
 			plain = {},
 		},
 		size = {
-			sm = { h = 18, min_w = 18, text_size = "$font.size.xs" },
+			sm = { h = 16, min_w = 16, text_size = "$zeron.kbd.sm" },
 			md = { h = 20, min_w = 20, text_size = "$font.size.sm" },
 		},
 		tone = {
 			quiet = { color = "$text.tertiary" },
 			normal = { color = "$text.secondary" },
 			disabled = { color = "$text.disabled" },
+			-- In a button: the button's own ink, a step back from its label.
+			inherit = { opacity = 0.8 },
 		},
 	},
 	compound = {
@@ -30,7 +32,7 @@ local recipe = ui.variants {
 
 export type Look = "cap" | "plain"
 export type Size = "sm" | "md"
-export type Tone = "quiet" | "normal" | "disabled"
+export type Tone = "quiet" | "normal" | "disabled" | "inherit"
 export type Props = {
 	keys: string?,
 	text: string?,
@@ -129,28 +131,21 @@ return function(props: Props): Node
 	local function said(): string
 		return spoken(parts)
 	end
-	if look == "plain" then
-		return ui.row {
-			variants = recipe(style),
-			role = "img",
-			label = said,
-			ui.text {
-				function(): string
-					local out: { string } = {}
-					for _, p in parts do
-						table.insert(out, shown(p))
-					end
-					return table.concat(out, if mac then "" else "+")
-				end,
-				literal = true,
-				aria_hidden = true,
-			},
-		}
-	end
-	local row: { [any]: any } = { gap = "$zeron.space.hair", items = "center", shrink = 0, role = "img", label = said }
-	for _, key in parts do
-		local text: any = if key == "Space" then locale.t("ds.kbd.space") else key
-		table.insert(row, ui.row { variants = recipe(style), aria_hidden = true, ui.text { text, literal = true } })
-	end
-	return ui.row(row)
+	-- A chord is one key hint: one box, however many keys.
+	return ui.row {
+		variants = recipe(style),
+		role = "img",
+		label = said,
+		ui.text {
+			function(): string
+				local out: { string } = {}
+				for _, p in parts do
+					table.insert(out, shown(p))
+				end
+				return table.concat(out, if mac then "" else "+")
+			end,
+			literal = true,
+			aria_hidden = true,
+		},
+	}
 end
