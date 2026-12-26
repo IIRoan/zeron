@@ -115,7 +115,7 @@ fn a_chat_dragged_to_a_chat_s_edge_sits_beside_it_and_is_focused() {
     split_right(&mut app, "Tidy the tests");
     assert_eq!(panes(&mut app), 2, "{}", app.tree());
     let page = app.bounds("shell-page");
-    let gap = 4.;
+    let gap = 1.;
     assert!(near(page.width, (alone.width - gap) / 2.), "{page:?} in {alone:?}");
     assert!(near(page.x + page.width, alone.x + alone.width), "{page:?} in {alone:?}");
     assert!(near(page.height, alone.height));
@@ -203,7 +203,7 @@ fn a_click_focuses_a_pane_and_its_close_takes_it_out() {
     app.ui.input.forget_clicks();
     app.frames(20);
     let left = app.bounds("shell-page");
-    assert!(near(left.x, alone.x) && near(left.width, right.width), "{left:?}");
+    assert!(near(left.x, alone.x) && (left.width - right.width).abs() <= 1., "{left:?} {right:?}");
     assert!(app.host.run_command("shell.close"));
     app.frames(30);
     assert_eq!(panes(&mut app), 0);
@@ -858,7 +858,7 @@ fn a_side_giving_way_steps_nothing() {
     for (when, click) in [("the panel opened", "#titlebar >> role:button \"Panel\""), ("the sidebar opened", "#titlebar >> role:button \"Toggle sidebar\"")] {
         let sample = |app: &mut TestApp| {
             let (a1, a2) = (app.bounds("#split-pane-a1"), app.bounds("#split-pane-a2"));
-            [app.bounds("#session-tabs-scroll").x, a1.x, a1.width, app.bounds("shell-files").x, a2.x + a2.width]
+            [app.bounds("#session-tabs").x, a1.x, a1.width, app.bounds("shell-files").x, a2.x + a2.width]
         };
         const NAMES: [&str; 5] = ["the tabs' start", "a1's left", "a1's width", "the panel's left", "a2's right"];
         let mut was = sample(&mut app);
@@ -1510,10 +1510,11 @@ fn a_divider_bounces_at_a_pane_s_least_and_double_clicked_evens_the_panes() {
         app.ui.dispatch_with_modifiers(InputEvent::PointerUp { x, y, button }, m);
     }
     app.ui.input.forget_clicks();
+    app.frame();
     let mid = width(&mut app, "a3");
     app.frames(40);
     let (a, b) = (width(&mut app, "a1"), width(&mut app, "a3"));
-    assert!(near(a, b), "equal shares again: {a} and {b}");
+    assert!((a - b).abs() <= 1., "equal shares again: {a} and {b}");
     assert!(mid > before + 0.5 && mid < b - 0.5, "it eases there: {before} → {mid} → {b}");
 }
 

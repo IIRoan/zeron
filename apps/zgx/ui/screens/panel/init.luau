@@ -49,7 +49,7 @@ type LaneModule = {
 	Tab: (props: { tab: any }) -> Node,
 	title: (tab: any) -> string,
 	icon: (tab: any) -> string,
-	tile: (tab: any) -> Node,
+	tile: (tab: any, size: number?) -> Node,
 	state: (tab: any) -> string?,
 	open_find: (tab: any) -> boolean,
 	open_model: (tab: any) -> boolean,
@@ -862,7 +862,10 @@ M.Panel = ui.component(function(props: Props): Node
 			return ui.presence(function(): string
 				return if Lanes then Lanes.state(tab) or "" else ""
 			end, function(kind: string): Node
-				return if kind == "" then Icon { name = "side-chat", size = 16 } else SessionRow.state(kind :: any)
+				if kind ~= "" then
+					return SessionRow.state(kind :: any)
+				end
+				return if tab.kind == "side_chat" and Lanes then Lanes.tile(tab, 16) else Icon { name = "side-chat", size = 16 }
 			end)
 		end
 		return ui.presence(function(): string

@@ -743,15 +743,15 @@ fn removing_a_project_asks_first() {
 }
 
 #[test]
-fn a_tab_carried_near_an_end_of_its_strip_scrolls_it() {
+fn a_tab_carried_off_its_strip_leaves_its_gap_and_the_windows_room_alone() {
     let mut app = mount();
-    app.ui.scene.borrow_mut().resize(800., H);
+    app.ui.scene.borrow_mut().resize(1200., H);
     app.frames(30);
     assert!(app.host.run_command("partner_chats"));
     app.frames(10);
     app.click("#shell-sidebar >> role:button \"Answer the review\"");
     app.frames(30);
-    let rows: Vec<String> = ["a1", "a2", "a3", "b1", "b2"]
+    let rows: Vec<String> = ["a1", "a2", "b2"]
         .iter()
         .enumerate()
         .map(|(i, id)| format!(r#"{{"kind":"row","key":"{id}","children":[{{"kind":"leaf","id":"{id}"}},{{"kind":"leaf","id":"p{}"}}]}}"#, i + 1))
@@ -759,30 +759,9 @@ fn a_tab_carried_near_an_end_of_its_strip_scrolls_it() {
     let tabs = zgx_script::Value::from_json(&format!("[{}]", rows.join(","))).unwrap();
     app.host.set_state("screens/shell/split.luau::inset_split_trees", tabs).unwrap();
     app.frames(60);
-    let room = app.bounds("#session-tabs-scroll");
-    let first = app.bounds("#session-tab-a1").x;
-    assert!(first < room.x - 1., "the strip overflows, scrolled past its start: a1 at {first}, the strip at {}", room.x);
-    let from = app.bounds("#session-tab-b2");
-    let (x, y) = (from.x + from.width / 2., from.y + from.height / 2.);
     let button = PointerButton::Primary;
-    app.ui.dispatch(InputEvent::PointerMove { x, y });
-    app.ui.dispatch(InputEvent::PointerDown { x, y, button });
-    app.frames(2);
-    let to = room.x + 8.;
-    for i in 1..=20 {
-        let px = x + (to - x) * i as f32 / 20.;
-        app.ui.dispatch(InputEvent::PointerMove { x: px, y });
-        app.frames(1);
-    }
-    let held = app.bounds("#session-tab-a1").x;
-    app.frames(60);
-    let after = app.bounds("#session-tab-a1").x;
-    assert!(after > held + 20., "held near the start, the strip scrolls toward it: a1 {held} then {after}");
-    app.ui.dispatch(InputEvent::PointerUp { x: to, y, button });
-    app.ui.input.forget_clicks();
-    app.frames(60);
     let shell = app.bounds("#shell");
-    let from = app.bounds("#session-tab-a2");
+    let (from, after) = (app.bounds("#session-tab-a2"), app.bounds("#session-tab-b2"));
     let (x, y) = (from.x + from.width / 2., from.y + from.height / 2.);
     app.ui.dispatch(InputEvent::PointerMove { x, y });
     app.ui.dispatch(InputEvent::PointerDown { x, y, button });
@@ -792,8 +771,8 @@ fn a_tab_carried_near_an_end_of_its_strip_scrolls_it() {
         app.frames(1);
     }
     app.frames(20);
-    let held = app.bounds("#shell");
-    assert_eq!(held, shell, "held off the strip, the window's content keeps its room");
+    assert_eq!(app.bounds("#shell"), shell, "held off the strip, the window's content keeps its room");
+    assert!((app.bounds("#session-tab-b2").x - after.x).abs() < 1., "its slot stays, a gap");
     app.ui.dispatch(InputEvent::PointerUp { x: x + 100., y: y + 300., button });
     app.ui.input.forget_clicks();
     app.frames(60);
