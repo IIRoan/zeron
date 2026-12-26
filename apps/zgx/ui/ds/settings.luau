@@ -359,8 +359,16 @@ local Meta = ui.component(function(props: { text: any, private: boolean? }): Nod
 			ui.row {
 				shrink = 1,
 				min_w = 0,
-				tooltip = Tooltip.of(props.text),
-				FadeText { props.text, shrink = 1, min_w = 0, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" },
+				tooltip = if props.private then nil else Tooltip.of(props.text),
+				(if props.private then PrivateText else FadeText) {
+					props.text,
+					truncate = if props.private then true else nil,
+					shrink = 1,
+					min_w = 0,
+					text_size = "$font.size.sm",
+					line_height = "$font.line.sm",
+					color = "$text.tertiary",
+				},
 			},
 		}
 	end
@@ -386,7 +394,8 @@ local Meta = ui.component(function(props: { text: any, private: boolean? }): Nod
 			end,
 			if props.private then PrivateText(style) else ui.text(style),
 		},
-		ui.show(over, ui.div {
+		-- (A hidden address isn't said by its note either.)
+		if props.private then nil else ui.show(over, ui.div {
 			shrink = 0,
 			w = 16,
 			h = 16,
@@ -467,15 +476,14 @@ function M.Row(props: RowProps): Node
 		line,
 	}
 	if explains then
-		table.insert(row, ui.text {
-			props.description,
-			literal = true,
-			pb = "$zeron.space.tight",
-			text_size = "$font.size.sm",
-			line_height = "$font.line.sm",
-			color = "$text.tertiary",
-			wrap = true,
-		})
+		local style = { props.description, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" } :: any
+		if props.private_description then
+			style.truncate = true
+			table.insert(row, ui.row { w_full = true, pb = "$zeron.space.tight", PrivateText(style) })
+		else
+			style.literal, style.wrap, style.pb = true, true, "$zeron.space.tight"
+			table.insert(row, ui.text(style))
+		end
 	end
 	if props.stacked and trail then
 		table.insert(row, ui.div { w_full = true, pb = "$space.2", trail })

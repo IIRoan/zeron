@@ -507,7 +507,7 @@ fn hold(w: &mut Window, command: bool, shift: bool) {
 
 fn hints(w: &mut Window) -> bool {
     let keys = if cfg!(target_os = "macos") { "⌘1" } else { "Ctrl+1" };
-    w.app.tree().lines().any(|line| line.contains(&format!("text \"{keys}\"")))
+    w.app.tree().lines().any(|line| line.contains(&format!("\"{keys}\"")))
 }
 
 #[test]
