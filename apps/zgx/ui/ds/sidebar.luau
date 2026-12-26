@@ -3059,6 +3059,9 @@ return ui.component(function(props: Props): Node
 		}, "menu"))
 		return ui.row {
 			class = "section-header",
+			label = function(): string
+				return sec_now().name
+			end,
 			w_full = true,
 			h = TITLE,
 			shrink = 0,

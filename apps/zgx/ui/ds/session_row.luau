@@ -519,6 +519,7 @@ function M.Section(props: SectionProps): Node
 	end
 	local row: { [any]: any } = {
 		id = props.id,
+		label = props.title,
 		h = M.TITLE,
 		pl = "$space.2",
 		pr = if trail then "$space.1" else "$space.2",

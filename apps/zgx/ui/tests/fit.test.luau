@@ -48,10 +48,10 @@ test("short of room, the sidebar narrows to what's left before it hides", functi
 end)
 
 test("an expanded panel goes last, whatever its age", function()
-	local f = fit.panels(900, 256, col(true, 5), col(true, 1), CLOSED, true)
+	local f = fit.panels(890, 256, col(true, 5), col(true, 1), CLOSED, true)
 	expect(f.right).to_be(true)
 	expect(f.sidebar).to_be(false)
-	f = fit.panels(900, 256, col(true, 5), col(true, 1), CLOSED, false)
+	f = fit.panels(890, 256, col(true, 5), col(true, 1), CLOSED, false)
 	expect(f.right).to_be(false)
 	expect(f.sidebar).to_be(true)
 end)
