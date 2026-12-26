@@ -9,6 +9,7 @@ local recipe = ui.variants {
 		justify = "center",
 		p = 0,
 		rounded = "$zeron.icon_button.radius",
+		focus = control.ring,
 		bg = "#00000000",
 		cursor = "pointer",
 		hover = { bg = "$hover", color = "$text.primary" },
@@ -38,8 +39,8 @@ local recipe = ui.variants {
 		lit = { [true] = {}, [false] = {} },
 	},
 	compound = {
-		{ lit = true, bg = "$hover", color = "$text.primary" },
-		{ lit = true, tone = "bar", bg = "$zeron.bar.hover", color = "$zeron.bar.ink" },
+		{ lit = true, bg = "$zeron.selected.flat.bg", color = "$text.primary" },
+		{ lit = true, tone = "bar", bg = "$zeron.selected.flat.bg", color = "$text.primary" },
 	},
 	defaults = { size = "md", tone = "normal", lit = false },
 }
@@ -57,11 +58,13 @@ export type Props = Merge<ContainerProps, {
 	lit: (boolean | State<boolean> | () -> boolean)?,
 	tooltip: (string | Message | Node | (() -> string) | false)?,
 	tooltip_side: Side?,
+	-- Its shortcut, said in the tooltip.
+	keys: string?,
 	[number]: Child,
 }>
 
 local function glyph_size(size: Size): number
-	return (ui.theme.get(string.sub(GLYPH[size], 2)) :: number?) or if size == "sm" then 14 else 16
+	return (ui.theme.get(string.sub(GLYPH[size], 2)) :: number?) or 16
 end
 
 local M = {}
@@ -81,7 +84,7 @@ function M.IconButton(props: Props): Node
 	local p = table.clone(props) :: any
 	local size: Size = props.size or "md"
 	p.variants = recipe { size = size, tone = props.tone, lit = (props.lit or false) :: any }
-	p.size, p.tone, p.lit, p.icon, p.tooltip_side = nil, nil, nil, nil, nil
+	p.size, p.tone, p.lit, p.icon, p.tooltip_side, p.keys = nil, nil, nil, nil, nil, nil
 	if props.tooltip == false then
 		p.tooltip = nil
 	elseif props.tooltip == nil then
@@ -89,6 +92,9 @@ function M.IconButton(props: Props): Node
 		p.tooltip = if type(label) == "string" then label elseif control.is_message(label) then label:get() else nil
 	else
 		p.tooltip = Tooltip.of(props.tooltip)
+	end
+	if props.keys and type(p.tooltip) == "string" then
+		p.tooltip = Tooltip { p.tooltip, keys = props.keys }
 	end
 	if p.tooltip then
 		p.tooltip_placement = M.placement(props.tooltip_side)

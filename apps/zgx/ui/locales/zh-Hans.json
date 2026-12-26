@@ -1037,7 +1037,7 @@
     "command_palette": {
       "scope": {
         "all": "全部",
-        "sessions": "会话",
+        "sessions": "对话",
         "commands": "命令",
         "files": "文件",
         "settings": "设置"
@@ -1049,17 +1049,16 @@
       "back_from": "从{title}返回",
       "back_tip": "返回  ⌫",
       "search": "搜索",
-      "placeholder": "搜索会话、命令和设置…",
+      "placeholder": "搜索对话、文件和命令…",
       "next_scope": "下一个范围",
       "show_all_n": "显示全部 {n} 个{what}",
       "archived": "已归档",
       "empty": {
         "nothing_yet": "这里还没有内容",
-        "nothing_in_scope": "此范围内没有内容",
-        "elsewhere": "其他位置有 {n} 项。按 Delete 搜索全部内容。",
-        "no_matches": "无匹配项",
-        "nothing_in_page": "{title}中没有与“{q}”匹配的内容。按 Delete 返回。",
-        "nothing_matches": "没有与“{q}”匹配的内容。试试标题、项目、分支或设备。"
+        "elsewhere": "其他范围内有 {n} 项。按 Delete 搜索全部内容。",
+        "nothing_in_page": "{title}中没有与“{q}”匹配的内容",
+        "nothing_matches": "没有与“{q}”匹配的内容",
+        "try": "试试标题、项目、分支或设备。"
       },
       "verb": {
         "open": "打开",
@@ -1071,7 +1070,7 @@
       "clear": "清除",
       "back": "返回",
       "close": "关闭",
-      "navigate": "导航",
+      "navigate": "移动",
       "label": "命令面板"
     },
     "visual": {
@@ -1993,8 +1992,8 @@
       "back": "返回对话",
       "heading": "设置",
       "group": {
-        "personal": "个人",
-        "devices": "设备",
+        "personal": "你",
+        "devices": "智能体与设备",
         "organization": "组织",
         "workspace": "工作区",
         "cloud": "Cloud",
@@ -2887,7 +2886,7 @@
       }
     },
     "palette": {
-      "sessions": "会话",
+      "sessions": "对话",
       "open": "打开",
       "unarchive": "取消归档",
       "new_chat_in": "在以下位置新建对话…",
@@ -2907,19 +2906,19 @@
       "use_theme": "使用主题：{name}",
       "themes": "主题",
       "use": "使用",
-      "recent_files": "最近使用的文件",
+      "recent_files": "打开的文件",
       "files": "文件",
       "in_files": "在文件中",
       "new_chat": "新建对话",
       "actions": "操作",
-      "new_project": "新建项目",
+      "new_project": "新建项目…",
       "toggle_sidebar": "切换侧边栏",
-      "archive_session": "归档会话",
+      "archive_session": "归档对话",
       "settings": "设置",
       "settings_page": "设置：{title}",
       "go_to": "前往",
       "frosted_glass": "磨砂玻璃",
-      "search": "搜索会话、命令和文件…",
+      "search": "搜索对话、文件和命令…",
       "app": "应用",
       "reload_zeron": "重新启动 Zeron",
       "reload_interface": "重新加载界面",
@@ -3050,6 +3049,11 @@
       "waiting_on_chat": "另一个对话",
       "stop_delegated": "停止子代理",
       "stop_delegated_failed": "无法停止子代理"
+    },
+    "chat_notice": {
+      "done": "{title}已完成",
+      "request": "{title}需要你处理",
+      "attention": "{title}失败了"
     },
     "rail": {
       "label": "工具",
@@ -4104,7 +4108,8 @@
         "off": "让新建对话显示 {name} 绘制的内容。关闭后恢复“外观”中的墙纸。",
         "instead_of": "当前墙纸来自 {other}。开启后改用 {name}。",
         "terms": "墙纸 背景 新建对话 效果 wallpaper background new chat effect"
-      }
+      },
+      "can": "它能做什么"
     },
     "init": {
       "waiting": "{name}正在等待你的授权",

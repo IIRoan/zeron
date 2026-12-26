@@ -119,7 +119,7 @@ function M.registry_page(nav: Nav): Node
 				seed = first.id,
 				mark = if first.built_in then BUILT_IN_MARKS[first.built_in :: string] else nil,
 				icon = first.icon,
-				size = 32,
+				size = 20,
 			},
 			badge = if first.by ~= "" and not first.built_in then ds.Badge { first.by } else nil,
 			control = if first.built_in
@@ -158,6 +158,7 @@ function M.registry_page(nav: Nav): Node
 				ds.Settings.Group {
 					ui.column {
 						w_full = true,
+						gap = "$space.1",
 						ui.each(listed, function(_a: registry.Agent, i: number, r: State<registry.Agent>): Node
 							return ui.column {
 								w_full = true,
@@ -168,7 +169,6 @@ function M.registry_page(nav: Nav): Node
 								row(r),
 							}
 						end, { key = by_id }),
-						ds.Settings.Rule(),
 						own_row,
 					},
 				}

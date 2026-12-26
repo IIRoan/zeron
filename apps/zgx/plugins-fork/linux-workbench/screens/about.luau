@@ -1,6 +1,6 @@
 -- Fork About adapter; standard Settings components and upstream behavior outside the local Linux beta.
 -- Settings → About & updates: which Zeron this is, and its updates, as the
--- shipping app has them (its About panel and "Check for Updates…", crates/ui
+-- shipping app has them (its About panel and "Check for updates…", crates/ui
 -- app_menus.rs, app_update.rs; the engine's updater, crates/update).
 --
 -- As the Zeron app (the beta: `self_updating`), it updates itself as
@@ -320,6 +320,7 @@ function M.view(): Node
 			ds.Settings.Group {
 				ui.column {
 					w_full = true,
+					gap = "$space.1",
 					row("updates", {
 						label = function(): string
 							return now_update().title
@@ -356,7 +357,6 @@ function M.view(): Node
 						return M.now:get().channels == true
 					end, ui.column {
 						w_full = true,
-						ds.Settings.Rule(),
 						row("beta", {
 						label = ui.t("settings.about.beta.label"),
 						description = function(): string

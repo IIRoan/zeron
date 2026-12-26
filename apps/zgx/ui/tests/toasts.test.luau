@@ -30,7 +30,7 @@ local function copy_path(app: any, target: string)
 		return menu_open(app)
 	end)
 	expect(menu_open(app)).to_be(true)
-	app:click('role:menuitem "Copy Path"')
+	app:click('role:menuitem "Copy path"')
 	for _ = 1, 30 do
 		app:frames(1)
 		if app:has('~"Path copied"') then

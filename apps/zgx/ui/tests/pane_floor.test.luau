@@ -169,7 +169,7 @@ test("the Files shortcut brings its second active Files tab back when fit hid th
 	app:command("shell.toggle_files_tab")
 	app:frames(60)
 	expect(panel_w(app) > 1).to_be(true)
-	app:click('#panel-strip >> role:button "New Tab"')
+	app:click('#panel-strip >> role:button "New tab"')
 	app:click("#panel-open-files")
 	local session = (app:state("panel_sessions") :: any)["chat:a1"]
 	local second = session.tabs[2].id

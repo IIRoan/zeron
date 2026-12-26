@@ -190,6 +190,7 @@ M.view = ui.component(function(_: {}): Node
 						return ui.t("settings.appshots.destination.automatic_description"):get()
 					end,
 					control = ds.Select {
+						size = "sm",
 						value = Appshots.destination,
 						name = ui.t("settings.appshots.destination.label"),
 						w = 148,

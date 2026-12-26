@@ -1,5 +1,6 @@
 local motion = require("@self/motion")
 local Icon = require("@self/icon")
+local StatusGlyph = require("@self/status_glyph")
 local IconButton = require("@self/icon_button").IconButton
 local Button = require("@self/button")
 local glass = require("@self/glass")
@@ -18,15 +19,14 @@ export type Toast = {
 	key: string?,
 }
 
-local MAX = 4
-local DURATION: { [Tone]: number } = { neutral = 4000, info = 4000, success = 4000, warning = 7000, danger = 0 }
-local GLYPH: { [Tone]: Icon.Name } = {
-	neutral = "info-circle",
-	info = "info-circle",
-	success = "check-circle",
-	warning = "danger-triangle",
-	danger = "danger-triangle",
-}
+local MAX = 3
+local DURATION: { [Tone]: number } = { neutral = 6000, info = 6000, success = 6000, warning = 7000, danger = 0 }
+local function glyph(tone: Tone): Node
+	if tone == "success" or tone == "warning" or tone == "danger" then
+		return StatusGlyph { kind = if tone == "success" then "done" elseif tone == "warning" then "waiting" else "failed" }
+	end
+	return ui.div { color = if tone == "info" then "$zeron.tone.info.ink" else "$text.secondary", Icon { name = "info-circle", size = 16 } }
+end
 
 local toasts = ui.state("ds_toasts", {} :: { any })
 local hovered = ui.state("ds_toasts_hovered", false)
@@ -68,6 +68,15 @@ function M.dismiss(id: number)
 	end
 end
 
+function M.put_away_key(key: string)
+	for _, t in toasts:peek() do
+		if t.key == key then
+			M.dismiss(t.id)
+			return
+		end
+	end
+end
+
 local function kept_action(given: any, id: number): any
 	if not given then
 		return nil
@@ -90,6 +99,11 @@ function M.show(given: Toast): number
 		local same = if t.key
 			then existing.key == t.key
 			else existing.key == nil and existing.title == t.title and existing.body == t.body and existing.tone == tone
+		if same and (existing.title ~= t.title or existing.body ~= t.body) then
+			-- The same matter, said anew: the new words take its place.
+			M.dismiss(existing.id)
+			break
+		end
 		if same then
 			local i = toasts:index_of("id", existing.id)
 			if i then
@@ -140,7 +154,6 @@ end
 
 local Card = ui.component(function(props: { toast: any }): Node
 	local t = props.toast
-	local over = ui.use_state(false)
 	local tone: Tone = t.tone
 	if t.duration > 0 then
 		local timer: any = nil
@@ -175,71 +188,52 @@ local Card = ui.component(function(props: { toast: any }): Node
 	end
 	local card: ContainerProps = {
 		w = "$zeron.toast.width",
-		pl = "$space.4",
+		min_h = 48,
+		pl = "$space.3",
 		pr = "$space.2",
-		py = "$space.3",
-		gap = "$space.3",
-		items = "start",
-		rounded = "$radius.xl",
+		py = "$space.2",
+		gap = "$space.2",
+		items = "center",
 		role = if tone == "danger" then "alert" else "status",
 		live = if tone == "danger" then "assertive" else "polite",
-		on_hover = function(inside: boolean)
-			over:set(inside)
-		end,
-		ui.div {
-			pt = ui.raw(1, "centres the 16 glyph on an 18 line"),
-			shrink = 0,
-			color = if tone == "neutral" then "$text.secondary" else `$zeron.tone.{tone}.ink`,
-			Icon { name = GLYPH[tone], size = 16 },
-		},
+		ui.div { shrink = 0, glyph(tone) },
 		ui.column {
 			grow = 1,
 			min_w = 0,
-			gap = "$zeron.space.hair",
 			ui.text { t.title, literal = true, text_size = "$font.size.md", line_height = "$font.line.md", weight = "$font.weight.medium", color = "$text.primary", wrap = true },
 			if t.body
-				then ui.text { t.body, literal = true, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.secondary", wrap = true }
-				else nil,
-			if t.action
-				then ui.row {
-					pt = "$space.2",
-					Button {
-						t.action.label,
-						size = "sm",
-						tone = "secondary",
-						on_click = function()
-							local run = actions[t.action.run]
-							if not t.action.keep then
-								M.dismiss(t.id)
-							end
-							if run then
-								run(t.action.value)
-							end
-						end,
-					},
-				}
+				then ui.text { t.body, literal = true, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary", wrap = true }
 				else nil,
 		},
-		ui.div {
-			mt = ui.raw(-4, "as far from the top as from the end"),
-			theme = { zeron = { icon_button = { radius = control.nest("$radius.xl", 1, "$space.2") } } },
-			shrink = 0,
-			opacity = if t.duration == 0
-				then 1
-				else ui.tween(over, { duration = 120 }),
-			IconButton {
-				icon = "close",
-				label = locale.t("common.dismiss"),
+		if t.action
+			then Button {
+				t.action.label,
 				size = "sm",
-				tone = "quiet",
-				tooltip = false,
+				tone = "secondary",
+				shrink = 0,
 				on_click = function()
-					if t.key then
-						M.put_away:set_key(t.key, true)
+					local run = actions[t.action.run]
+					if not t.action.keep then
+						M.dismiss(t.id)
 					end
-					M.dismiss(t.id)
+					if run then
+						run(t.action.value)
+					end
 				end,
-			},
+			}
+			else nil,
+		IconButton {
+			icon = "close",
+			label = locale.t("common.dismiss"),
+			size = "sm",
+			tone = "quiet",
+			tooltip = false,
+			on_click = function()
+				if t.key then
+					M.put_away:set_key(t.key, true)
+				end
+				M.dismiss(t.id)
+			end,
 		},
 	}
 	glass.style(card, "menu")

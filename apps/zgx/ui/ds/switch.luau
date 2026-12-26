@@ -5,8 +5,9 @@ export type Props = {
 }
 
 local motion = require("@self/motion")
+local control = require("@self/control")
 
-local W, H, KNOB, INSET = 40, 24, 18, 3
+local W, H, KNOB, INSET = 28, 16, 12, 2
 
 return function(props: Props): Node
 	local value = props.value
@@ -22,7 +23,7 @@ return function(props: Props): Node
 		label = props.label,
 		focusable = true,
 		cursor = "pointer",
-		focus = { outline = 1, outline_offset = 1, outline_color = "$focus.ring" },
+		focus = control.ring,
 		on_click = flip,
 		on_key = function(e)
 			if e.key == " " or e.key == "Enter" then

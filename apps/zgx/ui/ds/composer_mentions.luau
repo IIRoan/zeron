@@ -460,7 +460,7 @@ function M.use(opts: Use)
 				Menu.List {
 					id = "mention-list",
 					before = {
-						Menu.Heading { title, first = true },
+						Menu.Heading { title },
 						ui.show(loading, ui.column { gap = "$zeron.list.gap", table.unpack(skeleton) }),
 						ui.show(function()
 							return not loading() and #(shown:get() or EMPTY_ITEMS) == 0

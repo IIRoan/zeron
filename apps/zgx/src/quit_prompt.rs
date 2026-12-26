@@ -20,8 +20,8 @@ impl Default for Words {
             one: "1 chat is still working.".into(),
             other: format!("{COUNT_MARK} chats are still working."),
             detail: "Keep running in the background until they finish, or stop them now?".into(),
-            keep: "Keep Running".into(),
-            stop: "Stop Them Now".into(),
+            keep: "Keep running".into(),
+            stop: "Stop them now".into(),
         }
     }
 }

@@ -43,7 +43,7 @@ local function rule(): Node
 	return Menu.Rule()
 end
 local function heading(name: string): Node
-	return Menu.Heading { name, first = true }
+	return Menu.Heading { name }
 end
 
 type Chain = { close: () -> () }
@@ -429,8 +429,6 @@ local function build_panel(props: PanelProps): Node
 		if e.shortcut then
 			table.insert(trail, Kbd {
 				keys = e.shortcut,
-				look = "plain",
-				size = "md",
 				tone = if enabled then "quiet" else "disabled",
 			})
 		end
@@ -502,7 +500,9 @@ local function build_panel(props: PanelProps): Node
 			stop.open = open
 			local sub_entries = e.submenu
 			look.bg = function()
-				if lit() or open:get() then
+				if open:get() then
+					return "$zeron.menu.selected"
+				elseif lit() then
 					return "$hover"
 				end
 				return "#00000000"
@@ -656,7 +656,7 @@ return ui.component(function(props: Props): Node
 		ui.after(0, function()
 			asked = true
 			keyed = from_keys
-			ringed:set(from_keys)
+			ringed:set(true)
 			open:set(true)
 		end)
 		return true
@@ -683,7 +683,8 @@ return ui.component(function(props: Props): Node
 		end,
 	}
 
-	local point = ui.div { w = 1, h = 1 }
+	-- One point rounds to an empty anchor at a window's edge on Wayland.
+	local point = ui.div { w = 4, h = 4 }
 	local menu = ui.menu(glass({
 		open = open,
 		anchor = point,
