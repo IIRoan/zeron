@@ -9,6 +9,7 @@ local Tooltip = require("@ds/tooltip")
 local locale = require("@ds/locale")
 local sessions = require("@account/sessions")
 local store = require("@app/screens/chat/store")
+local lanes = require("@app/screens/chat/lanes")
 local chat_shared = require("@app/screens/chat/shared")
 local boundary = require("@app/screens/shell/boundary")
 local keys = require("@app/screens/shell/keys")
@@ -168,19 +169,29 @@ local function chip(props: { [any]: any }): Node
 	return ui.button(own)
 end
 
--- The page's own switches: its details, the panel, the dock.
+-- What the page adds to its menu: a chat beside this one, the panel, the dock.
 local function switches(): { any }
 	local out: { any } = {}
-	local lanes: any = boundary.load("@app/screens/chat/lanes")
-	if route.current:peek().name == "session" and lanes and lanes.on and lanes.on() == true then
+	local chat = route.session:peek()
+	if chat then
 		table.insert(out, {
-			label = locale.s(if lanes.shown() then "shell.title_bar.hide_details" else "shell.title_bar.show_details"),
-			icon = "widget",
-			on_select = lanes.toggle,
+			label = locale.s("chat.turn.new_side_chat"),
+			icon = "side-chat",
+			on_select = function()
+				lanes.new_side_chat(chat.id)
+			end,
 		})
+		table.insert(out, {
+			label = locale.s("shell.header.fork"),
+			icon = "git-branch",
+			on_select = function()
+				lanes.fork(chat.id)
+			end,
+		})
+		table.insert(out, { separator = true })
 	end
 	table.insert(out, { label = keys.title(keys.get("shell.toggle_files") :: any), icon = "split-columns", shortcut = keys.combo("shell.toggle_files"), on_select = fit.toggle_panel })
-	if route.session:peek() then
+	if chat then
 		table.insert(out, { label = keys.title(keys.get("shell.toggle_terminal") :: any), icon = "terminal", shortcut = keys.combo("shell.toggle_terminal"), on_select = fork_layout.toggle_terminal })
 	end
 	return out
