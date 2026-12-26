@@ -49,6 +49,7 @@ end
 function M.give_back(id: string)
     local from,to=M.dock_key(),state.key(route.session:peek(),nil)
     if from and to and state.transfer(from,id,to) then
+        if #state.of(from).tabs==0 then M.set_dock(false) end
         require("@app/screens/shell/view").set_files(true);levels.take("panel")
     end
 end
