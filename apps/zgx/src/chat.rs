@@ -6339,7 +6339,10 @@ fn asking_step<'a>(parts: &[&'a Json], at: usize, taken: &[&str]) -> Option<&'a 
         match (command, header) {
             (Some(command), _) => call["command"].as_str().is_some_and(|whole| whole.trim() == command),
             (None, "Approve plan") => call["name"].as_str() == Some("ExitPlanMode"),
-            (None, "Approve file change") => call["path"].as_str().is_some_and(|path| words.contains(path)),
+            (None, "Approve file change") => {
+                matches!(call["kind"].as_str(), Some("writeFile" | "editFile" | "applyPatch"))
+                    && call["path"].as_str().is_none_or(|path| words.contains(path))
+            }
             _ => false,
         }
     };
@@ -9757,12 +9760,12 @@ mod tests {
         // An ask can reach the document before its own step does.
         let change = |answers| ask("Approve file change", "Claude wants to modify /w/a.rs. Allow it?", yes_no(), answers);
         let (read, edit) = (
-            |id: &str| step(id, json!({ "kind": "readFile", "path": "/w/a.rs.md" })),
+            |id: &str| step(id, json!({ "kind": "readFile", "path": "/w/a.rs" })),
             |id: &str| step(id, json!({ "kind": "editFile", "path": "/w/a.rs" })),
         );
         let early = || vec![read("r1"), change(say(json!(["No"]))), edit("e1")];
         assert_eq!(tag(early(), "e1").0.as_deref(), Some("denied"));
-        assert_eq!(tag(early(), "r1").0, None, "the step before it had nothing to do with it");
+        assert_eq!(tag(early(), "r1").0, None, "a read of the same file ran; the edit was refused");
         let twice = || vec![edit("e1"), change(say(json!(["Yes"]))), change(say(json!(["No"]))), edit("e2")];
         assert_eq!(tag(twice(), "e1").0.as_deref(), Some("allowed"));
         assert_eq!(tag(twice(), "e2").0.as_deref(), Some("denied"), "a step answers for one ask");

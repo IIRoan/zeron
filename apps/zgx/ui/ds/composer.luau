@@ -189,6 +189,7 @@ local function head_gap(): number
 	return if type(v) == "number" then v else 8
 end
 local NARROW = 480
+local NAME_ROLLS = 500
 local ENTER_SETTLES = require("@self/composer_ask").ENTER_SETTLES
 local VOICE_LIMIT, VOICE_WARN = 60, 10
 
@@ -1162,6 +1163,8 @@ return ui.component(function(props: Props): Node
 		model_at[tonumber(k) :: number] = v
 	end
 	local model_says: string? = nil
+	local access_mode: string? = nil
+	local rolled = false
 	local level = was.level
 	local tried = ui.use_state(0)
 	local retry = false
@@ -1184,6 +1187,15 @@ return ui.component(function(props: Props): Node
 				table.clear(model_at)
 			end
 			model_says = says
+		end
+		-- A mode's name has its own width, so another mode's says nothing of it.
+		local mode = `{if props.access then props.access:get() else ""}/{props.plan ~= nil and props.plan:get() == true}`
+		if mode ~= access_mode then
+			if access_mode ~= nil then
+				table.clear(access_at)
+				rolled = true
+			end
+			access_mode = mode
 		end
 		access_at[math.min(left_fold(level), 2)] = a
 		model_at[model_fold(level)] = m
@@ -1220,6 +1232,29 @@ return ui.component(function(props: Props): Node
 		end
 		level = next
 		return level
+	end)
+	-- Names roll over as they change, so what was measured then is looked at once more when they
+	-- rest. (What this follows never comes from the fold itself: it can't go round.)
+	local settling: (() -> ())? = nil
+	ui.effect(function()
+		local _ = bar_w:get(), controls_w:get(), props.model:get(), props.effort:get(), if props.access then props.access:get() else nil, if props.plan then props.plan:get() else nil
+		if settling then
+			settling()
+		end
+		settling = ui.after(NAME_ROLLS, function()
+			settling = nil
+			if rolled then
+				rolled = false
+				table.clear(access_at)
+			end
+			burst_steps = 0
+			tried:set(tried:peek() + 1)
+		end)
+	end)
+	ui.on_cleanup(function()
+		if settling then
+			settling()
+		end
 	end)
 	ui.effect(function()
 		local now = fold:get()
