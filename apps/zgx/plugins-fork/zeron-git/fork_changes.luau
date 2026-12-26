@@ -14,6 +14,8 @@ local IconButton=require("@ds/icon_button").IconButton
 local Selection=require("./selection")
 local fm=require("./fork_motion")
 local seam=require("@ds/seam")
+local Inline=require("@ds/inline_block")
+local ROW=28
 local conflict=Selection.conflict
 -- Past this many rows the list is virtual (`ui.list`: rows built as they
 -- show) and its rows don't slide. ponytail: one cap; a virtual list that
@@ -25,8 +27,9 @@ local function status(row: any,repository: any): (string,string)
     local letters={added="A",modified="M",deleted="D",renamed="R",copied="C",untracked="U",typeChanged="T"}
     local letter=letters[value] or "!"
     for _,path in (repository and repository.submodules) or {} do if path==row.file.path then letter="S" end end
-    local color=if value=="added" or value=="untracked" then "$success" elseif value=="deleted" then "$danger"
-        elseif value=="renamed" or value=="copied" then "$accent" else "$warning"
+    local ink=if value=="added" or value=="untracked" or value=="deleted" or value=="renamed" then value
+        elseif value=="copied" then "renamed" else "modified"
+    local color=`$zeron.git.{ink}`
     return letter,color
 end
 local MAX_LINES = 10000
@@ -63,7 +66,33 @@ return function(zeron: any,Repo: any)
         local function list_size(): number return math.clamp(split.size:get(),split.least,list_most())+seam_drag.nudge:get() end
         local focus_inside=false;local hover_inside=false
         ui.on_cleanup(function() selected:set({});chosen:set(nil);anchor:set(nil) end)
-        local commenting=ui.use_state(false);local note=ui.use_state("");local comment: any=nil
+        -- A comment being written: under the line it is on, in the diff.
+        local writing=ui.use_state(nil :: any);local note=ui.use_state("")
+        local function lines_of(rows: {any}): (number?,number?,boolean)
+            local old=true;for _,item in rows do if item.kind~="-" then old=false end end
+            local first,last=nil,nil
+            for _,item in rows do local number=if old then item.old else item.new;if number then first=first or number;last=number end end
+            return first,last,old
+        end
+        local function send_comment(text: string)
+            local c=writing:peek();if not c or not string.find(text,"%S") then return end
+            local first,last,old=lines_of(c.rows);local keys,snippet={},{}
+            for _,item in c.rows do table.insert(keys,git.line_key(item));table.insert(snippet,item.text) end
+            zeron.compose_comment({file=(if c.repository~="" then c.repository .. "/" else "") .. c.path,
+                line=first or c.rows[1].old or c.rows[1].new or 1,to=if last~=first then last else nil,side=if old then "L" else "R",
+                snippet=table.concat(snippet,"\n"),note=text,key=ui.json.encode({p=c.path,k=keys}),session=m.id})
+            writing:set(nil);note:set("")
+        end
+        local function writer(path: string,key: string): {any}?
+            local c=writing:get();if not c or c.path~=path or c.key~=key then return nil end
+            local first,last,old=lines_of(c.rows)
+            local at=if last and last~=first then `{path}:{first}–{last}` else `{path}:{first or 1}`
+            return {{kind="composer",build=function(ctx: any): Node
+                return ui.div {class="git-comment-writer",w_full=true,Inline.Composer {inset=ctx.inset,joined=ctx.joined,reveal=ctx.reveal,
+                    location=if old then zeron.s("comment.where_old",{where=at}) else at,value=note,placeholder=zeron.s("comment.placeholder"),
+                    submit=zeron.s("comment.add"),on_submit=send_comment,on_cancel=function() writing:set(nil) end}}
+            end}}
+        end
         local commit_menu: any=nil;local commit_anchor: any=nil
         local branch_info=ui.use_state(nil :: any)
         ui.effect(function()
@@ -313,9 +342,9 @@ return function(zeron: any,Repo: any)
             -- (One line: the message growing, Commit and its menu at its right.)
             ui.row {id="git-commit-box",w_full=true,gap="$space.1",items="start",
                 ui.div {grow=1,min_w=0,
-                    TextArea {value=m.message,name="Commit message",placeholder="Message (Ctrl+Enter to commit)",w_full=true,rows=1,max_rows=6,
+                    TextArea {value=m.message,size="sm",name="Commit message",placeholder="Message (Ctrl+Enter to commit)",w_full=true,rows=1,max_rows=6,
                         on_submit=function() if w.commit_reason()==nil then w.commit(w.amend:peek()) end end}},
-                ui.row {shrink=0,gap=ui.raw(2,"Commit and its menu, one control"),items="center",
+                ui.row {shrink=0,gap="$space.1",items="center",
                     Button {function() return if w.busy:get() then "Working…" elseif w.amend:get() then "Amend" else "Commit" end,
                         disabled=function() return w.commit_reason()~=nil end,tooltip=ui.text {function() return w.commit_reason() or "Commit the staged changes" end},
                         on_click=function() w.commit(w.amend:peek()) end},
@@ -330,12 +359,12 @@ return function(zeron: any,Repo: any)
                             {label="Undo last local commit",disabled=w.busy:peek(),on_select=run("undoCommit")},
                         }
                     end,
-                        IconButton {icon="alt-arrow-down",label="More ways to commit",size="sm",tone="normal",on_mount=function(el: any) commit_anchor=el end,
+                        IconButton {icon="alt-arrow-down",label="More ways to commit",size="lg",tone="normal",border=1,border_color="$border.strong",bg="$surface.raised",on_mount=function(el: any) commit_anchor=el end,
                             on_click=function() if commit_menu and commit_anchor then commit_menu(commit_anchor.x,commit_anchor.y+commit_anchor.height) end end}},
                 },
             },
             ui.row {class="git-branch-actions",w_full=true,provide={git_branch=branch_info},
-                zeron.slot("branch",{direction="row",gap="$space.1",items="center"})},
+                zeron.slot("branch",{direction="column",gap="$space.1",w_full=true,grow=1})},
             -- A clean tree says so, rather than an empty list and diff (the
             -- one fading into the other).
             ui.presence(function(): string?
@@ -352,19 +381,19 @@ return function(zeron: any,Repo: any)
                         action={label=zeron.t("try_again"),on_click=function() w.error:set("");m.refresh(true) end}},
                 } end
                 local function file_row(row: any): Node
-                        if not row.file then return ui.row {w_full=true,h=32,items="center",
-                            ui.button {label=row.title,grow=1,h_full=true,justify="start",on_click=function()
+                        if not row.file then return ui.row {w_full=true,h=ROW,items="center",
+                            ui.button {label=row.title,grow=1,h_full=true,justify="start",px="$space.1",gap="$space.1",bg="#00000000",color="$text.secondary",text_size="$font.size.sm",on_click=function()
                                 local key=`{w.repository:peek()}:{row.group}`;local next=table.clone(folded:peek());next[key]=not next[key];folded:set(next)
                             end,
                                 Icon {name=function() return if folded:get()[`{w.repository:get()}:{row.group}`] then "alt-arrow-right" else "alt-arrow-down" end,size=12},
-                                ui.text {row.title,weight="$font.weight.semibold"}},
+                                ui.text {row.title,weight="$font.weight.medium"}},
                             IconButton {icon=if row.group=="staged" then "minus" else "plus",label=if row.group=="staged" then "Unstage group" else "Stage group",size="sm",
                                 disabled=function() return not w.can_stage(paths(row.group,true)) end,on_click=function() stage_paths(paths(row.group,true),row.group~="staged") end},
                         } end
                         local letter,color=status(row,w.repo())
                         return ContextMenu {items=function() return menu(row) end,
-                            ui.row {class="git-file-row",w_full=true,h=32,gap="$space.1",items="center",rounded="$radius.sm",
-                                bg=function() return if selected:get()[row.key] then "$zeron.secondary.bg" else "#00000000" end,
+                            ui.row {class="git-file-row",w_full=true,h=ROW,gap="$space.1",items="center",rounded="$radius.md",pr="$space.1",
+                                bg=function() local shown=chosen:get();return if selected:get()[row.key] or (shown and shown.key==row.key) then "$zeron.selected.flat.bg" else "#00000000" end,
                                 hover={bg="$hover"},
                                 ui.button {label=`{row.group} {row.file.path}`,grow=1,min_w=0,h_full=true,gap="$space.2",items="center",justify="start",
                                     bg="#00000000",on_key=list_key,on_click=function(e: any) select(row,e) end,
@@ -379,7 +408,7 @@ return function(zeron: any,Repo: any)
                                         return `{if row.group=="staged" then "Unstage" else "Stage"} {if n>1 then `selected changes ({n} files)` else row.file.path}` end,
                                     disabled=function() return not w.can_stage(row_paths(row)) end,
                                     on_click=function() stage_paths(Selection.paths(w.repo(),selected:peek(),row.group,false,row),row.group~="staged") end},
-                                ui.text {letter,w=16,align="center",color=color,font="$font.mono",text_size="$font.size.sm"},
+                                ui.text {letter,w=16,shrink=0,align="center",color=color,font="$font.mono",text_size="$font.size.sm"},
                             },
                         }
                 end
@@ -387,7 +416,7 @@ return function(zeron: any,Repo: any)
                 local list: Node
                 if kind=="many" then
                     frame.offset=list_offset
-                    frame.heights=function() local heights={};for _ in row_list:get() do table.insert(heights,32) end;return heights end
+                    frame.heights=function() local heights={};for _ in row_list:get() do table.insert(heights,ROW) end;return heights end
                     frame.key=function(i: number) local r=row_list:get()[i];return if r then `{i}:{r.key}:{r.title or ""}:{w.revision:get()}` else tostring(i) end
                     frame.row=function(key: string): Node
                         local row=row_list:peek()[tonumber(string.match(key,"^(%d+):")) or 0]
@@ -425,22 +454,19 @@ return function(zeron: any,Repo: any)
                         rounded="$radius.full",bg="$text.tertiary",pointer_events="none",
                         opacity=seam.lit(function() return seam_over:get() or seam_held:get() end,seam_drag)}},
                 ui.column {grow=1,min_w=0,min_h=0,gap="$space.1",
-                    ui.text {function() local row=chosen:get();return if row then row.file.path else "" end,color="$text.secondary",font="$font.mono",text_size="$font.size.sm"},
+                    ui.text {function() local row=chosen:get();return if row then row.file.path else "" end,px="$space.2",truncate=true,color="$text.secondary",font="$font.mono",text_size="$font.size.sm"},
                     Changes.list {id="git-fork-diff",bare=true,columns=2,offset=diff_offset,
                         -- (Its rev, the diff's own: each diff that comes is
                         -- drawn anew, never another file's rows kept by key.)
                         files=function() local row=chosen:get();if not row then return {} end
                             local f=Changes.file(row.file.path,"modified",0,0);f.rev=tostring(diff_version:get());return {f} end,
                         ranges=true,on_comment=function(path: string,key: string,line: any,range: any?)
-                            local rows=range or {line};local old=true;local keys,snippet={},{}
-                            for _,item in rows do if item.kind~="-" then old=false end;table.insert(keys,git.line_key(item));table.insert(snippet,item.text) end
-                            local first,last=nil,nil
-                            for _,item in rows do local number=if old then item.old else item.new;if number then first=first or number;last=number end end
-                            comment={file=(if w.repository:peek()~="" then w.repository:peek() .. "/" else "") .. path,
-                                line=first or line.old or line.new or 1,to=last,side=if old then "L" else "R",snippet=table.concat(snippet,"\n"),key=ui.json.encode({p=path,k=keys}),session=m.id}
-                            note:set("");commenting:set(true)
+                            note:set("");writing:set({path=path,key=key,rows=range or {line},repository=w.repository:peek()})
                         end,
+                        after=writer,
                         marks=function(path: string,key: string): string?
+                            local c=writing:get()
+                            if c and c.path==path then for _,item in c.rows do if git.line_key(item)==key then return "lit" end end end
                             for encoded,mark in zeron.composed() do
                                 local ok,value=pcall(ui.json.decode,encoded)
                                 if ok and value.p==path and (not mark.session or mark.session==m.id) then
@@ -465,9 +491,6 @@ return function(zeron: any,Repo: any)
                 confirm={label="Replace file contents",on_click=function()
                     local r=resolving:peek();if r then w.action({kind="resolveConflict",path=r.path,incoming=r.incoming},r.pin) end
                 end}},
-            Dialog {open=commenting,title="Comment on selected code",size="md",confirm={label="Add to chat",on_click=function()
-                if comment and note:peek()~="" then comment.note=note:peek();zeron.compose_comment(comment) end
-            end},TextArea {value=note,label="Review comment",rows=3,max_rows=8}},
         }
     end)
 end

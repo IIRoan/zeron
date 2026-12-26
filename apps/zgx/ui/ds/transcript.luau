@@ -676,11 +676,12 @@ local function aside_blocks(id: string): { Block }
 end
 
 local function only_group(blocks: { Block }?): boolean
-	local n = 0
+	local n, before = 0, nil
 	for _, b in blocks or {} do
-		if b.kind == "tools" then
+		if b.kind == "tools" and before ~= "tools" then
 			n += 1
 		end
+		before = b.kind
 	end
 	return n == 1
 end

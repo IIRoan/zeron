@@ -82,20 +82,23 @@ return ui.component(function(props: Props): Node
 			color = "$text.tertiary",
 		},
 		ui.div { grow = 1 },
-		ui.each(hints, function(h: Hint): Node
-			return ui.row {
-				gap = "$space.1",
-				items = "center",
-				shrink = 0,
-				Kbd { keys = h.keys, tone = "quiet" },
-				ui.text { h.label, literal = true, text_size = "$font.size.sm", color = "$text.tertiary" },
-			}
-		end, {
-			key = function(h: Hint): string
-				return `{h.keys}:{h.label}`
-			end,
-			direction = "row",
-			gap = "$space.2",
-		}),
+		ui.presence(function(): string?
+			local said = {}
+			for _, h in hints:get() do
+				table.insert(said, `{h.keys}:{h.label}`)
+			end
+			return if #said > 0 then table.concat(said, "|") else nil
+		end, function(): Node
+			local row: { [any]: any } = { gap = "$space.2", items = "center" }
+			for _, h in hints:peek() do
+				table.insert(row, ui.row {
+					gap = "$space.1",
+					items = "center",
+					Kbd { keys = h.keys, tone = "quiet" },
+					ui.text { h.label, literal = true, text_size = "$font.size.sm", color = "$text.tertiary" },
+				})
+			end
+			return ui.row(row)
+		end, { shrink = 0 }),
 	}
 end)

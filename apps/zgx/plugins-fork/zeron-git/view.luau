@@ -9,6 +9,8 @@ local progress = require("@ds/progress")
 local Branches=require("./branches")
 local SyncCounts=require("./sync_counts")
 local fm=require("./fork_motion")
+local Icon = require("@ds/icon")
+local Menu = require("@ds/menu")
 local GroupedMenu = require("./grouped_menu")
 local Problems = require("./problems")
 
@@ -37,8 +39,9 @@ return function(zeron: any, Repo: any, words: any)
 		end)
 		local items: { any } = {}
 		for _, s in SCOPES do
-			table.insert(items, { value = s, label = zeron.s(`scope.{s}`), icon = SCOPE_ICON[s], description = zeron.s(`scope.{s}_about`) })
+			table.insert(items, { value = s, label = zeron.s(`scope.{s}`), icon = SCOPE_ICON[s] })
 		end
+		local lit = ui.use_state(nil :: string?)
 		return ui.row {
 			id = "git-scope",
 			shrink = 0,
@@ -56,6 +59,30 @@ return function(zeron: any, Repo: any, words: any)
 					return SCOPE_ICON[m.scope:get()] or "pen"
 				end,
 				label = zeron.s("scope.label"),
+				trail = Icon { name = "alt-arrow-down", size = 12 },
+				-- One line a scope; what the lit one is of, under them.
+				trailing_item = function(item: any, is_lit: () -> boolean): Node
+					ui.effect(function()
+						if is_lit() then
+							lit:set(item.value)
+						end
+					end)
+					return Menu.check(function(): boolean
+						return value:get() == item.value
+					end)
+				end,
+				extra = ui.text {
+					function(): string
+						return zeron.s(`scope.{lit:get() or m.scope:get()}_about`)
+					end,
+					px = "$space.2",
+					py = "$space.1",
+					min_h = 40,
+					wrap = true,
+					text_size = "$font.size.sm",
+					line_height = "$font.line.sm",
+					color = "$text.secondary",
+				},
 				width = 280,
 				placement = { side = "bottom", align = "start", offset = 4 },
 				on_choose = function(chosen: string)
@@ -161,6 +188,32 @@ return function(zeron: any, Repo: any, words: any)
 				m.set_scope(data.scope, nil)
 			end
 		end
+		-- "Review changes" on a turn, asked again while this tab is open.
+		local source = ui.shared("zeron.source_control", nil :: any)
+		local answered = ui.use_state(0)
+		local reviewing = false
+		ui.effect(function()
+			local ask = source:get()
+			if view ~= "changes" or type(ask) ~= "table" or ask.chat ~= id or ask.n == answered:peek() then
+				return
+			end
+			answered:set(ask.n)
+			reviewing = true
+			m.set_scope(ask.scope, nil)
+		end)
+		-- (A turn whose start wasn't seen has nothing to compare with: what
+		-- it changed is in the working tree.)
+		ui.effect(function()
+			local problem, changes = m.changes_problem:get(), m.changes:get()
+			if reviewing and m.scope:get() == "turn" and (problem or changes) then
+				reviewing = false
+				if problem and problem.code == "no_turn" then
+					ui.after(0, function()
+						m.set_scope("working", nil)
+					end)
+				end
+			end
+		end)
 		local width = ui.use_state("")
 		local scope_wrapped = ui.use_state(false)
 		local scope_w = ui.use_state(0)
@@ -168,9 +221,9 @@ return function(zeron: any, Repo: any, words: any)
 		local head = ui.row {
 			id = "git-head",
 			w_full = true,
-			min_h = 40,
-			py = "$space.2",
-			pr = ui.raw(git.end_inset(), "the card's edge and its head's trailing inset"),
+			min_h = "$zeron.size.bar",
+			py = ui.raw(6, "a 36 bar of 24 controls"),
+			pr = "$space.1",
 			shrink = 0,
 			gap = "$space.1",
 			items = "start",
@@ -307,7 +360,7 @@ return function(zeron: any, Repo: any, words: any)
 			px = "$space.2",
 			pt = if view == "commit" then "$space.3" else nil,
 			pb = "$space.2",
-			gap = "$space.2",
+			gap = "$space.1",
 			on_resize = function(size)
 				if size.w <= 0 then
 					return

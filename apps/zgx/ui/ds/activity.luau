@@ -941,7 +941,8 @@ row = function(
 				end),
 				ui.text {
 					function(): string
-						return if showing() then "" else detail_of(now())
+						local t = now()
+						return if showing() and (t.kind == "exec" or t.merged) then "" else detail_of(t)
 					end,
 					literal = true,
 					shrink = 0,

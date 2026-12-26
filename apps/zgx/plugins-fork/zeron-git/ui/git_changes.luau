@@ -10,7 +10,7 @@ local locale = require("@ds/locale")
 
 -- Keep the custom virtualized diff, share file metadata with the design system.
 local M = { file = Changes.file }
-M.HEAD, M.GROUP, M.FILE, M.HUNK, M.LINE, M.FOOT = 40, 36, 30, git.HUNK_H, git.LINE_H, 36
+M.HEAD, M.GROUP, M.FILE, M.HUNK, M.LINE, M.FOOT = 36, 28, 28, git.HUNK_H, git.LINE_H, 36
 local BLOCK_GUESS = 140
 
 export type File = Changes.File
