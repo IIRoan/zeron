@@ -645,7 +645,7 @@ local function title_of(tab: Tab): (string, boolean)
 	return TermTab.title(tab), false
 end
 
-export type Props = { project: any?, session: any?, page: any?, visible: (() -> boolean)?, on_last_closed: (() -> ())?, content: { [any]: any }?, [any]: any }
+export type Props = { project: any?, session: any?, page: any?, visible: (() -> boolean)?, on_last_closed: (() -> ())?, content: { [any]: any }?, head: { [any]: any }?, [any]: any }
 
 
 M.Panel = ui.component(function(props: Props): Node
@@ -1054,7 +1054,7 @@ M.Panel = ui.component(function(props: Props): Node
 			Icon { name = "plus", size = 16 },
 		},
 	}
-	local strip_row = ui.row {
+	local head: { [any]: any } = {
 		id = "panel-head",
 		w_full = true,
 		h = "$zeron.size.bar",
@@ -1099,6 +1099,16 @@ M.Panel = ui.component(function(props: Props): Node
 			end,
 		},
 	}
+
+	-- (A layout's own: where the strip stands, what else is on it.)
+	for k, v in props.head or {} do
+		if type(k) == "number" then
+			table.insert(head, v)
+		else
+			head[k] = v
+		end
+	end
+	local strip_row = ui.row(head)
 
 	local function open_kind(kind: state.Kind)
 		local k = key:peek()
@@ -1359,7 +1369,7 @@ M.Panel = ui.component(function(props: Props): Node
 
 	local box: { [any]: any } = {}
 	for k, v in props do
-		if k ~= "project" and k ~= "session" and k ~= "page" and k ~= "no_project" and k ~= "visible" and k ~= "on_last_closed" and k ~= "children" and k ~= "content" then
+		if k ~= "project" and k ~= "session" and k ~= "page" and k ~= "no_project" and k ~= "visible" and k ~= "on_last_closed" and k ~= "children" and k ~= "content" and k ~= "head" then
 			box[k] = v
 		end
 	end
@@ -1508,7 +1518,7 @@ M.Panel = ui.component(function(props: Props): Node
 		min_h = 0,
 		relative = true,
 		overflow = "hidden",
-		rounded = "$zeron.inset.radius",
+		rounded = props.rounded or "$zeron.inset.radius",
 		bg = "$zeron.sheet",
 		ui.column(inner),
 	}
