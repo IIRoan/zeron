@@ -3613,7 +3613,29 @@
         "dismiss": "Dismiss {name}",
         "saving": "Saving…"
       },
-      "dismiss_error": "Dismiss"
+      "dismiss_error": "Dismiss",
+      "agent": {
+        "allow": "Let this chat's agent use this tab",
+        "name": "The agent",
+        "using": "{name} is using this page",
+        "ago": "{n}s ago",
+        "take_over": "Take over",
+        "take_over_tip": "Turn agent control off for this tab. The turn goes on.",
+        "stop": "Stop",
+        "stop_tip": "Stop the agent's turn",
+        "did": {
+          "read": "Reading the page",
+          "navigate": "Opened the page",
+          "reload": "Reloaded the page",
+          "click": "Clicked",
+          "type": "Typed text",
+          "key": "Pressed a key",
+          "select": "Chose an option",
+          "scroll": "Scrolled the page",
+          "screenshot": "Took a screenshot",
+          "evaluate": "Ran a script"
+        }
+      }
     },
     "browser_api": {
       "empty": "Enter a website or localhost address.",

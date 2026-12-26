@@ -3613,7 +3613,29 @@
         "dismiss": "关闭 {name}",
         "saving": "正在保存…"
       },
-      "dismiss_error": "关闭"
+      "dismiss_error": "关闭",
+      "agent": {
+        "allow": "允许此对话的智能体使用此标签页",
+        "name": "智能体",
+        "using": "{name} 正在使用此页面",
+        "ago": "{n} 秒前",
+        "take_over": "接管",
+        "take_over_tip": "关闭此标签页的智能体控制。本轮会继续。",
+        "stop": "停止",
+        "stop_tip": "停止智能体的本轮",
+        "did": {
+          "read": "正在阅读页面",
+          "navigate": "打开了页面",
+          "reload": "重新加载了页面",
+          "click": "点击了",
+          "type": "输入了文字",
+          "key": "按了一个键",
+          "select": "选择了选项",
+          "scroll": "滚动了页面",
+          "screenshot": "截取了屏幕",
+          "evaluate": "运行了脚本"
+        }
+      }
     },
     "browser_api": {
       "empty": "输入网站或 localhost 地址。",

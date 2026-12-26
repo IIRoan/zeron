@@ -72,7 +72,8 @@ function M.setup()
 				row = 28,
 				heading = 28,
 				glyph = { box = 18, size = 16 },
-				width = 248,
+				-- (Keys are words off the Mac: "Ctrl+Alt+Shift+C".)
+				width = if string.find(ui.shortcut_text("cmd"), "⌘", 1, true) then 248 else 288,
 				launcher = { width = 440, min_width = 320, tab = 24, time = 40, key = 18 },
 				blur = 0,
 			},
@@ -264,7 +265,7 @@ function M.setup()
 			secondary = { bg = "{hover}", hover = "{pressed}", active = "{pressed}" },
 			accent = { active = "{accent.hover}", fill = "{accent}" },
 			destructive = { bg = "{danger}", hover = "{danger}", active = "{danger}", text = "#ffffff" },
-			focus = { ring = "{focus.ring}", width = 2, offset = 0, error = "alpha({danger}, 0.5)" },
+			focus = { ring = "{focus.ring}", width = 2, offset = 0, error = "alpha({danger}, 0.5)", halo = "alpha({accent}, 0.25)", halo_error = "alpha({danger}, 0.25)" },
 			disabled = 0.5,
 			danger = { hover = "alpha({danger}, 0.18)", active = "alpha({danger}, 0.24)" },
 			field = {
