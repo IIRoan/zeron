@@ -239,19 +239,21 @@ fn every_menu_is_concentric_and_evenly_inset() {
     check(&mut app, "the composer's model picker", |app| app.click("role:button \"Model\""), "role:option", &mut faults);
 
     let mut app = composer_place();
-    check(
-        &mut app,
-        "the composer's Checkout submenu",
-        |app| {
-            app.click("role:button \"Branch\"");
-            app.frames(20);
-            app.click("role:menuitem \"Checkout\"");
-        },
-        "role:listbox \"Checkout\" >> role:option",
-        &mut faults,
-    );
-    app.key(zgx::input::Key::Escape);
-    app.frames(20);
+    for (what, sub) in [("the composer's Project submenu", "Project"), ("the composer's From submenu", "From")] {
+        check(
+            &mut app,
+            what,
+            |app| {
+                app.click("role:button \"Branch\"");
+                app.frames(20);
+                app.click(&format!("role:menuitem \"{sub}\""));
+            },
+            &format!("role:menu \"{sub}\" >> role:option"),
+            &mut faults,
+        );
+        app.key(zgx::input::Key::Escape);
+        app.frames(20);
+    }
     for (what, open_sub, item) in [
         ("the composer's Work in picker", None, "role:menuitem \"Device\""),
         ("the composer's Device submenu", Some("role:menuitem \"Device\""), "\"Search devices…\""),

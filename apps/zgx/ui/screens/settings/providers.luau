@@ -16,7 +16,7 @@ local cloud = require("@account/cloud")
 
 local M = {}
 
-local later = ds.Settings.Later
+local later = ds.Settings.Later or ui.show
 
 M.ID = "providers"
 M.TITLE = "Providers"
