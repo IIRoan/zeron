@@ -2906,7 +2906,7 @@
       "use_theme": "Use theme: {name}",
       "themes": "Themes",
       "use": "Use",
-      "recent_files": "Open files",
+      "recent_files": "Recent files",
       "files": "Files",
       "in_files": "In files",
       "new_chat": "New chat",
@@ -2924,7 +2924,8 @@
       "reload_interface": "Reload interface",
       "commands": "Commands",
       "run": "Run",
-      "default_interface": "Use Zeron v3"
+      "default_interface": "Use Zeron v3",
+      "open_files": "Open files"
     },
     "add_project": {
       "something_went_wrong": "Something went wrong",

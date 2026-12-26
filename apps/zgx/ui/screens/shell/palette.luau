@@ -300,6 +300,8 @@ local function search_files(query: string): any
 			end
 			files_api.search(target, query):after(function(found: any)
 				local listed: { [string]: boolean } = {}
+				-- Nothing typed: the files open now, or else those lately changed.
+				local open_now = false
 				local function add(path: string)
 					if listed[path] or #names >= 50 then
 						return
@@ -308,7 +310,7 @@ local function search_files(query: string): any
 					table.insert(names, {
 						id = `file:{path}`,
 						label = paths.base_name(path),
-						section = locale.s(if recent then "shell.palette.recent_files" else "shell.palette.files"),
+						section = locale.s(if open_now then "shell.palette.open_files" elseif recent then "shell.palette.recent_files" else "shell.palette.files"),
 						scope = "files",
 						icon = "document",
 						hint = string.match(path, "^(.*)/[^/]*$"),
@@ -320,11 +322,13 @@ local function search_files(query: string): any
 					})
 				end
 				if recent then
-					for _, path in opened_files(session, project) do
+					local opened = opened_files(session, project)
+					open_now = #opened > 0
+					for _, path in opened do
 						add(path)
 					end
 				end
-				for _, f in (if type(found) == "table" then found else {}) do
+				for _, f in (if type(found) == "table" and not open_now then found else {}) do
 					if not f.dir and type(f.path) == "string" then
 						add(f.path :: string)
 					end

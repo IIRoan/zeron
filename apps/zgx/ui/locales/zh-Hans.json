@@ -2906,7 +2906,7 @@
       "use_theme": "使用主题：{name}",
       "themes": "主题",
       "use": "使用",
-      "recent_files": "打开的文件",
+      "recent_files": "最近使用的文件",
       "files": "文件",
       "in_files": "在文件中",
       "new_chat": "新建对话",
@@ -2924,7 +2924,8 @@
       "reload_interface": "重新加载界面",
       "commands": "命令",
       "run": "运行",
-      "default_interface": "使用 Zeron v3"
+      "default_interface": "使用 Zeron v3",
+      "open_files": "打开的文件"
     },
     "add_project": {
       "something_went_wrong": "出错了",
