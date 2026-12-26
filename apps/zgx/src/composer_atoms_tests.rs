@@ -353,11 +353,11 @@ fn composer_inline_chip_icon_well_and_drag_preview_position() {
             }
             stack.extend_from_slice(scene.children(id));
         }
-        (chip_rect, well.expect("inline chip must mount a 17x17 icon well"))
+        (chip_rect, well.expect("inline chip must mount a 16x16 icon well"))
     };
     assert!(
-        (well_rect.width - 17.0).abs() <= 0.5 && (well_rect.height - 17.0).abs() <= 0.5,
-        "expected 17x17 icon well, got {:.1}x{:.1}",
+        (well_rect.width - 16.0).abs() <= 0.5 && (well_rect.height - 16.0).abs() <= 0.5,
+        "expected 16x16 icon well, got {:.1}x{:.1}",
         well_rect.width,
         well_rect.height
     );
