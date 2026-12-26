@@ -87,20 +87,21 @@ local function second(app: any, title: string): string
 	return table.concat(out, " ")
 end
 
+-- (Fix the build is on this device, which goes without saying.)
 local SETTINGS = {
 	{
 		name = "none",
 		organize = {},
 		rows = "Fix the build,Profile on the box,Write the docs,Tidy the tests,Ship the release,Answer the review",
 		order = "a1,a5,a2,a3,b1,b2",
-		second = "Atlas · MacBook Pro · fix/build",
+		second = "Atlas · fix/build",
 	},
 	{
 		name = "project",
 		organize = { "project" },
 		rows = "Atlas,Fix the build,Profile on the box,Write the docs,Tidy the tests,Borealis,Ship the release,Answer the review",
 		order = "a1,a5,a2,a3,b1,b2",
-		second = "MacBook Pro · fix/build",
+		second = "fix/build",
 	},
 	{
 		name = "device",

@@ -309,7 +309,7 @@ test("Files with no file and its tree put away shows the tree, never an empty fi
 	show_chat(app, "Fix the build")
 	open_files_tab(app)
 	expect(tree_w(app) > 200).to_be(true)
-	app:click('#files-pane >> role:button "Toggle File Tree"')
+	app:click('#files-pane >> role:button "Toggle file tree"')
 	for _ = 1, 30 do
 		app:frames(1)
 		expect(tree_w(app) > 200).to_be(true)
@@ -339,7 +339,7 @@ test("switching the panel's tabs, Files or not, and its tree in or out, never mo
 			end
 		end
 		held("a Browser tab", function()
-			app:click('#panel-strip >> role:button "New Tab"')
+			app:click('#panel-strip >> role:button "New tab"')
 			app:frames(2)
 			app:click("#panel-open-browser")
 		end)
@@ -347,10 +347,10 @@ test("switching the panel's tabs, Files or not, and its tree in or out, never mo
 			app:click('#panel-strip >> role:tab "Files"')
 		end)
 		held("its tree toggled", function()
-			app:click('#files-pane >> role:button "Toggle File Tree"')
+			app:click('#files-pane >> role:button "Toggle file tree"')
 		end)
 		held("its tree toggled back", function()
-			app:click('#files-pane >> role:button "Toggle File Tree"')
+			app:click('#files-pane >> role:button "Toggle file tree"')
 		end)
 		expect(app:error()).to_be_nil()
 	end

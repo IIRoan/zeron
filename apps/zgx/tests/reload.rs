@@ -480,7 +480,7 @@ fn a_reload_keeps_the_panel_where_it_was_scrolled() {
     let tabs = |app: &mut TestApp| app.tree().matches(" tab \"").count();
     for n in 1..=9 {
         if n > 1 {
-            app.click("#panel-strip >> role:button \"New Tab\"");
+            app.click("#panel-strip >> role:button \"New tab\"");
             assert!(frames_until(&mut app, |app| app.find("#panel-open-files").is_some()), "the empty page never came back");
         }
         app.click("#panel-open-files");

@@ -39,11 +39,11 @@
       "connecting": "Connecting",
       "waiting": "Waiting",
       "input": "Input",
-      "input_long": "Awaiting Input",
+      "input_long": "Awaiting input",
       "approval": "Approval",
-      "approval_long": "Pending Approval",
+      "approval_long": "Pending approval",
       "plan": "Plan ready",
-      "plan_long": "Plan Ready",
+      "plan_long": "Plan ready",
       "done": "Done",
       "done_long": "Completed",
       "failed": "Failed",
@@ -74,19 +74,19 @@
       "name_taken_folder": "This folder already has a folder named \"{name}\"",
       "name_taken_file": "This folder already has a file named \"{name}\"",
       "into_itself": "A folder can't go inside itself",
-      "open_new_tab": "Open in New Tab",
+      "open_new_tab": "Open in new tab",
       "reveal": "Reveal in {platform, select, linux {File Manager} windows {Explorer} other {Finder}}",
-      "new_file": "New File…",
-      "new_folder": "New Folder…",
-      "add_to_chat": "Add to Chat",
-      "copy_path": "Copy Path",
-      "copy_paths": "Copy Paths",
-      "copy_relative_path": "Copy Relative Path",
-      "copy_relative_paths": "Copy Relative Paths",
+      "new_file": "New file…",
+      "new_folder": "New folder…",
+      "add_to_chat": "Add to chat",
+      "copy_path": "Copy path",
+      "copy_paths": "Copy paths",
+      "copy_relative_path": "Copy relative path",
+      "copy_relative_paths": "Copy relative paths",
       "copied": "{n, plural, one {Copied path} other {Copied # paths}}",
       "copied_relative": "{n, plural, one {Copied relative path} other {Copied # paths}}",
-      "expand_all_inside": "Expand All Inside",
-      "collapse_all_inside": "Collapse All Inside",
+      "expand_all_inside": "Expand all inside",
+      "collapse_all_inside": "Collapse all inside",
       "rename": "Rename…",
       "trash": "{n, plural, one {Move to Trash} other {Move # Items to Trash}}",
       "delete": "{n, plural, one {Delete} other {Delete # Items}}",
@@ -94,8 +94,8 @@
       "confirm_trash_many": "Trash {n} items?",
       "confirm_delete_one": "Delete \"{name}\" for good?",
       "confirm_delete_many": "Delete {n} items for good?",
-      "collapse_all_folders": "Collapse All Folders",
-      "show_ignored_files": "Show Ignored Files",
+      "collapse_all_folders": "Collapse all folders",
+      "show_ignored_files": "Show ignored files",
       "new_folder_name": "New folder's name",
       "new_file_name": "New file's name",
       "rename_named": "Rename {name}",
@@ -226,33 +226,33 @@
       "image_named": "Image {name}",
       "show_in_tree": "Show {name} in the tree",
       "unsaved": "Unsaved changes",
-      "zoom_in": "Zoom In",
-      "zoom_out": "Zoom Out",
+      "zoom_in": "Zoom in",
+      "zoom_out": "Zoom out",
       "fit_or_actual": "Fit or actual size",
       "fit_or_actual_tip": "Fit {fit} · Actual size {actual}",
       "preview_or_source": "Preview or Source",
       "show": "Show",
       "preview": "Preview",
       "source": "Source",
-      "go_to_line": "Go to Line…",
-      "wrap_lines": "Wrap Lines",
-      "fold_all": "Fold All",
-      "unfold_all": "Unfold All",
+      "go_to_line": "Go to line…",
+      "wrap_lines": "Wrap lines",
+      "fold_all": "Fold all",
+      "unfold_all": "Unfold all",
       "fit": "Fit",
-      "actual_size": "Actual Size",
-      "copy_path": "Copy Path",
+      "actual_size": "Actual size",
+      "copy_path": "Copy path",
       "reveal": "Reveal in {platform, select, linux {File Manager} windows {Explorer} other {Finder}}",
-      "open_in_editor": "Open in Editor",
+      "open_in_editor": "Open in editor",
       "find": "Find",
       "deleted_on_disk": "Deleted on disk",
       "changed_on_disk": "Changed on disk",
-      "keep_mine": "Keep Mine",
+      "keep_mine": "Keep mine",
       "choose": "Choose a file to see it here",
       "binary": {
         "title": "{name} isn't text",
         "body_size": "It's a {size} binary file, so there's nothing here to read.",
         "body": "It's a binary file, so there's nothing here to read.",
-        "open_default": "Open in Default App"
+        "open_default": "Open in default app"
       },
       "large": {
         "title": "{name} is too big to show here",
@@ -381,8 +381,8 @@
       "taken": "Taken"
     },
     "files_pane": {
-      "toggle_tree": "Toggle File Tree",
-      "toggle_tree_tip": "Toggle File Tree  {keys}",
+      "toggle_tree": "Toggle file tree",
+      "toggle_tree_tip": "Toggle file tree  {keys}",
       "close_tree": "Close the file tree"
     },
     "code_editor": {
@@ -396,14 +396,14 @@
       "code": "Code",
       "no_results": "No results",
       "count_of": "{cur} of {total}",
-      "match_case": "Match Case",
-      "whole_word": "Whole Word",
-      "use_pattern": "Use Pattern",
-      "show_options": "Show Options",
-      "toggle_replace": "Toggle Replace",
+      "match_case": "Match case",
+      "whole_word": "Whole word",
+      "use_pattern": "Use pattern",
+      "show_options": "Show options",
+      "toggle_replace": "Toggle replace",
       "find": "Find",
-      "previous_match": "Previous Match",
-      "next_match": "Next Match",
+      "previous_match": "Previous match",
+      "next_match": "Next match",
       "close": "Close",
       "replace": "Replace",
       "replace_all": "All",
@@ -412,27 +412,27 @@
       "line_range": "1 to {n}",
       "caret": "Ln {line}, Col {column}",
       "caret_selected": "Ln {line}, Col {column} ({n} selected)",
-      "go_to_line": "Go to Line",
+      "go_to_line": "Go to line",
       "edited": "Edited",
       "tabs": "Tabs",
       "spaces": "Spaces: {n}",
       "wrap": "Wrap",
-      "no_wrap": "No Wrap",
-      "toggle_soft_wrap": "Toggle Soft Wrap",
+      "no_wrap": "No wrap",
+      "toggle_soft_wrap": "Toggle soft wrap",
       "cut": "Cut",
       "paste": "Paste",
-      "select_all": "Select All",
-      "add_comment": "Add a Comment",
-      "go_to_line_menu": "Go to Line…",
-      "toggle_comment": "Toggle Comment",
-      "move_line_up": "Move Line Up",
-      "move_line_down": "Move Line Down",
-      "duplicate_line": "Duplicate Line",
+      "select_all": "Select all",
+      "add_comment": "Add a comment",
+      "go_to_line_menu": "Go to line…",
+      "toggle_comment": "Toggle comment",
+      "move_line_up": "Move line up",
+      "move_line_down": "Move line down",
+      "duplicate_line": "Duplicate line",
       "fold": "Fold",
       "unfold": "Unfold",
-      "fold_all": "Fold All",
-      "unfold_all": "Unfold All",
-      "soft_wrap": "Soft Wrap"
+      "fold_all": "Fold all",
+      "unfold_all": "Unfold all",
+      "soft_wrap": "Soft wrap"
     },
     "sidebar": {
       "unknown_device": "Unknown device",
@@ -504,7 +504,9 @@
       "activity": "Activity",
       "done": "Done",
       "working": "Working",
-      "asleep": "Asleep"
+      "asleep": "Asleep",
+      "needs_you": "Needs you",
+      "archive_working": "Stop it first: its agent is still working"
     },
     "git": {
       "pull_request": "Pull request",
@@ -573,8 +575,8 @@
       "fit_or_own": "Fit, or its own size",
       "fit_tip": "Fit  {fit}  ·  Actual size  {actual}",
       "copy_image": "Copy image",
-      "copy_image_menu": "Copy Image",
-      "copy_path": "Copy Path",
+      "copy_image_menu": "Copy image",
+      "copy_path": "Copy path",
       "show_in_finder": "Show in {platform, select, linux {File Manager} windows {Explorer} other {Finder}}",
       "not_shown_named": "{name} couldn't be shown",
       "not_shown": "The picture couldn't be shown",
@@ -801,8 +803,8 @@
       "loading_named": "{name}, loading",
       "unavailable": "Image unavailable",
       "copy_image": "Copy image",
-      "copy_image_menu": "Copy Image",
-      "copy_path": "Copy Path",
+      "copy_image_menu": "Copy image",
+      "copy_path": "Copy path",
       "show_in_finder": "Show in {platform, select, linux {File Manager} windows {Explorer} other {Finder}}",
       "open": "Open",
       "actions": "Picture actions"
@@ -820,13 +822,13 @@
       "actions": "Comment actions"
     },
     "inline_block": {
-      "add_comment": "Add a Comment",
+      "add_comment": "Add a comment",
       "comment": "Comment",
       "placeholder": "Leave a comment"
     },
     "selection_menu": {
-      "look_up": "Look Up “{text}”",
-      "select_all": "Select All",
+      "look_up": "Look up “{text}”",
+      "select_all": "Select all",
       "selection": "Selection"
     },
     "composer_ask": {
@@ -1035,7 +1037,7 @@
     "command_palette": {
       "scope": {
         "all": "All",
-        "sessions": "Sessions",
+        "sessions": "Chats",
         "commands": "Commands",
         "files": "Files",
         "settings": "Settings"
@@ -1047,17 +1049,16 @@
       "back_from": "Back from {title}",
       "back_tip": "Back  ⌫",
       "search": "Search",
-      "placeholder": "Search sessions, commands and settings…",
+      "placeholder": "Search chats, files and commands…",
       "next_scope": "Next scope",
       "show_all_n": "Show all {n} {what}",
       "archived": "Archived",
       "empty": {
         "nothing_yet": "Nothing here yet",
-        "nothing_in_scope": "Nothing in this scope",
-        "elsewhere": "{n} elsewhere. Backspace to search everything.",
-        "no_matches": "No matches",
-        "nothing_in_page": "Nothing in {title} matches “{q}”. Backspace goes back.",
-        "nothing_matches": "Nothing matches “{q}”. Try a title, a project, a branch or a device."
+        "elsewhere": "{n} in other scopes. Backspace to search everything.",
+        "nothing_in_page": "Nothing in {title} matches “{q}”",
+        "nothing_matches": "Nothing matches “{q}”",
+        "try": "Try a title, a project, a branch or a device."
       },
       "verb": {
         "open": "Open",
@@ -1069,7 +1070,7 @@
       "clear": "Clear",
       "back": "Back",
       "close": "Close",
-      "navigate": "Navigate",
+      "navigate": "Move",
       "label": "Command palette"
     },
     "visual": {
@@ -1161,22 +1162,39 @@
       "failed": "Failed",
       "stopped": "Stopped"
     },
+    "tab_strip": {
+      "actions": "Tab actions",
+      "close": "Close tab",
+      "more": "{n} more",
+      "more_label": "All tabs",
+      "filter": "Filter tabs",
+      "none": "No tabs match",
+      "hidden": "Not shown",
+      "shown": "Shown",
+      "closed": "Recently closed",
+      "dot": {
+        "unsaved": "Unsaved changes",
+        "failed": "Failed",
+        "running": "Running",
+        "waiting": "Needs you"
+      }
+    },
     "where": {
-      "main": "Main checkout",
-      "new": "New worktree",
-      "new_hint": "an isolated copy",
-      "existing": "Existing worktree",
-      "search": "Search worktrees…",
-      "needs_git": "Worktrees need Git. The chat works in the project's folder.",
-      "from": "From",
-      "from_branch": "from {branch}",
-      "name": "Name",
-      "another_name": "Another name",
-      "renamed": "Renamed from the chat's title after the first reply. Type a name to keep it.",
-      "folder": "Folder",
       "setup": "Setup",
+      "from": "From",
+      "edit_setup": "Edit setup",
+      "existing": "Existing worktree",
+      "renamed": "Renamed from the chat's title after the first reply. Type a name to keep it.",
+      "search": "Search worktrees…",
       "edit": "Edit",
-      "edit_setup": "Edit setup"
+      "needs_git": "Worktrees need Git. The chat works in the project's folder.",
+      "main": "Main checkout",
+      "new_hint": "an isolated copy",
+      "from_branch": "from {branch}",
+      "another_name": "Another name",
+      "folder": "Folder",
+      "new": "New worktree",
+      "name": "Name"
     }
   },
   "settings": {
@@ -1385,7 +1403,7 @@
         "none": "None",
         "none_description": "A new chat opens on the window itself.",
         "image_description": "A picture of your own.",
-        "choose_title": "Choose a Background Image",
+        "choose_title": "Choose a background image",
         "images": "Images",
         "unsupported": "That picture can't be shown. Choose a PNG or JPEG.",
         "couldnt_keep": "Zeron couldn't keep that picture. Try again.",
@@ -1395,7 +1413,7 @@
           "none": "No image chosen",
           "missing": "Image unavailable. Choose a replacement or remove it.",
           "adjust": "Adjust",
-          "choose": "Choose Image",
+          "choose": "Choose image",
           "replace": "Replace",
           "remove": "Remove"
         },
@@ -2008,8 +2026,8 @@
       "back": "Back to chats",
       "heading": "Settings",
       "group": {
-        "personal": "Personal",
-        "devices": "Devices",
+        "personal": "You",
+        "devices": "Agents and devices",
         "organization": "Organization",
         "workspace": "Workspace",
         "cloud": "Cloud",
@@ -2854,7 +2872,9 @@
       "hide_details": "Hide session details",
       "show_details": "Show session details",
       "panel": "Panel",
-      "panel_tooltip": "Panel  {key}"
+      "panel_tooltip": "Panel  {key}",
+      "search": "Search or run a command",
+      "list": "Chat list"
     },
     "page": {
       "plugin": "Plugin",
@@ -2872,32 +2892,46 @@
         "shell_toggle_files": "Toggle panel",
         "shell_toggle_files_tab": "Toggle files",
         "shell_toggle_terminal": "Toggle terminal",
-        "panel_annotate": "Annotate Element",
-        "panel_new_browser_tab": "New Browser Tab",
-        "panel_focus_address": "Open Location",
-        "panel_reload_page": "Reload Page",
-        "shell_next_session": "Next session",
-        "shell_previous_session": "Previous session",
-        "session_n": "Session {i}",
+        "panel_annotate": "Annotate element",
+        "panel_new_browser_tab": "New browser tab",
+        "panel_focus_address": "Open location",
+        "panel_reload_page": "Reload page",
+        "shell_next_session": "Next tab",
+        "shell_previous_session": "Previous tab",
+        "session_n": "Tab {i}",
         "shell_palette": "Search",
-        "shell_check_updates": "Check for Updates…",
+        "shell_check_updates": "Check for updates…",
         "shell_settings": "Settings",
         "shell_find": "Find",
-        "shell_close": "Close",
+        "shell_close": "Close tab",
         "shell_reload": "Reload Zeron",
         "shell_reload_interface": "Reload interface",
         "shell_dictate": "Hold to dictate",
-        "shell_focus_composer": "Focus composer"
+        "shell_focus_composer": "Focus composer",
+        "shell_find_in_files": "Find in Files",
+        "shell_source_control": "Source control",
+        "shell_services": "Project services",
+        "last_tab": "Last tab",
+        "shell_new_tab": "New tab",
+        "shell_reopen_tab": "Reopen closed tab",
+        "shell_split_right": "Split right",
+        "shell_next_side": "Next side of a split",
+        "shell_previous_side": "Previous side of a split",
+        "shell_next_level": "Focus page, panel or dock",
+        "shell_previous_level": "Focus page, panel or dock, backwards",
+        "shell_next_chat": "Next chat in the list",
+        "shell_previous_chat": "Previous chat in the list"
       },
       "group": {
         "sessions": "Sessions",
         "panels": "Panels",
         "go": "Go",
-        "app": "App"
+        "app": "App",
+        "tabs": "Tabs"
       }
     },
     "palette": {
-      "sessions": "Sessions",
+      "sessions": "Chats",
       "open": "Open",
       "unarchive": "Unarchive",
       "new_chat_in": "New chat in…",
@@ -2917,19 +2951,19 @@
       "use_theme": "Use theme: {name}",
       "themes": "Themes",
       "use": "Use",
-      "recent_files": "Recent files",
+      "recent_files": "Open files",
       "files": "Files",
-      "in_files": "In Files",
+      "in_files": "In files",
       "new_chat": "New chat",
       "actions": "Actions",
-      "new_project": "New project",
+      "new_project": "New project…",
       "toggle_sidebar": "Toggle sidebar",
-      "archive_session": "Archive session",
+      "archive_session": "Archive chat",
       "settings": "Settings",
       "settings_page": "Settings: {title}",
       "go_to": "Go to",
       "frosted_glass": "Frosted glass",
-      "search": "Search sessions, commands and files…",
+      "search": "Search chats, files and commands…",
       "app": "App",
       "reload_zeron": "Reload Zeron",
       "reload_interface": "Reload interface",
@@ -3060,6 +3094,50 @@
       "waiting_on_chat": "Another chat",
       "stop_delegated": "Stop subagents",
       "stop_delegated_failed": "Couldn't stop the subagents"
+    },
+    "chat_notice": {
+      "done": "{title} finished",
+      "request": "{title} needs you",
+      "attention": "{title} failed"
+    },
+    "rail": {
+      "label": "Tools",
+      "explorer": "Explorer",
+      "find": "Find in Files",
+      "source_control": "Source control",
+      "review": "PR Review",
+      "browser": "Browser",
+      "services": "Project services",
+      "sandbox": "Sandbox",
+      "vm": "Windows VM",
+      "terminal": "Shell terminal",
+      "needs": {
+        "checkout": "open a chat to use its checkout",
+        "search": "open a chat to search its checkout",
+        "browse": "open a chat to browse beside it",
+        "sandbox": "open a chat to see its project's sandbox",
+        "vm": "open a chat to see its project's Windows machine"
+      }
+    },
+    "header": {
+      "project": "Project: {name}",
+      "worktree": "Worktree",
+      "worktree_tip": "Runs in its own worktree: {path}",
+      "branch_tip": "Open Source control on this branch",
+      "model_tip": "Choose model",
+      "more": "Chat actions",
+      "page_more": "Page actions"
+    },
+    "tabs": {
+      "label": "Open chats",
+      "keep": "Keep open",
+      "pin": "Pin tab",
+      "unpin": "Unpin tab",
+      "split_right": "Split right",
+      "show_in_list": "Show in chat list",
+      "new_chat": "New chat",
+      "split": "{n} chats side by side",
+      "pick": "Pick a chat to put on the right…"
     }
   },
   "onboarding": {
@@ -3239,8 +3317,8 @@
       "tally": "{at} of {n}",
       "toolbar": "Find in chat",
       "find": "Find",
-      "previous": "Previous Match",
-      "next": "Next Match"
+      "previous": "Previous match",
+      "next": "Next match"
     },
     "appshots": {
       "limit": "Remove an Appshot before adding another (96 MB staged Appshot limit).",
@@ -3293,14 +3371,14 @@
         "cloud_needs_project": "Cloud chats work in a project. Pick one Cloud can open."
       },
       "checkout": {
-        "chats": "{n, plural, one {# chat} other {# chats}}",
-        "changed": "{n} changed",
-        "clean": "clean",
-        "on_top": "{n, plural, one {It has # uncommitted change. This chat works on top of it.} other {It has # uncommitted changes. This chat works on top of them.}}",
-        "shared": "{n, plural, one {Another chat works here. Agents working at the same time can overwrite each other's edits.} other {# chats work here. Agents working at the same time can overwrite each other's edits.}}",
         "taken": "That name is taken, or can't name a folder.",
-        "left_behind": "{n, plural, one {# uncommitted change in {name} isn't included.} other {# uncommitted changes in {name} aren't included.}}",
-        "no_setup": "nothing to set up"
+        "on_top": "{n, plural, one {It has # uncommitted change. This chat works on top of it.} other {It has # uncommitted changes. This chat works on top of them.}}",
+        "no_setup": "nothing to set up",
+        "clean": "clean",
+        "chats": "{n, plural, one {# chat} other {# chats}}",
+        "shared": "{n, plural, one {Another chat works here. Agents working at the same time can overwrite each other's edits.} other {# chats work here. Agents working at the same time can overwrite each other's edits.}}",
+        "changed": "{n} changed",
+        "left_behind": "{n, plural, one {# uncommitted change in {name} isn't included.} other {# uncommitted changes in {name} aren't included.}}"
       }
     },
     "composer": {
@@ -3463,16 +3541,23 @@
       "files": "Files",
       "terminal": "Terminal {n}",
       "actions": "Tab actions",
-      "close": "Close Tab",
-      "close_tooltip": "Close Tab  {key}",
-      "close_others": "Close Other Tabs",
-      "close_left": "Close Tabs to the Left",
-      "close_right": "Close Tabs to the Right",
-      "unsaved": "Unsaved changes"
+      "close": "Close tab",
+      "close_tooltip": "Close tab  {key}",
+      "close_others": "Close other tabs",
+      "close_left": "Close tabs to the left",
+      "close_right": "Close tabs to the right",
+      "unsaved": "Unsaved changes",
+      "reopen": "Reopen closed tab",
+      "rename": "Rename tab",
+      "name": "Name",
+      "to_dock": "Move to the dock",
+      "to_panel": "Move to the panel",
+      "restart": "Restart",
+      "rename_save": "Rename"
     },
     "strip": {
       "label": "Panel tabs",
-      "new_tab": "New Tab",
+      "new_tab": "New tab",
       "expand": "Expand panel",
       "collapse": "Collapse panel"
     },
@@ -3499,15 +3584,15 @@
         "body": "Save the file again once it's fixed, and it comes back here as it was."
       }
     },
-    "escape_hint": "Escape moves to the file's tab",
+    "escape_hint": "Escape goes back to the chat",
     "nothing": {
       "title": "Nothing open",
       "body": "Open a session to use its panel."
     },
     "close_question": {
-      "title": "Close this tab?",
-      "running": "Something is still running in “{title}”. Closing the tab ends it.",
-      "unsaved": "“{title}” has unsaved changes. Closing the tab lets them go."
+      "title": "Close {title}?",
+      "running": "Something is still running in it. Closing the tab ends it.",
+      "unsaved": "It has unsaved changes. Closing the tab lets them go."
     },
     "terminal": {
       "no_session": "This tab has no session to run in.",
@@ -3518,13 +3603,13 @@
     },
     "browser": {
       "command": {
-        "annotate": "Annotate Element",
-        "new_tab": "New Browser Tab",
-        "open_location": "Open Location",
-        "reload": "Reload Page",
-        "zoom_in": "Zoom In",
-        "zoom_out": "Zoom Out",
-        "zoom_reset": "Actual Size"
+        "annotate": "Annotate element",
+        "new_tab": "New browser tab",
+        "open_location": "Open location",
+        "reload": "Reload page",
+        "zoom_in": "Zoom in",
+        "zoom_out": "Zoom out",
+        "zoom_reset": "Actual size"
       },
       "bar": "Browser",
       "history": "History",
@@ -3535,14 +3620,14 @@
       "stop": "Stop",
       "annotate": "Annotate",
       "annotate_tooltip": "Annotate an element  {key}",
-      "open_in_browser": "Open in Browser",
+      "open_in_browser": "Open in browser",
       "find": {
         "no_results": "No results",
         "tally": "{current} of {count}",
         "label": "Find in page",
         "placeholder": "Find",
-        "previous": "Previous Match",
-        "next": "Next Match"
+        "previous": "Previous match",
+        "next": "Next match"
       },
       "start": {
         "open_preview": "Open {name} preview",
@@ -3568,8 +3653,8 @@
       "more": "More",
       "menu": {
         "zoom": "Zoom {level}",
-        "copy_link": "Copy Link",
-        "inspect": "Inspect Page",
+        "copy_link": "Copy link",
+        "inspect": "Inspect page",
         "history": "History…",
         "settings": "Browser Settings…"
       },
@@ -3660,11 +3745,21 @@
         "icon_debug": "Debug"
       },
       "ports": "Ports",
-      "port_open_external": "Open in Default Browser",
+      "port_open_external": "Open in default browser",
       "port_copy": "Copy URL",
       "port_copied": "URL copied",
       "port_closed": "Closed",
-      "previews_unavailable": "Local previews aren't available right now"
+      "previews_unavailable": "Local previews aren't available right now",
+      "open_now": "Open"
+    },
+    "dock": {
+      "label": "Terminals",
+      "new": "New terminal",
+      "hide": "Hide the dock",
+      "maximise": "Maximise the dock",
+      "restore": "Restore the dock",
+      "empty": "No terminal open",
+      "resize": "Resize the dock"
     }
   },
   "files": {
@@ -3728,8 +3823,8 @@
     "quit": {
       "working": "{n, plural, one {# chat is still working.} other {# chats are still working.}}",
       "detail": "Keep running in the background until they finish, or stop them now?",
-      "keep": "Keep Running",
-      "stop": "Stop Them Now"
+      "keep": "Keep running",
+      "stop": "Stop them now"
     }
   },
   "account": {
@@ -3982,7 +4077,7 @@
       "installed": "Installed",
       "yours": "Yours",
       "package_filter": "Zeron plugin",
-      "install_title": "Install Plugin",
+      "install_title": "Install plugin",
       "installed_toast": "Installed {name}",
       "installed_toast_version": "Installed {name} {version}",
       "updated_toast": "Updated {name}",
@@ -4011,7 +4106,7 @@
       "install_dialog_body": "Paste a link to a .zeron-plugin file, a GitHub release or a repository, or choose a file. Zeron checks who signed it, and you allow what it asks before it runs.",
       "install": "Install",
       "link": "Link",
-      "choose_file": "Choose File",
+      "choose_file": "Choose file",
       "offline_title": "Plugins aren't available right now",
       "offline_body": "The ones you've allowed come back when Zeron is running again.",
       "cant_reach": "Can't reach {device} right now. Try again once it's online.",
@@ -4096,7 +4191,8 @@
         "off": "Open new chats on what {name} draws. Appearance's wallpaper comes back when this is off.",
         "instead_of": "{other} is the wallpaper now. Turning this on uses {name} instead.",
         "terms": "wallpaper background new chat effect"
-      }
+      },
+      "can": "What it can do"
     },
     "init": {
       "waiting": "{name} is waiting for you to allow it",
@@ -4161,11 +4257,11 @@
         "no_description": "No description."
       },
       "package_filter": "Zeron template",
-      "export_title": "Export Template",
+      "export_title": "Export template",
       "couldnt_export": "Couldn't export {name}",
       "exported": "Exported {name}",
       "exported_body": "Signed as yours: whoever installs it sees it's from you.",
-      "import_title": "Import Template",
+      "import_title": "Import template",
       "couldnt_import": "Couldn't import the template",
       "installed_toast": "Installed {name}",
       "waiting": "{name} is waiting for you",
@@ -4192,12 +4288,12 @@
       "name": "Name",
       "name_placeholder": "My template",
       "install_more": "Install",
-      "install_title": "Install Template",
+      "install_title": "Install template",
       "install_dialog_title": "Install a template",
       "install_dialog_body": "Paste a link to a .zeron-template file, a GitHub release or a repository, or choose a file. Zeron checks who signed it, and you allow it before it's used.",
       "link": "Link",
       "install": "Install",
-      "choose_file": "Choose File",
+      "choose_file": "Choose file",
       "couldnt_install": "Couldn't install the template",
       "update": "Update",
       "updating": "Updating",
@@ -4268,7 +4364,7 @@
       "couldnt_use": "Couldn't use the theme",
       "use_light": "Use only for light",
       "use_dark": "Use only for dark",
-      "show_template": "Show in Templates",
+      "show_template": "Show in templates",
       "more_for": "More for {name}",
       "rename": "Rename",
       "remove": "Remove",
@@ -4281,7 +4377,7 @@
       "none_yours_body": "Import a VS Code colour theme: its .json file, or an extension's folder. You can drop one on this page too.",
       "none_templates": "No template brings a theme",
       "none_templates_body": "When a template has colours of its own, they show here, to use with any template.",
-      "choose_source": "Choose Theme",
+      "choose_source": "Choose theme",
       "vscode_theme": "VS Code theme",
       "drop": "Drop to import",
       "import_failed": "This theme couldn't be imported",

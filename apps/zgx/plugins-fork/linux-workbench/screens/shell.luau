@@ -13,6 +13,7 @@ local MenuAt = require("@ds/menu_at")
 local prefs = require("@app/screens/settings/prefs")
 local fit = require("@app/screens/shell/fit")
 local keys = require("@app/screens/shell/keys")
+local levels = require("@app/screens/shell/levels")
 local host = require("@app/screens/settings/host")
 local appearance = require("@app/screens/shell/appearance")
 local motion = require("@ds/motion")
@@ -118,45 +119,7 @@ return function(): Node
 			fit.toggle_panel()
 		end
 	end
-	runs["shell.close"] = function()
-		local panel: any = boundary.load("@app/screens/panel")
-		if panel and panel.close_active_tab and (panel.close_active_tab :: any)() then
-			return
-		end
-		if route.current:peek().name == "session" then
-			local splits: any = boundary.load("@app/screens/shell/split")
-			local focused = if splits then splits.focused:peek() else nil
-			if splits and focused and splits.shown:peek() ~= nil then
-				splits.close(focused)
-				return
-			end
-			local tabs: any = boundary.load("@app/screens/shell/session_tabs")
-			if tabs and tabs.close_showing() then
-				return
-			end
-		end
-		ui.invoke("close")
-	end
-	local function step(by: number)
-		local panel: any = boundary.load("@app/screens/panel")
-		if panel and panel.step_tab and (panel.step_tab :: any)(by) then
-			return
-		end
-		local sidebar: any = boundary.load("@app/screens/shell/sidebar")
-		local ids: { string } = if sidebar then sidebar.order:peek() else {}
-		if #ids == 0 then
-			return
-		end
-		local at = table.find(ids, route.current:peek().session or "")
-		local i = if at then (at - 1 + by) % #ids + 1 elseif by > 0 then 1 else #ids
-		route.open_session(ids[i])
-	end
-	runs["shell.next_session"] = function()
-		step(1)
-	end
-	runs["shell.previous_session"] = function()
-		step(-1)
-	end
+	require("@app/screens/shell/tab_keys")(runs)
 	Links.panel = function(url: string): boolean
 		local panel: any = boundary.load("@app/screens/panel")
 		local session = route.session:peek()
@@ -194,6 +157,12 @@ return function(): Node
 	runs["shell.toggle_terminal"] = function()
         fork_layout.toggle_terminal()
     end
+	-- (The rail's tools with a key of their own.)
+	for id, tool in { find_in_files = "find", source_control = "git", services = "services" } do
+		runs[`shell.{id}`] = function()
+			require("./rail").run(tool)
+		end
+	end
 	-- ⌘/: the composer's model picker (a focused code editor keeps ⌘/ for
 	-- its comments: it takes the key first).
 	runs["shell.model_picker"] = function()
@@ -217,15 +186,6 @@ return function(): Node
 				if sidebar then
 					sidebar.archive(id)
 				end
-			end
-		end
-	end
-	for i = 1, 9 do
-		runs[`shell.session_{i}`] = function()
-			local sidebar: any = boundary.load("@app/screens/shell/sidebar")
-			local id = sidebar and sidebar.order:peek()[i]
-			if id then
-				route.open_session(id)
 			end
 		end
 	end
@@ -353,7 +313,7 @@ return function(): Node
 						return false
 					end,
 					boundary.screen(boundary.named("shell.boundary.screen.settings"), "@app/screens/shell/settings", function(settings): Node
-						return settings.View({ inset = true, collapsed = collapsed :: any })
+						return settings.View({ flush = true, collapsed = collapsed :: any })
 					end),
 				}
 			)
@@ -361,7 +321,7 @@ return function(): Node
 	return ui.column {
 		ref = root,
 		on_resize = function(size)
-			fit.set_viewport(math.max(0,size.w-44))
+			fit.set_viewport(math.max(0, size.w - fork_layout.RAIL))
 		end,
 		id = "shell",
 		on_aux_click = route.aux_click,
@@ -401,6 +361,10 @@ return function(): Node
 			if sidebar and sidebar.key_pressed then
 				sidebar.key_pressed(string.match(e.key, "^[1-9]$") ~= nil and not (e.shift or e.alt or (e.ctrl and e.meta)))
 			end
+			if e.key == "F6" and not (e.cmd or e.alt or e.ctrl) then
+				levels.cycle(if e.shift then -1 else 1)
+				return true
+			end
 			if e.key == "Escape" and not (e.shift or e.cmd or e.alt or e.ctrl) then
 				local store: any = boundary.load("@app/screens/chat/store")
 				return store ~= nil and store.escape ~= nil and (store.escape :: any)() == true
@@ -421,75 +385,48 @@ return function(): Node
 			end
 			return false
 		end,
-		on_focus = function()
-			local panel: any = boundary.load("@app/screens/panel")
-			if panel and panel.focus_moved then
-				(panel.focus_moved :: any)()
-			end
-		end,
-		-- The Linux fork's window: the theme's chrome (its `shell`, which
-		-- the menus' tint is made of), opaque, as the desktop app's was;
-		-- the chats on it with no card of their own.
-		bg = function(): string
-			local tint = tostring(ui.theme.get("zeron.menu.tint") or "")
-			local rgb = string.match(tint, "^#(%x%x%x%x%x%x)")
-			return if rgb then ui.raw(`#{rgb}`, "the theme's chrome, opaque: its menus' tint without the alpha") else "$zeron.window"
-		end,
-		-- The chats: the sidebar, the page (its composer, a session's files),
-		-- the rail and the title bar. Kept while settings shows, out of
-		-- sight and out of the way, so they come back as they were (scroll,
-		-- draft, files and all).
-		ui.column {
+		on_focus = levels.moved,
+		on_press = levels.moved,
+		bg = "$zeron.window",
+		-- The frame: the tools rail, the title bar across the rest, and under it
+		-- the sheet (the page, the panel, the dock) and the chat list. The rail
+		-- and the bar stay over settings; the chats are kept while those show,
+		-- so they come back as they were (scroll, draft, files and all).
+		ui.row {
 			id = "shell-chats",
 			w_full = true,
 			h_full = true,
 			relative = true,
-			ui.row {
+			require("./rail") {},
+			ui.column {
 				grow = 1,
-				min_h = 0,
-				w_full = true,
-				fork_layout.Activity(),
-				boundary.screen(boundary.named("shell.boundary.screen.page"), "@app/screens/shell/page", function(Page): Node
-					return Page {
-						files = files,
-						width = function() return math.max(0, window_w() - 44) end,
-						away = in_settings,
-						settings = settings_view,
-					}
+				min_w = 0,
+				h_full = true,
+				boundary.screen(boundary.named("shell.boundary.screen.title_bar"), "@app/screens/shell/title_bar", function(TitleBar): Node
+					return TitleBar { collapsed = collapsed :: any, files = files, width = window_w }
 				end, { pass = true }),
-				-- The chat list at the right (the Linux fork's layout); Settings
-				-- stand in its place and the page's, under the top bar.
-				ui.div {
-					h_full = true,
-					shrink = 0,
-					hidden = in_settings,
-					boundary.screen(boundary.named("shell.boundary.screen.sidebar"), "@app/screens/shell/sidebar", function(Sidebar): Node
-						return Sidebar { collapsed = collapsed :: any, limit = sidebar_limit, direct = sidebar_direct, top = ds.TitleBar.bar_height }
-					end),
+				ui.row {
+					grow = 1,
+					min_h = 0,
+					w_full = true,
+					boundary.screen(boundary.named("shell.boundary.screen.page"), "@app/screens/shell/page", function(Page): Node
+						return Page {
+							files = files,
+							width = function() return math.max(0, window_w() - fork_layout.RAIL) end,
+							away = in_settings,
+							settings = settings_view,
+						}
+					end, { pass = true }),
+					ui.div {
+						h_full = true,
+						shrink = 0,
+						hidden = in_settings,
+						boundary.screen(boundary.named("shell.boundary.screen.sidebar"), "@app/screens/shell/sidebar", function(Sidebar): Node
+							return Sidebar { collapsed = collapsed :: any, limit = sidebar_limit, direct = sidebar_direct }
+						end),
+					},
 				},
 			},
-			if view.rail
-				then ui.div {
-					id = "shell-rail",
-					absolute = true,
-					hidden = in_settings,
-					left = ds.island.metrics().inset,
-					bottom = ds.island.metrics().inset,
-					boundary.screen(boundary.named("shell.boundary.screen.rail"), "@app/screens/shell/sidebar", function(Sidebar): Node
-						return Sidebar { collapsed = collapsed :: any, island = true }
-					end, { pass = true }),
-				}
-				else nil,
-			boundary.screen(boundary.named("shell.boundary.screen.title_bar"), "@app/screens/shell/title_bar", function(TitleBar): Node
-				return TitleBar {
-					collapsed = collapsed :: any,
-					files = files,
-					art = function(): boolean
-						return false
-					end,
-					panel_on_home = true,
-				}
-			end, { pass = true }),
 		},
 		ui.div {
 			absolute = true,

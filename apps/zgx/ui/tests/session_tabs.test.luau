@@ -34,11 +34,9 @@ local function in_view(app: any, id: string)
 	expect(tab.x + tab.w <= room.x + room.w + 0.5).to_be(true)
 end
 
-test("the tabs start past the sidebar's menu, and past Back and Forward with it shut", function()
+test("the tabs start past Back and Forward, the sidebar open or shut", function()
 	local app = all_open()
-	local menu = box(app, 'role:button "Sidebar view options"')
 	local open_x = box(app, "#session-tabs").x
-	expect(open_x >= menu.x + menu.w).to_be(true)
 	expect(open_x < box(app, "#shell-page").x).to_be(true)
 
 	app:click('#titlebar >> "Toggle sidebar"')
@@ -46,7 +44,7 @@ test("the tabs start past the sidebar's menu, and past Back and Forward with it 
 	local forward = box(app, '#titlebar >> "Forward"')
 	local shut_x = box(app, "#session-tabs").x
 	expect(shut_x >= forward.x + forward.w).to_be(true)
-	expect(shut_x < open_x).to_be(true)
+	expect(shut_x).to_be(open_x)
 	expect(app:error()).to_be_nil()
 end)
 
@@ -252,7 +250,7 @@ end
 test("a chat tab's menu has the panel tabs' choices", function()
 	local app = all_open()
 	app:right_click("#session-tab-a2")
-	for _, item in { "Close Tab", "Close Other Tabs", "Close Tabs to the Left", "Close Tabs to the Right" } do
+	for _, item in { "Close tab", "Close other tabs", "Close tabs to the left", "Close tabs to the right" } do
 		expect(app:wait(`role:menuitem "{item}"`, { timeout_ms = 5000 })).to_be(true)
 	end
 	expect(app:error()).to_be_nil()
@@ -260,7 +258,7 @@ end)
 
 test("Close Tab closes that tab, and the chat showing stays if it was another", function()
 	local app = all_open()
-	choose(app, "a2", "Close Tab")
+	choose(app, "a2", "Close tab")
 	local now = tabs_shown(app)
 	expect(now.a2).to_be_nil()
 	expect(now.a1).to_be(true)
@@ -270,7 +268,7 @@ end)
 
 test("Close Other Tabs leaves that tab, and goes to it when the chat showing was closed", function()
 	local app = all_open()
-	choose(app, "a2", "Close Other Tabs")
+	choose(app, "a2", "Close other tabs")
 	local now = tabs_shown(app)
 	expect(now.a2).to_be(true)
 	for _, id in { "a1", "a3", "b1", "b2" } do
@@ -282,14 +280,14 @@ end)
 
 test("Close Tabs to the Left and to the Right close only that side", function()
 	local app = all_open()
-	choose(app, "a3", "Close Tabs to the Left")
+	choose(app, "a3", "Close tabs to the left")
 	local now = tabs_shown(app)
 	expect(now.a1).to_be_nil()
 	expect(now.a2).to_be_nil()
 	expect(now.a3).to_be(true)
 	expect(now.b2).to_be(true)
 	expect(tostring(app:state("shell_route_path")):find("b2", 1, true) ~= nil).to_be(true)
-	choose(app, "a3", "Close Tabs to the Right")
+	choose(app, "a3", "Close tabs to the right")
 	now = tabs_shown(app)
 	expect(now.a3).to_be(true)
 	expect(now.b1).to_be_nil()
@@ -486,7 +484,7 @@ test("a closed split's tab stays closed: a chat of its opened again takes the ta
 	})
 	app:frames(30)
 	open(app, "Write the docs")
-	choose(app, "both", "Close Tab")
+	choose(app, "both", "Close tab")
 	expect(tabs_shown(app).both).to_be_nil()
 	open(app, "Fix the build")
 	app:frames(30)

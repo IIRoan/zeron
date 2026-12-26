@@ -1,11 +1,11 @@
 use zgx_script::{ScriptHost, testing::TestApp};
 
-const SIDEBAR_MIN: f32 = 242.0;
+const SIDEBAR_MIN: f32 = 240.0;
 const RIGHT_PANE_MIN: f32 = 360.0;
 const FILES_PANEL_MIN: f32 = 0.0;
 const CHAT_PANEL_MIN: f32 = 300.0;
 const SIDEBAR_EDGE: f32 = 5.0;
-const SIDEBAR_DEFAULT: f32 = 272.;
+const SIDEBAR_DEFAULT: f32 = 256.;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct HorizontalPanelFit {

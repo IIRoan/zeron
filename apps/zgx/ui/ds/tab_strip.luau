@@ -1,25 +1,24 @@
-local motion = require("@self/motion")
+-- The one strip of tabs, for every level: the chats in the title bar, a chat's panel, a checkout's dock. A level says what its tabs hold
+-- (`Props`); the tab itself, its states, dragging, what doesn't fit and what was closed are here. The lists' own rules: ds/tab_model.
 
-local function id_of(key: string, what: string): string
-	return `{(string.gsub(key, "_", "-"))}-{what}`
-end
+local ContextMenu = require("@self/context_menu")
+local HoverCard = require("@self/hover_card")
+local Icon = require("@self/icon")
+local IconButton = require("@self/icon_button").IconButton
+local Menu = require("@self/menu")
+local SearchField = require("@self/search_field")
+local SessionRow = require("@self/session_row")
+local control = require("@self/control")
+local locale = require("@self/locale")
+local model = require("@self/tab_model")
+local motion = require("@self/motion")
 
 local M = {}
 
-local function gap(): number
-	return (ui.theme.get("zeron.space.hair") :: number?) or 2
-end
-
-local function left_in(list: { string }, width: (string) -> number, id: string): number
-	local x = 0
-	for _, k in list do
-		if k == id then
-			return x
-		end
-		x += width(k) + gap()
-	end
-	return x
-end
+M.H = 28
+local SLOT, PAD, GAP, OVERLAP = 16, 8, model.GAP, 4
+-- The hairline after the pinned tabs, with its margins; "4 more" with its glyph.
+local PIN_RULE, MORE_W, MENU_W = 9, 92, 340
 
 function M.Wash(lit: () -> boolean): Node
 	local on = ui.computed(function(): number
@@ -70,79 +69,283 @@ function M.keys(id: string, list: () -> { string }, go: (id: string) -> (), ref_
 	end
 end
 
-export type HighlightProps = {
-	key: string,
-	order: () -> { string },
-	width: (id: string) -> number,
-	content: any,
-	selected: () -> string?,
-	h: number,
-	rounded: string,
-	hidden: (() -> boolean)?,
-}
-
-function M.Highlight(props: HighlightProps): Node
-	local function chosen(): string
-		return props.selected() or ""
-	end
-	local function measured(): boolean
-		local _ = props.content.width
-		local id = props.selected()
-		if not id then
-			return false
-		end
-		for _, k in props.order() do
-			if props.width(k) <= 0 then
-				return false
-			end
-			if k == id then
-				return true
-			end
-		end
-		return false
-	end
-	local pill = ui.presence(function(): string?
-		return if measured() then "on" else nil
-	end, function(): Node
-		return ui.div {
-			id = id_of(props.key, "chosen"),
-			h = props.h,
-			rounded = props.rounded,
-			bg = "$zeron.selected.flat.bg",
-			pointer_events = "none",
-			x = motion.spring(ui.computed(function(): number
-				return left_in(props.order(), props.width, chosen())
-			end), motion.TAB_SLIDE_SPRING),
-			w = motion.spring(ui.computed(function(): number
-				return props.width(chosen())
-			end), motion.TAB_SLIDE_SPRING),
-			opacity = function(): number
-				return if props.hidden and props.hidden() then 0 else 1
-			end,
-		}
-	end)
-	return ui.div { absolute = true, left = 0, top = 0, pointer_events = "none", pill }
-end
-
+export type Closed = { title: string, detail: string? }
 export type Props = {
 	key: string,
+	-- The strip's own id.
+	name: string?,
+	label: Label,
 	items: () -> { string },
-	width: (id: string) -> number,
-	content: any,
-	offset: State<number>,
-	selected: () -> string?,
-	face: (id: string) -> Node,
-	commit: (id: string, index: number) -> (),
+	active: () -> string?,
+	focused: (() -> boolean)?,
+	title: (id: string) -> string,
+	lead: (id: string) -> Node,
+	-- How many marks its lead has (a split's two); one if not said.
+	marks: ((id: string) -> number)?,
+	-- Said after its label: a count, a split's "+1".
+	count: ((id: string) -> string?)?,
+	-- Its trail's dot: "unsaved", "failed", "running" or "waiting".
+	dot: ((id: string) -> string?)?,
+	-- Its status, for what doesn't fit ("4 more" wears the most urgent).
+	status: ((id: string) -> string?)?,
+	detail: ((id: string) -> string)?,
+	pinned: ((id: string) -> boolean)?,
+	preview: ((id: string) -> boolean)?,
+	card: ((id: string) -> Node)?,
+	menu: ((id: string) -> { any })?,
+	go: (id: string, keys: boolean?) -> (),
+	close: (id: string) -> (),
+	closable: ((id: string) -> boolean)?,
+	keep: ((id: string) -> ())?,
+	move: (id: string, after: string?, before: string?) -> (),
+	payload: ((id: string) -> { [string]: any }?)?,
 	on_away: ((away: boolean) -> ())?,
-	h: number,
-	rounded: string,
+	-- Things dropped on a tab: a chat joins its split.
+	join: {
+		takes: (payload: any) -> boolean,
+		can: (payload: any, id: string) -> boolean,
+		drop: (payload: any, id: string) -> (),
+		spring: (payload: any, id: string) -> boolean,
+	}?,
+	extra: ((id: string) -> { [string]: any })?,
+	closed: (() -> { Closed })?,
+	-- Opens the nth of `closed`.
+	reopen: ((n: number) -> ())?,
+	-- After the tabs: the "+".
+	tail: Node?,
+	tail_w: number?,
+	-- What the tabs belong to: they don't rise as this changes.
+	scope: (() -> string)?,
 }
 
 type Phase = "idle" | "lifted" | "away" | "settling"
 
-function M.new(props: Props)
+local DOTS: { [string]: string } = {
+	unsaved = "$text.secondary",
+	failed = "$zeron.status.failed",
+	running = "$zeron.status.done",
+	waiting = "$zeron.status.approval",
+}
+function M.Dot(kind: string): Node
+	return ui.div {
+		role = "img",
+		label = locale.s(`ds.tab_strip.dot.{kind}`),
+		w = 6,
+		h = 6,
+		shrink = 0,
+		rounded = "$radius.full",
+		bg = DOTS[kind] or DOTS.unsaved,
+	}
+end
+
+local function rank(kind: string?): number
+	return if kind then SessionRow.URGENCY[kind] or 99 else 100
+end
+
+local function dash(key: string, what: string): string
+	return `{(string.gsub(key, "_", "-"))}-{what}`
+end
+
+local function button(props: { [string]: any }): Node
+	props.size = "sm"
+	props.tone = "quiet"
+	props.w = SLOT
+	props.h = SLOT
+	props.rounded = "$radius.sm"
+	table.insert(props, Icon { name = "close", size = 12 })
+	return IconButton(props)
+end
+
+-- What a tab shows of itself: its lead, its label, what's said after it.
+local function face(props: Props, id: string, lit: (() -> boolean)?): { Node }
+	local function pinned(): boolean
+		return props.pinned ~= nil and props.pinned(id)
+	end
+	return {
+		ui.row {
+			shrink = 0,
+			h = SLOT,
+			items = "center",
+			justify = "center",
+			min_w = SLOT,
+			props.lead(id),
+		},
+		ui.show(
+			function(): boolean
+				return not pinned()
+			end,
+			ui.row {
+				grow = 1,
+				min_w = 0,
+				gap = "$space.2",
+				items = "center",
+				ui.text {
+					function(): string
+						return props.title(id)
+					end,
+					literal = true,
+					min_w = 0,
+					truncate = true,
+					text_size = "$font.size.sm",
+					weight = function(): string
+						return if props.preview and props.preview(id) then "$font.weight.regular" else "$font.weight.medium"
+					end,
+				},
+				ui.show(function(): boolean
+					return props.count ~= nil and props.count(id) ~= nil
+				end, ui.text {
+					function(): string
+						return if props.count then props.count(id) or "" else ""
+					end,
+					literal = true,
+					shrink = 0,
+					text_size = "$font.size.sm",
+					weight = "$font.weight.medium",
+					tabular = true,
+					color = function(): string
+						return if lit and lit() then "$text.secondary" else "$text.tertiary"
+					end,
+				}),
+			}
+		),
+	}
+end
+
+-- The list behind "4 more": what isn't shown, what is, what was closed.
+local function more_menu(props: Props, open: State<boolean>, anchor: any, hidden: () -> { string }, shown: () -> { string }, go: (string) -> ()): Node
+	return ui.popover(Menu.panel {
+		open = open,
+		anchor = anchor,
+		label = locale.t("ds.tab_strip.more_label"),
+		placement = { side = "bottom", align = "end", offset = 6 },
+		w = MENU_W,
+		build = function()
+			local query = ui.use_state("")
+			local at = ui.use_state(1)
+			type Row = { id: string?, n: number?, title: string, detail: string, heading: string? }
+			local rows = ui.computed(function(): { Row }
+				local q = string.lower(query:get())
+				local out: { Row } = {}
+				local function section(heading: string, list: { Row })
+					local first = true
+					for _, r in list do
+						if q == "" or string.find(string.lower(`{r.title} {r.detail}`), q, 1, true) then
+							r.heading = if first then heading else nil
+							first = false
+							table.insert(out, r)
+						end
+					end
+				end
+				local function tabs(list: { string }): { Row }
+					local made: { Row } = {}
+					for _, id in list do
+						table.insert(made, { id = id, title = props.title(id), detail = if props.detail then props.detail(id) else "" })
+					end
+					return made
+				end
+				section("ds.tab_strip.hidden", tabs(hidden()))
+				section("ds.tab_strip.shown", tabs(shown()))
+				local closed: { Row } = {}
+				for n, c in if props.closed then props.closed() else {} do
+					table.insert(closed, { n = n, title = c.title, detail = c.detail or "" })
+				end
+				section("ds.tab_strip.closed", closed)
+				return out
+			end)
+			ui.effect(function()
+				query:get()
+				at:set(1)
+			end)
+			local function choose(r: Row?)
+				if not r then
+					return
+				end
+				open:set(false)
+				if r.id then
+					go(r.id)
+				elseif r.n and props.reopen then
+					props.reopen(r.n)
+				end
+			end
+			return ui.column {
+				id = dash(props.key, "more-menu"),
+				w_full = true,
+				ui.div {
+					w_full = true,
+					p = "$space.1",
+					SearchField {
+						value = query,
+						size = "sm",
+						w_full = true,
+						autofocus = true,
+						placeholder = locale.t("ds.tab_strip.filter"),
+						name = locale.t("ds.tab_strip.filter"),
+						on_key = function(e: any): boolean?
+							local n = #rows:peek()
+							if e.key == "ArrowDown" or e.key == "ArrowUp" then
+								if n > 0 then
+									at:set((at:peek() - 1 + (if e.key == "ArrowDown" then 1 else -1)) % n + 1)
+								end
+								return true
+							elseif e.key == "Enter" then
+								choose(rows:peek()[at:peek()])
+								return true
+							end
+							return nil
+						end,
+					},
+				},
+				Menu.Rule(),
+				ui.scroll {
+					w_full = true,
+					max_h = 420,
+					overscroll = "contain",
+					ui.column {
+						w_full = true,
+						p = "$space.1",
+						ui.each(rows, function(_r: Row, i: State<number>, r: State<Row>): Node
+							local now = r:peek()
+							local id = now.id
+							return ui.column {
+								w_full = true,
+								if now.heading then Menu.Heading { locale.s(now.heading), first = i:peek() == 1 } else nil,
+								Menu.Row {
+									class = "tab-more-row",
+									label = now.title,
+									lead = if id
+										then ui.row { min_w = SLOT, h = SLOT, shrink = 0, items = "center", justify = "center", props.lead(id) }
+										else ui.div { w = SLOT, h = SLOT, shrink = 0, color = "$text.tertiary", Icon { name = "history", size = 16 } },
+									lit = function(): boolean
+										return at:get() == i:get()
+									end,
+									on_click = function()
+										choose(r:peek())
+									end,
+									trail = {
+										ui.text { now.detail, literal = true, shrink = 0, max_w = 120, truncate = true, text_size = "$font.size.sm", color = "$text.tertiary" },
+									},
+								},
+							}
+						end, {
+							key = function(r: Row): string
+								return `{r.id or ""}\0{r.n or 0}\0{r.heading or ""}\0{r.title}\0{r.detail}`
+							end,
+							w_full = true,
+						}),
+						ui.show(function(): boolean
+							return #rows:get() == 0
+						end, ui.text { locale.t("ds.tab_strip.none"), p = "$space.2", text_size = "$font.size.sm", color = "$text.tertiary" }),
+					},
+				},
+			}
+		end,
+	})
+end
+
+M.Bar = ui.component(function(props: Props): Node
 	local held = ui.use_state(nil :: string?)
 	local phase = ui.use_state("idle" :: Phase)
+	-- Where the tab carried stands among those shown.
 	local at = ui.use_state(1)
 	local from_at = 1
 	local grab, pointer = 0, 0
@@ -150,136 +353,140 @@ function M.new(props: Props)
 	local settle: any = nil
 	local frame, ghost = ui.ref(), ui.ref()
 	local held_w = 0
-	local function width(id: string): number
-		return if id == held:peek() then held_w else props.width(id)
+	local mounted = ui.use_state(0)
+	local refs: { [string]: any } = {}
+	local tail_w = if props.tail then (props.tail_w or M.H) + GAP else 0
+
+	local function is_pinned(id: string): boolean
+		return props.pinned ~= nil and props.pinned(id)
+	end
+	local function measured(id: string): number
+		mounted:get()
+		local r = refs[id]
+		return if r then r.width or 0 else 0
+	end
+	local function pinned_w(id: string): number
+		local n = if props.marks then props.marks(id) else 1
+		return model.PINNED + (n - 1) * (SLOT - OVERLAP)
 	end
 
-	local order = ui.computed(function(): { string }
-		local raw = props.items()
-		local list = raw
-		local n_raw = #raw
-		if n_raw > 1 then
-			local seen: { [string]: boolean } = {}
-			local dirty = false
-			for i = 1, n_raw do
-				local k = raw[i]
-				if k == nil or seen[k] then
-					dirty = true
-					break
+	-- What fits: the strip never scrolls. Kept between fits: what it showed, and the tabs used last.
+	local was_shown: { string } = {}
+	local recent: { string } = {}
+	local fitted = ui.computed(function(): { shown: { string }, hidden: { string } }
+		local list, seen = {}, {} :: { [string]: boolean }
+		local rule = 0
+		for _, id in props.items() do
+			if not seen[id] then
+				seen[id] = true
+				table.insert(list, id)
+				if is_pinned(id) then
+					rule = PIN_RULE
 				end
-				seen[k] = true
-			end
-			if dirty then
-				table.clear(seen)
-				local deduped: { string } = {}
-				for i = 1, n_raw do
-					local k = raw[i]
-					if k ~= nil and not seen[k] then
-						seen[k] = true
-						table.insert(deduped, k)
-					end
-				end
-				list = deduped
 			end
 		end
+		local active = props.active()
+		if active then
+			recent = model.touch(recent, active)
+		end
+		local shown, hidden = model.fit {
+			list = list,
+			active = active,
+			least = function(id: string): number
+				if is_pinned(id) then
+					return pinned_w(id)
+				elseif id == active then
+					local w = measured(id)
+					return if w > 0 then math.clamp(w, model.LEAST, model.MOST) else model.MOST
+				end
+				return model.LEAST
+			end,
+			room = if (frame.width or 0) > 0 then math.max((frame.width or 0) - tail_w - rule, 1) else 0,
+			more = MORE_W,
+			shown = was_shown,
+			recent = recent,
+		}
+		was_shown = shown
+		return { shown = shown, hidden = hidden }
+	end)
+
+	local order = ui.computed(function(): { string }
+		local list = fitted:get().shown
 		local id = held:get()
-		if not id then
+		if not id or not table.find(list, id) then
 			return list
 		end
-		local away = phase:get() == "away"
 		local out: { string } = {}
 		for _, k in list do
 			if k ~= id then
 				table.insert(out, k)
 			end
 		end
-		if #out == #list then
-			return list
-		end
-		if away then
-			return out
-		end
 		table.insert(out, math.clamp(at:get(), 1, #out + 1), id)
 		return out
 	end)
-
-	local function view_w(): number
-		return frame.width or 0
-	end
-
-	local edge_run: any = nil
-	local edge_dir = 0
-	local place: () -> ()
-	local function stop_edge()
-		if edge_run then
-			edge_run:cancel()
-			edge_run = nil
-		end
-		edge_dir = 0
-	end
-	local function edge_scroll()
-		local view = view_w()
-		local most = (props.content.width or 0) - view
-		local dir = 0
-		if phase:peek() == "lifted" and most > 0 then
-			if pointer < motion.TAB_EDGE then
-				dir = -1
-			elseif pointer > view - motion.TAB_EDGE then
-				dir = 1
+	local function last_pinned(): string?
+		local last: string? = nil
+		for _, id in order:get() do
+			if is_pinned(id) then
+				last = id
 			end
 		end
-		if dir == edge_dir then
-			return
-		end
-		stop_edge()
-		edge_dir = dir
-		if dir == 0 then
-			return
-		end
-		local to = if dir < 0 then 0 else most
-		local far = math.abs(to - props.offset:peek())
-		if far < 1 then
-			return
-		end
-		edge_run = anime.animate(props.offset, {
-			value = to,
-			duration = far / motion.TAB_EDGE_SPEED * 1000,
-			ease = "linear",
-			onUpdate = function()
-				place()
-			end,
-		})
+		return last
 	end
 
-	function place()
+	local function width(id: string): number
+		return if id == held:peek() then held_w else measured(id)
+	end
+	local function left_in(list: { string }, id: string): number
+		local x = 0
+		for i, k in list do
+			if k == id then
+				return x
+			end
+			x += width(k) + GAP
+			if is_pinned(k) and not (list[i + 1] and is_pinned(list[i + 1])) then
+				x += PIN_RULE
+			end
+		end
+		return x
+	end
+
+	local function place()
 		local id = held:peek()
 		if not id or phase:peek() ~= "lifted" then
 			return
 		end
-		local w = held_w
-		local x = math.clamp(pointer - grab, 0, math.max(0, view_w() - w))
+		local x = math.clamp(pointer - grab, 0, math.max(0, (frame.width or 0) - held_w))
 		anime.utils.set(ghost, { x = x })
-		local from = x + props.offset:peek()
-		local to = from + w
+		local to = x + held_w
 		local before, left, past = 0, 0, false
-		for _, k in order:peek() do
+		-- (Pinned and unpinned tabs move among their own.)
+		local own, first, last = is_pinned(id), 1, 0
+		local list = order:peek()
+		local n = 0
+		for i, k in list do
 			local kw = width(k)
 			if k == id then
 				past = true
 			else
+				n += 1
 				local middle = left + kw / 2
-				if (past and to > middle) or (not past and from >= middle) then
+				if (past and to > middle) or (not past and x >= middle) then
 					before += 1
 				end
+				if is_pinned(k) then
+					first = if own then first else n + 1
+					last = if own then n else last
+				end
 			end
-			left += kw + gap()
+			left += kw + GAP + (if is_pinned(k) and not (list[i + 1] and is_pinned(list[i + 1])) then PIN_RULE else 0)
 		end
-		if at:peek() ~= before + 1 then
-			at:set(before + 1)
+		local want = math.clamp(before + 1, first, if own then last + 1 else n + 1)
+		if at:peek() ~= want then
+			at:set(want)
 		end
-		edge_scroll()
 	end
-
 	local function set_phase(to: Phase)
 		local was = phase:peek()
 		if was == to then
@@ -291,66 +498,45 @@ function M.new(props: Props)
 		end
 	end
 	local function present(id: string): boolean
-		return table.find(props.items(), id) ~= nil
+		return table.find(fitted:peek().shown, id) ~= nil
 	end
-
 	local function finish()
-		stop_edge()
 		settle = nil
 		held:set(nil)
 		set_phase("idle")
 	end
-
 	local function settle_in()
 		local id = held:peek()
 		if not id then
 			return finish()
 		end
-		stop_edge()
 		set_phase("settling")
-		local x = left_in(order:peek(), width, id) - props.offset:peek()
 		if motion.reduced_now() then
-			anime.utils.set(ghost, { x = x })
 			return finish()
 		end
 		settle = anime.animate(ghost, {
-			x = x,
+			x = left_in(order:peek(), id),
 			ease = motion.tab_ease(),
-			onComplete = function()
-				finish()
-			end,
+			onComplete = finish,
 		})
 	end
-
-	local self = {}
-	self.order = order
-
-	function self.busy(): boolean
-		return held:peek() ~= nil
-	end
-
-	function self.press(e: any)
-		grab = e.local_x
-	end
-
-	function self.begin(id: string)
+	local function begin(id: string)
 		if settle then
 			settle:cancel()
 			settle = nil
 		end
-		local list = props.items()
+		local list = fitted:peek().shown
 		from_at = table.find(list, id) or 1
 		dropped = false
-		held_w = props.width(id)
-		local x = left_in(list, props.width, id) - props.offset:peek()
+		held_w = measured(id)
+		local x = left_in(list, id)
 		pointer = x + grab
 		anime.utils.set(ghost, { x = x })
 		at:set(from_at)
 		held:set(id)
 		set_phase("lifted")
 	end
-
-	function self.ended(_payload: any?, accepted: boolean?)
+	local function ended(accepted: boolean)
 		local id = held:peek()
 		if dropped or not id then
 			return
@@ -362,42 +548,10 @@ function M.new(props: Props)
 		set_phase("lifted")
 		settle_in()
 	end
-
-	local function lifted_look(id: string, shadow: string): Node
-		return ui.div {
-			rounded = props.rounded,
-			bg = "$background",
-			shadow = shadow,
-			ui.row {
-				w = held_w,
-				h = props.h,
-				rounded = props.rounded,
-				bg = if props.selected() == id then "$zeron.selected.flat.bg" else "$hover",
-				color = "$text.primary",
-				props.face(id),
-			},
-		}
-	end
-
-	function self.preview(id: string): Node
-		return ui.div {
-			absolute = true,
-			opacity = function(): number
-				return if phase:get() == "away" then 1 else 0
-			end,
-			lifted_look(id, "$shadow.sm"),
-		}
-	end
-
-	function self.opacity(id: string): number
-		return if held:get() == id then 0 else 1
-	end
-
 	local function carried(payload: any): boolean
 		local id = held:peek()
 		return id ~= nil and type(payload) == "table" and payload[props.key] == id
 	end
-
 	local function track(e: any)
 		local el = frame:peek()
 		local r = if el then ui.window_rect(el) else nil
@@ -406,102 +560,459 @@ function M.new(props: Props)
 		end
 	end
 
-	function self.zone(p: { [any]: any }): { [any]: any }
-		p.drop_when = carried
-		p.on_drag_over = function(_payload: any, e: any)
+	-- The tab under the pointer as it's carried.
+	local function lifted(id: string, shadow: string): Node
+		return ui.row {
+			w = held_w,
+			h = M.H,
+			px = PAD,
+			gap = "$space.2",
+			items = "center",
+			rounded = "$radius.md",
+			bg = "$surface.overlay",
+			border = 1,
+			border_color = "$border.strong",
+			shadow = shadow,
+			color = "$text.primary",
+			rotate = if motion.reduced_now() then 0 else -1,
+			table.unpack(face(props, id)),
+		}
+	end
+
+	local scope = if props.scope then props.scope() else ""
+	local settled = false
+	ui.after(0, function()
+		settled = true
+	end)
+
+	local function go(id: string)
+		props.go(id)
+	end
+
+	local function tab(id: string): Node
+		local hovered = ui.use_state(false)
+		local over = ui.use_state(false)
+		local ref = ui.ref()
+		refs[id] = ref
+		ui.on_cleanup(function()
+			if refs[id] == ref then
+				refs[id] = nil
+			end
+		end)
+		local function active(): boolean
+			return props.active() == id
+		end
+		local function pinned(): boolean
+			return is_pinned(id)
+		end
+		local function closable(): boolean
+			return props.closable == nil or props.closable(id)
+		end
+		local function lifted_now(): boolean
+			return held:get() == id
+		end
+		local tooltip: any
+		if props.card then
+			tooltip = HoverCard.Card { w = MENU_W, p = 0, props.card(id) }
+		else
+			tooltip = HoverCard.Tip {
+				px = "$space.2",
+				py = "$space.1",
+				max_w = 320,
+				ui.text {
+					function(): string
+						return props.title(id)
+					end,
+					literal = true,
+					wrap = true,
+					text_size = "$font.size.xs",
+				},
+			}
+		end
+		local box: { [any]: any } = {
+			id = dash(props.key, id),
+			ref = ref,
+			on_mount = function(el: any)
+				mounted:set(mounted:peek() + 1)
+				local now = if props.scope then props.scope() else ""
+				if settled and now == scope and not motion.reduced_now() then
+					anime.animate(el, { y = { 6, 0 }, opacity = { 0, 1 }, duration = 220, ease = "out(3)" })
+				end
+				scope = now
+			end,
+			role = "tab",
+			label = function(): string
+				return props.title(id)
+			end,
+			selected = active,
+			grow = 1,
+			min_w = 0,
+			h = M.H,
+			px = function(): number
+				return if pinned() then ui.raw((model.PINNED - SLOT) / 2, "its lead in the middle") else PAD
+			end,
+			gap = "$space.2",
+			items = "center",
+			rounded = "$radius.md",
+			cursor = "pointer",
+			relative = true,
+			color = function(): string
+				if active() then
+					return "$text.primary"
+				end
+				return if hovered:get() or (props.preview ~= nil and props.preview(id)) then "$text.secondary" else "$text.tertiary"
+			end,
+			tooltip = tooltip,
+			tooltip_placement = { side = "bottom", align = "start", offset = 6 },
+			on_hover = function(inside: boolean)
+				hovered:set(inside)
+			end,
+			on_click = function()
+				go(id)
+			end,
+			on_double_click = if props.keep
+				then function()
+					(props.keep :: any)(id)
+				end
+				else nil,
+			on_aux_click = function(e: any)
+				if e.button == "middle" and closable() then
+					props.close(id)
+				end
+			end,
+			focus = control.ring,
+			on_key = M.keys(id, function(): { string }
+				return order:peek()
+			end, function(other: string)
+				props.go(other, false)
+			end, function(other: string): any
+				return refs[other]
+			end),
+			on_press = function(e: any)
+				grab = e.local_x
+			end,
+			on_drag = function(): any
+				local payload: { [string]: any } = (if props.payload then props.payload(id) else nil) or {}
+				payload[props.key] = id
+				begin(id)
+				return payload
+			end,
+			on_drag_end = function(_payload: any, accepted: boolean)
+				ended(accepted)
+			end,
+			drag_preview = function(): Node
+				return ui.div {
+					absolute = true,
+					opacity = function(): number
+						return if phase:get() == "away" then 1 else 0
+					end,
+					lifted(id, "$shadow.md"),
+				}
+			end,
+			-- (Its slot, while it's carried: a gap where it stood, the bar where it would land.)
+			ui.show(lifted_now, ui.div {
+				absolute = true,
+				left = 0,
+				right = 0,
+				top = 0,
+				bottom = 0,
+				rounded = "$radius.md",
+				bg = "$surface.sunken",
+				border = 1,
+				border_color = "$border",
+				ui.div {
+					absolute = true,
+					left = -3,
+					top = 4,
+					bottom = 4,
+					w = 2,
+					rounded = "$radius.full",
+					bg = "$accent",
+					opacity = function(): number
+						return if phase:get() == "lifted" and at:get() ~= from_at then 1 else 0
+					end,
+				},
+			}),
+			ui.div {
+				absolute = true,
+				left = 0,
+				right = 0,
+				top = 0,
+				bottom = 0,
+				rounded = "$radius.md",
+				bg = "$zeron.selected.flat.bg",
+				pointer_events = "none",
+				opacity = motion.tween(ui.computed(function(): number
+					return if active() and not lifted_now() then 1 else 0
+				end), motion.hover()),
+			},
+			M.Wash(function(): boolean
+				return hovered:get() and not active() and not lifted_now()
+			end),
+			ui.show(function(): boolean
+				return over:get()
+			end, ui.div {
+				absolute = true,
+				left = 0,
+				right = 0,
+				top = 0,
+				bottom = 0,
+				rounded = "$radius.md",
+				bg = "$zeron.inset.drop",
+				border = 1,
+				border_color = "$zeron.inset.drop_edge",
+				pointer_events = "none",
+			}),
+			ui.row {
+				grow = 1,
+				min_w = 0,
+				h_full = true,
+				gap = "$space.2",
+				items = "center",
+				justify = function(): string
+					return if pinned() then "center" else "start"
+				end,
+				opacity = function(): number
+					return if lifted_now() then 0 else 1
+				end,
+				table.unpack(face(props, id, active)),
+			},
+			ui.show(function(): boolean
+				return not pinned()
+			end, ui.row {
+				w = SLOT,
+				h = SLOT,
+				shrink = 0,
+				items = "center",
+				justify = "center",
+				opacity = function(): number
+					return if lifted_now() then 0 else 1
+				end,
+				ui.presence(function(): string
+					if (hovered:get() or active()) and closable() then
+						-- (An active tab still says it's unsaved; under the pointer it's the ×.)
+						local dot = if props.dot then props.dot(id) else nil
+						return if dot == "unsaved" and not hovered:get() then dot else "close"
+					end
+					return (if props.dot then props.dot(id) else nil) or ""
+				end, function(which: string): Node
+					if which == "" then
+						return ui.div {}
+					elseif which == "close" then
+						return button {
+							label = locale.t("ds.tab_strip.close"),
+							tooltip = false,
+							on_click = function()
+								props.close(id)
+							end,
+						}
+					end
+					return M.Dot(which)
+				end, { shrink = 0 }),
+			}),
+			-- Which level has the keys: the bar under its active tab.
+			ui.show(function(): boolean
+				return active() and props.focused ~= nil and props.focused() and not lifted_now()
+			end, ui.div {
+				class = "tab-level",
+				absolute = true,
+				left = PAD,
+				right = PAD,
+				bottom = -4,
+				h = 2,
+				rounded = "$radius.full",
+				bg = "$accent",
+				pointer_events = "none",
+			}),
+		}
+		for k, v in if props.extra then props.extra(id) else {} do
+			box[k] = v
+		end
+		local join = props.join
+		if join then
+			box.drop_when = join.takes
+			box.on_drag_over = function(payload: any)
+				local can = join.can(payload, id)
+				if over:peek() ~= can then
+					over:set(can)
+				end
+			end
+			box.on_drag_leave = function()
+				over:set(false)
+			end
+			box.on_drop = function(payload: any)
+				over:set(false)
+				join.drop(payload, id)
+			end
+			box.on_drag_spring = function(payload: any): boolean
+				return over:peek() and join.spring(payload, id)
+			end
+		end
+		return ContextMenu {
+			label = locale.t("ds.tab_strip.actions"),
+			ring = "$radius.md",
+			direction = "row",
+			shrink = function(): number
+				return if active() or pinned() then 0 else 1
+			end,
+			w = function(): any
+				return if pinned() then ui.raw(pinned_w(id), "its lead alone") else "auto"
+			end,
+			min_w = function(): number
+				return if pinned() then 0 else model.LEAST
+			end,
+			max_w = model.MOST,
+			mr = function(): number
+				return if last_pinned() == id then PIN_RULE else 0
+			end,
+			items = function(): { any }
+				return if props.menu then props.menu(id) else {}
+			end,
+			ui.row(box),
+			ui.show(function(): boolean
+				return last_pinned() == id
+			end, ui.div {
+				absolute = true,
+				right = ui.raw(-(PIN_RULE + GAP) / 2, "between the pinned tabs and the rest"),
+				top = 6,
+				h = 16,
+				w = 1,
+				bg = "$border",
+				pointer_events = "none",
+			}),
+		}
+	end
+
+	local more_open = ui.use_state(false)
+	local function hidden(): { string }
+		return model.by_urgency(fitted:get().hidden, function(id: string): number
+			return rank(if props.status then props.status(id) else nil)
+		end)
+	end
+	local trigger = ui.button {
+		id = dash(props.key, "more"),
+		h = M.H,
+		shrink = 0,
+		pl = "$space.2",
+		pr = "$space.1",
+		gap = "$space.1",
+		items = "center",
+		rounded = "$radius.md",
+		cursor = "pointer",
+		bg = function(): string
+			return if more_open:get() then "$zeron.selected.flat.bg" else "#00000000"
+		end,
+		color = "$text.secondary",
+		hover = { bg = "$hover", color = "$text.primary" },
+		focus = control.ring,
+		label = locale.t("ds.tab_strip.more_label"),
+		on_click = function()
+			more_open:set(not more_open:peek())
+		end,
+		ui.presence(function(): string
+			local first = hidden()[1]
+			return (if first and props.status then props.status(first) else nil) or ""
+		end, function(kind: string): Node
+			return if kind == "" then ui.div {} else SessionRow.state(kind :: any)
+		end),
+		ui.text {
+			function(): string
+				return locale.s("ds.tab_strip.more", { n = #fitted:get().hidden })
+			end,
+			text_size = "$font.size.xs",
+			weight = "$font.weight.medium",
+			tabular = true,
+		},
+		Icon { name = "alt-arrow-down", size = 12 },
+	}
+	local more = ui.show(
+		function(): boolean
+			return #fitted:get().hidden > 0
+		end,
+		more_menu(props, more_open, trigger, hidden, function(): { string }
+			return fitted:get().shown
+		end, go)
+	)
+
+	return ui.row {
+		id = props.name,
+		role = "tablist",
+		label = props.label,
+		relative = true,
+		grow = 1,
+		min_w = 0,
+		h_full = true,
+		items = "center",
+		window_drag = true,
+		drop_when = carried,
+		on_drag_over = function(_payload: any, e: any)
 			track(e)
 			if phase:peek() == "away" then
 				set_phase("lifted")
 			end
 			place()
-		end
-		p.on_drag_leave = function()
+		end,
+		on_drag_leave = function()
 			if phase:peek() == "lifted" then
-				stop_edge()
 				set_phase("away")
 			end
-		end
-		p.on_drop = function(payload: any, e: any)
+		end,
+		on_drop = function(payload: any, e: any)
 			local id = held:peek()
 			if not id or not carried(payload) then
 				return
 			end
+			dropped = true
 			if not present(id) then
-				dropped = true
 				return finish()
 			end
 			track(e)
-			if phase:peek() ~= "lifted" then
-				set_phase("lifted")
-			end
+			set_phase("lifted")
 			place()
-			dropped = true
-			local to = at:peek()
-			if to ~= from_at then
-				props.commit(id, to)
-			end
+			local list = order:peek()
+			local i = table.find(list, id) or 1
 			settle_in()
-		end
-		return p
-	end
-
-	local lift = ui.computed(function(): number
-		return if phase:get() == "lifted" then motion.TAB_LIFT else 1
-	end)
-	local layer = ui.div {
-		id = id_of(props.key, "lifted"),
-		ref = ghost,
-		absolute = true,
-		left = 0,
-		top = 0,
-		pointer_events = "none",
-		opacity = function(): number
-			local ph = phase:get()
-			return if held:get() and (ph == "lifted" or ph == "settling") then 1 else 0
-		end,
-		scale = motion.tween(lift, motion.TAB_LIFT_TWEEN),
-		ui.presence(function(): string
-			return held:get() or ""
-		end, function(id: string): Node
-			if id == "" then
-				return ui.div {}
+			if at:peek() ~= from_at then
+				props.move(id, list[i - 1], list[i + 1])
 			end
-			return lifted_look(id, "$shadow.md")
-		end),
-	}
-
-	function self.Frame(scroll: Node): Node
-		return ui.row {
+		end,
+		ui.row {
 			ref = frame,
 			relative = true,
 			grow = 1,
 			min_w = 0,
-			h = props.h,
+			h = M.H,
 			items = "center",
-			scroll,
-			layer,
-		}
-	end
-
-	function self.Highlight(): Node
-		return M.Highlight {
-			key = props.key,
-			order = function(): { string }
-				return order:get()
-			end,
-			width = width,
-			content = props.content,
-			selected = props.selected,
-			h = props.h,
-			rounded = props.rounded,
-			hidden = function(): boolean
-				local ph = phase:get()
-				return held:get() ~= nil and held:get() == props.selected() and (ph == "lifted" or ph == "settling")
-			end,
-		}
-	end
-
-	return self
-end
+			gap = ui.raw(GAP, "as the fit counts it (ds/tab_model)"),
+			ui.each(order, tab, {
+				key = function(id: string): string
+					return id
+				end,
+				-- (The tabs are the strip's own items: they shrink against its width.)
+				display = "contents",
+				animate = motion.tab_slide(),
+			}),
+			more,
+			props.tail,
+			ui.div {
+				id = dash(props.key, "lifted"),
+				ref = ghost,
+				absolute = true,
+				left = 0,
+				top = 0,
+				pointer_events = "none",
+				opacity = function(): number
+					local now = phase:get()
+					return if held:get() and (now == "lifted" or now == "settling") then 1 else 0
+				end,
+				ui.presence(function(): string
+					return held:get() or ""
+				end, function(id: string): Node
+					return if id == "" then ui.div {} else lifted(id, "$shadow.md")
+				end),
+			},
+		},
+	}
+end)
 
 return M

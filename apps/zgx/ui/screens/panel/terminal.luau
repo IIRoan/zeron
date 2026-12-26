@@ -4,6 +4,7 @@ local ds = require("@ds")
 local state = require("@app/screens/panel/state")
 local api = require("@app/screens/panel/terminal_api")
 local files_paths = require("@app/screens/files/paths")
+local TermTab = require("@app/screens/panel/terminal_tab")
 
 type Tab = state.Tab
 
@@ -11,21 +12,7 @@ local M = {}
 
 local target_of = files_paths.target_of
 
-local function session_of(tab_id: string): any?
-	local ok, t = pcall(api.term, tab_id)
-	return if ok then t else nil
-end
-
-function M.title(tab: Tab): string?
-	local t = session_of(tab.id)
-	if not t then
-		return nil
-	end
-	local ok, title = pcall(function()
-		return t.title
-	end)
-	return if ok and type(title) == "string" and title ~= "" then title else nil
-end
+M.title = TermTab.title
 
 function M.closing(tab: Tab, done: (boolean) -> ())
 	if not tab.terminal then
@@ -40,12 +27,13 @@ function M.closing(tab: Tab, done: (boolean) -> ())
 end
 
 function M.close(tab: Tab)
-	local t = session_of(tab.id)
+	local t = TermTab.term(tab.id)
 	if t then
 		pcall(function()
 			t:close()
 		end)
 	end
+	TermTab.forget(tab.id)
 	if tab.terminal then
 		api.close(tab.terminal, tab.device):after(function() end, function() end)
 	end
@@ -80,44 +68,75 @@ M.Terminal = ui.component(function(props: Props): Node
 					failed:set({ text = m })
 				end
 			end
+			-- (Where it stands by now, the panel or the dock; closed meanwhile, nowhere.)
+			local function held(terminal: string, device: string?, command: string?): boolean
+				local at = state.place_of(id)
+				if at then
+					state.set_terminal(at, id, terminal, device, command)
+				end
+				return at ~= nil
+			end
 			local known = t0.terminal
 			local run = t0.run
 			if not known and run then
 				local home_api = require("@app/screens/panel/home_api")
 				home_api.run_action(run.space, run.chat, run.device, run.action):after(function(terminal: string)
-					if not state.find(key, id) then
+					if not held(terminal, run.device, nil) then
 						api.close(terminal, run.device):after(function() end, function() end)
 						return
 					end
-					state.set_terminal(key, id, terminal, run.device, nil)
 					api.command(terminal, run.device):after(function(command: string)
-						if state.find(key, id) then
-							state.set_terminal(key, id, terminal, run.device, command)
-						end
+						held(terminal, run.device, command)
 					end, fail)
 				end, fail)
-			elseif known then
-				api.command(known, target.device):after(function(command: string)
-					state.set_terminal(key, id, known, target.device, command)
-				end, fail)
 			else
-				api.start(target):after(function(r: any)
-					state.set_terminal(key, id, nil, target.device, r.command, r.claim)
-					api.claimed(r.claim):after(function(terminal: string)
-						local now = state.find(key, id)
-						if now then
-							state.set_terminal(key, id, terminal, now.device, now.command)
-							api.command(terminal, target.device):after(function(command: string)
-								local still = state.find(key, id)
-								if still then
-									state.set_terminal(key, id, terminal, still.device, command)
-								end
-							end, function() end)
+				local function attach(terminal: string)
+					api.command(terminal, target.device):after(function(command: string)
+						state.set_terminal(key, id, terminal, target.device, command)
+					end, fail)
+				end
+				local function start()
+					api.start(target):after(function(r: any)
+						state.set_terminal(key, id, nil, target.device, r.command, r.claim)
+						api.claimed(r.claim):after(function(terminal: string)
+							if held(terminal, target.device, r.command) then
+								api.command(terminal, target.device):after(function(command: string)
+									held(terminal, target.device, command)
+								end, function() end)
+							else
+								api.close(terminal, target.device):after(function() end, function() end)
+							end
+						end, function() end)
+					end, fail)
+				end
+				if not known then
+					start()
+				elseif not t0.restored then
+					attach(known)
+				else
+					-- From before the app was opened: still there, or gone since. An action isn't run again unasked.
+					local function gone()
+						if run then
+							state.close(key, id, true)
 						else
-							api.close(terminal, target.device):after(function() end, function() end)
+							start()
 						end
-					end, function() end)
-				end, fail)
+					end
+					api.status(known, target.device):after(function(s: any)
+						if s and s.exited then
+							gone()
+						else
+							attach(known)
+						end
+					end, function(err: any)
+						local m = if type(err) == "table" and err.message then tostring(err.message) else tostring(err)
+						if m == "offline" then
+							fail(err)
+						else
+							gone()
+						end
+					end)
+				end
 			end
 		end
 	end
@@ -151,7 +170,11 @@ M.Terminal = ui.component(function(props: Props): Node
 			local term = api.term(id, {
 				command = t.command,
 				cwd = "~",
+				on_command = function(code: number?)
+					TermTab.ended(id, code)
+				end,
 			})
+			TermTab.attached(id, term)
 			ui.on_cleanup(state.focuser(props.key, id, function()
 				if term and term.focus then
 					term:focus()

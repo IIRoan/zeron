@@ -246,9 +246,20 @@ function M.view(): Node
 			if recording:get() then
 				return ui.t("settings.shortcuts.recording"):get()
 			end
-			return notice:get() or ui.t("settings.shortcuts.description"):get()
+			return ui.t("settings.shortcuts.description"):get()
 		end :: any,
 		trail = restore(),
+		ui.show(function(): boolean
+			return notice:get() ~= nil
+		end, ds.Banner {
+			tone = "danger",
+			title = function(): string
+				return notice:get() or ""
+			end,
+			on_dismiss = function()
+				notice:set(nil)
+			end,
+		}),
 		table.unpack(sections),
 	}
 end

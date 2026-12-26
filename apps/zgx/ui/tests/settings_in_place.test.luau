@@ -425,7 +425,7 @@ test("a new chat's picture: chosen, kept, named, removed; its effect said, and g
 	app:set_state("shell_wallpaper", "image")
 	app:frames(6)
 	expect(shows(app, PAGE, "No image chosen")).to_be(true)
-	app:click(`{PAGE} >> role:button "Choose Image"`)
+	app:click(`{PAGE} >> role:button "Choose image"`)
 	app:frames(10)
 	expect(asked(app, "wallpaper.keep:assets/favicons/zeron.png")).to_be(true)
 	expect(shows(app, PAGE, "zeron.png")).to_be(true)
@@ -1037,7 +1037,7 @@ test("the wallpaper's rows stand inline in one card, a hairline only between the
 	app:frames(10)
 	expect(app:count(`{NEW_CHAT} >> .settings-rule`)).to_be(2)
 	inline(app, "Wallpaper", `button "Wallpaper"`)
-	inline(app, "No image chosen", `button "Choose Image"`)
+	inline(app, "No image chosen", `button "Choose image"`)
 	for _, effect in { "none", "dither" } do
 		app:set_state("shell_wallpaper_image", { path = "assets/favicons/zeron.png", name = "zeron.png", w = 512, h = 512, x = 0.5, y = 0.5, zoom = 1 })
 		app:set_state("shell_wallpaper_effect", effect)

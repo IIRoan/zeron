@@ -1,7 +1,6 @@
 -- Settings → Appearance: how Zeron looks on this Mac, the shell's own look (screens/shell/appearance: the scheme, which setup chose too; a new chat's wallpaper an
 
 local ds = require("@ds")
-local material = require("@ds/material")
 local math_ = require("@ds/math")
 local appearance = require("@app/screens/shell/appearance")
 local search = require("@app/screens/settings/search")
@@ -26,7 +25,6 @@ search.index(M.ID, ui.t("settings.appearance.title"), ui.t("settings.appearance.
 	{ key = "themes", title = ui.t("settings.appearance.theme.more"), terms = ui.t("settings.appearance.theme.terms") },
 	{ key = "accent", title = ui.t("settings.appearance.accent.label"), terms = ui.t("settings.appearance.accent.terms") },
 	{ key = "reduce_motion", title = ui.t("settings.appearance.reduce_motion.label"), section = ui.t("settings.appearance.motion"), terms = ui.t("settings.appearance.reduce_motion.terms") },
-	{ key = "glass", title = ui.t("settings.appearance.glass.label"), terms = ui.t("settings.appearance.glass.terms") },
 	{ key = "interface_font", title = ui.t("settings.appearance.interface_font.label"), section = ui.t("settings.appearance.fonts"), terms = ui.t("settings.appearance.interface_font.terms") },
 	{ key = "text_size", title = ui.t("settings.appearance.text_size.label"), section = ui.t("settings.appearance.fonts"), terms = ui.t("settings.appearance.text_size.terms") },
 	{ key = "heavier_text", title = ui.t("settings.appearance.heavier_text.label"), section = ui.t("settings.appearance.fonts"), terms = ui.t("settings.appearance.heavier_text.terms") },
@@ -45,23 +43,7 @@ local function row(key: string, props: any): Node
 	return search.anchor(key, ds.Settings.Row(props))
 end
 
-local function settings_rule(): Node
-	if ds.Settings.Rule then
-		return ds.Settings.Rule()
-	end
-	return ui.div {
-		class = "settings-rule",
-		h = 1,
-		w_full = true,
-		shrink = 0,
-		bg = "$zeron.settings.rule",
-		aria_hidden = true,
-	}
-end
-
-local later = ds.Settings.Later or function(on: () -> boolean, row: Node): Node
-	return ui.show(on, ui.column { w_full = true, settings_rule(), row })
-end
+local later = ds.Settings.Later
 
 local installed = ui.state("settings_installed_fonts", nil :: { { family: string, mono: boolean } }?)
 local asked = false
@@ -113,7 +95,7 @@ local function font_picker(kind: "interface" | "code", value: State<string>, lab
 	}
 end
 
-local THUMB = 36
+local THUMB = 24
 local function thumbnail(): Node
 	return ui.show(function(): boolean
 		return appearance.image:get() ~= nil and not wallpaper.missing()
@@ -266,6 +248,7 @@ local function theme_row(kind: string): Node
 	return row(`theme_{kind}`, {
 		label = label,
 		control = ds.Select {
+			size = "sm",
 			value = chosen,
 			name = label,
 			w = 220,
@@ -293,16 +276,13 @@ local function theme_rows(): Node
 	local scheme = appearance.scheme
 	return ui.column {
 		w_full = true,
+		gap = "$space.1",
 		ui.show(function(): boolean
 			return scheme:get() ~= "dark"
 		end, theme_row("light")),
 		ui.show(function(): boolean
-			return scheme:get() == "system"
-		end, settings_rule()),
-		ui.show(function(): boolean
 			return scheme:get() ~= "light"
 		end, theme_row("dark")),
-		settings_rule(),
 		row("themes", {
 			label = ui.t("settings.appearance.theme.more"),
 			description = ui.t("settings.appearance.theme.more_description"),
@@ -348,11 +328,6 @@ function M.view(): Node
 					end,
 					control = ds.AppearancePicker.Accents { value = ds.look.accent },
 				}),
-				row("glass", {
-					label = ui.t("settings.appearance.glass.label"),
-					description = ui.t("settings.appearance.glass.description"),
-					control = ds.Switch { value = material.frosted, label = ui.t("settings.appearance.glass.label") },
-				}),
 				row("accented", {
 					label = ui.t("settings.appearance.accented.label"),
 					description = ui.t("settings.appearance.accented.description"),
@@ -387,6 +362,7 @@ function M.view(): Node
 					label = ui.t("settings.appearance.text_size.label"),
 					description = ui.t("settings.appearance.text_size.description"),
 					control = ds.Select {
+						size = "sm",
 						value = ds.look.text_size,
 						name = ui.t("settings.appearance.text_size.label"),
 						w = 132,
@@ -416,6 +392,7 @@ function M.view(): Node
 					label = ui.t("settings.appearance.code_font_size.label"),
 					description = ui.t("settings.appearance.code_font_size.description"),
 					control = ds.Select {
+						size = "sm",
 						value = prefs.code_font_size,
 						name = ui.t("settings.appearance.code_font_size.label"),
 						w = 112,
@@ -450,6 +427,7 @@ function M.view(): Node
 				row("math_font", {
 					label = ui.t("settings.appearance.math_font.label"),
 					control = ds.Select {
+						size = "sm",
 						value = math_.face,
 						name = ui.t("settings.appearance.math_font.label"),
 						w = 180,
@@ -469,6 +447,7 @@ function M.view(): Node
 					label = ui.t("settings.appearance.math_size.label"),
 					description = ui.t("settings.appearance.math_size.description"),
 					control = ds.Select {
+						size = "sm",
 						value = math_.size,
 						name = ui.t("settings.appearance.math_size.label"),
 						w = 112,
@@ -495,6 +474,7 @@ function M.view(): Node
 				ds.Settings.Group {
 					ui.column {
 						w_full = true,
+						gap = "$space.1",
 						row("wallpaper", {
 							label = ui.t("settings.appearance.wallpaper.label"),
 							description = function(): string
@@ -528,6 +508,7 @@ function M.view(): Node
 									},
 								},
 								ds.Select {
+									size = "sm",
 									value = pick,
 									name = ui.t("settings.appearance.wallpaper.label"),
 									placeholder = function(): string

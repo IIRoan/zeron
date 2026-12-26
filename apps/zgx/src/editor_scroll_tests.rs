@@ -83,7 +83,7 @@ fn wheel(app: &mut TestApp, dx: f32, dy: f32) {
 }
 
 fn caret(app: &mut TestApp) -> (u32, u32) {
-    let text = app.text("role:button \"Go to Line\"");
+    let text = app.text("role:button \"Go to line\"");
     let at = text.find("Ln ").unwrap_or_else(|| panic!("no caret in the status bar: {text:?}"));
     let rest = &text[at + 3..];
     let line: u32 = rest.split(',').next().and_then(|s| s.trim().parse().ok()).expect("a line");
@@ -192,7 +192,7 @@ fn a_selection_dragged_past_the_edge_carries_the_code_sideways() {
     let y = view.y + 50.;
     drag_and_hold(&mut app, left + 30., view.x + view.width + 60., y, 600);
     let (_, col) = caret(&mut app);
-    let text = app.text("role:button \"Go to Line\"");
+    let text = app.text("role:button \"Go to line\"");
     assert!(text.contains("selected"), "nothing was selected: {text:?}");
     let visible_cols = ((view.x + view.width - left) / 7.) as u32;
     assert!(col > visible_cols, "the drag didn't carry the code past what showed (column {col}, about {visible_cols} showing)");

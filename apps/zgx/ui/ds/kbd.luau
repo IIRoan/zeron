@@ -59,13 +59,14 @@ local NAMED: { [string]: string } = {
 	right = "→",
 	arrowright = "→",
 }
+local ARROWS: { [string]: string } = { Up = "↑", Down = "↓", Left = "←", Right = "→" }
 local mac = string.find(ui.shortcut_text("cmd+a"), "⌘", 1, true) ~= nil
 
 local function split(spec: string): { string }
 	if not mac then
 		local out: { string } = {}
 		for part in string.gmatch(ui.shortcut_text(spec), "[^+]+") do
-			table.insert(out, part)
+			table.insert(out, ARROWS[part] or part)
 		end
 		return out
 	end

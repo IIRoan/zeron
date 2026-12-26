@@ -102,18 +102,57 @@ function M.Row(props: RowProps): Node
 	return ui.row(box)
 end
 
-export type ChoiceProps = { id: string, icon: Icon.Name, label: string | Message, key: string, on_click: () -> () }
+-- `kind`: the kind of tab it opens, to say so while one is open.
+export type ChoiceProps = { id: string, icon: Icon.Name, label: string | Message, key: string, kind: string?, on_click: () -> () }
 
-function M.Choice(props: ChoiceProps): Node
+-- What it opens, with its letter. The letter is its own while the launcher has no other row for it (`panel_letters`), and works while
+-- the launcher has the keys: the launcher passes on those that aren't Zeron's (`panel_key`), so a plugin's row needs no more than this.
+M.Choice = ui.component(function(props: ChoiceProps): Node
+	local claims: any = ui.use_context("panel_letters", nil)
+	local passed: any = ui.use_context("panel_key", nil)
+	local kinds: any = ui.use_context("panel_kinds", nil)
+	local mine = true
+	if claims then
+		local owner = claims:peek()[props.key]
+		mine = owner == nil or owner == props.id
+		if owner == nil then
+			claims:set_key(props.key, props.id)
+			ui.on_cleanup(function()
+				if claims:peek()[props.key] == props.id then
+					claims:set_key(props.key, nil)
+				end
+			end)
+		end
+	end
+	if passed and mine then
+		local seen = passed:peek().n
+		ui.effect(function()
+			local now = passed:get()
+			if now.n ~= seen then
+				seen = now.n
+				if now.key == props.key then
+					ui.after(0, props.on_click)
+				end
+			end
+		end)
+	end
 	return M.Row {
 		id = props.id,
 		class = "panel-home-choice",
 		icon = props.icon,
 		label = props.label,
 		on_click = props.on_click,
-		trail = Kbd { text = props.key, size = "md", tone = "quiet" },
+		trail = ui.row {
+			shrink = 0,
+			gap = "$space.2",
+			items = "center",
+			ui.show(function(): boolean
+				return kinds ~= nil and props.kind ~= nil and kinds:get()[props.kind] == true
+			end, ui.text { locale.t("panel.home.open_now"), text_size = "$font.size.sm", color = "$text.tertiary" }),
+			if mine then Kbd { text = props.key, size = "md", tone = "quiet" } else nil,
+		},
 	}
-end
+end)
 
 function M.Heading(props: { label: string | Message | () -> string, trail: Node? }): Node
 	return ui.row {
