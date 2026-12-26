@@ -7,8 +7,9 @@ local about=ui.shared("about",{} :: any)
 local auto=Prefs.persist("release_notes.show_after_updates",true)
 local seen=Prefs.persist("release_notes.seen",{} :: any)
 local fm=require("../ui/fork_motion")
+local version=require("../version")
 local M={open=ui.state("fork.release_notes.open",false),selected=ui.state("fork.release_notes.selected",1)}
-local function digest(r: any): string return r.digest .. ":workbench-1.1.0" end
+local function digest(r: any): string return r.digest .. ":" .. version.name end
 local function current(): number
     local version=about:get().engine_version
     for i,r in catalog.releases do if r.version==version then return i end end
@@ -58,7 +59,7 @@ M.View=ui.component(function(): Node
                 local changes={"### Linux fork"};for _,s in r.fork_changes do table.insert(changes,`- {s}`) end
                 if #r.fork_changes==0 then table.insert(changes,"No additional fork changes in this release.") end
                 return ui.column {w_full=true,gap="$space.2",
-                    ui.text {`Zeron {r.version}`,weight="$font.weight.semibold"},
+                    ui.text {if index==current() then `Zeron {version.name} · based on {r.version}` else `Zeron {r.version}`,weight="$font.weight.semibold"},
                     ui.scroll {id="fork-release-notes",w_full=true,h=400,selectable=true,
                         ui.column {w_full=true,gap="$space.4",
                             if index==current() then Markdown {text="### Workbench plugins\n- Original Linux layout, folder navigation and advanced workspace search.\n- Full Git menus, selection, syntax highlighting and commit drafts.\n- Services in the left tools panel, shared databases, worktree settings, what each service starts after, and an optional shell terminal dock.\n- The project's sandbox: its devcontainer, build progress and log.\n- The project's Windows VM: its screen, health, ports and commands.\n- Project settings on a page of their own (Settings → Projects, a project): its sandbox, Windows VM and worktree settings.\n- Lists and panels move as Zeron's own: a staged file slides to Staged, rows fade in and out, notices and the terminal dock open and close.\n\nThese changes are provided by five independent fork plugins."} else nil,
