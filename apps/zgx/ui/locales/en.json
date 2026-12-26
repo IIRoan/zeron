@@ -3728,9 +3728,9 @@
     "dock": {
       "label": "Terminals",
       "new": "New terminal",
-      "hide": "Hide the dock",
-      "maximise": "Maximise the dock",
-      "restore": "Restore the dock",
+      "hide": "Hide terminals",
+      "maximise": "Maximise terminals",
+      "restore": "Restore terminals",
       "empty": "No terminal open",
       "resize": "Resize the dock"
     }

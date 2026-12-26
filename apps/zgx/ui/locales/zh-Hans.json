@@ -3728,9 +3728,9 @@
     "dock": {
       "label": "终端",
       "new": "新建终端",
-      "hide": "隐藏终端栏",
-      "maximise": "最大化终端栏",
-      "restore": "还原终端栏",
+      "hide": "隐藏终端",
+      "maximise": "最大化终端",
+      "restore": "还原终端",
       "empty": "没有打开的终端",
       "resize": "调整终端栏大小"
     }
