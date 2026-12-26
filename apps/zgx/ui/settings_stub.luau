@@ -91,7 +91,7 @@ local invitations = {
 }
 local engine: { [string]: any } = {
 	GetCommitCredit = { enabled = false, cloud = false },
-	GetWorktreeSettings = {
+	GetWorktreeLocationSettings = {
 		settings = { useCustomDirectory = false },
 		defaultDirectory = "~/.zeron/worktrees",
 		effectiveDirectory = "~/.zeron/worktrees",
