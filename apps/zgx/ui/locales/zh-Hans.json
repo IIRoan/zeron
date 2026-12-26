@@ -4526,7 +4526,7 @@
     "merge_push": "随后推送 {base}",
     "afterwards": "之后",
     "after_remove": "归档其对话并移除工作树",
-    "after_remove_hint": "分支也会删除：{base} 已包含所有提交。",
+    "after_remove_hint": "分支也会删除，因为所有提交均已合并。",
     "after_keep": "全部保留",
     "merge_do": "合并",
     "merged": "{name} 已合并到 {base}",

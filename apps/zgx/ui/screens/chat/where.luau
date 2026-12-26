@@ -260,6 +260,11 @@ function M.bind(c: Choices)
 			device_was = d
 			return
 		end
+		-- (Before the projects are in, none is "not there": the one chosen
+		-- last time stays until they are.)
+		if #sessions.projects:get() == 0 then
+			return
+		end
 		device_was = d
 		local chosen = c.project:peek()
 		local here = on_device(d)

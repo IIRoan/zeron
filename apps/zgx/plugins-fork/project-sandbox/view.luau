@@ -157,7 +157,7 @@ return function(zeron: any, Model: any)
 				Chrome.Meta {
 					function()
 						if not m.building() then
-							return `One container for all of {m.context.name}`
+							return if sandbox() then `One container for all of {m.context.name}` else m.context.name
 						end
 						local b = build()
 						return (string.gsub(Model.last_step(b and b.log) or "Starting…", "^▸ ", ""))

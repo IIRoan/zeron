@@ -430,7 +430,11 @@ return function(props: { width: () -> number }): Node
 				rail.run("git")
 			end,
 			ds.Icon { name = "git-branch", size = 16 },
-			ui.text {
+			ui.show(function(): boolean
+				-- (Narrower, its glyph and the tooltip: the title comes first.)
+				local w = props.width()
+				return w <= 0 or w >= 440
+			end, ui.text {
 				function(): string
 					return head:get().branch or ""
 				end,
@@ -441,7 +445,7 @@ return function(props: { width: () -> number }): Node
 				end,
 				text_size = "$font.size.sm",
 				font = "$font.mono",
-			},
+			}),
 		}
 	end)
 	local agent_chip = shows(function(): boolean

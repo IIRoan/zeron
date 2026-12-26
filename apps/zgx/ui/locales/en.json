@@ -4526,7 +4526,7 @@
     "merge_push": "Push {base} afterwards",
     "afterwards": "Afterwards",
     "after_remove": "Archive its chats and remove the worktree",
-    "after_remove_hint": "Its branch goes too: {base} has every commit.",
+    "after_remove_hint": "Its branch goes too, since every commit is merged.",
     "after_keep": "Keep everything",
     "merge_do": "Merge",
     "merged": "{name} is merged into {base}",

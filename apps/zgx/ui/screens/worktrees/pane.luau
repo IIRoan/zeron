@@ -181,7 +181,7 @@ local function clean_dialog(): Node
 		ui.text { t("clean_body"), wrap = true, w_full = true, text_size = "$font.size.md", line_height = "$font.line.md", color = "$text.secondary" },
 		ui.column {
 			w_full = true,
-			gap = "$space.1",
+			gap = "$space.2",
 			ui.each(ui.computed(rows), function(row: Row): Node
 				local safe = row.missing or (row.changes == 0 and row.conflicts == 0 and row.error == nil)
 				return ui.row {
