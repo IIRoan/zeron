@@ -67,10 +67,10 @@ end
 
 -- What each tool does, by the rail and by its key.
 local runs: { [string]: (chat: any) -> () } = {}
-local function plugin_tab(plugin: string, kind: string, title: string): (chat: any) -> ()
+local function plugin_tab(plugin: string, kind: string, title: string, icon: string): (chat: any) -> ()
 	return function(chat: any)
 		if chat and enabled(plugin) then
-			panel().open_plugin_tab(chat, { plugin = plugin, kind = kind, title = title, data = { session = chat.id, project = chat.project } })
+			panel().open_plugin_tab(chat, { plugin = plugin, kind = kind, title = title, icon = icon, data = { session = chat.id, project = chat.project } })
 		end
 	end
 end
@@ -81,7 +81,7 @@ end
 function runs.find()
 	search.show()
 end
-runs.git = plugin_tab("zeron-git", "git-changes", "Source control")
+runs.git = plugin_tab("zeron-git", "git-changes", "Source control", "git-branch")
 function runs.browser(chat: any)
 	if chat then
 		panel().open_url(chat, nil)
@@ -89,14 +89,14 @@ function runs.browser(chat: any)
 end
 function runs.services(chat: any)
 	if chat then
-		plugin_tab("project-services", "services", "Services")(chat)
+		plugin_tab("project-services", "services", "Services", "widget")(chat)
 	elseif enabled("project-services") then
 		-- (With no chat, the services running anywhere.)
 		route.plugin_page("project-services", "running-services")
 	end
 end
-runs.sandbox = plugin_tab("project-sandbox", "sandbox", "Sandbox")
-runs.vm = plugin_tab("windows-vm", "windows-vm", "Windows VM")
+runs.sandbox = plugin_tab("project-sandbox", "sandbox", "Sandbox", "shield-check")
+runs.vm = plugin_tab("windows-vm", "windows-vm", "Windows VM", "monitor")
 function runs.terminal()
 	fork_layout.toggle_terminal()
 end

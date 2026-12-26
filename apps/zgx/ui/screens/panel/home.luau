@@ -1115,12 +1115,12 @@ M.Page = ui.component(function(props: Props): Node
 	local kinds = ui.computed(function(): { [string]: boolean }
 		return if props.open_now then props.open_now() else {}
 	end)
-	-- Each letter is one row's: the first to ask for it, Zeron's own before any plugin's.
-	local claims = ui.state(`panel_home_letters.{props.key}`, {} :: { [string]: string })
+	-- Zeron's own letters: a plugin's row that asks for one of them goes without.
 	local own: { [string]: string } = {}
 	for _, c in choices do
 		own[c.key] = c.id
 	end
+	local claims = ui.state(`panel_home_letters.{props.key}`, own)
 	claims:set(own)
 	local letters: { [string]: () -> () } = {}
 	local rows: { Node } = {}

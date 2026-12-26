@@ -70,15 +70,16 @@ function M.moved()
 	claimed = false
 end
 
+-- Its content has the focus already (a tab clicked in its strip).
+function M.set(name: Name)
+	M.taken:set(name)
+end
 function M.take(name: Name)
-	local level = levels[name]
-	if not level then
-		return
-	end
 	M.taken:set(name)
 	-- (A level just shown has its content by the next frame.)
 	ui.after(0, function()
-		if M.taken:peek() == name and levels[name] == level and level.shown() then
+		local level = levels[name]
+		if level and M.taken:peek() == name and level.shown() then
 			level.focus()
 		end
 	end)

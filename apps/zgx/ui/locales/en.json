@@ -127,6 +127,7 @@
     "working": {
       "label": "Working",
       "sending": "Sending…",
+      "words": {},
       "waiting": "Waiting for you",
       "stop": "to stop"
     },
@@ -484,8 +485,8 @@
       "done": "Done",
       "working": "Working",
       "asleep": "Asleep",
-      "archive_working": "Stop it first: its agent is still working",
-      "needs_you": "Needs you"
+      "needs_you": "Needs you",
+      "archive_working": "Stop it first: its agent is still working"
     },
     "git": {
       "pull_request": "Pull request",
@@ -1192,6 +1193,23 @@
       "failed": "Failed",
       "stopped": "Stopped"
     },
+    "tab_strip": {
+      "actions": "Tab actions",
+      "close": "Close tab",
+      "more": "{n} more",
+      "more_label": "All tabs",
+      "filter": "Filter tabs",
+      "none": "No tabs match",
+      "hidden": "Not shown",
+      "shown": "Shown",
+      "closed": "Recently closed",
+      "dot": {
+        "unsaved": "Unsaved changes",
+        "failed": "Failed",
+        "running": "Running",
+        "waiting": "Needs you"
+      }
+    },
     "turn": {
       "files": "{n, plural, one {1 file} other {# files}}",
       "changed": "{n, plural, one {1 file changed} other {# files changed}}, {added} added, {removed} removed",
@@ -1220,23 +1238,6 @@
       "name": "Name",
       "search": "Search worktrees…",
       "main": "Main checkout"
-    },
-    "tab_strip": {
-      "dot": {
-        "waiting": "Needs you",
-        "running": "Running",
-        "failed": "Failed",
-        "unsaved": "Unsaved changes"
-      },
-      "none": "No tabs match",
-      "shown": "Shown",
-      "closed": "Recently closed",
-      "more_label": "All tabs",
-      "close": "Close tab",
-      "more": "{n} more",
-      "actions": "Tab actions",
-      "hidden": "Not shown",
-      "filter": "Filter tabs"
     }
   },
   "settings": {
@@ -2915,8 +2916,8 @@
       "show_details": "Show session details",
       "panel": "Panel",
       "panel_tooltip": "Panel  {key}",
-      "list": "Chat list",
-      "search": "Search or run a command"
+      "search": "Search or run a command",
+      "list": "Chat list"
     },
     "page": {
       "plugin": "Plugin",
@@ -2950,19 +2951,19 @@
         "shell_reload_interface": "Reload interface",
         "shell_dictate": "Hold to dictate",
         "shell_focus_composer": "Focus composer",
-        "shell_next_level": "Focus page, panel or dock",
-        "shell_reopen_tab": "Reopen closed tab",
-        "shell_source_control": "Source control",
         "shell_find_in_files": "Find in Files",
-        "last_tab": "Last tab",
-        "shell_split_right": "Split right",
-        "shell_previous_level": "Focus page, panel or dock, backwards",
+        "shell_source_control": "Source control",
         "shell_services": "Project services",
+        "last_tab": "Last tab",
         "shell_new_tab": "New tab",
-        "shell_previous_chat": "Previous chat in the list",
-        "shell_previous_side": "Previous side of a split",
+        "shell_reopen_tab": "Reopen closed tab",
+        "shell_split_right": "Split right",
         "shell_next_side": "Next side of a split",
-        "shell_next_chat": "Next chat in the list"
+        "shell_previous_side": "Previous side of a split",
+        "shell_next_level": "Focus page, panel or dock",
+        "shell_previous_level": "Focus page, panel or dock, backwards",
+        "shell_next_chat": "Next chat in the list",
+        "shell_previous_chat": "Previous chat in the list"
       },
       "group": {
         "sessions": "Sessions",
@@ -3138,50 +3139,61 @@
       "stop_delegated": "Stop subagents",
       "stop_delegated_failed": "Couldn't stop the subagents"
     },
-    "rail": {
-      "source_control": "Source control",
-      "vm": "Windows VM",
-      "needs": {
-        "checkout": "open a chat to use its checkout",
-        "vm": "open a chat to see its project's Windows machine",
-        "search": "open a chat to search its checkout",
-        "browse": "open a chat to browse beside it",
-        "sandbox": "open a chat to see its project's sandbox"
-      },
-      "browser": "Browser",
-      "review": "PR Review",
-      "explorer": "Explorer",
-      "find": "Find in Files",
-      "services": "Project services",
-      "sandbox": "Sandbox",
-      "terminal": "Shell terminal",
-      "label": "Tools"
-    },
     "chat_notice": {
-      "request": "{title} needs you",
       "done": "{title} finished",
+      "request": "{title} needs you",
       "attention": "{title} failed"
     },
-    "tabs": {
-      "new_chat": "New chat",
-      "split_right": "Split right",
-      "split": "{n} chats side by side",
-      "show_in_list": "Show in chat list",
-      "label": "Open chats",
-      "unpin": "Unpin tab",
-      "keep": "Keep open",
-      "pin": "Pin tab",
-      "pick": "Pick a chat to put on the right…"
+    "rail": {
+      "label": "Tools",
+      "explorer": "Explorer",
+      "find": "Find in Files",
+      "source_control": "Source control",
+      "review": "PR Review",
+      "browser": "Browser",
+      "services": "Project services",
+      "sandbox": "Sandbox",
+      "vm": "Windows VM",
+      "terminal": "Shell terminal",
+      "needs": {
+        "checkout": "open a chat to use its checkout",
+        "search": "open a chat to search its checkout",
+        "browse": "open a chat to browse beside it",
+        "sandbox": "open a chat to see its project's sandbox",
+        "vm": "open a chat to see its project's Windows machine"
+      }
     },
     "header": {
-      "model_tip": "Choose model",
-      "worktree_tip": "Runs in its own worktree: {path}",
-      "page_more": "Page actions",
-      "branch_tip": "Open Source control on this branch",
-      "worktree": "Worktree",
-      "more": "Chat actions",
       "project": "Project: {name}",
+      "worktree": "Worktree",
+      "worktree_tip": "Runs in its own worktree: {path}",
+      "branch_tip": "Open Source control on this branch",
+      "model_tip": "Choose model",
+      "more": "Chat actions",
+      "page_more": "Page actions",
       "checkout": "Checkout {name}"
+    },
+    "tabs": {
+      "label": "Open chats",
+      "keep": "Keep open",
+      "pin": "Pin tab",
+      "unpin": "Unpin tab",
+      "split_right": "Split right",
+      "show_in_list": "Show in chat list",
+      "new_chat": "New chat",
+      "split": "{n} chats side by side",
+      "pick": "Pick a chat to put on the right…"
+    },
+    "split": {
+      "grip": "Drag to move this side, or onto the tabs to give it its own",
+      "more": "Chat actions",
+      "close": "Close this side",
+      "drop": {
+        "left": "Split left · {title}",
+        "right": "Split right · {title}",
+        "top": "Split above · {title}",
+        "bottom": "Split below · {title}"
+      }
     }
   },
   "onboarding": {
@@ -3596,19 +3608,20 @@
       "close_left": "Close tabs to the left",
       "close_right": "Close tabs to the right",
       "unsaved": "Unsaved changes",
-      "name": "Name",
-      "rename_save": "Rename",
       "reopen": "Reopen closed tab",
-      "restart": "Restart",
-      "to_panel": "Move to the panel",
       "rename": "Rename tab",
-      "to_dock": "Move to the dock"
+      "name": "Name",
+      "to_dock": "Move to the dock",
+      "to_panel": "Move to the panel",
+      "restart": "Restart",
+      "rename_save": "Rename"
     },
     "strip": {
       "label": "Panel tabs",
       "new_tab": "New tab",
       "expand": "Expand panel",
-      "collapse": "Collapse panel"
+      "collapse": "Collapse panel",
+      "owner": "This panel is {title}’s"
     },
     "empty": {
       "browser": "Browser",
@@ -3824,13 +3837,13 @@
       "open_now": "Open"
     },
     "dock": {
+      "label": "Terminals",
       "new": "New terminal",
-      "restore": "Restore the dock",
-      "maximise": "Maximise the dock",
-      "resize": "Resize the dock",
-      "hide": "Hide the dock",
+      "hide": "Hide terminals",
+      "maximise": "Maximise terminals",
+      "restore": "Restore terminals",
       "empty": "No terminal open",
-      "label": "Terminals"
+      "resize": "Resize the dock"
     }
   },
   "files": {

@@ -16,6 +16,7 @@ function M.setup()
 		zeron = {
 			space = { hair = 2, tight = 6, snug = 10 },
 			dropdown = { chip = { ink = "{text.secondary}", ink_hover = "{text.primary}", detail = "{text.tertiary}" } },
+			split = { ring = "alpha({accent}, 0.45)" },
 			inset = {
 				gap = 4,
 				radius = "{radius.xl}",

@@ -127,6 +127,7 @@
     "working": {
       "label": "运行中",
       "sending": "正在发送…",
+      "words": {},
       "waiting": "等待你回应",
       "stop": "停止"
     },
@@ -484,8 +485,8 @@
       "done": "已完成",
       "working": "进行中",
       "asleep": "已休眠",
-      "archive_working": "请先停止：其代理仍在运行",
-      "needs_you": "需要你处理"
+      "needs_you": "需要你处理",
+      "archive_working": "请先停止：其代理仍在运行"
     },
     "git": {
       "pull_request": "拉取请求",
@@ -1192,6 +1193,23 @@
       "failed": "失败",
       "stopped": "已停止"
     },
+    "tab_strip": {
+      "actions": "标签页操作",
+      "close": "关闭标签页",
+      "more": "另外 {n} 个",
+      "more_label": "所有标签页",
+      "filter": "筛选标签页",
+      "none": "没有匹配的标签页",
+      "hidden": "未显示",
+      "shown": "已显示",
+      "closed": "最近关闭",
+      "dot": {
+        "unsaved": "未保存的更改",
+        "failed": "失败",
+        "running": "运行中",
+        "waiting": "需要你处理"
+      }
+    },
     "turn": {
       "files": "{n, plural, other {# 个文件}}",
       "changed": "{n, plural, other {更改了 # 个文件}}，新增 {added} 行，删除 {removed} 行",
@@ -1220,23 +1238,6 @@
       "name": "名称",
       "search": "搜索工作树…",
       "main": "主检出"
-    },
-    "tab_strip": {
-      "dot": {
-        "waiting": "需要你处理",
-        "running": "运行中",
-        "failed": "失败",
-        "unsaved": "未保存的更改"
-      },
-      "none": "没有匹配的标签页",
-      "shown": "已显示",
-      "closed": "最近关闭",
-      "more_label": "所有标签页",
-      "close": "关闭标签页",
-      "more": "另外 {n} 个",
-      "actions": "标签页操作",
-      "hidden": "未显示",
-      "filter": "筛选标签页"
     }
   },
   "settings": {
@@ -2915,8 +2916,8 @@
       "show_details": "显示会话详情",
       "panel": "面板",
       "panel_tooltip": "面板  {key}",
-      "list": "对话列表",
-      "search": "搜索或运行命令"
+      "search": "搜索或运行命令",
+      "list": "对话列表"
     },
     "page": {
       "plugin": "插件",
@@ -2950,19 +2951,19 @@
         "shell_reload_interface": "重新加载界面",
         "shell_dictate": "按住听写",
         "shell_focus_composer": "聚焦输入框",
-        "shell_next_level": "切换焦点：页面、面板或终端栏",
-        "shell_reopen_tab": "重新打开已关闭的标签页",
-        "shell_source_control": "源代码管理",
         "shell_find_in_files": "在文件中查找",
-        "last_tab": "最后一个标签页",
-        "shell_split_right": "向右拆分",
-        "shell_previous_level": "反向切换焦点：页面、面板或终端栏",
+        "shell_source_control": "源代码管理",
         "shell_services": "项目服务",
+        "last_tab": "最后一个标签页",
         "shell_new_tab": "新建标签页",
-        "shell_previous_chat": "列表中的上一个对话",
-        "shell_previous_side": "上一个拆分窗格",
+        "shell_reopen_tab": "重新打开已关闭的标签页",
+        "shell_split_right": "向右拆分",
         "shell_next_side": "下一个拆分窗格",
-        "shell_next_chat": "列表中的下一个对话"
+        "shell_previous_side": "上一个拆分窗格",
+        "shell_next_level": "切换焦点：页面、面板或终端栏",
+        "shell_previous_level": "反向切换焦点：页面、面板或终端栏",
+        "shell_next_chat": "列表中的下一个对话",
+        "shell_previous_chat": "列表中的上一个对话"
       },
       "group": {
         "sessions": "会话",
@@ -3138,50 +3139,61 @@
       "stop_delegated": "停止子代理",
       "stop_delegated_failed": "无法停止子代理"
     },
-    "rail": {
-      "source_control": "源代码管理",
-      "vm": "Windows 虚拟机",
-      "needs": {
-        "checkout": "打开一个对话以使用其检出目录",
-        "vm": "打开一个对话以查看其项目的 Windows 虚拟机",
-        "search": "打开一个对话以搜索其检出目录",
-        "browse": "打开一个对话以在旁边浏览",
-        "sandbox": "打开一个对话以查看其项目的沙盒"
-      },
-      "browser": "浏览器",
-      "review": "PR 审查",
-      "explorer": "资源管理器",
-      "find": "在文件中查找",
-      "services": "项目服务",
-      "sandbox": "沙盒",
-      "terminal": "Shell 终端",
-      "label": "工具"
-    },
     "chat_notice": {
-      "request": "{title}需要你处理",
       "done": "{title}已完成",
+      "request": "{title}需要你处理",
       "attention": "{title}失败了"
     },
-    "tabs": {
-      "new_chat": "新建对话",
-      "split_right": "向右拆分",
-      "split": "{n} 个并排对话",
-      "show_in_list": "在对话列表中显示",
-      "label": "打开的对话",
-      "unpin": "取消固定标签页",
-      "keep": "保持打开",
-      "pin": "固定标签页",
-      "pick": "选择要放在右侧的对话…"
+    "rail": {
+      "label": "工具",
+      "explorer": "资源管理器",
+      "find": "在文件中查找",
+      "source_control": "源代码管理",
+      "review": "PR 审查",
+      "browser": "浏览器",
+      "services": "项目服务",
+      "sandbox": "沙盒",
+      "vm": "Windows 虚拟机",
+      "terminal": "Shell 终端",
+      "needs": {
+        "checkout": "打开一个对话以使用其检出目录",
+        "search": "打开一个对话以搜索其检出目录",
+        "browse": "打开一个对话以在旁边浏览",
+        "sandbox": "打开一个对话以查看其项目的沙盒",
+        "vm": "打开一个对话以查看其项目的 Windows 虚拟机"
+      }
     },
     "header": {
-      "model_tip": "选择模型",
-      "worktree_tip": "在自己的工作树中运行：{path}",
-      "page_more": "页面操作",
-      "branch_tip": "在此分支上打开源代码管理",
-      "worktree": "工作树",
-      "more": "对话操作",
       "project": "项目：{name}",
+      "worktree": "工作树",
+      "worktree_tip": "在自己的工作树中运行：{path}",
+      "branch_tip": "在此分支上打开源代码管理",
+      "model_tip": "选择模型",
+      "more": "对话操作",
+      "page_more": "页面操作",
       "checkout": "检出 {name}"
+    },
+    "tabs": {
+      "label": "打开的对话",
+      "keep": "保持打开",
+      "pin": "固定标签页",
+      "unpin": "取消固定标签页",
+      "split_right": "向右拆分",
+      "show_in_list": "在对话列表中显示",
+      "new_chat": "新建对话",
+      "split": "{n} 个并排对话",
+      "pick": "选择要放在右侧的对话…"
+    },
+    "split": {
+      "grip": "拖动可移动此窗格，拖到标签栏可使其成为独立标签页",
+      "more": "对话操作",
+      "close": "关闭此窗格",
+      "drop": {
+        "left": "向左拆分 · {title}",
+        "right": "向右拆分 · {title}",
+        "top": "向上拆分 · {title}",
+        "bottom": "向下拆分 · {title}"
+      }
     }
   },
   "onboarding": {
@@ -3596,19 +3608,20 @@
       "close_left": "关闭左侧标签页",
       "close_right": "关闭右侧标签页",
       "unsaved": "未保存的更改",
-      "name": "名称",
-      "rename_save": "重命名",
       "reopen": "重新打开已关闭的标签页",
-      "restart": "重新启动",
-      "to_panel": "移到面板",
       "rename": "重命名标签页",
-      "to_dock": "移到终端栏"
+      "name": "名称",
+      "to_dock": "移到终端栏",
+      "to_panel": "移到面板",
+      "restart": "重新启动",
+      "rename_save": "重命名"
     },
     "strip": {
       "label": "面板标签页",
       "new_tab": "新建标签页",
       "expand": "展开面板",
-      "collapse": "收起面板"
+      "collapse": "收起面板",
+      "owner": "此面板属于“{title}”"
     },
     "empty": {
       "browser": "浏览器",
@@ -3824,13 +3837,13 @@
       "open_now": "已打开"
     },
     "dock": {
+      "label": "终端",
       "new": "新建终端",
-      "restore": "还原终端栏",
-      "maximise": "最大化终端栏",
-      "resize": "调整终端栏大小",
-      "hide": "隐藏终端栏",
+      "hide": "隐藏终端",
+      "maximise": "最大化终端",
+      "restore": "还原终端",
       "empty": "没有打开的终端",
-      "label": "终端"
+      "resize": "调整终端栏大小"
     }
   },
   "files": {

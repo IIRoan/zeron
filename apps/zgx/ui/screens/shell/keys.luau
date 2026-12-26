@@ -40,9 +40,9 @@ M.LIST = {
 	{ id = "shell.split_right", title = "Split right", key = "cmd+\\", group = "Tabs", menu = "View" },
 	{ id = "shell.next_side", title = "Next side of a split", key = "cmd+alt+arrowright", group = "Tabs", menu = "Go" },
 	{ id = "shell.previous_side", title = "Previous side of a split", key = "cmd+alt+arrowleft", group = "Tabs", menu = "Go" },
-	-- (F6 and ⇧F6 too, which a menu can't have: the shell's own keys.)
-	{ id = "shell.next_level", title = "Focus page, panel or dock", key = "", group = "Go", menu = "Go" },
-	{ id = "shell.previous_level", title = "Focus page, panel or dock, backwards", key = "", group = "Go", menu = "Go" },
+	-- (F6 and ⇧F6 too, which a menu can't have: the shell's own, outside a terminal.)
+	{ id = "shell.next_level", title = "Focus page, panel or dock", key = "cmd+`", group = "Go", menu = "Go", reserved = true },
+	{ id = "shell.previous_level", title = "Focus page, panel or dock, backwards", key = "cmd+shift+`", group = "Go", menu = "Go", reserved = true },
 	{ id = "shell.next_chat", title = "Next chat in the list", key = "cmd+alt+arrowdown", group = "Go", menu = "Go" },
 	{ id = "shell.previous_chat", title = "Previous chat in the list", key = "cmd+alt+arrowup", group = "Go", menu = "Go" },
 } :: { Key }

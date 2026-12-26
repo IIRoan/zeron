@@ -107,6 +107,8 @@ export type Props = {
 		drop: (payload: any, id: string) -> (),
 		spring: (payload: any, id: string) -> boolean,
 	}?,
+	-- And on the strip beside them: a tab of its own.
+	adopt: { takes: (payload: any) -> boolean, drop: (payload: any) -> () }?,
 	extra: ((id: string) -> { [string]: any })?,
 	closed: (() -> { Closed })?,
 	-- Opens the nth of `closed`.
@@ -223,6 +225,10 @@ local function more_menu(props: Props, open: State<boolean>, anchor: any, hidden
 			local query = ui.use_state("")
 			local at = ui.use_state(1)
 			type Row = { id: string?, n: number?, title: string, detail: string, heading: string? }
+			-- (All a row shows: one that changes is made again.)
+			local function row_key(r: Row): string
+				return `{r.id or ""}\0{r.n or 0}\0{r.heading or ""}\0{r.title}\0{r.detail}`
+			end
 			local rows = ui.computed(function(): { Row }
 				local q = string.lower(query:get())
 				local out: { Row } = {}
@@ -303,12 +309,11 @@ local function more_menu(props: Props, open: State<boolean>, anchor: any, hidden
 					ui.column {
 						w_full = true,
 						p = "$space.1",
-						ui.each(rows, function(_r: Row, i: State<number>, r: State<Row>): Node
-							local now = r:peek()
+						ui.each(rows, function(now: Row): Node
 							local id = now.id
 							return ui.column {
 								w_full = true,
-								if now.heading then Menu.Heading { locale.s(now.heading), first = i:peek() == 1 } else nil,
+								if now.heading then Menu.Heading { locale.s(now.heading) } else nil,
 								Menu.Row {
 									class = "tab-more-row",
 									label = now.title,
@@ -316,10 +321,11 @@ local function more_menu(props: Props, open: State<boolean>, anchor: any, hidden
 										then ui.row { min_w = SLOT, h = SLOT, shrink = 0, items = "center", justify = "center", props.lead(id) }
 										else ui.div { w = SLOT, h = SLOT, shrink = 0, color = "$text.tertiary", Icon { name = "history", size = 16 } },
 									lit = function(): boolean
-										return at:get() == i:get()
+										local r = rows:get()[at:get()]
+										return r ~= nil and row_key(r) == row_key(now)
 									end,
 									on_click = function()
-										choose(r:peek())
+										choose(now)
 									end,
 									trail = {
 										ui.text { now.detail, literal = true, shrink = 0, max_w = 120, truncate = true, text_size = "$font.size.sm", color = "$text.tertiary" },
@@ -327,9 +333,7 @@ local function more_menu(props: Props, open: State<boolean>, anchor: any, hidden
 								},
 							}
 						end, {
-							key = function(r: Row): string
-								return `{r.id or ""}\0{r.n or 0}\0{r.heading or ""}\0{r.title}\0{r.detail}`
-							end,
+							key = row_key,
 							w_full = true,
 						}),
 						ui.show(function(): boolean
@@ -636,7 +640,7 @@ M.Bar = ui.component(function(props: Props): Node
 				mounted:set(mounted:peek() + 1)
 				local now = if props.scope then props.scope() else ""
 				if settled and now == scope and not motion.reduced_now() then
-					anime.animate(el, { y = { 6, 0 }, opacity = { 0, 1 }, duration = 220, ease = "out(3)" })
+					anime.animate(el, { y = { 6, 0 }, duration = 220, ease = "out(3)" })
 				end
 				scope = now
 			end,
@@ -645,8 +649,7 @@ M.Bar = ui.component(function(props: Props): Node
 				return props.title(id)
 			end,
 			selected = active,
-			grow = 1,
-			min_w = 0,
+			w_full = true,
 			h = M.H,
 			px = function(): number
 				return if pinned() then ui.raw((model.PINNED - SLOT) / 2, "its lead in the middle") else PAD
@@ -851,7 +854,6 @@ M.Bar = ui.component(function(props: Props): Node
 		return ContextMenu {
 			label = locale.t("ds.tab_strip.actions"),
 			ring = "$radius.md",
-			direction = "row",
 			shrink = function(): number
 				return if active() or pinned() then 0 else 1
 			end,
@@ -883,6 +885,7 @@ M.Bar = ui.component(function(props: Props): Node
 		}
 	end
 
+	local adopting = ui.use_state(false)
 	local more_open = ui.use_state(false)
 	local function hidden(): { string }
 		return model.by_urgency(fitted:get().hidden, function(id: string): number
@@ -944,8 +947,14 @@ M.Bar = ui.component(function(props: Props): Node
 		h_full = true,
 		items = "center",
 		window_drag = true,
-		drop_when = carried,
-		on_drag_over = function(_payload: any, e: any)
+		drop_when = function(payload: any): boolean
+			return carried(payload) or (props.adopt ~= nil and props.adopt.takes(payload))
+		end,
+		on_drag_over = function(payload: any, e: any)
+			if not carried(payload) then
+				adopting:set(true)
+				return
+			end
 			track(e)
 			if phase:peek() == "away" then
 				set_phase("lifted")
@@ -953,11 +962,17 @@ M.Bar = ui.component(function(props: Props): Node
 			place()
 		end,
 		on_drag_leave = function()
+			adopting:set(false)
 			if phase:peek() == "lifted" then
 				set_phase("away")
 			end
 		end,
 		on_drop = function(payload: any, e: any)
+			adopting:set(false)
+			if props.adopt and not carried(payload) then
+				props.adopt.drop(payload)
+				return
+			end
 			local id = held:peek()
 			if not id or not carried(payload) then
 				return
@@ -992,6 +1007,7 @@ M.Bar = ui.component(function(props: Props): Node
 				display = "contents",
 				animate = motion.tab_slide(),
 			}),
+			ui.show(adopting, ui.div { w = 2, h = 20, shrink = 0, rounded = "$radius.full", bg = "$accent", pointer_events = "none" }),
 			more,
 			props.tail,
 			ui.div {

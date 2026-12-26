@@ -248,6 +248,31 @@ struct TerminalsInner {
 
 const REMEMBERED_TERMINAL_CHATS: usize = 4096;
 
+/// A process's command line, its program by name alone, cut to a tab's length.
+#[cfg(target_os = "linux")]
+fn command_line(pid: i32) -> Option<String> {
+    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let raw = String::from_utf8_lossy(&raw);
+    let mut words = raw.split('\0').filter(|w| !w.is_empty());
+    let program = words.next()?;
+    let mut line = program.rsplit('/').next().unwrap_or(program).to_string();
+    for word in words {
+        line.push(' ');
+        line.push_str(word);
+    }
+    let line: String = line
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(80)
+        .collect();
+    (!line.trim().is_empty()).then(|| line.trim().to_string())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn command_line(_pid: i32) -> Option<String> {
+    None
+}
+
 impl TerminalsInner {
     fn publish_activity(&self) {
         let mut chats = std::collections::BTreeMap::<String, TerminalActivity>::new();
@@ -930,21 +955,23 @@ impl Terminals {
             return Ok(TerminalStatus {
                 busy: false,
                 exited: true,
+                command: None,
             });
         }
         #[cfg(unix)]
-        let busy = match (
+        let leader = match (
             live.master.as_ref().and_then(|m| m.process_group_leader()),
             live.shell_pid,
         ) {
-            (Some(leader), Some(shell)) => leader > 0 && leader as u32 != shell,
-            _ => false,
+            (Some(leader), Some(shell)) if leader > 0 && leader as u32 != shell => Some(leader),
+            _ => None,
         };
         #[cfg(not(unix))]
-        let busy = false;
+        let leader: Option<i32> = None;
         Ok(TerminalStatus {
-            busy,
+            busy: leader.is_some(),
             exited: false,
+            command: leader.and_then(command_line),
         })
     }
 
@@ -1773,9 +1800,12 @@ mod initial_command_tests {
         assert!(wait_for(false).await, "an idle shell isn't busy");
         terminals.write(&session.id, "sleep 30\n").unwrap();
         assert!(wait_for(true).await, "a program in the foreground is");
+        #[cfg(target_os = "linux")]
+        assert_eq!(terminals.status(&session.id).unwrap().command.as_deref(), Some("sleep 30"));
         terminals.write(&session.id, "\u{3}").unwrap();
         assert!(wait_for(false).await, "and isn't once it's interrupted");
-        assert!(!terminals.status(&session.id).unwrap().exited);
+        let idle = terminals.status(&session.id).unwrap();
+        assert!(!idle.exited && idle.command.is_none());
         terminals.close(&session.id).unwrap();
         assert!(terminals.status(&session.id).is_err());
     }
