@@ -7,7 +7,8 @@ local M = {}
 M.rail = false
 
 M.collapsed = ui.persist("shell_collapsed", false)
-M.panels = ui.state("shell_panel_open", {} :: { [string]: boolean })
+-- (Kept too, with the panel's tabs: screens/panel/state.)
+M.panels = ui.persist("shell_panel_open", {} :: { [string]: boolean })
 M.expanded_panels = ui.state("shell_panel_expanded", {} :: { [string]: boolean })
 local function owner(c: any): string?
 	if c.name == "plugin" and c.plugin and c.page then
@@ -81,6 +82,8 @@ end
 M.sidebar_shown = ui.state("shell_sidebar_shown", 0)
 M.seam_reset = ui.state("shell_seam_reset", 0)
 M.palette = ui.state("shell_palette_open", false)
+-- The palette open to pick the chat a split takes at its right.
+M.palette_split = ui.state("shell_palette_split", false)
 M.add_project = ui.state("shell_add_project_open", false)
 
 return M

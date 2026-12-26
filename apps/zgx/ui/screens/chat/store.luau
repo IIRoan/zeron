@@ -125,7 +125,11 @@ function M.new_id(): string
 	return `{string.sub(s, 1, 8)}-{string.sub(s, 9, 12)}-{string.sub(s, 13, 16)}-{string.sub(s, 17, 20)}-{string.sub(s, 21, 32)}`
 end
 
+-- (Who sent last, `<chat>#<n>`: its tab is kept, screens/shell/split.)
+local sent, sends = ui.shared("chat.sent", ""), 0
 function M.send(req: Request): any
+	sends += 1
+	sent:set(`{req.session or ""}#{sends}`)
 	return ui.call("chat.send", req)
 end
 

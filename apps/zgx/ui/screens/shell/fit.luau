@@ -2,6 +2,7 @@
 
 local route = require("@app/screens/shell/route")
 local view = require("@app/screens/shell/view")
+local levels = require("@app/screens/shell/levels")
 
 local M = {}
 
@@ -204,12 +205,14 @@ end
 function M.toggle_panel()
 	if view.files:peek() and promote("right") then
 		sidebar_kept:set(nil)
+		levels.take("panel")
 		return
 	end
 	local open = not view.files:peek()
 	view.set_files(open)
 	if open then
 		M.record("right")
+		levels.take("panel")
 	end
 end
 

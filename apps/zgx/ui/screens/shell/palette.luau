@@ -11,6 +11,7 @@ local appearance = require("@app/screens/shell/appearance")
 local onboarding_state = require("@app/screens/onboarding/state")
 local settings = require("@app/screens/shell/settings")
 local boundary = require("@app/screens/shell/boundary")
+local splits = require("@app/screens/shell/split")
 local paths = require("@app/screens/files/paths")
 local files_api = require("@app/screens/files/api")
 local templates = require("@app/screens/templates/state")
@@ -501,6 +502,31 @@ local function root(): { Item }
 	return out
 end
 
+-- ⌘\\: the chat a split takes at its right.
+local function split_items(): { Item }
+	local out: { Item } = {}
+	for _, item in session_items() do
+		local id = string.match(item.id, "^session:(.+)$") :: string
+		if splits.can_take(id) and table.find(splits.members:peek(), id) == nil and id ~= splits.focused:peek() then
+			item.verb = locale.s("shell.tabs.split_right")
+			item.alt = nil
+			item.run = function()
+				local on = splits.focused:peek()
+				if on then
+					splits.drop(id, on, "right", true)
+				end
+			end
+			table.insert(out, item)
+		end
+	end
+	return out
+end
+ui.effect(function()
+	if not view.palette:get() then
+		view.palette_split:set(false)
+	end
+end)
+
 return function(): Node
 	return ui.div {
 		id = "shell-palette",
@@ -508,9 +534,19 @@ return function(): Node
 		CommandPalette {
 			open = view.palette,
 			recent = recent,
-			root = setmetatable({ id = "root", title = "Zeron", items = root, search = search_files, scopes = true }, {
+			root = setmetatable({ id = "root", title = "Zeron" }, {
 				__index = function(_, field: string): any
-					return if field == "placeholder" then locale.s("shell.palette.search") else nil
+					local split = view.palette_split:get()
+					if field == "items" then
+						return if split then split_items else root
+					elseif field == "scopes" then
+						return not split
+					elseif field == "search" then
+						return if split then nil else search_files
+					elseif field == "placeholder" then
+						return locale.s(if split then "shell.tabs.pick" else "shell.palette.search")
+					end
+					return nil
 				end,
 			}) :: any,
 		},

@@ -13,6 +13,7 @@ local MenuAt = require("@ds/menu_at")
 local prefs = require("@app/screens/settings/prefs")
 local fit = require("@app/screens/shell/fit")
 local keys = require("@app/screens/shell/keys")
+local levels = require("@app/screens/shell/levels")
 local host = require("@app/screens/settings/host")
 local appearance = require("@app/screens/shell/appearance")
 local motion = require("@ds/motion")
@@ -118,45 +119,7 @@ return function(): Node
 			fit.toggle_panel()
 		end
 	end
-	runs["shell.close"] = function()
-		local panel: any = boundary.load("@app/screens/panel")
-		if panel and panel.close_active_tab and (panel.close_active_tab :: any)() then
-			return
-		end
-		if route.current:peek().name == "session" then
-			local splits: any = boundary.load("@app/screens/shell/split")
-			local focused = if splits then splits.focused:peek() else nil
-			if splits and focused and splits.shown:peek() ~= nil then
-				splits.close(focused)
-				return
-			end
-			local tabs: any = boundary.load("@app/screens/shell/session_tabs")
-			if tabs and tabs.close_showing() then
-				return
-			end
-		end
-		ui.invoke("close")
-	end
-	local function step(by: number)
-		local panel: any = boundary.load("@app/screens/panel")
-		if panel and panel.step_tab and (panel.step_tab :: any)(by) then
-			return
-		end
-		local sidebar: any = boundary.load("@app/screens/shell/sidebar")
-		local ids: { string } = if sidebar then sidebar.order:peek() else {}
-		if #ids == 0 then
-			return
-		end
-		local at = table.find(ids, route.current:peek().session or "")
-		local i = if at then (at - 1 + by) % #ids + 1 elseif by > 0 then 1 else #ids
-		route.open_session(ids[i])
-	end
-	runs["shell.next_session"] = function()
-		step(1)
-	end
-	runs["shell.previous_session"] = function()
-		step(-1)
-	end
+	require("@app/screens/shell/tab_keys")(runs)
 	Links.panel = function(url: string): boolean
 		local panel: any = boundary.load("@app/screens/panel")
 		local session = route.session:peek()
@@ -217,15 +180,6 @@ return function(): Node
 				if sidebar then
 					sidebar.archive(id)
 				end
-			end
-		end
-	end
-	for i = 1, 9 do
-		runs[`shell.session_{i}`] = function()
-			local sidebar: any = boundary.load("@app/screens/shell/sidebar")
-			local id = sidebar and sidebar.order:peek()[i]
-			if id then
-				route.open_session(id)
 			end
 		end
 	end
@@ -421,12 +375,8 @@ return function(): Node
 			end
 			return false
 		end,
-		on_focus = function()
-			local panel: any = boundary.load("@app/screens/panel")
-			if panel and panel.focus_moved then
-				(panel.focus_moved :: any)()
-			end
-		end,
+		on_focus = levels.moved,
+		on_press = levels.moved,
 		-- The Linux fork's window: the theme's chrome (its `shell`, which
 		-- the menus' tint is made of), opaque, as the desktop app's was;
 		-- the chats on it with no card of their own.
