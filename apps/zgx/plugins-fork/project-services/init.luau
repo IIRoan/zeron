@@ -8,7 +8,6 @@ local PanelHome = require("@ds/panel_home")
 zeron.page {id="running-services",title="Running services",icon="widget",build=function(): Node
     return ui.scroll {w_full=true,h_full=true,
         ui.column {w_full=true,p="$space.4",max_w=900,gap="$space.3",
-            ui.text {"Running services",text_size="$font.size.lg",weight="$font.weight.semibold"},
             Running {}}}
 end}
 

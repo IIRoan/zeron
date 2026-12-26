@@ -13,6 +13,7 @@ local motion = require("@self/motion")
 local ContextMenu = require("@self/context_menu")
 local locale = require("@self/locale")
 local Kbd = require("@self/kbd")
+local control = require("@self/control")
 
 local M = {}
 
@@ -519,7 +520,11 @@ function M.Section(props: SectionProps): Node
 	end
 	local row: { [any]: any } = {
 		id = props.id,
-		label = props.title,
+		-- (Folded, its count with it: what's put away.)
+		label = function(): string
+			local name = control.text(props.title :: any) or ""
+			return if foldable and props.count and not (open :: () -> boolean)() then `{name} {props.count()}` else name
+		end,
 		h = M.TITLE,
 		pl = "$space.2",
 		pr = if trail then "$space.1" else "$space.2",
@@ -576,7 +581,8 @@ function M.tile(inside: Node, badge: (() -> status.Kind?)?, hue: string?, src: s
 		relative = true,
 		w = 16,
 		h = 16,
-		Tile { hue = hue, inside = inside, size = 16, src = src, emoji = emoji, project = project },
+		-- (A glyph stands on no tile.)
+		if hue or src or emoji then Tile { hue = hue, inside = inside, size = 16, src = src, emoji = emoji, project = project } else inside,
 		if badge
 			then ui.presence(badge, function(kind: status.Kind): Node
 				return ui.div { absolute = true, right = -3, top = -3, status.StatusDot { kind = kind, size = 8 } }
@@ -857,7 +863,7 @@ function M.Header(props: HeaderProps): Node
 			if props.lead then
 				return props.lead(badge)
 			end
-			return M.tile(Icon { name = props.icon or "folder", size = 12 }, badge)
+			return M.tile(Icon { name = props.icon or "folder", size = 16 }, badge)
 		end)(),
 		words = M.header_words(
 			props.name,
