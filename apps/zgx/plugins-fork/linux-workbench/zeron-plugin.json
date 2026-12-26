@@ -1,8 +1,8 @@
 {
   "id": "linux-workbench",
   "name": "Linux Workbench",
-  "version": "1.3.0",
-  "description": "Linux workbench with tools and services on the left, project chats on the right, directory navigation, workspace search, and an optional shell terminal dock.",
+  "version": "2.0.0",
+  "description": "Zeron's workbench: tools at the left, the page, its panel and the project chats at the right, directory navigation, workspace search, and an optional shell terminal dock.",
   "icon": "icon.svg",
   "entry": "init.luau",
   "permissions": [

@@ -22,6 +22,7 @@ local ds = require("@ds")
 local host = require("@app/screens/settings/host")
 local search = require("@app/screens/settings/search")
 local locale = require("@ds/locale")
+local version = require("../version")
 
 local M = {}
 
@@ -234,6 +235,7 @@ end
 
 function M.summary(a: About): string
 	local lines = {
+		`Zeron: {version.name}`,
 		`Zeron engine: {a.engine_version or "not connected"}`,
 	}
 	if a.engine_build then
@@ -276,7 +278,8 @@ function M.view(): Node
 						return M.build(M.now:get().engine_build) or ui.t("settings.about.version.description"):get()
 					end,
 					control = fact(function(): string
-						return M.now:get().engine_version or "—"
+						local base = M.now:get().engine_version
+						return if base then `{version.name} · based on {base}` else version.name
 					end),
 				}),
 				row("app_version", {
