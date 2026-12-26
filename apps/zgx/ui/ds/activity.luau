@@ -727,6 +727,26 @@ local function review_glyph(now: () -> Tool, size: number): Node
 	}
 end
 
+-- An agent's own tools that are a word to the person, not work.
+local NAMED: { [string]: string } = {
+	ExitPlanMode = "ds.activity.proposed_plan",
+	AskUserQuestion = "ds.activity.asked_you",
+}
+
+-- Whether a step, or one of the reads folded into it, is the one asked about. By its own id: the
+-- host's lists name their rows otherwise.
+local function asks_about(t: Tool, tool: string): boolean
+	if t.id == tool then
+		return true
+	end
+	for _, m in t.merged or {} do
+		if m.id == tool then
+			return true
+		end
+	end
+	return false
+end
+
 local row: any
 row = function(
 	now: () -> Tool,
@@ -745,6 +765,16 @@ row = function(
 	local t = now()
 	if t.kind == "thought" then
 		return thought_row(now, below, writing, group, resized, alone)
+	end
+	local named = if t.verb == "Used" and t.target then NAMED[t.target] else nil
+	if named then
+		local given = now
+		now = function(): Tool
+			local n = table.clone(given())
+			n.verb, n.target = locale.s(named), nil
+			return n
+		end
+		t = now()
 	end
 	local function failed(): boolean
 		return now().failed == true and now().asked ~= "denied"
@@ -1125,7 +1155,52 @@ row = function(
 	-- The step that asked stands aside for its question until it's answered.
 	local function asking(): boolean
 		local a = if ask then ask.ask() else nil
-		return a ~= nil and a.tool == id
+		return a ~= nil and a.tool ~= nil and asks_about(now(), a.tool)
+	end
+	local function step(): Node
+		return ui.column {
+			w_full = true,
+			min_w = 0,
+			overflow = "hidden",
+			my = function(): any
+				return if showing() then "$space.1" else 0
+			end,
+			p = function(): any
+				return if showing() then ui.raw(3, "four from the outer edge, its hairline counted") else 0
+			end,
+			rounded = function(): string
+				return if showing() then "$radius.xl" else "$radius.md"
+			end,
+			border = function(): number
+				return if showing() then 1 else 0
+			end,
+			border_color = "$border",
+			bg = function(): string
+				return if showing() then "$surface.raised" else "#00000000"
+			end,
+			if t.kind == "exec"
+				then ui.show(showing, expanded_exec_header, standard_header)
+				else standard_header(),
+			ui.show(showing, function(): Node
+				if now().merged then
+					return ui.column {
+						w_full = true,
+						ui.each(ui.computed(function(): { Tool }
+							return now().merged or {}
+						end), function(_m: Tool, _i: number, item: State<Tool>): Node
+							return row(function(): Tool
+								return item:get()
+							end, function(): boolean
+								return false
+							end, function(): boolean
+								return false
+							end, open_subagent, nil, nil, nil, true, pictures, nil, nil, true)
+						end, { key = key_of }),
+					}
+				end
+				return Opened { now = now, pictures = pictures, open_subagent = open_subagent }
+			end),
+		}
 	end
 	return ui.column {
 		w_full = true,
@@ -1138,52 +1213,8 @@ row = function(
 			if ask
 				then ui.show(asking, function(): Node
 					return ui.div { w_full = true, py = "$space.1", Ask.Card { view = ask, tool = now } }
-				end)
-				else nil,
-			ui.column {
-				w_full = true,
-				min_w = 0,
-				overflow = "hidden",
-				hidden = asking,
-				my = function(): any
-					return if showing() then "$space.1" else 0
-				end,
-				p = function(): any
-					return if showing() then ui.raw(3, "four from the outer edge, its hairline counted") else 0
-				end,
-				rounded = function(): string
-					return if showing() then "$radius.xl" else "$radius.md"
-				end,
-				border = function(): number
-					return if showing() then 1 else 0
-				end,
-				border_color = "$border",
-				bg = function(): string
-					return if showing() then "$surface.raised" else "#00000000"
-				end,
-				if t.kind == "exec"
-					then ui.show(showing, expanded_exec_header, standard_header)
-					else standard_header(),
-				ui.show(showing, function(): Node
-					if now().merged then
-						return ui.column {
-							w_full = true,
-							ui.each(ui.computed(function(): { Tool }
-								return now().merged or {}
-							end), function(_m: Tool, _i: number, item: State<Tool>): Node
-								return row(function(): Tool
-									return item:get()
-								end, function(): boolean
-									return false
-								end, function(): boolean
-									return false
-								end, open_subagent, nil, nil, nil, true, pictures, nil, nil, true)
-							end, { key = key_of }),
-						}
-					end
-					return Opened { now = now, pictures = pictures, open_subagent = open_subagent }
-				end),
-			},
+				end, step)
+				else step(),
 		},
 	}
 end

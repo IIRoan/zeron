@@ -174,7 +174,7 @@ local function head_gap(): number
 	return if type(v) == "number" then v else 8
 end
 local NARROW = 480
-local ENTER_SETTLES = 700
+local ENTER_SETTLES = require("@self/composer_ask").ENTER_SETTLES
 local VOICE_LIMIT, VOICE_WARN = 60, 10
 
 local function read<T>(v: T | () -> T): T
@@ -470,9 +470,8 @@ return ui.component(function(props: Props): Node
 		quiet_from = ui.now() + ENTER_SETTLES
 	end
 	ui.effect(function()
-		if approval() then
-			busy_typing()
-		end
+		local _ = approval(), value:get()
+		busy_typing()
 	end)
 	local function approve_by_key(): boolean
 		if has_text() or has_cargo() or not props.on_approve or ui.now() < quiet_from then
@@ -1473,12 +1472,7 @@ return ui.component(function(props: Props): Node
 						spoken.on_caret()
 					end
 					else m.on_caret,
-				on_change = function()
-					busy_typing()
-					if spoken and spoken.on_change then
-						spoken.on_change()
-					end
-				end,
+				on_change = if spoken then spoken.on_change else nil,
 				on_focus = function()
 					m.on_focus(true)
 					focused:set(true)
@@ -1612,18 +1606,19 @@ return ui.component(function(props: Props): Node
 				return not asking()
 			end, attach),
 			ui.show(function(): boolean
-				return not dictating()
-			end, if access then ui.div { on_resize = measure(access_w, "w"), shrink = 0, access } else nil),
-			voice_track(),
-			ui.show(function(): boolean
-				return not dictating()
-			end, ui.div {
+				return access ~= nil and not dictating()
+			end, ui.div { on_resize = measure(access_w, "w"), shrink = 0, access }),
+			-- Blank room to press for the draft, or the voice track.
+			ui.row {
 				grow = 1,
+				min_w = 0,
 				h_full = true,
+				items = "center",
 				cursor = "text",
 				focus_on_press = false,
 				on_press = to_draft,
-			}),
+				voice_track(),
+			},
 			ui.show(function(): boolean
 				return not dictating() and not asking()
 			end, ui.div { on_resize = measure(model_w, "w"), shrink = 0, model }),

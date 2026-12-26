@@ -6325,29 +6325,54 @@ fn error_block(part: &Json) -> Value {
     ])
 }
 
-/// The step an ask is about: the last one before it still waiting, or among
-/// those the one whose command it quotes.
-fn asking_step<'a>(before: &[&'a Json], ask: &Json) -> Option<&'a Json> {
+/// The step an ask is about. The two reach the document by different ways, so it stands on either
+/// side of its ask: the nearest one of the kind asked about, never one another ask is about.
+fn asking_step<'a>(parts: &[&'a Json], at: usize, taken: &[&str]) -> Option<&'a Json> {
+    let ask = parts[at];
+    let open = ask["resolved"].as_bool() != Some(true);
     let questions = ask["questions"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let command = is_approval(questions)
-        .then(|| approval_parts(questions[0]["question"].as_str().unwrap_or_default(), questions[0]["note"].as_str()).0)
-        .flatten();
-    let steps = || before.iter().rev().take_while(|p| p["kind"].as_str() != Some("text")).filter(|p| p["kind"].as_str() == Some("tool"));
-    command
-        .and_then(|c| steps().find(|p| p["call"]["command"].as_str().is_some_and(|whole| whole.trim() == c)))
-        .or_else(|| steps().next())
-        .copied()
+    let words = questions.first().and_then(|q| q["question"].as_str()).unwrap_or_default();
+    let header = questions.first().and_then(|q| q["header"].as_str()).unwrap_or_default();
+    let command = is_approval(questions).then(|| approval_parts(words, questions[0]["note"].as_str()).0).flatten();
+    let wanted = |p: &Json| {
+        let call = &p["call"];
+        if !is_approval(questions) {
+            return call["name"].as_str() == Some("AskUserQuestion");
+        }
+        match (command, header) {
+            (Some(command), _) => call["command"].as_str().is_some_and(|whole| whole.trim() == command),
+            (None, "Approve plan") => call["name"].as_str() == Some("ExitPlanMode"),
+            (None, "Approve file change") => call["path"].as_str().is_some_and(|path| words.contains(path)),
+            _ => false,
+        }
+    };
+    let steps = |side: &mut dyn Iterator<Item = &&'a Json>| -> Vec<&'a Json> {
+        side.take_while(|p| p["kind"].as_str() != Some("text"))
+            .filter(|p| p["kind"].as_str() == Some("tool") && !p["id"].as_str().is_some_and(|id| taken.contains(&id)))
+            .copied()
+            .collect()
+    };
+    let before = steps(&mut parts[..at].iter().rev());
+    let after = steps(&mut parts[at + 1..].iter());
+    let near = || before.iter().chain(&after).copied();
+    near()
+        .find(|p| wanted(p) && (!open || p["resolved"].as_bool() != Some(true)))
+        .or_else(|| near().find(|p| wanted(p)))
+        .or_else(|| near().find(|p| open && p["resolved"].as_bool() != Some(true)))
+        .or_else(|| before.first().copied())
 }
 
 /// What came of each ask, by the step it was about: a tag, and the words of
 /// an answer.
 fn answered_asks<'a>(parts: &[&'a Json]) -> Vec<(&'a str, &'static str, String)> {
+    let mut taken: Vec<&'a str> = Vec::new();
     parts
         .iter()
         .enumerate()
         .filter(|(_, p)| p["kind"].as_str() == Some("input") && p["resolved"].as_bool() == Some(true))
         .filter_map(|(at, ask)| {
-            let step = asking_step(&parts[..at], ask)?["id"].as_str()?;
+            let step = asking_step(parts, at, &taken)?["id"].as_str()?;
+            taken.push(step);
             let labels: Vec<&str> =
                 ask["answers"].as_array().into_iter().flatten().flat_map(|a| a["labels"].as_array().into_iter().flatten()).filter_map(Json::as_str).collect();
             let questions = ask["questions"].as_array().map(Vec::as_slice).unwrap_or_default();
@@ -7421,8 +7446,12 @@ fn session_value(chats: &Chats, open: &Open, offline: bool) -> Value {
     let ask = asked(newest())
         .and_then(|ask| {
             let reply = newest().find(|e| e["role"].as_str() == Some("assistant"))?;
-            let before: Vec<&Json> = reply["parts"].as_array()?.iter().take_while(|p| !std::ptr::eq(*p, ask)).collect();
-            ask_value(ask, answered, asking_step(&before, ask))
+            let parts: Vec<&Json> = reply["parts"].as_array()?.iter().collect();
+            let step = parts.iter().position(|p| std::ptr::eq(*p, ask)).and_then(|at| {
+                let settled = answered_asks(&parts);
+                asking_step(&parts, at, &settled.iter().map(|(id, ..)| *id).collect::<Vec<_>>())
+            });
+            ask_value(ask, answered, step)
         })
         .unwrap_or(Value::Nil);
     let session = chats.sessions.borrow().get(&open.id).cloned().unwrap_or(Json::Null);
@@ -9301,7 +9330,7 @@ mod tests {
         app
     }
 
-    const TOGGLE: &str = "role:button \"Read 1 file · ran 1 command\"";
+    const TOGGLE: &str = "role:button ~\"read 1 file · ran 1 command\"";
 
     #[test]
     fn a_press_on_a_groups_toggle_selects_no_text() {
@@ -9343,7 +9372,7 @@ mod tests {
         app.host.run_command("add_tool");
         app.host.run_command("add_tool");
         app.frames(30);
-        let toggle = "role:button \"Ran 2 commands\"";
+        let toggle = "role:button ~\"ran 2 commands\"";
         for _ in 0..3 {
             app.click(toggle);
             app.frames(30);
@@ -9727,6 +9756,24 @@ mod tests {
         let question = |answers| ask("Table", "Which?", json!(["Office", "Almanac"]), answers);
         assert_eq!(tag(with(question(say(json!(["Office"])))), "b"), (Some("answered".into()), Some("Office".into())));
         assert_eq!(tag(with(question(json!([]))), "b").0.as_deref(), Some("skipped"));
+
+        // An ask can reach the document before its own step does.
+        let change = |answers| ask("Approve file change", "Claude wants to modify /w/a.rs. Allow it?", yes_no(), answers);
+        let (read, edit) = (
+            |id: &str| step(id, json!({ "kind": "readFile", "path": "/w/a.rs.md" })),
+            |id: &str| step(id, json!({ "kind": "editFile", "path": "/w/a.rs" })),
+        );
+        let early = || vec![read("r1"), change(say(json!(["No"]))), edit("e1")];
+        assert_eq!(tag(early(), "e1").0.as_deref(), Some("denied"));
+        assert_eq!(tag(early(), "r1").0, None, "the step before it had nothing to do with it");
+        let twice = || vec![edit("e1"), change(say(json!(["Yes"]))), change(say(json!(["No"]))), edit("e2")];
+        assert_eq!(tag(twice(), "e1").0.as_deref(), Some("allowed"));
+        assert_eq!(tag(twice(), "e2").0.as_deref(), Some("denied"), "a step answers for one ask");
+        let mut waiting = edit("e3");
+        waiting["resolved"] = json!(false);
+        let still = [read("r1"), change(Json::Null), waiting];
+        let still: Vec<&Json> = still.iter().collect();
+        assert_eq!(asking_step(&still, 1, &[]).and_then(|p| p["id"].as_str()), Some("e3"));
 
         let plan = step("p", json!({ "kind": "unknown", "name": "ExitPlanMode", "input": { "plan": "1. Look" } }));
         let approve = ask("Approve plan", "Claude wants to start. Allow it?", yes_no(), Json::Null);

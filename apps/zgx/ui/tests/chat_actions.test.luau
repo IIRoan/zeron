@@ -43,7 +43,7 @@ test("an approval shows in the composer, allowed once", function()
 	settle(app)
 	expect(app:has('~"rm -rf build"')).to_be(true)
 	expect(app:has('role:button "Always allow"')).to_be(false)
-	app:click('role:button "Allow"')
+	app:click('.ask-card >> role:button "Allow"')
 	settle(app)
 	expect(app:state("calls")).to_contain("approve:s1:r1:once")
 	expect(app:wait('~"rm -rf build"', { gone = true, timeout_ms = 2000 })).to_be(true)
@@ -320,9 +320,10 @@ test("a compact transcript folds each reply's work into one group, its reply sho
 	settle(app)
 	expect(app:wait('~"First I\'ll look around the tests."', { timeout_ms = 1000 })).to_be(true)
 	expect(app:has('role:button ~"read 1 file · ran 1 command"')).to_be(true)
+	expect(app:count('role:button ~"Worked for 12s"')).to_be(1)
 	app:set_state("settings_compact_transcript", false)
 	settle(app)
-	expect(app:has('role:button ~"Worked for 12s"')).to_be(false)
+	expect(app:count('role:button ~"read 1 file · ran 1 command"')).to_be(1)
 end)
 
 local function chip(app: any): (number?, { [string]: number })
@@ -464,7 +465,7 @@ test("a command of five lines is one line in its row, and opened shows them all"
 	app:click(rows[2])
 	settle(app)
 	local block = nil :: any
-	for line in app:tree("#transcript"):gmatch("[^\n]+") do
+	for line in app:tree(".tool-detail"):gmatch("[^\n]+") do
 		if line:find("text \"echo '--- extension-ish", 1, true) then
 			local x, y, w, h = line:match(" (%-?%d+),(%-?%d+) (%d+)x(%d+)")
 			if h and (tonumber(h) or 0) > 28 then
@@ -475,12 +476,17 @@ test("a command of five lines is one line in its row, and opened shows them all"
 	expect(block ~= nil).to_be(true)
 	local full = app:text(block.id)
 	expect(string.find(full, "--- issues", 1, true) ~= nil).to_be(true)
-	expect(block.h >= 5 * 13 and block.h <= 5 * 18).to_be(true)
-	local ran2 = box_of(app, "#transcript", rows[2]) :: any
+	expect(block.h >= 5 * 13 and block.h <= 5 * 20).to_be(true)
+	-- An opened step is made again as a card, its head the same button.
+	local opened: string? = nil
+	for line in app:tree("#transcript"):gmatch("[^\n]+") do
+		opened = line:match("^%s*(@%d+) button \"Ran echo") or opened
+	end
+	local ran2 = box_of(app, "#transcript", opened :: string) :: any
 	local after = nil :: any
 	local seen = false
 	for line in app:tree("#transcript"):gmatch("[^\n]+") do
-		if line:find(rows[2], 1, true) then
+		if line:find(opened :: string, 1, true) then
 			seen = true
 		elseif seen and line:find("button \"Used ToolSearch\"", 1, true) then
 			local _, y = line:match(" (%-?%d+),(%-?%d+) ")
@@ -489,17 +495,10 @@ test("a command of five lines is one line in its row, and opened shows them all"
 		end
 	end
 	expect(after ~= nil and after >= block.y + block.h).to_be(true)
-	expect(ran2.h).to_be(28)
-	app:click(rows[2])
+	expect(ran2.h).to_be(24)
+	app:click(opened :: string)
 	settle(app)
-	local tall = false
-	for line in app:tree("#transcript"):gmatch("[^\n]+") do
-		local h = line:match("text \"echo '%-%-%- extension%-ish.* %-?%d+,%-?%d+ %d+x(%d+)")
-		if h and (tonumber(h) or 0) > 28 then
-			tall = true
-		end
-	end
-	expect(tall).to_be(false)
+	expect(app:has(".tool-detail")).to_be(false)
 end)
 
 test("project files added to the chat are chips, sent where they are", function()

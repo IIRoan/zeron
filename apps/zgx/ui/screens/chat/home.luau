@@ -41,9 +41,6 @@ local function Home(): Node
 		on_hover = zone.on_hover,
 		on_drop = zone.on_drop,
 		ui.show(function(): boolean
-			return not route.needs_project:get()
-		end, ui.slot("chat.home", { w_full = true, items = "center", gap = "$space.3", mb = "$space.8" })),
-		ui.show(function(): boolean
 			return route.needs_project:get()
 		end, ui.div { mt = ui.raw(-38, "half the title strip up: centred on the window, as the eye reads it"), first_project() }),
 	}

@@ -866,11 +866,21 @@ pub fn sanitize_tool_call(call: &ToolCall) -> ToolCall {
             tool: cap_utf8_bytes(tool, TOOL_CALL_FIELD_MAX_BYTES),
             input: spawn_badge(call).or_else(|| zeron_proto::delegation::badge(call)),
         },
-        ToolCall::Unknown { name, .. } => ToolCall::Unknown {
+        ToolCall::Unknown { name, input } => ToolCall::Unknown {
             name: cap_utf8_bytes(name, TOOL_CALL_FIELD_MAX_BYTES),
-            input: spawn_badge(call).or_else(|| zeron_proto::delegation::badge(call)),
+            input: spawn_badge(call)
+                .or_else(|| zeron_proto::delegation::badge(call))
+                .or_else(|| proposed_plan(name, input.as_ref()?)),
         },
     }
+}
+
+/// The plan a person is asked to approve, which the approval shows: it is said to them, unlike
+/// every other input.
+fn proposed_plan(name: &str, input: &serde_json::Value) -> Option<serde_json::Value> {
+    let plan = (name == "ExitPlanMode").then(|| input.get("plan")?.as_str())?.map(str::trim)?;
+    (!plan.is_empty())
+        .then(|| serde_json::json!({ "plan": cap_utf8_bytes(plan, TOOL_CALL_FIELD_MAX_BYTES) }))
 }
 
 fn spawn_badge(call: &ToolCall) -> Option<serde_json::Value> {
@@ -1496,6 +1506,23 @@ mod tests {
                 input: None,
             }
         );
+    }
+
+    #[test]
+    fn sanitize_keeps_a_proposed_plan_and_nothing_beside_it() {
+        let call = |name: &str, input| ToolCall::Unknown { name: name.into(), input };
+        let given = Some(serde_json::json!({ "plan": "1. Look", "allowedPrompts": ["secret"] }));
+        let kept = call("ExitPlanMode", Some(serde_json::json!({ "plan": "1. Look" })));
+        assert_eq!(sanitize_tool_call(&call("ExitPlanMode", given.clone())), kept);
+        assert_eq!(sanitize_tool_call(&kept), kept);
+        assert_eq!(sanitize_tool_call(&call("SomeTool", given)), call("SomeTool", None));
+        let blank = Some(serde_json::json!({ "plan": "  " }));
+        assert_eq!(sanitize_tool_call(&call("ExitPlanMode", blank)), call("ExitPlanMode", None));
+        let long = Some(serde_json::json!({ "plan": "x".repeat(TOOL_CALL_FIELD_MAX_BYTES * 2) }));
+        let ToolCall::Unknown { input: Some(input), .. } = sanitize_tool_call(&call("ExitPlanMode", long)) else {
+            panic!("the plan is kept");
+        };
+        assert!(input["plan"].as_str().unwrap().len() <= TOOL_CALL_FIELD_MAX_BYTES);
     }
 
     #[test]

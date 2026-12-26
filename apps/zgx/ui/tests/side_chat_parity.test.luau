@@ -202,7 +202,7 @@ test("Retry on a message that didn't go retries it in this side chat", function(
 	local app = open()
 	app:command("side_failed")
 	app:frames(20)
-	app:click('.side-chat-tab >> role:button "Not delivered — send again"')
+	app:click('.side-chat-tab >> role:button "Send again"')
 	app:frames(10)
 	expect(calls(app)).to_contain("retry:side-a:lost1")
 end)

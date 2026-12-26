@@ -23,6 +23,24 @@ local model_value = ui.state("ui_errors_model_value", "claude/sonnet" :: string?
 local effort_value = ui.state("ui_errors_effort_value", "medium" :: string?)
 local model_open = ui.state("ui_errors_model_open", 0)
 local ask_chosen = ui.state("ui_errors_ask_chosen", {} :: { [string]: boolean })
+local function asked(ask: any): any
+	local function nothing() end
+	return {
+		ask = function()
+			return ask
+		end,
+		chosen = ask_chosen,
+		typed = function()
+			return false
+		end,
+		on_pick = nothing,
+		on_submit = nothing,
+		on_back = nothing,
+		on_close = nothing,
+		on_approve = nothing,
+		on_deny = nothing,
+	}
+end
 local git_wrap = ui.state("ui_errors_git_wrap", true)
 local git_split = ui.state("ui_errors_git_split", false)
 local git_files_mode = ui.state("ui_errors_git_files_mode", "both")
@@ -449,7 +467,8 @@ return ui.scroll {
 				return 28
 			end,
 		}),
-		ComposerAsk.Question {
+		ComposerAsk.Card { view = asked({
+			request = "q",
 			question = {
 				header = "Decision {uid}",
 				text = "Should users/{uid} sync on legacy devices?",
@@ -457,16 +476,16 @@ return ui.scroll {
 					{ value = "a", label = "Keep users/{uid} path", detail = "Reads users/{uid} safely" },
 				},
 			},
-			chosen = ask_chosen,
-		},
-		ComposerAsk.Approval {
+		}) },
+		ComposerAsk.Card { view = asked({
+			request = "a",
 			approval = {
 				title = "Run command on {host}",
 				command = "echo {uid}",
 				cwd = "/tmp/{uid}",
 				detail = "Touches {target}",
 			},
-		},
+		}) },
 		ui.div {
 			w = 260,
 			h = 240,

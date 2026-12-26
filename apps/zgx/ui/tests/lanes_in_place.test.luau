@@ -212,7 +212,7 @@ test("a message that didn't go says so above the side chat's composer, never ove
 	app:frames(30)
 	app:type('.side-chat-tab >> role:textbox', "lost words")
 	app:key("Enter")
-	local alerts = '.side-chat-tab >> role:tab "Open Alerts"'
+	local alerts = '.side-chat-tab >> role:status >> "Your message didn\'t send"'
 	local shown = false
 	for _ = 1, 180 do
 		app:frames(1)
@@ -225,9 +225,7 @@ test("a message that didn't go says so above the side chat's composer, never ove
 		end
 	end
 	expect(shown).to_be(true)
-	app:click(alerts)
 	app:frames(30)
-	expect(app:has('.side-chat-tab >> "Your message didn\'t send"')).to_be(true)
 	expect(calls(app)).never.to_contain("toast:")
 	local said = y_of(app, '.side-chat-tab >> "Your message didn\'t send"') :: number
 	local box = y_of(app, '.side-chat-tab >> role:textbox') :: number
@@ -256,7 +254,7 @@ test("a new side chat's footer is the chat page's: access, where it works, the m
 		return tonumber((app:tree(target):match(" (%-?%d+),%-?%d+ %d+x%d+"))) or -1
 	end
 	local a, b, m = x('.side-chat-tab >> role:button "Access"'), x('.side-chat-tab >> role:button "Branch"'), x('.side-chat-tab >> role:button "Model"')
-	expect(a < b and b < m).to_be(true)
+	expect(b < a and a < m).to_be(true)
 	app:type('.side-chat-tab >> role:textbox', "hi")
 	app:key("Enter")
 	app:frames(30)

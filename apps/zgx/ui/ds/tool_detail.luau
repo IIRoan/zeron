@@ -1112,7 +1112,11 @@ local DiffView = ui.component(function(props: { diff: Diff, hide_header: boolean
 				min_w = "100%",
 				ui.each(shown, function(it: { i: number, line: Line }): Node
 					return diff_line(it.line)
-				end, { key = "i" }),
+				end, {
+					key = function(it: { i: number, line: Line }): number
+						return it.i
+					end,
+				}),
 			},
 		}),
 		ui.show(function(): boolean

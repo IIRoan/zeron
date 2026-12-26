@@ -500,7 +500,7 @@ test("a reply's tools group between its text, and a tool joins the open group in
 	open(app, "s5")
 	local order = {}
 	for line in app:tree("#transcript"):gmatch("[^\n]+") do
-		local what = line:match('text "(First I.ll)') or line:match('button "Worked · (ran 2 commands)')
+		local what = line:match('text "(First I.ll)') or line:match('button "Worked · read 1 file · (ran 2 commands)')
 			or line:match('text "(The second check)') or line:match('button "Working · (read 2 files)')
 		if what then
 			table.insert(order, what)
@@ -509,13 +509,13 @@ test("a reply's tools group between its text, and a tool joins the open group in
 	expect(table.concat(order, " | ")).to_be("First I'll | ran 2 commands | The second check | read 2 files")
 	expect(app:has('~"main.rs"')).to_be(true)
 	expect(app:has('~"git status"')).to_be(false)
-	local first = node(app, 'button "Worked · ran 2 commands')
+	local first = node(app, 'button "Worked · read 1 file · ran 2 commands')
 	local words = node(app, "The second check")
 	local open_group = node(app, 'button "Working · read 2 files')
 	app:command("group_grows")
 	settle(app)
 	expect(app:has('~"fold"')).to_be(true)
-	expect(`first @{node(app, 'button "Worked · ran 2 commands')}`).to_be(`first @{first}`)
+	expect(`first @{node(app, 'button "Worked · read 1 file · ran 2 commands')}`).to_be(`first @{first}`)
 	expect(`words @{node(app, "The second check")}`).to_be(`words @{words}`)
 	expect(`group @{node(app, 'button "Working · read 2 files')}`).to_be(`group @{open_group}`)
 end)
@@ -663,7 +663,7 @@ test("the lane goes with the pointer as the list scrolls under it", function()
 	app:hover('~"Part 30 works like this"')
 	settle(app)
 	expect(app:state("transcript_hover")).to_be("a30")
-	expect(app:count('"' .. time_of("a30") .. '"')).to_be(1)
+	expect(app:count('~"' .. time_of("a30") .. '"')).to_be(1)
 	app:scroll("#transcript", -1500)
 	app:wait("#never-shown", { timeout_ms = 120 })
 	settle(app)
@@ -740,14 +740,14 @@ test("the conversation width setting widens the transcript and the composer", fu
 		end
 		return w
 	end
-	expect(width("#chat-composer")).to_be(660)
-	expect(widest_reply() <= 660 + 24).to_be(true)
+	expect(width("#chat-composer")).to_be(680)
+	expect(widest_reply() <= 680 + 24).to_be(true)
 	app:set_state("settings_conversation_width", 900)
 	app:wait("#never-shown", { timeout_ms = 900 })
 	settle(app)
 	expect(width("#chat-composer")).to_be(900)
 	local w = widest_reply()
-	expect(w > 660 + 24 and w <= 900 + 24).to_be(true)
+	expect(w > 680 + 24 and w <= 900 + 24).to_be(true)
 end)
 
 test("switching provider shows its seam immediately on send and frames it inside the runway", function()
@@ -762,6 +762,8 @@ test("switching provider shows its seam immediately on send and frames it inside
 	app:click('role:tab "Codex"')
 	settle(app)
 	app:click('role:option ~"GPT-5.5"')
+	settle(app)
+	app:key("Escape")
 	settle(app)
 
 	app:type('role:textbox "Message"', "Tear it to pieces")

@@ -20,6 +20,8 @@ test("Show all and Show fewer move the button and what follows together, frame f
 	app:resize(900, 700)
 	app:command("go_s6")
 	app:frames(30)
+	app:scroll("#transcript", -300)
+	app:frames(30)
 	app:click('role:button ~"Thought"')
 	app:frames(30)
 	local rest = gap(app)

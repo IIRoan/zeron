@@ -154,22 +154,16 @@ local function folding(open: () -> boolean, cap: number, body: Node, key: string
 		w_full = true,
 		shrink = 0,
 		overflow = "hidden",
-		hidden = function(): boolean
-			return not laid:get()
-		end,
 		h = ui.tween(ui.computed(function(): number
-			return if open() then want() else 1
+			return if open() then want() else 0
 		end), FOLD),
 		opacity = ui.tween(ui.computed(function(): number
 			return if open() then 1 else 0
 		end), { duration = 180 }),
-		ui.scroll {
+		ui.show(laid, ui.scroll {
 			w_full = true,
 			grow = 1,
 			min_h = 1,
-			hidden = function()
-				return not laid:get()
-			end,
 			overscroll = "contain",
 			offset = offset,
 			fade = edge_fades(offset, function(): number
@@ -186,7 +180,7 @@ local function folding(open: () -> boolean, cap: number, body: Node, key: string
 				end,
 				body,
 			},
-		},
+		}),
 	}
 end
 
@@ -364,6 +358,7 @@ local function deck(tabs: { Tab }, open: State<Tray?>, geometry: { [string]: num
 		return #present() > 0
 	end, function(): Node
 		return ui.column {
+			id = "composer-dock",
 			class = "composer-dock",
 			w_full = true,
 			shrink = 0,

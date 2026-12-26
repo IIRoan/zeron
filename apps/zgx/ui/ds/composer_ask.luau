@@ -14,6 +14,9 @@ local locale = require("@self/locale")
 
 local M = {}
 
+-- How long an approval stands, and typing rests, before Enter can allow it.
+M.ENTER_SETTLES = 700
+
 export type Option = { value: string, label: string, detail: string? }
 export type Question = {
 	header: string?,

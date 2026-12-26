@@ -759,7 +759,9 @@
         "denied": "Denied",
         "answered": "Answered",
         "skipped": "Skipped"
-      }
+      },
+      "proposed_plan": "Proposed a plan",
+      "asked_you": "Asked you"
     },
     "transcript": {
       "copy_message": "Copy message",
@@ -3331,7 +3333,14 @@
     "home": {
       "title": "Add a project to get started",
       "body": "A project is a folder on one of your devices.",
-      "action": "Add a project"
+      "action": "Add a project",
+      "greeting": "What should we work on?",
+      "hint": {
+        "search": "Search and commands",
+        "mention": "Mention a file or chat",
+        "commands": "Commands and skills",
+        "newline": "New line"
+      }
     },
     "link_notice": {
       "offline_intent": "Offline — messages will send when you're back online.",
@@ -3357,7 +3366,8 @@
       "new_side_chat": "New side chat",
       "side_chat": "Side chat",
       "couldnt_create": "Couldn't create the side chat.",
-      "fork": "Fork"
+      "fork": "Fork",
+      "read_only": "Subagents take no messages. Write in the main chat."
     },
     "zeron_commands": {
       "model": "Zeron: choose agent, model, and reasoning",
