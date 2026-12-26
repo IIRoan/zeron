@@ -1555,7 +1555,6 @@ return ui.component(function(props: Props): Node
 			w = WIDE - PAD * 2 + 8 + 2,
 			p = "$space.1",
 			gap = "$zeron.list.gap",
-			rounded = "$radius.lg",
 			build = function()
 				local function close()
 					open:set(false)
@@ -3029,7 +3028,6 @@ return ui.component(function(props: Props): Node
 			w = 180,
 			p = 0,
 			gap = 0,
-			rounded = "$radius.lg",
 			build = function()
 				return Menu.Group {
 					menu_item("pen", locale.s("ds.sidebar.rename"), function()
@@ -4317,7 +4315,6 @@ fn layer(input:LayerInput)->vec4<f32> {
 			w = "$zeron.menu.width",
 			p = 0,
 			gap = 0,
-			rounded = "$radius.lg",
 			build = function()
 				local function levels(): { string }
 					return SessionRow.levels(organize:get())

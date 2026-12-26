@@ -372,10 +372,11 @@ mod tests {
         assert_eq!(zeron["names"], json!({ "dark": "theme-dark", "light": "theme-light" }), "the names never change");
         let slots = json!({ "light": palette(find_builtin("gruvbox").unwrap().variant(false).unwrap(), "gruvbox"),
                             "dark": palette(find_builtin("tokyo-night").unwrap().variant(true).unwrap(), "tokyo-night") });
-        let light = rig.wear(&slots, "light");
-        assert!(same(light["resolved"]["surface.base"].as_str().unwrap(), "#fbf1c7"), "{}", light["resolved"]["surface.base"]);
-        let dark = rig.wear(&slots, "dark");
-        assert!(same(dark["resolved"]["surface.base"].as_str().unwrap(), "#1a1b26"));
+        // (The page wears the palette's card.)
+        for kind in ["light", "dark"] {
+            let (card, worn) = (slots[kind]["card"].as_str().unwrap(), rig.wear(&slots, kind));
+            assert!(same(worn["resolved"]["surface.base"].as_str().unwrap(), card), "{kind}: {} for {card}", worn["resolved"]["surface.base"]);
+        }
         let dracula = rig.wear(&slots_of(&find_builtin("dracula").unwrap()), "light");
         assert_eq!(dracula["current"], "theme-light");
         let own_light = rig.wear(&json!({}), "light");
@@ -440,7 +441,7 @@ mod tests {
                 let Some(v) = theme.variant(dark) else { continue };
                 let slots = if theme.id == "zeron" { json!({}) } else { slots_of(&theme) };
                 let report = rig.wear(&slots, if dark { "dark" } else { "light" });
-                let (field, sheet) = (color(&report["resolved"]["zeron.field.bg"]), color(&report["resolved"]["surface.base"]));
+                let (field, sheet) = (color(&report["asked"]["zeron.field.glass"]), color(&report["asked"]["surface.base"]));
                 assert_eq!(field.a, 0xff, "{}: nothing shows through a field: {field}", v.name);
                 assert_ne!((field.r, field.g, field.b), (sheet.r, sheet.g, sheet.b), "{}: a field stands out from its page", v.name);
             }

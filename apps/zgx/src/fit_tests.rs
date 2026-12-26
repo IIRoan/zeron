@@ -299,7 +299,7 @@ fn a_window_resize_keeps_the_chat_and_the_panel_at_half_each() {
             for (frame, &w) in sweep.iter().enumerate() {
                 app.ui.scene.borrow_mut().resize(w, 800.);
                 app.frame();
-                let narrow = app.bounds("files-pane").width < 288. + 240.;
+                let narrow = app.bounds("files-pane").width < 248. + 240.;
                 let crossed = was_narrow.is_some_and(|n| n != narrow);
                 was_narrow = Some(narrow);
                 let xs: Vec<Option<f32>> = parts.iter().map(|p| x_of(&mut app, p).map(|(x, _)| x)).collect();

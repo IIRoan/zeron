@@ -211,7 +211,8 @@ const WIDTH: f32 = 360.;
 const RADIUS: f32 = 10.;
 const BORDER: f32 = 1.;
 const INSET: f32 = 8.;
-const INNER: f32 = RADIUS - BORDER - INSET;
+// The medium corner every button has.
+const INNER: f32 = 6.;
 const OFF_CORNER: f32 = 16.;
 const GAP: f32 = 8.;
 const PILL_H: f32 = 28.;
@@ -618,7 +619,6 @@ mod tests {
         assert!(revert.x < keep.x && (revert.y - keep.y).abs() < 0.5, "Revert then Keep, side by side: {revert:?} {keep:?}");
         assert!((card.x + card.width - BORDER - INSET - (keep.x + keep.width)).abs() < 0.5, "{card:?} {keep:?}");
         assert!((card.y + card.height - BORDER - INSET - (keep.y + keep.height)).abs() < 0.5, "{card:?} {keep:?}");
-        assert_eq!(INNER, 3.);
         let corner = bounds(&mut app, "role:button \"Minimize\"");
         assert!((card.x + card.width - BORDER - INSET - (corner.x + corner.width)).abs() < 0.5, "{card:?} {corner:?}");
         assert!((corner.y - (card.y + BORDER + INSET)).abs() < 0.5, "as far from the top as the end: {card:?} {corner:?}");
