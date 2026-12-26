@@ -1061,8 +1061,9 @@ fn service_rows_follow_the_checkout_after_the_creating_effect_ends() {
     assert!(app.wait_until(|a| a.texts().iter().any(|t| t == "Running") && shows(a, "Failed")), "{}", app.tree());
     assert!(app.find("role:button \"Stop\"").is_some(), "{}", app.tree());
     app.click("role:tab \"Backend\"");
-    assert!(app.wait_until(|a| shows(a, "Build failed")), "{}", app.tree());
-    assert!(app.find("role:button \"Start\"").is_some());
+    // (Why it failed is under its row from the start.)
+    assert!(shows(&mut app, "Build failed"));
+    assert!(app.wait_until(|a| a.find("role:button \"Start\"").is_some()), "{}", app.tree());
     assert!(calls.borrow().iter().all(|(m, _)| m == "GetProjectTerminals"));
     assert_eq!(app.error(), None);
 }

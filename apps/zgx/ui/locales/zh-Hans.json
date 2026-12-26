@@ -4587,6 +4587,15 @@
     "start_now": "立即启动智能体",
     "couldnt_skip": "无法停止准备",
     "edit_setup": "编辑准备步骤…",
-    "retry": "重新准备"
+    "retry": "重新准备",
+    "set_starts": "新对话开始于",
+    "set_folder": "新工作树的文件夹",
+    "set_folder_env": "由 ZERON_WORKTREES_DIR 设置",
+    "set_prefix": "分支前缀",
+    "set_rename": "根据对话标题重命名分支",
+    "set_archive": "归档工作树的最后一个对话时",
+    "set_ask": "询问",
+    "set_now": "现有工作树",
+    "set_now_count": "{n, plural, other {# 个工作树}}{idle, plural, =0 {} other {，# 个没有打开的对话}}"
   }
 }

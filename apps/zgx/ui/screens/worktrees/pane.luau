@@ -107,7 +107,7 @@ local function cell(text: () -> string, w: number, ink: ((() -> string) | string
 		literal = true,
 		w = w,
 		shrink = 0,
-		text_align = "right",
+		align = "end",
 		font = "$font.mono",
 		text_size = "$font.size.sm",
 		color = ink or "$text.tertiary",
