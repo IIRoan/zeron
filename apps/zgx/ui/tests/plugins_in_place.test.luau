@@ -244,7 +244,7 @@ test("Install takes a link and the plugin arrives waiting for Review", function(
 	app:click('role:button "Install"')
 	app:frames(20)
 	expect(app:tree()).to_contain("Install a plugin")
-	expect(app:has('role:button "Choose File"')).to_be(true)
+	expect(app:has('role:button "Choose file"')).to_be(true)
 	app:type('role:textbox "Link"', "ada/clock")
 	app:click('role:dialog >> role:button "Install"')
 	app:frames(20)

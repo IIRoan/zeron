@@ -169,7 +169,7 @@ test("a save that finds the file changed keeps the edits and asks", function()
 	app:key("cmd+s")
 	expect(app:wait('"Changed on disk"', { timeout_ms = 15000 })).to_be(true)
 	expect(editor_text(app)).to_contain("Q")
-	app:click('role:button "Keep Mine"')
+	app:click('role:button "Keep mine"')
 	settle(app)
 	expect(app:has('"Unsaved changes"')).to_be(true)
 	app:type(EDITOR, "R")
@@ -336,27 +336,27 @@ test("a row's menu adds the file, or each of the selection, to the chat", functi
 	app:click('role:treeitem "zeta.txt"')
 	app:frames(5)
 	app:key("shift+F10")
-	expect(app:wait('"Add to Chat"', { timeout_ms = 15000 })).to_be(true)
+	expect(app:wait('"Add to chat"', { timeout_ms = 15000 })).to_be(true)
 	app:wait('"nothing"', { timeout_ms = 400 })
-	app:click('"Add to Chat"')
+	app:click('"Add to chat"')
 	expect(eventually(app, function(): boolean
 		return string.find(calls(app), "add:zeta.txt@/proj", 1, true) ~= nil
 	end)).to_be(true)
 	app:key("shift+Down")
 	app:frames(5)
 	app:key("shift+F10")
-	expect(app:wait('"Add to Chat"', { timeout_ms = 15000 })).to_be(true)
+	expect(app:wait('"Add to chat"', { timeout_ms = 15000 })).to_be(true)
 	app:wait('"nothing"', { timeout_ms = 400 })
-	app:click('"Add to Chat"')
+	app:click('"Add to chat"')
 	expect(eventually(app, function(): boolean
 		return string.find(calls(app), "add:zeta.txt+zwide.txt@/proj", 1, true) ~= nil
 	end)).to_be(true)
 	app:click('role:treeitem "src"')
 	app:frames(5)
 	app:key("shift+F10")
-	expect(app:wait('"Add to Chat"', { timeout_ms = 15000 })).to_be(true)
+	expect(app:wait('"Add to chat"', { timeout_ms = 15000 })).to_be(true)
 	app:wait('"nothing"', { timeout_ms = 400 })
-	app:click('"Add to Chat"')
+	app:click('"Add to chat"')
 	expect(eventually(app, function(): boolean
 		return string.find(calls(app), "add:src@/proj", 1, true) ~= nil
 	end)).to_be(true)
@@ -462,9 +462,9 @@ test("a comment left on a line is staged for the chat and stands under it until 
 	app:key("down")
 	app:frames(4)
 	app:key("shift+F10")
-	expect(app:wait('"Add a Comment"', { timeout_ms = 15000 })).to_be(true)
+	expect(app:wait('"Add a comment"', { timeout_ms = 15000 })).to_be(true)
 	app:wait('"never shown, only waited past"', { timeout_ms = 400 })
-	app:click('"Add a Comment"')
+	app:click('"Add a comment"')
 	expect(app:wait('"long.txt:3"', { timeout_ms = 15000 })).to_be(true)
 	app:type('role:textbox "Comment"', "Why twice?")
 	app:key("cmd+enter")
@@ -569,7 +569,7 @@ test("width changes rebuild nothing: the pane's nodes stay, no line is coloured 
 	local editor = node(app, "textbox", "code.luau")
 	local name = node(app, "text", "code.luau", "#file-viewer")
 	local row = node(app, "treeitem", "zeta.txt")
-	local toggle = node(app, "button", "Toggle File Tree")
+	local toggle = node(app, "button", "Toggle file tree")
 	expect(editor).never.to_be_nil()
 	expect(row).never.to_be_nil()
 	app:command("count_highlights")
@@ -583,7 +583,7 @@ test("width changes rebuild nothing: the pane's nodes stay, no line is coloured 
 	expect(`editor @{node(app, "textbox", "code.luau")}`).to_be(`editor @{editor}`)
 	expect(`name @{node(app, "text", "code.luau", "#file-viewer")}`).to_be(`name @{name}`)
 	expect(`row @{node(app, "treeitem", "zeta.txt")}`).to_be(`row @{row}`)
-	expect(`toggle @{node(app, "button", "Toggle File Tree")}`).to_be(`toggle @{toggle}`)
+	expect(`toggle @{node(app, "button", "Toggle file tree")}`).to_be(`toggle @{toggle}`)
 	app:command("count_highlights")
 	expect(app:state("test_files_highlights") - before).to_be(0)
 end)
@@ -595,7 +595,7 @@ local LAYOUT_PARTS = {
 	"#code-viewer",
 	"#files-tree-beside",
 	"#files-tree-float",
-	'role:button "Toggle File Tree"',
+	'role:button "Toggle file tree"',
 }
 
 local layout_lines: (dump: string) -> string
@@ -710,7 +710,7 @@ test("a reload keeps a conflict's question, the edits and the banner, still", fu
 	reload_holds_still(app, 2)
 	expect(app:has('"Changed on disk"')).to_be(true)
 	expect(editor_text(app)).to_contain("Q")
-	app:click('role:button "Keep Mine"')
+	app:click('role:button "Keep mine"')
 	expect(eventually(app, function(): boolean
 		return app:has('"Unsaved changes"')
 	end)).to_be(true)

@@ -15,7 +15,6 @@ linux-workbench/screens/files.luau        ui/screens/files/init.luau           1
 linux-workbench/screens/about.luau        ui/screens/settings/about.luau       1b961e6398c3ed952794c395682431f7bb188429
 linux-workbench/screens/projects.luau     ui/screens/settings/projects.luau    1b961e6398c3ed952794c395682431f7bb188429
 linux-workbench/screens/files_pane.luau   ui/ds/files_pane.luau                1b961e6398c3ed952794c395682431f7bb188429
-linux-workbench/ui/sidebar.luau           ui/ds/sidebar.luau                   1b961e6398c3ed952794c395682431f7bb188429
 linux-workbench/ui/file_viewer.luau       ui/ds/file_viewer.luau               1b961e6398c3ed952794c395682431f7bb188429
 zeron-git/init.luau                       plugins-builtin/git/init.luau        1b961e6398c3ed952794c395682431f7bb188429
 zeron-git/repo.luau                       plugins-builtin/git/repo.luau        1b961e6398c3ed952794c395682431f7bb188429

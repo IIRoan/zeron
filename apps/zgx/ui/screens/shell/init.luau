@@ -340,6 +340,10 @@ return function(): Node
 			if sidebar and sidebar.key_pressed then
 				sidebar.key_pressed(string.match(e.key, "^[1-9]$") ~= nil and not (e.shift or e.alt or (e.ctrl and e.meta)))
 			end
+			if e.key == "F6" and not (e.cmd or e.alt or e.ctrl) then
+				levels.cycle(if e.shift then -1 else 1)
+				return true
+			end
 			if e.key == "Escape" and not (e.shift or e.cmd or e.alt or e.ctrl) then
 				local store: any = boundary.load("@app/screens/chat/store")
 				return store ~= nil and store.escape ~= nil and (store.escape :: any)() == true

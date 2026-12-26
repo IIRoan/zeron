@@ -172,21 +172,24 @@ end
 
 local TRIGGER = {
 	filled = {
-		h = 26,
+		-- A small select's own look: it does the same thing.
+		h = 24,
 		px = "$space.2",
-		gap = "$space.1",
+		gap = "$space.2",
 		rounded = "$radius.md",
 		text_size = "$font.size.sm",
-		bg = "$zeron.secondary.bg",
-		color = "$text.secondary",
-		hover = { bg = "$zeron.secondary.hover", color = "$text.primary" },
-		active = { bg = "$zeron.secondary.active", color = "$text.primary" },
+		bg = "$zeron.field.bg",
+		border = 1,
+		border_color = "$zeron.field.edge",
+		color = "$text.tertiary",
+		hover = { border_color = "$zeron.field.edge_hover", color = "$text.primary" },
+		active = { border_color = "$zeron.field.edge_hover", color = "$text.primary" },
 		label = "$text.primary",
 		detail = "$text.tertiary",
 		glyph = 14,
 	},
 	ghost = {
-		h = 32,
+		h = 28,
 		px = "$zeron.space.tight",
 		gap = "$zeron.space.tight",
 		rounded = "$radius.md",
@@ -203,7 +206,7 @@ local TRIGGER = {
 		h = 24,
 		px = "$zeron.space.tight",
 		gap = "$zeron.space.tight",
-		rounded = "$radius.lg",
+		rounded = "$radius.md",
 		text_size = "$font.size.sm",
 		lift = "$zeron.space.hair",
 		bg = "#00000000",
@@ -212,7 +215,7 @@ local TRIGGER = {
 		active = { bg = "$pressed", color = "$zeron.dropdown.chip.ink_hover" },
 		label = nil,
 		detail = "$zeron.dropdown.chip.detail",
-		glyph = 12,
+		glyph = 16,
 	},
 }
 
@@ -961,9 +964,11 @@ return ui.component(function(props: Props): Node
 		items = "center",
 		rounded = trigger_props.rounded,
 		text_size = trigger_props.text_size,
-		weight = "$font.weight.medium",
+		weight = if tone == "filled" then "$font.weight.regular" else "$font.weight.medium",
 		min_w = 0,
 		bg = trigger_props.bg,
+		border = trigger_props.border,
+		border_color = trigger_props.border_color,
 		color = trigger_props.color,
 		hover = trigger_props.hover,
 		active = trigger_props.active,
@@ -976,7 +981,7 @@ return ui.component(function(props: Props): Node
 			else label_node,
 		detail,
 		props.trail,
-		if tone == "filled" then Icon { name = "alt-arrow-down", size = 12 } else nil,
+		if tone == "filled" then Icon { name = "alt-arrow-down", size = 14 } else nil,
 	}
 
 	local panel = Menu.panel {

@@ -271,6 +271,7 @@ local function keep_row(): Node
 				return ui.t("settings.voice.keep.description", { name = name(), memory = holds() }):get()
 			end,
 			control = ds.Select {
+				size = "sm",
 				value = prefs.dictation_keep,
 				name = ui.t("settings.voice.keep.label"),
 				options = function(): { any }
@@ -320,7 +321,7 @@ end
 local function lead(m: () -> any): Node?
 	local list = m().marks or {}
 	if #list == 0 then return nil end
-	local size = 32
+	local size = 20
 	return ui.row {
 		w = ui.raw(2 * size - math.floor(size * 0.3), "two overlapping marks, on every row"),
 		shrink = 0,
@@ -389,7 +390,7 @@ function M.view(): Node
 						end,
 						ds.Settings.Row {
 							label = ui.t("settings.voice.microphone"),
-							control = ds.Select { value = prefs.dictation_input, options = microphones, name = ui.t("settings.voice.microphone"), w = 200 },
+							control = ds.Select { size = "sm", value = prefs.dictation_input, options = microphones, name = ui.t("settings.voice.microphone"), w = 200 },
 						},
 					}
 				),

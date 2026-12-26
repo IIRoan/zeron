@@ -75,7 +75,7 @@ end)
 
 test("editor menu: each item does its action through the host", function()
 	local app = mounted()
-	for _, case in { { "Cut", "cut" }, { "Copy", "copy" }, { "Paste", "paste" }, { "Select All", "select_all" }, { "Look Up “hello”", "look_up" } } do
+	for _, case in { { "Cut", "cut" }, { "Copy", "copy" }, { "Paste", "paste" }, { "Select all", "select_all" }, { "Look Up “hello”", "look_up" } } do
 		app:set_state("test_editor_calls", "")
 		open(app, "#plain", FULL)
 		app:click(`role:menuitem "{case[1]}"`)

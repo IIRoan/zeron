@@ -82,6 +82,7 @@ function M.view(): Node
 					label = ui.t("settings.activity.archive_after.label"),
 					description = ui.t("settings.activity.archive_after.description"),
 					control = ds.Select {
+						size = "sm",
 						value = activity.archive_after,
 						name = ui.t("settings.activity.archive_after.label"),
 						w = 160,

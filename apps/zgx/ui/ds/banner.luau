@@ -1,8 +1,8 @@
 local Button = require("@self/button")
 local IconButton = require("@self/icon_button").IconButton
 local Icon = require("@self/icon")
+local StatusGlyph = require("@self/status_glyph")
 local FadeText = require("@self/fade_text")
-local control = require("@self/control")
 local locale = require("@self/locale")
 
 local M = {}
@@ -18,14 +18,6 @@ export type Props = {
 	actions: { Action }?,
 	on_dismiss: (() -> ())?,
 	edge: boolean?,
-}
-
-local GLYPH: { [Tone]: Icon.Name } = {
-	neutral = "info-circle",
-	info = "info-circle",
-	success = "check-circle",
-	warning = "danger-triangle",
-	danger = "danger-triangle",
 }
 
 local function actions(props: Props, size: "sm" | "md"): { Node }
@@ -46,12 +38,15 @@ local function actions(props: Props, size: "sm" | "md"): { Node }
 	return out
 end
 
-local function glyph(props: Props, size: number): Node
+local function glyph(props: Props): Node
 	local tone: Tone = props.tone or "info"
+	if not props.icon and (tone == "success" or tone == "warning" or tone == "danger") then
+		return StatusGlyph { kind = if tone == "success" then "done" elseif tone == "warning" then "waiting" else "failed" }
+	end
 	return ui.div {
 		shrink = 0,
 		color = if tone == "neutral" then "$text.secondary" else `$zeron.tone.{tone}.ink`,
-		Icon { name = props.icon or GLYPH[tone], size = size },
+		Icon { name = props.icon or "info-circle", size = 16 },
 	}
 end
 
@@ -63,7 +58,7 @@ local function frame(row: { [any]: any }, tone: Tone, edge: boolean): Node
 	if edge then
 		row.border_sides = { 0, 0, 1, 0 }
 	else
-		row.rounded = "$radius.xl"
+		row.rounded = "$radius.md"
 		row.border = 1
 	end
 	return ui.row(row)
@@ -102,25 +97,24 @@ function M.Callout(props: Props): Node
 		dismiss = table.remove(acts)
 	end
 	return frame({
-		gap = "$space.3",
+		gap = "$space.2",
 		items = if has_body then "start" else "center",
-		pl = "$space.4",
-		pr = if dismiss then "$space.2" else "$space.4",
-		py = "$space.3",
-		ui.div { pt = if has_body then ui.raw(1, "centres the 16 glyph on an 18 line") else 0, glyph(props, 16) },
+		pl = "$space.3",
+		pr = if dismiss then "$space.2" else "$space.3",
+		py = "$space.2",
+		ui.div { pt = if has_body then ui.raw(2, "centres the 16 glyph on a 20 line") else 0, glyph(props) },
 		ui.column {
 			grow = 1,
 			min_w = 0,
-			gap = "$space.3",
+			gap = "$space.2",
 			if has_body
 				then text
 				else ui.row { gap = "$space.3", items = "center", text, table.unpack(acts) },
-			if has_body and #acts > 0 then ui.row { gap = "$space.2", items = "center", ml = ui.raw(-6, "lines a button's label up with the text over it"), table.unpack(acts) } else nil,
+			if has_body and #acts > 0 then ui.row { gap = "$space.2", items = "center", table.unpack(acts) } else nil,
 		},
 		if dismiss
 			then ui.div {
-				mt = ui.raw(-4, "as far from the top as from the end"),
-				theme = { zeron = { icon_button = { radius = control.nest("$radius.xl", 1, "$space.2") } } },
+				mt = ui.raw(-2, "centres the 24 × on the title's line"),
 				dismiss,
 			}
 			else nil,
@@ -130,21 +124,21 @@ end
 function M.Banner(props: Props): Node
 	local tone: Tone = props.tone or "info"
 	return frame({
-		min_h = 40,
-		px = "$space.4",
-		pr = ui.raw(6, "a 28 button's room in the 40 strip"),
-		py = "$space.1",
+		-- A row in a list, or a bar under a pane's toolbar.
+		min_h = if props.edge or props.action or props.actions then "$zeron.size.bar" else "$zeron.size.row",
+		pl = "$space.2",
+		pr = "$zeron.space.tight",
 		gap = "$space.2",
 		items = "center",
-		ui.div { y = -0.5, glyph(props, 16) },
+		glyph(props),
 		ui.row {
 			grow = 1,
 			min_w = 0,
 			gap = "$space.2",
 			items = "center",
-			ui.text { props.title, literal = true, shrink = 0, text_size = "$font.size.md", weight = "$font.weight.medium", color = "$text.primary" },
+			ui.text { props.title, literal = true, shrink = 0, text_size = "$font.size.sm", weight = "$font.weight.medium", color = "$text.primary" },
 			if props.body
-				then FadeText { props.body, grow = 1, text_size = "$font.size.md", color = "$text.secondary" }
+				then FadeText { props.body, grow = 1, text_size = "$font.size.sm", color = "$text.secondary" }
 				else nil,
 		},
 		table.unpack(actions(props, "sm")),

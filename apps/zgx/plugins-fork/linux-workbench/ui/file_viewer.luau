@@ -1075,7 +1075,7 @@ local function component(props: Props): Node
 			if r.checked
 				then ui.show(r.checked, ui.div { color = "$text.secondary", shrink = 0, Icon { name = "check", size = 14 } })
 				else nil,
-			if r.keys then Kbd { keys = r.keys, look = "plain", size = "md", tone = "quiet" } else nil,
+			if r.keys then Kbd { keys = r.keys, tone = "quiet" } else nil,
 		}), i, menu_lit, menu_els)))
 	end
 	local function narrower(width: number, also: (() -> boolean)?): () -> boolean

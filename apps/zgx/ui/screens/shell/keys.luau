@@ -24,6 +24,9 @@ M.LIST = {
 	{ id = "shell.toggle_files", title = "Toggle panel", key = "cmd+r", group = "Panels", menu = "View", reserved = true },
 	{ id = "shell.toggle_files_tab", title = "Toggle files", key = "cmd+e", group = "Panels", menu = "View", reserved = true },
 	{ id = "shell.toggle_terminal", title = "Toggle terminal", key = "cmd+j", group = "Panels", menu = "View", reserved = true },
+	{ id = "shell.find_in_files", title = "Find in Files", key = "cmd+shift+f", group = "Panels", menu = "View", elsewhere = true },
+	{ id = "shell.source_control", title = "Source control", key = "cmd+shift+g", group = "Panels", menu = "View", elsewhere = true },
+	{ id = "shell.services", title = "Project services", key = "cmd+shift+s", group = "Panels", menu = "View", elsewhere = true },
 	{ id = "panel.annotate", title = "Annotate Element", key = "cmd+shift+i", group = "Panels", menu = "View", elsewhere = true },
 	{ id = "panel.new_browser_tab", title = "New Browser Tab", key = "", group = "Panels", menu = "File", elsewhere = true },
 	{ id = "panel.focus_address", title = "Open Location", key = "", group = "Panels", menu = "View", elsewhere = true },
@@ -37,8 +40,9 @@ M.LIST = {
 	{ id = "shell.split_right", title = "Split right", key = "cmd+\\", group = "Tabs", menu = "View" },
 	{ id = "shell.next_side", title = "Next side of a split", key = "cmd+alt+arrowright", group = "Tabs", menu = "Go" },
 	{ id = "shell.previous_side", title = "Previous side of a split", key = "cmd+alt+arrowleft", group = "Tabs", menu = "Go" },
-	{ id = "shell.next_level", title = "Focus page, panel or dock", key = "f6", group = "Go", menu = "Go", reserved = true },
-	{ id = "shell.previous_level", title = "Focus page, panel or dock, backwards", key = "shift+f6", group = "Go", menu = "Go", reserved = true },
+	-- (F6 and ⇧F6 too, which a menu can't have: the shell's own keys.)
+	{ id = "shell.next_level", title = "Focus page, panel or dock", key = "", group = "Go", menu = "Go" },
+	{ id = "shell.previous_level", title = "Focus page, panel or dock, backwards", key = "", group = "Go", menu = "Go" },
 	{ id = "shell.next_chat", title = "Next chat in the list", key = "cmd+alt+arrowdown", group = "Go", menu = "Go" },
 	{ id = "shell.previous_chat", title = "Previous chat in the list", key = "cmd+alt+arrowup", group = "Go", menu = "Go" },
 } :: { Key }

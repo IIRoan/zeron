@@ -106,7 +106,7 @@ test("the home's letter keys work from + in the strip", function()
 	open_home(app)
 	app:click("#panel-open-files")
 	expect(app:wait('#panel-strip >> role:tab', { timeout_ms = 15000 })).to_be(true)
-	app:click('role:button "New Tab"')
+	app:click('role:button "New tab"')
 	expect(app:wait("#panel-empty", { timeout_ms = 15000 })).to_be(true)
 	app:key("b")
 	expect(eventually(app, function(): boolean
@@ -154,7 +154,7 @@ local function home_kinds(app: any): string
 end
 
 local function back_home(app: any)
-	app:click('role:button "New Tab"')
+	app:click('role:button "New tab"')
 	expect(app:wait("#panel-empty", { timeout_ms = 15000 })).to_be(true)
 	app:frames(5)
 end
@@ -598,7 +598,8 @@ test("side chats and subagents are the sidebar's rows: its header, its pager, it
 	app:set_state("sidebar.view", { details = { harness = false } })
 	app:frames(30)
 	local without = left_of(app, '#panel-home-side-list >> "Why does the sync test flake?"') :: number
-	expect(without < with_mark).to_be(true)
+	-- (Its lead is a state's place too: the mark goes, the titles hold still.)
+	expect(without).to_be(with_mark)
 	app:set_state("sidebar.view", { details = { harness = true } })
 	app:frames(30)
 	expect(left_of(app, '#panel-home-side-list >> "Why does the sync test flake?"')).to_be(with_mark)
@@ -823,7 +824,7 @@ test("a port's menu opens it, opens it in the default browser, or copies its add
 	local app = home()
 	app:command("port_menu")
 	expect(tostring(app:state("test_menu_labels"))).to_be("Open,Open in Default Browser,Copy URL")
-	app:set_state("test_menu_pick", "Open in Default Browser")
+	app:set_state("test_menu_pick", "Open in default browser")
 	app:command("port_menu_pick")
 	expect(calls(app)).to_contain("external:http://web.proj.localhost:7400")
 	app:set_state("test_menu_pick", "Open")
