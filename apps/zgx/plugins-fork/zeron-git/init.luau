@@ -101,9 +101,9 @@ zeron.place {
 			return count() > 0
 		end, ui.row {
 			id = "git-rail-count",
-			h = 16,
-			min_w = 16,
-			px = "$space.1",
+			h = 20,
+			min_w = 20,
+			px = "$zeron.space.hair",
 			items = "center",
 			justify = "center",
 			rounded = "$radius.full",
