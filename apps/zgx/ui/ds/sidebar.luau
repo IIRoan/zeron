@@ -4306,6 +4306,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 			icon = "list",
 			label = locale.t("ds.sidebar.view.options"),
 			tooltip = locale.s("ds.sidebar.view.options"),
+			tooltip_side = "left",
 			size = "lg",
 			lit = view_open,
 			on_click = function()

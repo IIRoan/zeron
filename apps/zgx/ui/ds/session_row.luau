@@ -220,7 +220,7 @@ function M.Corner(props: CornerProps): Node
 			then ui.show(function(): boolean
 				return shows() == "action"
 			end, function(): Node
-				return ui.row { mr = "-$space.1", if type(action) == "function" then action() else action }
+				return ui.row { mr = ui.raw(-4, "its glyph in line with the time under it"), if type(action) == "function" then action() else action }
 			end)
 			else nil,
 	}
@@ -492,7 +492,7 @@ function M.header_words(name: () -> string, count: () -> string, folded: () -> b
 		end, M.hint(count)),
 		if trail then ui.show(trail_shown or function(): boolean
 			return true
-		end, ui.row { shrink = 0, mr = "-$space.1", trail }) else nil
+		end, ui.row { shrink = 0, mr = ui.raw(-4, "its glyph in line with the time under it"), trail }) else nil
 	)
 end
 

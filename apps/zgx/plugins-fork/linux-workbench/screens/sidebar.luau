@@ -558,6 +558,7 @@ local function project_filter(): Node
 		end,
 		ui.div {
 			id = "sidebar-project-filter",
+			pb = "$space.2",
 			w_full = true,
 			shrink = 0,
 			ds.Dropdown {
@@ -588,21 +589,22 @@ local function project_filter(): Node
 							return said()
 						end,
 						w_full = true,
-						h = 32,
+						h = "$zeron.size.row",
+						border = 1,
+						border_color = "$border",
 						px = "$space.2",
 						gap = "$space.2",
 						items = "center",
 						rounded = "$radius.md",
-						text_size = "$font.size.sm",
-						weight = "$font.weight.medium",
+						text_size = "$font.size.md",
 						bg = function(): string
-							return if menu.open:get() then "$zeron.secondary.hover" else "$zeron.secondary.bg"
+							return if menu.open:get() then "$pressed" else "#00000000"
 						end,
 						color = "$text.secondary",
-						hover = { bg = "$zeron.secondary.hover", color = "$text.primary" },
-						active = { bg = "$zeron.secondary.active", color = "$text.primary" },
+						hover = { bg = "$hover", color = "$text.primary" },
+						active = { bg = "$pressed", color = "$text.primary" },
 						on_click = menu.toggle,
-						ds.Icon { name = "folder", size = 14 },
+						ds.Icon { name = "folder", size = 16 },
 						ui.text { said, grow = 1, min_w = 0, truncate = true, color = "$text.primary" },
 						ds.Icon { name = "alt-arrow-down", size = 12 },
 					}
@@ -638,7 +640,10 @@ local function filter_notice(): Node
 			id = "sidebar-filter",
 			w_full = true,
 			shrink = 0,
-			px = "$space.2",
+			mb = "$space.2",
+			p = "$space.2",
+			rounded = "$radius.md",
+			bg = "$zeron.tone.accent.wash",
 			gap = "$space.2",
 			items = "start",
 			ui.text { says, grow = 1, min_w = 0, wrap = true, text_size = "$font.size.xs", color = "$text.tertiary" },
@@ -689,10 +694,15 @@ local function connection_line(): Node
 			id = "connection-line",
 			w_full = true,
 			shrink = 0,
+			h = "$zeron.size.row",
 			px = "$space.2",
-			pb = "$space.2",
+			mb = "$space.1",
 			gap = "$zeron.space.tight",
 			items = "center",
+			rounded = "$radius.md",
+			bg = function(): string
+				return if connection() == "unsaved" then "$zeron.tone.danger.wash" else "$zeron.ask.wash"
+			end,
 			ui.row {
 				shrink = 0,
 				w = 12,
@@ -703,7 +713,9 @@ local function connection_line(): Node
 					if glyph == "ring" then
 						return ui.div { shrink = 0, status.StatusIcon { kind = "connecting", size = 10 } }
 					end
-					return ui.div { shrink = 0, w = 5, h = 5, rounded = "$radius.full", bg = "$warning" }
+					return ui.div { shrink = 0, w = "$zeron.size.dot", h = "$zeron.size.dot", rounded = "$radius.full", bg = function(): string
+						return if connection() == "unsaved" then "$zeron.status.failed" else "$zeron.status.approval"
+					end }
 				end),
 			},
 			ds.FadeText {
@@ -713,7 +725,9 @@ local function connection_line(): Node
 				end,
 				grow = 1,
 				text_size = "$font.size.xs",
-				color = "$text.tertiary",
+				color = function(): string
+					return if connection() == "unsaved" then "$zeron.status.failed" else "$zeron.status.approval"
+				end,
 			},
 		}
 	)
@@ -761,7 +775,7 @@ function star(): Node
 			role = "link",
 			label = ui.t("shell.sidebar.star"),
 			w_full = true,
-			h = ui.raw(30, "a sidebar row's height (ds/sidebar's SLOT)"),
+			h = "$zeron.size.row",
 			shrink = 0,
 			pl = "$space.2",
 			pr = "$space.1",
@@ -1652,7 +1666,7 @@ M.Sidebar = ui.component(function(props: Props): Node
 		end,
 		notice = if props.island
 			then nil
-			else ui.column { w_full = true, gap = "$zeron.list.gap", project_filter(), filter_notice() },
+			else ui.column { w_full = true, project_filter(), filter_notice() },
 		tip = if props.island then nil else foot_notes(),
 		offset = if props.island then nil else shared.offset,
 		folded = if props.island then nil else shared.folded,
