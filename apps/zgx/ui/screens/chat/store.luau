@@ -236,11 +236,12 @@ function M.catalog_on(device: string?)
 	ui.invoke("chat.catalog_on", { device = device })
 end
 
-function M.escape_chat(id: string, running: boolean): boolean
+-- (`writing`: the chat's draft has words, which Esc must not cost a turn.)
+function M.escape_chat(id: string, running: boolean, writing: boolean?): boolean
 	if shared.let_go() then
 		return true
 	end
-	if not prefs.escape_stops:peek() or not running then
+	if not prefs.escape_stops:peek() or not running or writing then
 		return false
 	end
 	M.interrupt(id)
@@ -251,7 +252,7 @@ function M.escape(): boolean
 	if shared.let_go() then
 		return true
 	end
-	if not prefs.escape_stops:peek() then
+	if not prefs.escape_stops:peek() or shared.text:peek() ~= "" or #shared.cargo:peek() > 0 then
 		return false
 	end
 	local now = route.current:peek()

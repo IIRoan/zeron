@@ -154,6 +154,9 @@ local function folding(open: () -> boolean, cap: number, body: Node, key: string
 		w_full = true,
 		shrink = 0,
 		overflow = "hidden",
+		hidden = function(): boolean
+			return not laid:get()
+		end,
 		h = ui.tween(ui.computed(function(): number
 			return if open() then want() else 1
 		end), FOLD),

@@ -403,7 +403,7 @@ end
 
 local CHIP_PADDING = { 2, 7, 2 }
 local CHIP_PADDING_TIGHT = { 2, 7, 3 }
-local CHIP_RADIUS = ui.raw(5, "Zeron's inline chip corner (chip.rs)")
+local CHIP_RADIUS = 4
 local function chip_padding(span: { [any]: any }): { number }
 	return if span.text_size ~= nil then CHIP_PADDING_TIGHT else CHIP_PADDING
 end
@@ -426,7 +426,13 @@ local function mention_chip(span: { [any]: any }, target: string, name: string)
 	span.underline = false
 	span.underline_offset = nil
 	span.hover = {}
-	span.bg = "$zeron.chip.bg"
+	-- Three inks: a file's, a chat's, and (invocation_chip) a command's.
+	span.bg = if chat then "$zeron.selected.flat.bg" else "$zeron.tone.accent.wash"
+	if not chat then
+		span.color = "$accent"
+		span.font = look.code_family()
+		span.text_size = ui.theme.get("zeron.prose.code.inline")
+	end
 	span[1] = name
 	span.padding = chip_padding(span)
 	span.radius = CHIP_RADIUS
@@ -490,7 +496,7 @@ local function attachment_chip(span: { [any]: any }, name: string, item: { kind:
 	span.underline_offset = nil
 	span.hover = {}
 	span.color = nil
-	span.bg = "$zeron.chip.bg"
+	span.bg = "$zeron.selected.flat.bg"
 	span[1] = name
 	span.padding = chip_padding(span)
 	span.radius = CHIP_RADIUS
@@ -509,7 +515,7 @@ local function invocation_chip(span: { [any]: any }, name: string)
 	span.underline = false
 	span.underline_offset = nil
 	span.hover = {}
-	span.bg = "$zeron.chip.bg"
+	span.bg = "$hover"
 	span[1] = name
 	span.padding = chip_padding(span)
 	span.radius = CHIP_RADIUS
@@ -712,7 +718,7 @@ local function runs_now(list: { MarkdownRun }, style: { [string]: any }?, ctx: C
 			span.bg = "$zeron.prose.code_wash"
 			span.color = accented_ink(span.color)
 			span.padding = { 4, 1 }
-			span.radius = ui.raw(4.5, "Zeron's inline code corner")
+			span.radius = 4
 			span.text_size = inline
 		end
 		local pending = r.a == PENDING_LINK
@@ -879,15 +885,20 @@ local TableBlock = ui.component(function(props: { b: any, ctx: Ctx?, veil_id: st
 		}
 		if head then
 			text.weight = "$font.weight.medium"
+			text.color = "$text.tertiary"
+			text.text_size, text.line_height = "$font.size.sm", "$font.line.sm"
+		elseif aligns[c] == "end" and is_number(cell_text(content)) then
+			text.font = "$font.mono"
+			text.text_size = "$font.size.sm"
 			text.color = "$text.secondary"
 		end
 		return ui.column {
 			class = "md-cell",
 			min_w = if head and long[c] then ui.raw(TABLE_FLOOR, "a long column's least width") else nil,
 			items = aligns[c],
-			pl = if c == 1 then "$space.4" else "$space.3",
-			pr = if c == count then "$space.4" else "$space.3",
-			py = "$space.2",
+			px = "$space.3",
+			py = ui.raw(if head then 6 else 4, "a 28 row"),
+			bg = if head then "$hover" else nil,
 			border_sides = { 0, 0, if last_row then 0 else 1, 0 },
 			border_color = if head then "$border" else "$border.subtle",
 			runs(content, text, ctx, cell_id),
@@ -970,7 +981,8 @@ local TableBlock = ui.component(function(props: { b: any, ctx: Ctx?, veil_id: st
 	}
 end)
 
-local fit = ui.persist("markdown_code_fit", false)
+-- What a block starts at; turning it on or off is that block's alone.
+local fits = ui.persist("markdown_code_fit", false)
 
 type CodeFind = { q: string, from: number, cur: number }
 type CodeVeil = { veil: Veil, fading: { VeilChunk } }
@@ -982,9 +994,8 @@ local function code_text(text: string, lang: string, wrap: boolean?, find: CodeF
 		line_height = "$zeron.prose.code.line",
 		color = "$text.primary",
 		literal = true,
-		pl = "$space.4",
-		pr = "$space.5",
-		pb = "$space.3",
+		px = "$space.4",
+		py = "$space.2",
 	}
 	local marks = if find then MarkdownFind.occurrences(text, find.q) else {}
 	local base = if find then find.from else 0
@@ -1065,6 +1076,7 @@ end
 local CodeBlock = ui.component(function(props: { lang: string, text: string, class: string?, provide: { [string]: any }?, find: CodeFind?, veil: CodeVeil? }): Node
 	local copied = ui.use_state(false)
 	local stop: (() -> ())? = nil
+	local fit = ui.use_state(fits:peek())
 	local text = code_shown(props.text)
 	local function copy()
 		ui.clipboard.write(text)
@@ -1082,14 +1094,16 @@ local CodeBlock = ui.component(function(props: { lang: string, text: string, cla
 		w_full = true,
 		min_w = 0,
 		rounded = "$radius.xl",
-		bg = "$zeron.prose.code.bg",
+		bg = "$surface.sunken",
 		border = 1,
-		border_color = "$zeron.prose.code.edge",
+		border_color = "$border",
 		overflow = "hidden",
 		ui.row {
-			h = 34,
-			pl = "$space.4",
-			pr = ui.raw(5, "even with Copy's room in the 34 strip"),
+			h = "$zeron.size.bar",
+			pl = "$space.3",
+			pr = ui.raw(5, "even with Copy's room in the 36 bar"),
+			border_sides = { 0, 0, 1, 0 },
+			border_color = "$border",
 			items = "center",
 			gap = "$space.1",
 			selectable = false,
@@ -1097,7 +1111,8 @@ local CodeBlock = ui.component(function(props: { lang: string, text: string, cla
 			ui.text {
 				if Syntax.highlighter(props.lang) then Syntax.name(props.lang) elseif props.lang == "" then "text" else props.lang,
 				literal = true,
-				text_size = "$font.size.xs",
+				font = "$font.mono",
+				text_size = "$font.size.sm",
 				color = "$text.tertiary",
 				grow = 1,
 				min_w = 0,
@@ -1118,17 +1133,19 @@ local CodeBlock = ui.component(function(props: { lang: string, text: string, cla
 				items = "center",
 				rounded = ui.raw(control.nest("$radius.xl", 1, 5), "concentric with the code block: its corner less its edge and inset"),
 				bg = "#00000000",
-				color = "$text.tertiary",
-				text_size = "$font.size.xs",
-				hover = { bg = "$hover", color = "$text.primary" },
+				color = function(): string
+					return if copied:get() then "$success" else "$text.secondary"
+				end,
+				text_size = "$font.size.sm",
+				hover = { bg = "$hover" },
 				active = { bg = "$pressed" },
-				focus = { border = 0 },
+				focus = control.ring,
 				on_click = copy,
 				Icon {
 					name = function()
 						return if copied:get() then "check" else "copy"
 					end,
-					size = 12,
+					size = 14,
 				},
 				ui.text(function()
 					return if copied:get() then locale.s("ds.markdown.copied") else locale.s("common.copy")
@@ -1254,18 +1271,18 @@ local function pending_height(b: any): number
 	local lines = math.max(1, b.lines or 1)
 	local hint = b.hint
 	if hint == "code" then
-		return math.max(1, lines - 2) * 19 + 56
+		return math.max(1, lines - 2) * 20 + 54
 	elseif hint == "h" then
 		return 34
 	elseif hint == "hr" then
 		return 24
 	elseif hint == "table" then
-		return math.max(1, lines - 1) * 36
+		return math.max(1, lines - 1) * 28
 	elseif hint == "p" then
 		local bytes = math.max(1, (b.to or 0) - (b.from or 0) + 1)
-		return math.max(lines, math.ceil(bytes / 85)) * 22
+		return math.max(lines, math.ceil(bytes / 95)) * 20
 	end
-	return lines * 22
+	return lines * 20
 end
 
 local function block(b: MarkdownBlock, ink: string?, ctx: Ctx?, veil_id: string?): Node
@@ -1323,7 +1340,7 @@ local function block(b: MarkdownBlock, ink: string?, ctx: Ctx?, veil_id: string?
 				return ui.column {
 					w_full = true,
 					min_w = 0,
-					gap = if ctx and ctx.small then "$space.3" else "$space.4",
+					gap = "$space.3",
 					pieces,
 				}
 			end
@@ -1401,7 +1418,7 @@ local function block(b: MarkdownBlock, ink: string?, ctx: Ctx?, veil_id: string?
 		local ordered = b.t == "ol"
 		local start = if b.t == "ol" then b.start else 1
 		for i, item in b.items do
-			local done = if ctx and ctx.task then task_of(item) else nil
+			local done = task_of(item)
 			local k = if done ~= nil and ctx then ctx.tasks[item] else nil
 			local lead = marker(ordered, start + i - 1, ctx)
 			local body = item
@@ -1425,6 +1442,29 @@ local function block(b: MarkdownBlock, ink: string?, ctx: Ctx?, veil_id: string?
 					},
 				}
 			end
+			if done ~= nil and not (ctx and ctx.task) then
+				body = without_box(item)
+				lead = ui.row {
+					w = 24,
+					h = LINE,
+					shrink = 0,
+					items = "center",
+					ui.div {
+						w = 16,
+						h = 16,
+						items = "center",
+						justify = "center",
+						rounded = "$radius.sm",
+						role = "checkbox",
+						checked = done,
+						border = if done then 0 else 1,
+						border_color = "$border.strong",
+						bg = if done then "$zeron.accent.fill" else "#00000000",
+						color = "$zeron.primary.text",
+						if done then Icon { name = "check", size = 12 } else nil,
+					},
+				}
+			end
 			table.insert(
 				items,
 				ui.row {
@@ -1441,7 +1481,7 @@ local function block(b: MarkdownBlock, ink: string?, ctx: Ctx?, veil_id: string?
 		return ui.row {
 			class = "md-quote",
 			w_full = true,
-			gap = "$space.4",
+			gap = ui.raw(10, "the words 12 in from the rail's edge"),
 			ui.div { w = 2, shrink = 0, rounded = "$radius.full", bg = "$zeron.prose.quote_rail" },
 			ui.column { grow = 1, min_w = 0, gap = "$space.3", blocks(b.b, "$text.secondary", ctx, if veil_id then `{veil_id}.q` else nil) },
 		}
@@ -1672,7 +1712,7 @@ return function(props: Props): Node
 		;(ctx :: any).veil = v
 	end
 	local ink = props.ink
-	local column: { [any]: any } = { w_full = true, min_w = 0, gap = if props.small then "$space.3" else "$space.4" }
+	local column: { [any]: any } = { w_full = true, min_w = 0, gap = "$space.3" }
 	local track = props.track
 	local function boxed(node: Node): Node
 		if not track then

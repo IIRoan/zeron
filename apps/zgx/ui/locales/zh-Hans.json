@@ -127,30 +127,8 @@
     "working": {
       "label": "运行中",
       "sending": "正在发送…",
-      "word": "{word}…",
-      "words": {
-        "zeroning": "归零",
-        "thinking": "思考",
-        "pondering": "琢磨",
-        "scheming": "筹划",
-        "brewing": "酝酿",
-        "weaving": "编织",
-        "tinkering": "捣鼓",
-        "musing": "沉思",
-        "composing": "构思",
-        "sifting": "筛拣",
-        "untangling": "解结",
-        "distilling": "提炼",
-        "sketching": "勾勒",
-        "plotting": "谋划",
-        "riffing": "即兴发挥",
-        "combobulating": "奇思妙想",
-        "percolating": "灵感冒泡",
-        "marinating": "慢慢入味",
-        "noodling": "胡思妙想",
-        "puzzling": "破解谜题",
-        "conjuring": "施展魔法"
-      }
+      "waiting": "等待你回应",
+      "stop": "停止"
     },
     "badge": {
       "remove": "移除 {name}",
@@ -730,14 +708,15 @@
         "web": "{n, plural, =1 {搜索了网页} other {搜索了 # 次网页}}",
         "todo": "{n, plural, =1 {更新了计划} other {更新了 # 次计划}}",
         "agent": "{n, plural, other {运行了 # 个子智能体}}",
-        "workflow": "{n, plural, other {运行了 # 个工作流}}"
+        "workflow": "{n, plural, other {运行了 # 个工作流}}",
+        "used": "{n, plural, other {使用了 # 个工具}}"
       },
       "failed": "{n} 个失败",
       "show_fewer_lines": "显示更少行",
       "show_all_lines": "显示全部 {n} 行",
       "open_subagent": "打开子智能体 {title}",
       "subagent": "子智能体",
-      "worked_for": "运行了 {secs} 秒 · {summary}",
+      "worked_for": "工作了 {time}",
       "review": {
         "reviewing": "审查中…",
         "approved": "已自动批准",
@@ -748,13 +727,42 @@
         "denied_hint": "智能体的审查拦截了此操作，它没有执行。",
         "timed-out_hint": "智能体的审查未能及时做出判断，此操作没有执行。",
         "risk": "风险：{risk}"
+      },
+      "working": "工作中",
+      "worked": "已完成",
+      "thinking": "思考中",
+      "thought": "思考过程",
+      "thought_for": "思考了 {time}",
+      "not_run": "未运行",
+      "exit": "退出码 {code}",
+      "in_place": "在 {place} 中",
+      "read_files": "{n, plural, other {读取了 # 个文件}}",
+      "going": {
+        "exec": "正在运行",
+        "used": "正在使用",
+        "read": "正在读取",
+        "edit": "正在编辑",
+        "write": "正在写入",
+        "search": "正在搜索",
+        "glob": "正在列出",
+        "web": "正在获取",
+        "web_search": "正在搜索网页",
+        "todo": "正在更新计划",
+        "agent": "正在运行子智能体"
+      },
+      "asked": {
+        "allowed": "已允许",
+        "approved": "已批准",
+        "denied": "已拒绝",
+        "answered": "已回答",
+        "skipped": "已跳过"
       }
     },
     "transcript": {
       "copy_message": "拷贝消息",
       "switched": "已从 {from} 切换到 {to}",
       "message_from": "消息来自",
-      "not_delivered": "未送达——重新发送",
+      "not_delivered": "未送达",
       "reply": "回复",
       "you": "你",
       "agent": "智能体",
@@ -786,7 +794,10 @@
         "asks": "有问题",
         "failed": "失败",
         "untitled": "子代理"
-      }
+      },
+      "send_again": "重新发送",
+      "forked_here": "在此处分叉",
+      "forked_from": "在此处从“{title}”分叉"
     },
     "user_message": {
       "open_named": "打开 {name}",
@@ -1177,6 +1188,18 @@
       "done": "已完成",
       "failed": "失败",
       "stopped": "已停止"
+    },
+    "turn": {
+      "files": "{n, plural, other {# 个文件}}",
+      "changed": "{n, plural, other {更改了 # 个文件}}，新增 {added} 行，删除 {removed} 行",
+      "review": "查看更改",
+      "stopped": "已中断",
+      "again": "重试",
+      "fork": "从这里分叉",
+      "limit": "已达到用量上限",
+      "resets": "{at} 重置",
+      "failed": "智能体因错误而停止",
+      "other_account": "使用其他账户"
     }
   },
   "settings": {
@@ -3222,7 +3245,8 @@
       "need_conversation": "开始对话后才能创建侧边对话。",
       "new_side_chat": "新建侧边对话",
       "side_chat": "侧边对话",
-      "couldnt_create": "无法创建侧边对话。"
+      "couldnt_create": "无法创建侧边对话。",
+      "fork": "分叉"
     },
     "zeron_commands": {
       "model": "Zeron：选择智能体、模型和推理强度",
@@ -3444,6 +3468,10 @@
       "other": "其他",
       "failed": "无法回复该子代理",
       "stop_failed": "无法停止该子代理"
+    },
+    "turn": {
+      "new_side_chat": "新建侧边对话",
+      "fork_whole": "分叉整个对话"
     }
   },
   "panel": {

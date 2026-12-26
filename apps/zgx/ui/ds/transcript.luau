@@ -9,6 +9,7 @@ local Activity = require("@self/activity")
 local Delegation = require("@self/delegation")
 local tree_line = require("@self/tree_line")
 local status = require("@self/status")
+local StatusGlyph = require("@self/status_glyph")
 local Working = require("@self/working")
 local Mark = require("@self/mark")
 local glass = require("@self/glass")
@@ -18,11 +19,13 @@ local SelectionMenu = require("@self/selection_menu")
 local Rail = require("@self/rail")
 local motion = require("@self/motion")
 local locale = require("@self/locale")
+local Ask = require("@self/composer_ask")
+local Turn = require("@self/turn")
 
 export type Tool = Activity.Tool
 export type Message = {
 	id: string,
-	role: "user" | "assistant" | "switch" | "wake",
+	role: "user" | "assistant" | "switch" | "fork" | "wake",
 	text: string,
 	attachments: { UserMessage.Attachment }?,
 	at: string?,
@@ -43,6 +46,9 @@ export type Message = {
 	from_mark: Mark.Name?,
 	to_mark: Mark.Name?,
 	sender: { chat: string, title: string }?,
+	-- What a finished reply's steps did to files.
+	changed: Turn.Changed?,
+	title: string?,
 }
 
 export type Props = {
@@ -74,6 +80,10 @@ export type Props = {
 	link_chip: ((target: string) -> { file: boolean?, skill: string? }?)?,
 	find: TranscriptFind?,
 	on_open_subagent: ((sub: { ref: string, title: string?, status: string? }) -> ())?,
+	-- What the agent asks, answered in the step that asked.
+	ask: Ask.View?,
+	-- A turn's ends: whose it is, what can be done with it.
+	turn: Turn.Actions?,
 }
 export type Anchor = { id: string, dy: number }
 export type TranscriptFind = {
@@ -83,7 +93,7 @@ export type TranscriptFind = {
 export type Draft = { id: string, text: string, part: string?, part_text: string?, thought: string?, thought_text: string? }
 export type Block = {
 	id: string,
-	kind: "text" | "tools" | "work" | "visual" | "display_failed" | "images" | "delegated",
+	kind: "text" | "tools" | "work" | "visual" | "display_failed" | "images" | "delegated" | "error",
 	text: string?,
 	images: { { id: string, path: string, name: string? } }?,
 	path: string?,
@@ -102,27 +112,28 @@ export type Handed = { title: string?, chat: string?, agent: Mark.Name?, pending
 local ESTIMATE = 96
 local PROSE: any = {
 	field = "text",
-	size = 15,
-	line = 24,
-	most = 684,
-	markdown = { paragraph = 16, heading = 12, item = 4, code = 20, table = 37 },
+	size = 13,
+	line = 20,
+	most = 656,
+	markdown = { paragraph = 12, heading = 12, item = 4, code = 20, table = 28 },
 }
 local ROW_ESTIMATE: any = {
 	by = "role",
 	cases = {
-		user = { height = 64, text = { field = "text", size = 15, line = 24, most = 520 } },
+		user = { height = 60, text = { field = "text", size = 13, line = 20, most = 516 } },
 		wake = { height = 0 },
 		assistant = {
-			height = 40,
+			height = 84,
 			has = {
 				blocks = {
 					each = "blocks",
 					item = {
 						by = "kind",
 						cases = {
-							text = { height = 12, text = PROSE },
-							tools = { height = 38 },
-							work = { height = 38 },
+							text = { height = 8, text = PROSE },
+							tools = { height = 36 },
+							work = { height = 36 },
+							error = { height = 54 },
 							display_failed = { height = 36 },
 							delegated = { height = 82 },
 						},
@@ -135,7 +146,7 @@ local ROW_ESTIMATE: any = {
 	},
 	default = { height = ESTIMATE },
 }
-local WORD, ACTION, CLEAR, MARGIN, FOOT = 26, 32, 6, 8, 46
+local WORD, ACTION, CLEAR, MARGIN, FOOT = 24, 30, 6, 8, 46
 local WATCH = 200
 
 local TAIL = 32
@@ -149,89 +160,45 @@ local function trace(what: string, ...: any)
 	end
 end
 
-local LANE = 32
-local LANE_TOP = 8
+local LANE = 28
+local LANE_TOP = 4
 
-local COPIED = ui.state("transcript_copied", {} :: { [string]: boolean })
-
+-- Under a prompt, on hover: when it was said, and a copy of it.
 local function strip(m: Message, row: State<Message>, hovered: () -> boolean): Node
-	local mine = m.role == "user"
-	local function set_copied(on: boolean)
-		local all = table.clone(COPIED:peek())
-		all[m.id] = if on then true else nil
-		COPIED:set(all)
-	end
-	local function is_copied(): boolean
-		return COPIED:get()[m.id] == true
-	end
-	local stop: (() -> ())? = nil
-	local function copy()
-		local words = row:peek().copy
-		if not words then
-			return
-		end
-		ui.clipboard.write(words)
-		set_copied(true)
-		if stop then
-			stop()
-		end
-		stop = ui.after(1200, function()
-			stop = nil
-			set_copied(false)
-		end)
-	end
 	return ui.row {
 		w_full = true,
 		h = LANE,
-		pt = ui.raw(LANE_TOP, "Zeron's 8 over the lane's 24-point line"),
+		pt = ui.raw(LANE_TOP, "a card's gap to the row under it"),
 		items = "center",
-		justify = if mine then "end" else "start",
+		justify = "end",
 		selectable = false,
 		ui.presence(function(): string?
 			local now = row:get()
-			return if hovered() and (now.at or now.copy) and not now.streaming then "shown" else nil
+			return if hovered() and (now.at or now.copy) then "shown" else nil
 		end, function(): Node
 			return ui.row {
 				class = "message-actions",
-				gap = "$space.2",
+				gap = "$space.1",
 				items = "center",
+				ui.row { hook = "chat.message.actions", gap = "$space.1", items = "center" },
 				ui.text {
 					function(): string
 						return row:get().at or ""
 					end,
 					text_size = "$font.size.sm",
-					color = "$text.secondary",
-					opacity = ui.raw(0.55, "Zeron's timestamp: the muted ink at 55%"),
+					color = "$text.tertiary",
 				},
 				ui.show(
 					function(): boolean
 						return row:get().copy ~= nil
 					end,
-					ui.button {
-						label = locale.t("ds.transcript.copy_message"),
-						tooltip = locale.s("ds.transcript.copy_message"),
-						w = 24,
-						h = 24,
-						p = 0,
-						items = "center",
-						justify = "center",
-						rounded = "$radius.md",
-						bg = "#00000000",
-						color = "$text.secondary",
-						hover = { bg = "$zeron.secondary.bg" },
-						active = { bg = "$zeron.secondary.hover" },
-						focus = control.ring,
-						cursor = "pointer",
-						on_click = copy,
-						Icon {
-							name = function()
-								return if is_copied() then "check" else "copy"
-							end,
-							size = 14,
-						},
+					Turn.Copy {
+						key = m.id,
+						text = function(): string?
+							return row:peek().copy
+						end,
 					}
 				),
-				ui.row { hook = "chat.message.actions", gap = "$space.2", items = "center" },
 			}
 		end, { enter = { opacity = { 0, 1 }, duration = 150 } }),
 	}
@@ -247,28 +214,45 @@ local function switch_side(name: string?, mark: Mark.Name?): Node
 	}
 end
 
-local function seam(m: Message): Node
+local function hairline(): Node
+	return ui.div { grow = 1, h = 1, bg = "$border", aria_hidden = true }
+end
+
+-- A break in the conversation, said in its middle.
+local function break_line(label: any, ...: Node): Node
 	return ui.row {
 		role = "group",
-		label = locale.t("ds.transcript.switched", { from = m.from or "?", to = m.to or "?" }),
+		label = label,
 		w_full = true,
-		justify = "end",
-		ui.row {
-			gap = ui.raw(6, "Zeron's caption gap"),
-			items = "center",
-			min_w = 0,
-			text_size = "$font.size.md",
-			color = "$text.secondary",
-			selectable = false,
-			switch_side(m.from, m.from_mark),
-			ui.div {
-				aria_hidden = true,
-				opacity = ui.raw(0.7, "Zeron's caption arrow, fainter than its names"),
-				Icon { name = "arrow-right", size = 12 },
-			},
-			switch_side(m.to, m.to_mark),
-		},
+		h = "$zeron.size.row",
+		gap = "$space.2",
+		items = "center",
+		text_size = "$font.size.sm",
+		color = "$text.secondary",
+		selectable = false,
+		hairline(),
+		...,
 	}
+end
+
+local function seam(m: Message): Node
+	return break_line(
+		locale.t("ds.transcript.switched", { from = m.from or "?", to = m.to or "?" }),
+		switch_side(m.from, m.from_mark),
+		ui.div { aria_hidden = true, color = "$text.tertiary", Icon { name = "arrow-right", size = 12 } },
+		switch_side(m.to, m.to_mark),
+		hairline()
+	)
+end
+
+local function forked(m: Message): Node
+	return break_line(
+		locale.t("ds.transcript.forked_from", { title = m.title or "" }),
+		ui.div { aria_hidden = true, color = "$text.tertiary", Icon { name = "git-branch", size = 14 } },
+		ui.text { locale.t("ds.transcript.forked_here"), shrink = 0, weight = "$font.weight.medium" },
+		if m.at then ui.text { m.at, literal = true, shrink = 0, color = "$text.tertiary" } else nil,
+		hairline()
+	)
 end
 
 type Listed = { title: string, mark: Mark.Name?, status: string?, detail: string? }
@@ -410,14 +394,6 @@ local function sender_line(m: Message, props: Props): Node
 	end, { w_full = true, pb = ui.raw(6, "Zeron's USER_CAPTION_GAP") })
 end
 
-local function seed_of(id: string): number
-	local n = 0
-	for i = 1, #id do
-		n = (n * 31 + string.byte(id, i)) % 9973
-	end
-	return n
-end
-
 -- (`step`: said as a setup step's tool row, `summary` its group's line.)
 export type TurnLine = { text: string, spinner: boolean?, step: string?, summary: string? }
 
@@ -445,11 +421,10 @@ local function turn_line(line: () -> TurnLine?): Node
 end
 
 -- Under a person's newest prompt while its reply hasn't begun, in that
--- reply's place: "Sending…" while it is on its way, then the turn's working
--- word and clock, as Zeron's working trailer (transcript.rs); not
--- delivered, a line to send it again. The reply's own row takes over once
+-- reply's place: "Sending…" while it is on its way, then the working line;
+-- not delivered, a line to send it again. The reply's own row takes over once
 -- it comes.
-local function waiting_line(row: State<Message>, on_retry: ((id: string) -> ())?, turn_state: ((m: Message, sending: boolean) -> TurnLine?)?): Node
+local function waiting_line(row: State<Message>, on_retry: ((id: string) -> ())?, turn_state: ((m: Message, sending: boolean) -> TurnLine?)?, hints: (() -> { Working.Hint })?): Node
 	local function said(): TurnLine?
 		local m = row:get()
 		return if turn_state and m.waiting and m.waiting ~= "failed" then turn_state(m, m.waiting == "sending") else nil
@@ -493,26 +468,42 @@ local function waiting_line(row: State<Message>, on_retry: ((id: string) -> ())?
 			}
 		end
 		if kind == "failed" then
-			return ui.button {
-				label = locale.t("ds.transcript.not_delivered"),
-				self = "start",
-				mt = "$space.4",
-				p = 0,
-				bg = "#00000000",
-				active = { bg = "#00000000" },
-				hover = { bg = "#00000000", underline = true },
-				cursor = "pointer",
+			return ui.row {
+				w_full = true,
+				mt = "$space.1",
+				justify = "end",
+				items = "center",
+				gap = "$space.2",
 				selectable = false,
-				text_size = "$font.size.sm",
 				color = "$danger",
-				on_click = function()
-					if on_retry then
-						on_retry(row:peek().id)
-					end
-				end,
-				on_press = function() end,
-				on_release = function() end,
-				locale.t("ds.transcript.not_delivered"),
+				text_size = "$font.size.sm",
+				Icon { name = "info-circle", size = 14 },
+				ui.text { locale.t("ds.transcript.not_delivered") },
+				ui.button {
+					label = locale.t("ds.transcript.send_again"),
+					h = 24,
+					px = "$zeron.space.tight",
+					gap = "$space.1",
+					items = "center",
+					rounded = "$radius.md",
+					bg = "#00000000",
+					color = "$danger",
+					hover = { bg = "$zeron.tone.danger.wash" },
+					active = { bg = "$zeron.tone.danger.wash" },
+					focus = control.ring,
+					cursor = "pointer",
+					text_size = "$font.size.sm",
+					weight = "$font.weight.medium",
+					on_click = function()
+						if on_retry then
+							on_retry(row:peek().id)
+						end
+					end,
+					on_press = function() end,
+					on_release = function() end,
+					Icon { name = "restart", size = 14 },
+					ui.text { locale.t("ds.transcript.send_again") },
+				},
 			}
 		end
 		return ui.row {
@@ -525,7 +516,7 @@ local function waiting_line(row: State<Message>, on_retry: ((id: string) -> ())?
 				sending = function(): boolean
 					return row:get().waiting == "sending"
 				end,
-				seed = seed_of(row:peek().id),
+				hints = hints,
 			},
 		}
 	end, { w_full = true, exit = { opacity = 0, duration = 120 } })
@@ -570,6 +561,11 @@ type View = {
 	chat_of: ((id: string) -> { title: string, mark: Mark.Name?, status: string?, detail: string? }?)?,
 	open_chat: ((chat: string, title: string) -> ())?,
 	find: ((key: string) -> any)?,
+	ask: Ask.View?,
+	turn: Turn.Actions?,
+	is_last: (() -> boolean)?,
+	begins: (() -> boolean)?,
+	agent: (() -> Turn.Agent?)?,
 }
 
 local function thought_of(m: Message, now: () -> Message, draft: State<Draft>?): Activity.Writing
@@ -587,6 +583,7 @@ local function thought_of(m: Message, now: () -> Message, draft: State<Draft>?):
 	}
 end
 
+local BLOCK_GAP = "$space.2"
 local RUN = 8
 local RUN_MOST = 8
 local RUN_OVERSCAN = 800
@@ -621,19 +618,24 @@ end
 local RUN_HEIGHTS = kept_runs() :: { get: (string) -> number?, set: (string, number) -> () }
 local RUN_NEAR = kept_runs() :: { get: (string) -> boolean?, set: (string, boolean) -> () }
 
+-- The words' own edge, in line with the composer's.
+local function prose(words: Node): Node
+	return ui.div { w_full = true, min_w = 0, px = "$space.3", words }
+end
+
 local function guess_block(b: Block): number
 	if b.kind == "text" then
 		local h, chars, code, fenced = 0, 0, 0, false
 		local function paragraph()
 			if chars > 0 then
-				h += math.ceil(chars / 85) * 24 + 16
+				h += math.ceil(chars / 95) * 20 + 12
 				chars = 0
 			end
 		end
 		for line in string.gmatch((b.text or "") .. "\n", "(.-)\n") do
 			if string.match(line, "^%s*```") then
 				if fenced then
-					h += code * 19 + 56 + 16
+					h += code * 20 + 54 + 12
 					code = 0
 				else
 					paragraph()
@@ -648,9 +650,9 @@ local function guess_block(b: Block): number
 			end
 		end
 		paragraph()
-		return math.max(24, h - 16)
+		return math.max(20, h - 12)
 	elseif b.kind == "tools" or b.kind == "work" then
-		return if b.live then 26 * math.max(1, #(b.tools or {})) else 26
+		return if b.live then 28 * math.max(1, #(b.tools or {})) else 28
 	elseif b.kind == "delegated" then
 		return tree_line.TREE.header + tree_line.TREE.row * #(b.tasks or {})
 	end
@@ -659,9 +661,9 @@ end
 local function guess_run(blocks: { Block }): number
 	local h = 0
 	for _, b in blocks do
-		h += guess_block(b) + 12
+		h += guess_block(b) + 8
 	end
-	return math.max(0, h - 12)
+	return math.max(0, h - 8)
 end
 
 local function run_blocks(id: string, key: string): { Block }
@@ -671,6 +673,51 @@ end
 local function aside_blocks(id: string): { Block }
 	local ok, list = pcall(ui.call_sync, "chat.reply_blocks", id)
 	return if ok and type(list) == "table" then list else {}
+end
+
+local function only_group(blocks: { Block }?): boolean
+	local n = 0
+	for _, b in blocks or {} do
+		if b.kind == "tools" then
+			n += 1
+		end
+	end
+	return n == 1
+end
+
+-- An ask splits the steps around it in two: here they are one group again.
+local function joined(list: { Block }): { Block }
+	local function plain(b: Block?): boolean
+		if not b or b.kind ~= "tools" then
+			return false
+		end
+		local first = (b.tools or {})[1]
+		return first ~= nil and first.kind ~= "agent" and first.kind ~= "cloud" and first.kind ~= "git"
+	end
+	local any = false
+	for i = 2, #list do
+		if plain(list[i]) and plain(list[i - 1]) then
+			any = true
+			break
+		end
+	end
+	if not any then
+		return list
+	end
+	local out: { Block } = {}
+	for _, b in list do
+		local last = out[#out]
+		if plain(b) and plain(last) then
+			local tools = table.clone(last.tools :: { Tool })
+			table.move(b.tools :: { Tool }, 1, #(b.tools :: { Tool }), #tools + 1, tools)
+			local both = table.clone(last)
+			both.tools, both.live, both.summary = tools, b.live, nil
+			out[#out] = both
+		else
+			table.insert(out, b)
+		end
+	end
+	return out
 end
 
 local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, draft: State<Draft>?, view: View?, aside: boolean?, sub_key: string?): Node
@@ -684,6 +731,10 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 					then { key = `{m.id}:{b.id}`, view = view.view, offset = view.offset, at_end = view.at_end, row = view.row }
 					else nil,
 				thought = thought_of(m, now, draft),
+				ask = if view then view.ask else nil,
+				worked = function(): number?
+					return if b.kind == "work" or only_group(now().blocks) then now().worked else nil
+				end,
 				tools = function()
 					return brow:get().tools or {}
 				end,
@@ -710,6 +761,16 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 			return delegated_row(function(): Block
 				return brow:get()
 			end, if view then view.chat_of else nil, if view then view.open_chat else nil)
+		end
+		if b.kind == "error" then
+			return Turn.Error {
+				text = function(): string
+					return brow:get().text or ""
+				end,
+				actions = if view then view.turn else nil,
+				message = m.id,
+				last = if view then view.is_last else nil,
+			}
 		end
 		if b.kind == "visual" then
 			return Visual { id = b.id, path = b.path, source = b.source, title = b.title, device = b.device }
@@ -756,7 +817,7 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 			return brow:get().text or ""
 		end
 		local streaming = now().streaming == true
-		return Markdown {
+		return prose(Markdown {
 			text = words,
 			key = if streaming then `reply:{m.id}:{b.id}` else nil,
 			veil = streaming,
@@ -780,7 +841,7 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 			link_chip = if view then view.link_chip else nil,
 			find = if view and view.find then view.find(`{m.id}:{b.id}`) else nil,
 			group = `reply:{m.id}`,
-		}
+		})
 	end
 	local function key(b: Block): string
 		return b.id
@@ -792,9 +853,11 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 		end
 	end
 	if not view or (not aside and not sub_key and #(m.blocks or {}) <= LONG_REPLY and not m.streaming) then
-		return ui.each(ui.computed(list), function(b: Block, _i: number, brow: State<Block>): Node
+		return ui.each(ui.computed(function(): { Block }
+			return joined(list())
+		end), function(b: Block, _i: number, brow: State<Block>): Node
 			return block(b, brow)
-		end, { key = key, w_full = true, gap = "$space.3" })
+		end, { key = key, w_full = true, gap = BLOCK_GAP })
 	end
 	local w = view :: View
 	local starts: { [string]: boolean } = {}
@@ -841,7 +904,7 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 				now_made[r.key] = run
 			end
 		end
-		local all = if aside then {} else list()
+		local all = if aside then {} else joined(list())
 		local function take(from: number, to: number)
 			local first = all[from].id
 			local was = made[first]
@@ -1008,7 +1071,7 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 				return row:get().blocks
 			end), function(b: Block, _j: number, brow: State<Block>): Node
 				return block(b, brow)
-			end, { key = key, w_full = true, gap = "$space.3" })
+			end, { key = key, w_full = true, gap = BLOCK_GAP })
 		end)
 		judges[run.key] = judge
 		ui.on_cleanup(function()
@@ -1066,7 +1129,7 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 			return run.key
 		end,
 		w_full = true,
-		gap = "$space.3",
+		gap = BLOCK_GAP,
 	})
 end
 
@@ -1091,6 +1154,22 @@ local function reply(
 		end
 		return n.text
 	end
+	-- An ask whose step isn't one of the rows shown stands at the turn's foot.
+	local function orphan_ask(): boolean
+		local a = if view and view.ask and now().streaming then view.ask.ask() else nil
+		if not a then
+			return false
+		end
+		local n = now()
+		for _, b in (if compact and compact() and n.compact then n.compact else n.blocks) or {} do
+			for _, t in b.tools or {} do
+				if t.id == a.tool then
+					return false
+				end
+			end
+		end
+		return true
+	end
 	return ui.column {
 		role = "article",
 		label = locale.t("ds.transcript.reply"),
@@ -1098,7 +1177,12 @@ local function reply(
 		class = "message message-assistant",
 		provide = { message = m.id },
 		w_full = true,
-		gap = "$space.3",
+		gap = BLOCK_GAP,
+		if view and view.agent and view.begins then ui.show(view.begins, function(): Node
+			return Turn.Head { agent = view.agent :: () -> Turn.Agent?, model = function(): string?
+				return now().model
+			end }
+		end) else nil,
 		if m.runs ~= nil or (m.blocks ~= nil and m.streaming)
 			then ui.presence(function(): string
 				local n = now()
@@ -1144,7 +1228,7 @@ local function reply(
 				end,
 			}
 		),
-		if m.blocks ~= nil or m.runs ~= nil then nil else Markdown {
+		if m.blocks ~= nil or m.runs ~= nil then nil else prose(Markdown {
 			text = text,
 			key = if row:peek().streaming == true then `reply:{m.id}` else nil,
 			veil = row:peek().streaming == true,
@@ -1156,39 +1240,41 @@ local function reply(
 			find = if view and view.find then view.find(`{m.id}:r`) else nil,
 			group = `reply:{m.id}`,
 			track = track(m.id),
-		},
-		ui.overlay {
-			w_full = true,
-			h = LANE,
-			mt = ui.raw(-12, "the lane sits under the text, not a block gap below it"),
-			ui.presence(function()
-				if not now().streaming then
-					return nil
-				end
-				local said = view and view.turn_state and view.turn_state(now(), false)
-				return if said then "said" else "working"
-			end, function(kind: string)
-				if kind == "said" then
-					return ui.column {
-						mt = ui.raw(8, "the block gap less the indicator's own line spacing"),
-						turn_line(function(): TurnLine?
-							return view and view.turn_state and view.turn_state(now(), false)
-						end),
-					}
-				end
-				return ui.column {
-					mt = ui.raw(8, "the block gap less the indicator's own line spacing"),
-					Working {
-						since = function(): number
-							local m = now()
-							return m.turn_from or m.started or ui.now() / 1000
-						end,
-						seed = seed_of(m.id),
-					},
+		}),
+		ui.show(orphan_ask, function(): Node
+			return Ask.Card { view = (view :: View).ask :: Ask.View }
+		end),
+		ui.presence(function(): string
+			if not now().streaming then
+				return "done"
+			end
+			return if view and view.turn_state and view.turn_state(now(), false) then "said" else "working"
+		end, function(kind: string)
+			if kind == "done" then
+				return Turn.Foot {
+					message = m.id,
+					now = now :: any,
+					actions = if view then view.turn else nil,
+					last = if view then view.is_last else nil,
+					hovered = hovered,
 				}
-			end, { exit = { opacity = 0, duration = 160 } }),
-			strip(m, row, hovered),
-		},
+			elseif kind == "said" then
+				return ui.row { w_full = true, h = "$zeron.size.row", px = "$space.2", items = "center", turn_line(function(): TurnLine?
+					return view and view.turn_state and view.turn_state(now(), false)
+				end) }
+			end
+			local turn = if view then view.turn else nil
+			return Working {
+				since = function(): number
+					local m = now()
+					return m.turn_from or m.started or ui.now() / 1000
+				end,
+				waiting = function(): boolean
+					return view ~= nil and view.ask ~= nil and view.ask.ask() ~= nil
+				end,
+				hints = if turn then turn.hints else nil,
+			}
+		end, { w_full = true }),
 	}
 end
 
@@ -2011,7 +2097,7 @@ local function Transcript(props: Props): Node
 				label = label,
 				h = WORD,
 				px = "$zeron.space.snug",
-				rounded = "$radius.full",
+				rounded = "$radius.sm",
 				bg = "#00000000",
 				color = "$text.primary",
 				text_size = "$font.size.sm",
@@ -2055,7 +2141,7 @@ local function Transcript(props: Props): Node
 			word(locale.t("ds.transcript.mention"), locale.t("ds.transcript.mention_hint"), props.on_mention),
 			word(locale.t("ds.transcript.attach"), locale.t("ds.transcript.attach_hint"), props.on_attach),
 		}
-		control.contain(glass.style(bar, "menu"), { radius = "$radius.full", inset = "$zeron.space.hair", border = 1 })
+		control.contain(glass.style(bar, "menu"), { radius = "$radius.md", inset = "$zeron.space.hair", border = 1 })
 		return ui.row(bar)
 	end)
 	local pending: (() -> ())? = nil
@@ -2129,6 +2215,18 @@ local function Transcript(props: Props): Node
 		local function hovered(): boolean
 			return hover:get() == m.id
 		end
+		-- The first of a turn's replies, headed by whose it is.
+		local function begins(): boolean
+			local i = index:get()
+			local before = if i > 1 then messages:at(i - 1) else nil
+			return before == nil or before.role ~= "assistant"
+		end
+		local agent = if props.turn and props.turn.agent
+			then function(): Turn.Agent?
+				local whose = Turn.before_switch(messages, index:get())
+				return whose or (props.turn :: any).agent()
+			end
+			else nil
 		if mine or m.role == "switch" then
 			tops[m.id] = outer
 			ui.on_cleanup(function()
@@ -2199,10 +2297,11 @@ local function Transcript(props: Props): Node
 						end
 					end,
 				if m.role == "switch" then seam(m)
+					elseif m.role == "fork" then forked(m)
 					elseif m.role == "wake" then ui.column {
 						w_full = true,
 						provide = { message = m.id },
-						waiting_line(state, nil, props.turn_state),
+						waiting_line(state, nil, props.turn_state, if props.turn then props.turn.hints else nil),
 					}
 					elseif mine then ui.column {
 						hook = "chat.message.prompt",
@@ -2223,9 +2322,15 @@ local function Transcript(props: Props): Node
 							find = if find_for then find_for(`{m.id}:u`) else nil,
 						},
 						strip(m, state, hovered),
-						waiting_line(state, props.on_retry, props.turn_state),
+						waiting_line(state, props.on_retry, props.turn_state, if props.turn then props.turn.hints else nil),
 					}
-					else reply(m, state, props.draft, hovered, props.compact, { turn_state = props.turn_state, view = list, offset = offset, at_end = at_end, row = outer, pictures = props.pictures, shown_pictures = props.sent_pictures, open = props.open_link, link_menu = props.link_menu, link_chip = props.link_chip, open_subagent = props.on_open_subagent, chat_of = props.chat_of, open_chat = props.open_sender, find = find_for }),
+					else reply(m, state, props.draft, hovered, props.compact, {
+						ask = props.ask,
+						turn = props.turn,
+						is_last = last,
+						begins = begins,
+						agent = agent,
+						turn_state = props.turn_state, view = list, offset = offset, at_end = at_end, row = outer, pictures = props.pictures, shown_pictures = props.sent_pictures, open = props.open_link, link_menu = props.link_menu, link_chip = props.link_chip, open_subagent = props.on_open_subagent, chat_of = props.chat_of, open_chat = props.open_sender, find = find_for }),
 			},
 		}
 	end
@@ -2440,7 +2545,7 @@ local function Transcript(props: Props): Node
 			right = 0,
 			bottom = function(): number
 				local f = foot()
-				return if f > 0 then f + 2 else 0
+				return if f > 0 then f + 12 else 0
 			end,
 			pt = ui.raw(36, "room above the floating pill for its drop shadow when clipped above the composer"),
 			pb = function(): number
@@ -2454,11 +2559,11 @@ local function Transcript(props: Props): Node
 			end, function()
 				local pill = glass.style({
 					label = locale.t("ds.transcript.jump_to_latest"),
-					h = 30,
+					h = 28,
 					px = "$space.3",
 					gap = "$space.2",
 					items = "center",
-					rounded = "$zeron.prose.bubble.radius",
+					rounded = "$radius.md",
 					cursor = "pointer",
 					color = "$text.primary",
 					text_size = "$font.size.sm",
@@ -2479,7 +2584,7 @@ local function Transcript(props: Props): Node
 					end
 					show_end()
 				end
-				pill[1] = ui.show(writing, status.StatusDot { kind = "working" })
+				pill[1] = ui.show(writing, StatusGlyph { kind = "working" })
 				pill[2] = ui.text(function()
 					return if writing:get() then locale.s("ds.transcript.new_reply") else locale.s("ds.transcript.jump_to_latest")
 				end)
@@ -2571,6 +2676,7 @@ return {
 	PAST_END = PAST_END,
 	sent_here = mark_sent,
 	session_harness = session_harness,
+	harness_side = harness_side,
 	switch_row = switch_row,
 	latest = function(name: string?)
 		local go = if name then named_shown[name] else shown

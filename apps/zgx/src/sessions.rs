@@ -1317,7 +1317,10 @@ impl Sessions {
         let field = |key: &str| args.field(key).map(text).filter(|s| !s.is_empty());
         let source = field("source").ok_or("Start a conversation before creating a side chat.")?;
         let id = field("id").filter(|id| plain_id(id)).unwrap_or_else(new_id);
-        let params = fork_params(&self.chats.borrow(), &id, &source, field("parent").as_deref());
+        let mut params = fork_params(&self.chats.borrow(), &id, &source, field("parent").as_deref());
+        if let Some(through) = field("through") {
+            params["throughMessageId"] = Json::from(through);
+        }
         engine::get().call("ForkSideChat", params).await?;
         Ok(Value::from(id.as_str()))
     }

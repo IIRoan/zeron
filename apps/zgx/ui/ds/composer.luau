@@ -1331,7 +1331,8 @@ return ui.component(function(props: Props): Node
 					else nil,
 				value = mode,
 				items = function(): { Dropdown.Item }
-					return ACCESS(offers_auto(), mode:get())
+					local chosen = mode:get()
+					return ACCESS(offers_auto(), chosen)
 				end,
 				trailing_item = function(item: Dropdown.Item, is_lit: () -> boolean): Node
 					ui.effect(function()

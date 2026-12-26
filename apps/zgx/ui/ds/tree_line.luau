@@ -1,6 +1,7 @@
 local M = {}
 
-M.TREE = { loader = 16, trunk = 8.5, bend = 6, tip = 20, glyph_left = 24, glyph = 16, gutter = 48, row = 28, header = 26 }
+-- An activity group's steps: under its head, 16 in, along a 1px trunk.
+M.TREE = { loader = 16, trunk = 20, tip = 16, glyph_left = 24, glyph = 16, gutter = 48, row = 28, header = 28 }
 
 local HALF = 0.5
 
@@ -27,6 +28,21 @@ end
 
 function M.trunk(x: number, h: number): any
 	return ui.path():move(x - HALF, 0):line(x - HALF, h):line(x + HALF, h):line(x + HALF, 0):close()
+end
+
+-- The trunk beside one step; the last one's stops short of its foot.
+function M.line(below: () -> boolean): Node
+	return ui.div {
+		absolute = true,
+		left = M.TREE.trunk,
+		top = 0,
+		bottom = function(): number
+			return if below() then 0 else 8
+		end,
+		w = 1,
+		bg = "$zeron.tree",
+		pointer_events = "none",
+	}
 end
 
 return M

@@ -5,6 +5,7 @@ local Dictation = require("@app/screens/chat/dictation")
 local T = require("@ds/transcript")
 local lanes = require("@app/screens/chat/lanes")
 local TurnGlue = require("@app/screens/chat/turn_glue")
+local TurnActions = require("@app/screens/chat/turn_actions")
 local store = require("@app/screens/chat/store")
 local prefs = require("@app/screens/settings/prefs")
 local locale = require("@ds/locale")
@@ -214,7 +215,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 			end
 		end
 	end
-	local chosen = if split then ui.use_state({} :: { [string]: boolean }) else ui.state(`chat_lane_chosen_{chat}`, {} :: { [string]: boolean })
+	local chosen = ui.state(`chat_lane_chosen_{chat}`, {} :: { [string]: boolean })
 	if split then
 		local pulled, pushed, known = nil :: number?, nil :: number?, -1
 		ui.effect(function()
@@ -749,7 +750,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 			return prefs.send_with:get()
 		end,
 		on_escape = function(): boolean
-			return store.escape_chat(chat, running:peek())
+			return store.escape_chat(chat, running:peek(), Draft.has_text(draft))
 		end,
 		disabled = function(): boolean
 			local s = session:get()
@@ -1049,14 +1050,40 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 		Shared.attach_quote(q, chat)
 		focus:add(1)
 	end
+	local function chat_session(): any
+		return view.session:get()
+	end
+	local ask = if tab.kind == "subagent"
+		then nil
+		else Asks.view({
+			id = function(): string?
+				return chat
+			end,
+			session = chat_session,
+			chosen = ui.state(`chat_lane_chosen_{chat}`, {} :: { [string]: boolean }),
+			asked = ui.state(`chat_split_asked_{chat}`, nil :: any),
+		}, if split then ui.state(`chat_split_draft_{chat}`, "") else draft)
+	local whole = TurnActions.bind {
+		id = function(): string?
+			return chat
+		end,
+		session = chat_session,
+		messages = messages,
+		home = home_session,
+		name = `lane.{slot}`,
+	}
+	-- A subagent's transcript is only read: nothing in it acts.
+	local turn = if tab.kind == "subagent" then { more = nil } else whole
 	local function make_transcript(): Node
 		return T.Transcript {
 		name = `lane.{slot}`,
 		measure = function(): number
-			return prefs.conversation_width:get() + (if split then 24 else 0)
+			return prefs.conversation_width:get()
 		end,
-		side = if split then 20 else nil,
+		side = Dock.SIDE,
 		fade_lead = if split then 12 else nil,
+		ask = if tab.kind == "subagent" then nil else ask,
+		turn = turn,
 		messages = messages,
 		draft = reply,
 		offset = offset,
@@ -1180,7 +1207,7 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 				body.on_key = function(e: any): boolean
 					if e.key == "Escape" and not e.shift and not e.cmd and not e.alt then
 						local s = view.session:peek()
-						return store.escape_chat(chat, s ~= nil and s.running == true)
+						return store.escape_chat(chat, s ~= nil and s.running == true, Draft.has_text(draft))
 					end
 					return false
 				end

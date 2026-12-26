@@ -320,30 +320,31 @@ end
 
 M.forks = ui.state("chat_lanes_forks", {} :: { [string]: any })
 
-local function start_fork(id: string, source: string)
-	set_in(M.forks, id, { source = source, state = "forking" })
-	sessions.fork(source, nil, id):after(function()
+local function start_fork(id: string, source: string, through: string?)
+	set_in(M.forks, id, { source = source, through = through, state = "forking" })
+	sessions.fork(source, nil, id, through):after(function()
 		set_in(M.forks, id, nil)
 	end, function(err: any)
 		local why = if type(err) == "table" and err.message then tostring(err.message) else tostring(err)
-		set_in(M.forks, id, { source = source, state = "failed", error = why })
+		set_in(M.forks, id, { source = source, through = through, state = "failed", error = why })
 	end)
 end
 
-function M.fork(session: string?)
+-- (`through`: the reply its copy ends with; none, the newest finished one.)
+function M.fork(session: string?, through: string?)
 	if not session then
 		ds.toast.show { title = locale.s("chat.lanes.need_conversation"), tone = "warning" }
 		return
 	end
 	local id = M.new_id()
-	M.open(session, { kind = "side_chat", id = id, title = locale.s("chat.lanes.side_chat") })
-	start_fork(id, session)
+	M.open(session, { kind = "side_chat", id = id, title = locale.s("chat.lanes.fork") })
+	start_fork(id, session, through)
 end
 
 function M.retry_fork(id: string)
 	local f = M.forks:peek()[id]
 	if f then
-		start_fork(id, f.source)
+		start_fork(id, f.source, f.through)
 	end
 end
 

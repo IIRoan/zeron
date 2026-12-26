@@ -127,30 +127,8 @@
     "working": {
       "label": "Working",
       "sending": "Sending…",
-      "word": "{word}…",
-      "words": {
-        "zeroning": "Zeroning",
-        "thinking": "Thinking",
-        "pondering": "Pondering",
-        "scheming": "Scheming",
-        "brewing": "Brewing",
-        "weaving": "Weaving",
-        "tinkering": "Tinkering",
-        "musing": "Musing",
-        "composing": "Composing",
-        "sifting": "Sifting",
-        "untangling": "Untangling",
-        "distilling": "Distilling",
-        "sketching": "Sketching",
-        "plotting": "Plotting",
-        "riffing": "Riffing",
-        "combobulating": "Combobulating",
-        "percolating": "Percolating",
-        "marinating": "Marinating",
-        "noodling": "Noodling",
-        "puzzling": "Puzzling",
-        "conjuring": "Conjuring"
-      }
+      "waiting": "Waiting for you",
+      "stop": "to stop"
     },
     "badge": {
       "remove": "Remove {name}",
@@ -730,14 +708,15 @@
         "web": "{n, plural, one {searched the web} other {searched the web # times}}",
         "todo": "{n, plural, one {updated the plan} other {updated the plan # times}}",
         "agent": "{n, plural, one {ran a subagent} other {ran # subagents}}",
-        "workflow": "{n, plural, one {ran a workflow} other {ran # workflows}}"
+        "workflow": "{n, plural, one {ran a workflow} other {ran # workflows}}",
+        "used": "{n, plural, one {used 1 tool} other {used # tools}}"
       },
       "failed": "{n} failed",
       "show_fewer_lines": "Show fewer lines",
       "show_all_lines": "Show all {n} lines",
       "open_subagent": "Open subagent {title}",
       "subagent": "Subagent",
-      "worked_for": "Worked for {secs}s · {summary}",
+      "worked_for": "Worked for {time}",
       "review": {
         "reviewing": "Reviewing…",
         "approved": "Auto-approved",
@@ -748,13 +727,42 @@
         "denied_hint": "The agent's reviewer stopped this. It didn't run.",
         "timed-out_hint": "The agent's reviewer didn't decide in time, so this didn't run.",
         "risk": "Risk: {risk}"
+      },
+      "working": "Working",
+      "worked": "Worked",
+      "thinking": "Thinking",
+      "thought": "Thought",
+      "thought_for": "Thought for {time}",
+      "not_run": "not run",
+      "exit": "exit {code}",
+      "in_place": "in {place}",
+      "read_files": "{n, plural, one {Read 1 file} other {Read # files}}",
+      "going": {
+        "exec": "Running",
+        "used": "Using",
+        "read": "Reading",
+        "edit": "Editing",
+        "write": "Writing",
+        "search": "Searching",
+        "glob": "Listing",
+        "web": "Fetching",
+        "web_search": "Searching the web",
+        "todo": "Updating the plan",
+        "agent": "Running a subagent"
+      },
+      "asked": {
+        "allowed": "Allowed",
+        "approved": "Approved",
+        "denied": "Denied",
+        "answered": "Answered",
+        "skipped": "Skipped"
       }
     },
     "transcript": {
       "copy_message": "Copy message",
       "switched": "Switched from {from} to {to}",
       "message_from": "Message from",
-      "not_delivered": "Not delivered — send again",
+      "not_delivered": "Not delivered",
       "reply": "Reply",
       "you": "You",
       "agent": "Agent",
@@ -786,7 +794,10 @@
         "asks": "Has a question",
         "failed": "Failed",
         "untitled": "Subagent"
-      }
+      },
+      "send_again": "Send again",
+      "forked_here": "Forked here",
+      "forked_from": "Forked here from {title}"
     },
     "user_message": {
       "open_named": "Open {name}",
@@ -1177,6 +1188,18 @@
       "done": "Done",
       "failed": "Failed",
       "stopped": "Stopped"
+    },
+    "turn": {
+      "files": "{n, plural, one {1 file} other {# files}}",
+      "changed": "{n, plural, one {1 file changed} other {# files changed}}, {added} added, {removed} removed",
+      "review": "Review changes",
+      "stopped": "Interrupted",
+      "again": "Retry",
+      "fork": "Fork from here",
+      "limit": "Usage limit reached",
+      "resets": "resets {at}",
+      "failed": "The agent stopped with an error",
+      "other_account": "Use another account"
     }
   },
   "settings": {
@@ -3222,7 +3245,8 @@
       "need_conversation": "Start a conversation before creating a side chat.",
       "new_side_chat": "New side chat",
       "side_chat": "Side chat",
-      "couldnt_create": "Couldn't create the side chat."
+      "couldnt_create": "Couldn't create the side chat.",
+      "fork": "Fork"
     },
     "zeron_commands": {
       "model": "Zeron: choose agent, model, and reasoning",
@@ -3444,6 +3468,10 @@
       "other": "Something else",
       "failed": "Couldn't answer that subagent",
       "stop_failed": "Couldn't stop that subagent"
+    },
+    "turn": {
+      "new_side_chat": "New side chat",
+      "fork_whole": "Fork whole chat"
     }
   },
   "panel": {
