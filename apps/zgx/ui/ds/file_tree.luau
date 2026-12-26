@@ -6,6 +6,8 @@ local Icon = require("@self/icon")
 local FileIcon = require("@self/file_icons")
 local ContextMenu = require("@self/context_menu")
 local Kbd = require("@self/kbd")
+local Button = require("@self/button")
+local EmptyState = require("@self/empty_state")
 local FadeText = require("@self/fade_text")
 local glass = require("@self/glass")
 local IconButtonModule = require("@self/icon_button")
@@ -40,13 +42,13 @@ export type Model = {
 	files: number,
 }
 
-local ROW = 26
+local ROW = 28
 local PAD_PANE = 8
 local BAND_ROOM_PANE = 6
 local FLOAT_CORNER = "$radius.xl"
 local HEAD_FADE = 12
 local INSET = 4
-local INDENT = 14
+local INDENT = 12
 local CHEV = 16
 local ICON = 16
 local BEND = 6
@@ -502,6 +504,8 @@ export type Props = {
 	more_menu: ((path: string, kind: "file" | "folder") -> { ContextMenu.Entry })?,
 	loading: (() -> boolean)?,
 	hooks: { tools: string? }?,
+	-- A row over the files, under the band: what folder this is.
+	top: Node?,
 	on_reveal: ((path: string) -> ())?,
 	head: number?,
 	lead: (number | () -> number)?,
@@ -539,6 +543,7 @@ local BOX_KEYS = {
 	more_menu = true,
 	folds = true,
 	hooks = true,
+	top = true,
 	children = true,
 }
 
@@ -1906,8 +1911,8 @@ local function component(props: Props): Node
 			w = 16,
 			shrink = 0,
 			align = "center",
-			text_size = "$font.size.xs",
-			weight = "$font.weight.semibold",
+			font = "$font.mono",
+			text_size = "$font.size.sm",
 			color = `$zeron.git.{st}`,
 			tabular = true,
 		}
@@ -2550,7 +2555,7 @@ local function component(props: Props): Node
 			label = locale.t(key),
 			tooltip = locale.s(key),
 			icon = icon,
-			size = "lg",
+			size = "md",
 			tone = (function(): string
 				return if on and on() then "normal" else "quiet"
 			end) :: any,
@@ -2577,35 +2582,36 @@ local function component(props: Props): Node
 		pr = ui.raw(if as_band then BAND_ROOM else PAD, "as far from the end as the field is from the band's top and foot"),
 		pb = if as_band then nil else "$space.1",
 		border_sides = if as_band and not props.head_cut then { 0, 0, 1, 0 } else nil,
-		border_color = "$border.subtle",
+		border_color = "$border",
 		gap = "$space.1",
 		items = "center",
 		shrink = 0,
 		ui.row {
 			grow = 1,
 			min_w = 0,
-			h = if as_band then "$zeron.icon_button.lg" else nil,
-			h_full = if as_band then nil else true,
+			h = "$zeron.size.button",
 			px = "$space.2",
 			gap = "$space.2",
 			items = "center",
-			rounded = if as_band then ui.raw(control.nest(if floating then FLOAT_CORNER else "$radius.xl", 1, BAND_ROOM), "concentric with the pane: its corner less its edge and the band's room") else "$radius.md",
-			bg = "$zeron.secondary.bg",
+			rounded = "$radius.md",
+			border = 1,
+			border_color = "$zeron.field.edge",
+			bg = "$zeron.field.bg",
 			color = "$text.tertiary",
-			Icon { name = "search", size = 14 },
+			Icon { name = "search", size = 16 },
 			ui.input(EditorMenu.on({
 				ref = filter_ref,
 				value = filter,
 				label = locale.t("ds.file_tree.filter"),
 				placeholder = locale.t("ds.file_tree.filter"),
 				grow = 1,
-				h = 28,
+				h_full = true,
 				px = 0,
 				py = 0,
 				bg = "#00000000",
 				border = 0,
-				text_size = "$font.size.md",
-				focus = { border = 0 },
+				text_size = "$font.size.sm",
+				focus = { border = 0, outline = 0 },
 				on_key = function(e): boolean?
 					if e.key == "Escape" then
 						if filter:peek() ~= "" then
@@ -2685,42 +2691,43 @@ local function component(props: Props): Node
 
 	local empty = ui.show(function(): boolean
 		return #shape().ids == 0 and not (props.loading and props.loading())
-	end, ui.column {
+	end, ui.div {
 		absolute = true,
 		left = 0,
 		right = 0,
-		top = 24,
-		items = "center",
-		gap = "$space.2",
-		px = "$space.4",
-		ui.text {
-			function(): string
+		top = 0,
+		EmptyState {
+			icon = "folder",
+			title = function(): string
 				local q = applied:get()
-				if q ~= "" then
-					return locale.s("ds.file_tree.no_match", { q = q })
-				end
-				return locale.s("ds.file_tree.empty")
+				return if q ~= "" then locale.s("ds.file_tree.no_match", { q = q }) else locale.s("ds.file_tree.empty")
 			end,
-			literal = true,
-			text_size = "$font.size.md",
-			color = "$text.secondary",
-			align = "center",
-			wrap = true,
+			size = "sm",
 		},
 		ui.show(function(): boolean
 			return filter:get() ~= ""
-		end, ui.button {
-			label = locale.t("ds.file_tree.clear_filter"),
-			h = 24,
-			px = "$space.2",
-			rounded = "$radius.lg",
-			bg = "$zeron.secondary.bg",
-			hover = { bg = "$zeron.secondary.hover" },
-			active = { bg = "$zeron.secondary.active" },
-			on_click = function()
-				filter:set("")
-			end,
-			ui.text { locale.t("ds.file_tree.clear_filter"), text_size = "$font.size.sm", color = "$text.secondary" },
+		end, ui.row {
+			w_full = true,
+			justify = "center",
+			gap = "$space.2",
+			Button {
+				locale.t("ds.file_tree.clear_filter"),
+				tone = "secondary",
+				size = "sm",
+				on_click = function()
+					filter:set("")
+				end,
+			},
+			ui.show(function(): boolean
+				return not show_ignored:get()
+			end, Button {
+				locale.t("ds.file_tree.show_ignored_files"),
+				tone = "ghost",
+				size = "sm",
+				on_click = function()
+					show_ignored:set(true)
+				end,
+			}),
 		}),
 	})
 
@@ -2808,7 +2815,7 @@ local function component(props: Props): Node
 			h = props.head or 32,
 			shrink = 0,
 			border_sides = if as_band then { 0, 0, 1, 0 } else nil,
-			border_color = "$border.subtle",
+			border_color = "$border",
 			on_resize = function(size: { w: number, h: number })
 				if math.abs(band_w:peek() - size.w) >= 0.5 then
 					band_w:set(size.w)
@@ -2840,6 +2847,7 @@ local function component(props: Props): Node
 		}
 	end
 	box[#box + 1] = head_node
+	box[#box + 1] = props.top
 	box[#box + 1] = ContextMenu {
 		label = locale.t("ds.file_tree.actions") :: any,
 		w_full = true,

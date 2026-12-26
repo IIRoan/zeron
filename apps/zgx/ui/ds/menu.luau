@@ -232,6 +232,7 @@ function M.Heading(props: { [any]: any }): Node
 			props[1],
 			literal = true,
 			text_size = "$font.size.sm",
+			line_height = "$font.line.sm",
 			weight = "$font.weight.medium",
 			color = "$text.tertiary",
 		},

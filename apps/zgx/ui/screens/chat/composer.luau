@@ -137,6 +137,9 @@ local function Composer(): Node
 	local locals: { [string]: State<any> } =
 		{ model = model, effort = effort, fast = fast, options = options, access = access, plan = plan }
 
+	ui.effect(function()
+		shared.target:set({ project = project:get(), branch = branch:get(), model = model:get() })
+	end)
 	local applied: { [string]: any } = {}
 	local was = ui.state("chat_composer_was", "?" :: string?)
 	ui.effect(function()

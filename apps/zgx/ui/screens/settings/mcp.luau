@@ -2,7 +2,6 @@
 
 local ds = require("@ds")
 local ds_select = require("@ds/select")
-local material = require("@ds/material")
 local Menu = require("@ds/menu")
 local progress = require("@ds/progress")
 local toast = require("@ds/toast")
@@ -1140,6 +1139,7 @@ local function form_dialog(): Node
 				w_full = true,
 			},
 			ds.Select {
+				size = "sm",
 				value = form_auth,
 				label = ui.t("settings.mcp.form.auth"),
 				w_full = true,
@@ -1498,7 +1498,7 @@ local MenuButton = ui.component(function(props: { label: () -> string, items: (c
 	local trigger = ds.IconButton {
 		icon = "more-horizontal",
 		label = props.label,
-		size = "md",
+		size = "sm",
 		tone = "quiet",
 		on_click = function()
 			open:set(not open:peek())
@@ -1510,7 +1510,7 @@ local MenuButton = ui.component(function(props: { label: () -> string, items: (c
 			open = open,
 			anchor = trigger,
 			placement = { side = "bottom", align = "end", offset = 4 },
-			w = 232,
+			w = "$zeron.menu.width",
 			ui.column {
 				w_full = true,
 				p = "$space.1",
@@ -1532,7 +1532,7 @@ local function sign_in_control(now: State<mcp.Server>): Node
 		end
 		return "none"
 	end, {
-		waiting = ui.div { px = "$space.2", progress.ProgressRing { size = 14, tone = "neutral", label = ui.t("settings.mcp.row.waiting"):get() } },
+		waiting = ui.div {},
 		sign_in = ds.Button {
 			ui.t("settings.mcp.row.sign_in"),
 			tone = "secondary",
@@ -1557,7 +1557,7 @@ local AccountRow = ui.component(function(props: { now: State<mcp.Server> }): Nod
 		end,
 		lead = ds.Avatar {
 			seed = now:peek().id,
-			size = 32,
+			size = 20,
 			label = function(): string
 				return account_title(now:get())
 			end :: any,
@@ -1587,6 +1587,17 @@ local AccountRow = ui.component(function(props: { now: State<mcp.Server> }): Nod
 		control = ui.row {
 			gap = "$space.2",
 			items = "center",
+			ds.StatusGlyph {
+				kind = function(): any
+					local st = state_of(now:get())
+					return if st == "connected" or st == "ready"
+						then "running"
+						elseif st == "waiting" then "working"
+						elseif st == "off" then "idle"
+						elseif st == "error" then "failed"
+						else "waiting"
+				end,
+			},
 			sign_in_control(now),
 			MenuButton {
 				label = function(): string
@@ -1672,13 +1683,7 @@ local ServiceCard = ui.component(function(props: { now: State<Service> }): Node
 		return if signs_in() then now:get().servers else {}
 	end)
 	local first = now:peek().servers[1]
-	return ui.column {
-		w_full = true,
-		rounded = "$radius.xl",
-		bg = material.pick("$zeron.settings.tint", "$zeron.settings.card"),
-		border = 1,
-		border_color = "$zeron.settings.edge",
-		overflow = "hidden",
+	return ui.column(ds.Settings.card {
 		class = "mcp-service",
 		ds.Settings.Row {
 			label = function(): string
@@ -1702,7 +1707,7 @@ local ServiceCard = ui.component(function(props: { now: State<Service> }): Node
 					then ui.t("settings.mcp.row.where_accounts", { where = where_of(s), n = n }):get()
 					else where_of(s)
 			end,
-			lead = server_logo(first, 32),
+			lead = server_logo(first, 20),
 			truncate = true,
 			control = ui.row {
 				gap = "$space.2",
@@ -1771,32 +1776,25 @@ local ServiceCard = ui.component(function(props: { now: State<Service> }): Node
 			},
 		},
 		ui.each(accounts, function(_s: mcp.Server, _i: number, row: State<mcp.Server>): Node
-			return ui.column {
-				w_full = true,
-				ds.Settings.Rule(),
-				AccountRow { now = row },
-			}
+			return AccountRow { now = row }
 		end, {
 			key = function(s: mcp.Server): string
 				return s.id
 			end,
 			w_full = true,
+			gap = "$space.1",
 		}),
-		ui.show(signs_in, ui.column {
-			w_full = true,
-			ds.Settings.Rule(),
-			ds.Settings.Row {
-				label = ui.t("settings.mcp.row.add_account"),
-				lead = ds.ProviderCard.disc(ds.Icon { name = "plus", size = 16 }),
-				on_click = function()
-					local s = head()
-					if s then
-						add_account(s)
-					end
-				end,
-			},
+		ui.show(signs_in, ds.Settings.Row {
+			label = ui.t("settings.mcp.row.add_account"),
+			lead = ds.ProviderCard.disc(ds.Icon { name = "plus", size = 16 }),
+			on_click = function()
+				local s = head()
+				if s then
+					add_account(s)
+				end
+			end,
 		}),
-	}
+	})
 end)
 
 local function pending_requests(): { mcp.Request }
@@ -1890,7 +1888,7 @@ local RequestRow = ui.component(function(props: { now: State<mcp.Request> }): No
 			return request_detail(now:get())
 		end,
 		lead = if preset
-			then Logo(preset.icon, preset.name, 32)
+			then Logo(preset.icon, preset.name, 20)
 			else ds.ProviderCard.disc(ds.Icon { name = if first.command then "terminal" else "bot", size = 16 }),
 		control = ui.row {
 			gap = "$space.2",
@@ -1937,7 +1935,7 @@ local function preset_row(p: mcp.Preset): Node
 	return ds.Settings.Row {
 		label = p.name,
 		description = p.description,
-		lead = Logo(p.icon, p.name, 32),
+		lead = Logo(p.icon, p.name, 20),
 		control = ds.Button {
 			ui.t("settings.mcp.add.connect"),
 			tone = "secondary",
@@ -2012,6 +2010,7 @@ function M.view(): Node
 							return svc.key
 						end,
 						w_full = true,
+						gap = "$space.3",
 					}),
 				},
 			}
@@ -2025,24 +2024,16 @@ function M.view(): Node
 			ds.Settings.Group {
 				ui.column {
 					w_full = true,
+					gap = "$space.1",
 					ui.each(to_add, function(p: mcp.Preset): Node
-						return ui.column {
-							w_full = true,
-							ui.show(function(): boolean
-								local first = to_add:get()[1]
-								return first ~= nil and first.id ~= p.id
-							end, ds.Settings.Rule()),
-							preset_row(p),
-						}
+						return preset_row(p)
 					end, {
 						key = function(p: mcp.Preset): string
 							return p.id
 						end,
 						w_full = true,
+						gap = "$space.1",
 					}),
-					ui.show(function(): boolean
-						return #to_add:get() > 0
-					end, ds.Settings.Rule()),
 					ds.Settings.Row {
 						label = ui.t("settings.mcp.add.custom"),
 						description = ui.t("settings.mcp.add.custom_description"),

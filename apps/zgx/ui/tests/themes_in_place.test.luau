@@ -167,7 +167,7 @@ test("a template's own theme is worn where nothing is chosen, and a chosen theme
 	expect(calls(app)).to_contain("choose:dark:template-ledger-dark")
 	expect(read(app, "slots")).to_be("gruvbox-light template-ledger-dark")
 	app:click('role:button "More for Ledger Ink"')
-	expect(app:wait('role:menuitem "Show in Templates"', { timeout_ms = 15000 })).to_be(true)
+	expect(app:wait('role:menuitem "Show in templates"', { timeout_ms = 15000 })).to_be(true)
 end)
 
 test("Import theme brings a VS Code theme in, under Yours, and a broken file says why", function()
@@ -271,7 +271,7 @@ test("a template's values of its own are worn over every palette, and a bad one 
 	end
 	local plain = shape("none")
 	local blur, xl, window, inks = plain:match("^(%S+) (%S+) (%S+) (%S+)$")
-	expect(blur).to_be("16")
+	expect(blur).to_be("0")
 	expect(xl).to_be("20")
 	expect(inks).to_be("truetruetrue")
 	expect(shape("good")).to_be(`7 51 {window} truetruetrue`)

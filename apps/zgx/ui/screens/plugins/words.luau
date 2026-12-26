@@ -481,12 +481,17 @@ function M.about(item: any): string
 	return if item.description and item.description ~= "" then item.description else s("plugins.words.about.no_description")
 end
 
+-- What it may do now, line by line: what you allowed, or a built-in one's own.
+function M.can(item: any): { Line }
+	return M.lines(item, item.allowed or (if item.builtin then item.permissions else nil))
+end
+
 function M.grants(item: any): string?
-	if not item.builtin or item.failed or (item.status ~= nil and item.status ~= "on" and item.status ~= "off") then
+	if item.failed or (item.status ~= nil and item.status ~= "on" and item.status ~= "off") then
 		return nil
 	end
 	local can: { string } = {}
-	for _, line in M.lines(item, item.allowed or item.permissions) do
+	for _, line in M.can(item) do
 		table.insert(can, string.lower(string.sub(line.title, 1, 1)) .. string.sub(line.title, 2))
 	end
 	return if #can > 0 then s("plugins.words.grants", { list = table.concat(can, s("plugins.words.list_sep")) }) else nil

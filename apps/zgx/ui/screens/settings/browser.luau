@@ -83,7 +83,7 @@ function M.view(): Node
 						end
 						return ui.t("settings.general.links_in.tab"):get()
 					end,
-					control = ds.Select { value = prefs.open_links, name = ui.t("settings.general.open_links.label"), w = SELECT_W, options = prefs.OPEN_LINKS },
+					control = ds.Select { size = "sm", value = prefs.open_links, name = ui.t("settings.general.open_links.label"), w = SELECT_W, options = prefs.OPEN_LINKS },
 				}),
 				ui.column {
 					w_full = true,
@@ -92,15 +92,15 @@ function M.view(): Node
 						description = ui.t("settings.browser.search_engine.description"),
 						control = ui.div {
 							id = "settings-browser-engine",
-							ds.Select { value = data.engine, name = ui.t("settings.browser.search_engine.label"), w = SELECT_W, options = data.engine_options },
+							ds.Select { size = "sm", value = data.engine, name = ui.t("settings.browser.search_engine.label"), w = SELECT_W, options = data.engine_options },
 						},
 					}),
 					ui.show(function(): boolean
 						return data.engine:get() == "custom"
 					end, ui.column {
 						w_full = true,
-						ds.Settings.Rule(),
 						ds.Settings.Row {
+							nested = true,
 							label = ui.t("settings.browser.search_engine.custom_label"),
 							description = function(): string
 								local t = data.custom_engine:get()
@@ -132,7 +132,7 @@ function M.view(): Node
 				row("default_zoom", {
 					label = ui.t("settings.browser.default_zoom.label"),
 					description = ui.t("settings.browser.default_zoom.description", { zoom_in = ui.shortcut_text("cmd+="), zoom_out = ui.shortcut_text("cmd+-") }),
-					control = ds.Select { value = data.default_zoom, name = ui.t("settings.browser.default_zoom.label"), w = SELECT_W, options = data.zoom_options },
+					control = ds.Select { size = "sm", value = data.default_zoom, name = ui.t("settings.browser.default_zoom.label"), w = SELECT_W, options = data.zoom_options },
 				}),
 			},
 			ui.show(function(): boolean

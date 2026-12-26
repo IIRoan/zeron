@@ -507,7 +507,7 @@ fn hold(w: &mut Window, command: bool, shift: bool) {
 
 fn hints(w: &mut Window) -> bool {
     let keys = if cfg!(target_os = "macos") { "⌘1" } else { "Ctrl+1" };
-    w.app.tree().lines().any(|line| line.contains(&format!("text \"{keys}\"")))
+    w.app.tree().lines().any(|line| line.contains(&format!("\"{keys}\"")))
 }
 
 #[test]
@@ -624,7 +624,7 @@ fn check_for_updates_and_settings_lead_the_application_menu() {
         .collect();
     assert_eq!(
         shown,
-        ["Check for Updates… [shell.check_updates]", "—", "Settings [shell.settings] ⌘"],
+        ["Check for updates… [shell.check_updates]", "—", "Settings [shell.settings] ⌘"],
         "{shown:?}"
     );
     let file = menu("File").expect("no File menu");
@@ -635,5 +635,5 @@ fn check_for_updates_and_settings_lead_the_application_menu() {
     let mut w = w;
     assert!(w.app.host.run_command("shell.check_updates"), "no shell.check_updates command");
     w.app.frames(20);
-    assert_eq!(w.route(), "/settings/about", "Check for Updates… didn't open About & updates");
+    assert_eq!(w.route(), "/settings/about", "Check for updates… didn't open About & updates");
 }

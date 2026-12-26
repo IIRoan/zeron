@@ -26,10 +26,6 @@ function M.solid_theme(): { [string]: any }?
 		["zeron.island.tint"] = "$zeron.menu.solid",
 		["zeron.island.blur"] = 0,
 	}
-	if ui.theme.get("zeron.solid.secondary") ~= nil then
-		out["text.secondary"] = "$zeron.solid.secondary"
-		out["text.tertiary"] = "$zeron.solid.tertiary"
-	end
 	return out
 end
 

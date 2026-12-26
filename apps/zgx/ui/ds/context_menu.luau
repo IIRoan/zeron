@@ -743,8 +743,9 @@ return ui.component(function(props: Props): Node
 	end
 	table.insert(box, ui.div {
 		absolute = true,
+		-- (The anchor's far side is the point: the menu opens at its right.)
 		left = function(): number
-			return at:get().x
+			return at:get().x - 4
 		end,
 		top = function(): number
 			return at:get().y

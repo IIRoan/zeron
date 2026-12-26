@@ -162,6 +162,7 @@ local function install(): Node
 	return ds.Settings.Group {
 		ui.column {
 			w_full = true,
+			gap = "$space.1",
 			ui.each(ui.computed(shown), function(_a: agents.Agent, _i: number, row: State<agents.Agent>): Node
 				local a = row:peek()
 				return ui.column {

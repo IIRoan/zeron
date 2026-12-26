@@ -3,6 +3,7 @@
 local host = require("@app/screens/settings/host")
 local sessions = require("@account/sessions")
 local prefs = require("@app/screens/settings/prefs")
+local notices = require("@app/screens/settings/chat_notices")
 
 local M = {}
 
@@ -57,6 +58,7 @@ ui.effect(function()
 		if was ~= nil then
 			if was.status ~= status and SOUND[status] then
 				ring = louder(ring, SOUND[status])
+				notices.say(c.id, SOUND[status] :: any)
 			end
 			if c.turn ~= nil and c.turn ~= was.turn and c.turn_fresh ~= false and not busy(status) then
 				waits[c.id] = { turn = c.turn, at = ui.now() + SETTLE }
@@ -86,6 +88,7 @@ local function stand(upto: number)
 			local now = seen:peek()[id]
 			if now and now.turn == w.turn and not busy(now.status) then
 				ring = louder(ring, "done")
+				notices.say(id, "done")
 			end
 		else
 			left[id] = w

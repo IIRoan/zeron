@@ -106,7 +106,7 @@ test("the home's letter keys work from + in the strip", function()
 	open_home(app)
 	app:click("#panel-open-files")
 	expect(app:wait('#panel-strip >> role:tab', { timeout_ms = 15000 })).to_be(true)
-	app:click('role:button "New Tab"')
+	app:click('role:button "New tab"')
 	expect(app:wait("#panel-empty", { timeout_ms = 15000 })).to_be(true)
 	app:key("b")
 	expect(eventually(app, function(): boolean
@@ -154,7 +154,7 @@ local function home_kinds(app: any): string
 end
 
 local function back_home(app: any)
-	app:click('role:button "New Tab"')
+	app:click('role:button "New tab"')
 	expect(app:wait("#panel-empty", { timeout_ms = 15000 })).to_be(true)
 	app:frames(5)
 end
@@ -822,8 +822,8 @@ end)
 test("a port's menu opens it, opens it in the default browser, or copies its address", function()
 	local app = home()
 	app:command("port_menu")
-	expect(tostring(app:state("test_menu_labels"))).to_be("Open,Open in Default Browser,Copy URL")
-	app:set_state("test_menu_pick", "Open in Default Browser")
+	expect(tostring(app:state("test_menu_labels"))).to_be("Open,Open in default browser,Copy URL")
+	app:set_state("test_menu_pick", "Open in default browser")
 	app:command("port_menu_pick")
 	expect(calls(app)).to_contain("external:http://web.proj.localhost:7400")
 	app:set_state("test_menu_pick", "Open")

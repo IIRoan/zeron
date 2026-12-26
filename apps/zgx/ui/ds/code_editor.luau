@@ -2141,6 +2141,9 @@ return ui.component(function(props: Props): Node
 		elseif e.ctrl and k == "g" then
 			open_goto()
 			return true
+		elseif e.cmd and e.shift and k == "m" and props.on_add_block then
+			props.on_add_block(view:line_of(sel_f))
+			return true
 		elseif e.cmd and k == "s" and not e.shift then
 			save()
 			return true
@@ -3038,6 +3041,7 @@ return ui.component(function(props: Props): Node
 			table.insert(entries, { separator = true })
 			table.insert(entries, {
 				label = locale.s("ds.code_editor.add_comment"),
+				shortcut = "cmd+shift+m",
 				on_select = function()
 					add(view:line_of(f))
 				end,

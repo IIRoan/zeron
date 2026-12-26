@@ -56,7 +56,7 @@ function M.ring_when(on: () -> boolean, invalid: (() -> boolean)?): { [string]: 
 		end,
 		outline_offset = "$zeron.focus.offset",
 		outline_color = function()
-			return if invalid and invalid() then "$zeron.focus.error" else "$zeron.focus.ring"
+			return if invalid and invalid() then "$zeron.focus.halo_error" else "$zeron.focus.halo"
 		end,
 	}
 end

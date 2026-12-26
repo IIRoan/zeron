@@ -5,17 +5,7 @@ local ds = require("@ds")
 local M = {}
 
 function M.lead(icon: any): Node
-	return ui.row {
-		w = 28,
-		h = 28,
-		shrink = 0,
-		items = "center",
-		justify = "center",
-		rounded = "$radius.lg",
-		bg = "$zeron.secondary.bg",
-		color = "$text.secondary",
-		ds.Icon { name = icon, size = 16 },
-	}
+	return ds.ProviderCard.disc(ds.Icon { name = icon, size = 16 })
 end
 
 export type Props = {
@@ -57,7 +47,7 @@ function M.Row(props: Props): Node
 				right = 0,
 				top = 0,
 				bottom = 0,
-				px = "$space.4",
+				px = "$space.2",
 				gap = ui.raw(3, "the field's text on the row's name"),
 				items = "center",
 				props.lead(),

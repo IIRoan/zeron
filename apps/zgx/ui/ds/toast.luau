@@ -68,6 +68,15 @@ function M.dismiss(id: number)
 	end
 end
 
+function M.put_away_key(key: string)
+	for _, t in toasts:peek() do
+		if t.key == key then
+			M.dismiss(t.id)
+			return
+		end
+	end
+end
+
 local function kept_action(given: any, id: number): any
 	if not given then
 		return nil
@@ -90,6 +99,11 @@ function M.show(given: Toast): number
 		local same = if t.key
 			then existing.key == t.key
 			else existing.key == nil and existing.title == t.title and existing.body == t.body and existing.tone == tone
+		if same and (existing.title ~= t.title or existing.body ~= t.body) then
+			-- The same matter, said anew: the new words take its place.
+			M.dismiss(existing.id)
+			break
+		end
 		if same then
 			local i = toasts:index_of("id", existing.id)
 			if i then

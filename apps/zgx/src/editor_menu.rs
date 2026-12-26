@@ -357,7 +357,7 @@ return ui.column {
         let inside = middle(editor.text_area(2..3).unwrap());
         secondary_click(&mut app, inside);
         assert_eq!(editor.selection(), (1, 6));
-        choose(&mut app, inside, "Look Up “world”");
+        choose(&mut app, inside, "Look up “world”");
         let asked = platform.asked.borrow().clone();
         assert_eq!(asked.len(), 1, "looked up once: {asked:?}");
         assert_eq!(asked[0].0, "world");
