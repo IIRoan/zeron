@@ -300,7 +300,8 @@ test("a side chat can explicitly leave its parent's worktree for the main checko
 		end
 	end
 	expect(chat).never.to_be("")
-	app:set_state(`chat_lane_branch_{chat}`, "main")
+	-- (The checkout is what's picked; its branch comes with it.)
+	app:set_state(`chat_lane_checkout_{chat}`, "local")
 	app:frames(20)
 	app:type('.side-chat-tab >> role:textbox', "use main instead")
 	app:key("Enter")
