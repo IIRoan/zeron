@@ -24,14 +24,14 @@ export type Props = {
 	menu_label: (string | Message)?,
 }
 
-local RADIUS: { [Button.Size]: string } = { xs = "$radius.lg", sm = "$radius.md", md = "$radius.lg", lg = "$radius.lg" }
-local SQUARE: { [Button.Size]: number } = { xs = 24, sm = 28, md = 32, lg = 40 }
+local RADIUS: { [Button.Size]: string } = { xs = "$radius.md", sm = "$radius.md", md = "$radius.md", lg = "$radius.lg" }
+local SQUARE: { [Button.Size]: number } = { xs = 24, sm = 24, md = 28, lg = 40 }
 local FILL: { [Button.Tone]: string } = {
 	primary = "$zeron.primary.bg",
-	secondary = "$zeron.secondary.bg",
+	secondary = "$surface.raised",
 	ghost = "#00000000",
-	accent = "$accent",
-	danger = "$zeron.destructive.bg",
+	accent = "$zeron.primary.bg",
+	danger = "$zeron.tone.danger.wash",
 }
 
 return ui.component(function(props: Props): Node
@@ -50,6 +50,8 @@ return ui.component(function(props: Props): Node
 		on_click = props.on_click,
 		focus = ring,
 		rounded = 0,
+		border = 0,
+		h = "100%",
 	}
 	for _, c in ipairs(props :: any) do
 		table.insert(face, c)
@@ -62,6 +64,8 @@ return ui.component(function(props: Props): Node
 		disabled = props.disabled,
 		w = SQUARE[size] - 4,
 		rounded = 0,
+		border = 0,
+		h = "100%",
 		focus = ring,
 		expanded = function()
 			return open:get()
@@ -93,31 +97,33 @@ return ui.component(function(props: Props): Node
 					ui.text { item.description, literal = true, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary", wrap = true },
 				}
 				else FadeText { item.label, grow = 1, text_size = "$font.size.md", color = ink },
-			if item.shortcut then Kbd { keys = item.shortcut, look = "plain", size = "md", tone = "quiet" } else nil,
+			if item.shortcut then Kbd { keys = item.shortcut, tone = "quiet" } else nil,
 		}, item.description ~= nil), i, lit, els)))
 	end
 	return ui.row {
 		shrink = 0,
-		items = "center",
+		h = SQUARE[size],
+		items = "stretch",
+		border = if tone == "secondary" then 1 else nil,
+		border_color = if tone == "secondary" then "$border.strong" else nil,
 		rounded = RADIUS[size],
 		overflow = "hidden",
 		Button(face),
 		ui.div {
 			w = 1,
-			h = SQUARE[size],
 			shrink = 0,
 			relative = true,
 			bg = FILL[tone],
 			opacity = function()
-				return if off() then 0.4 else 1
+				return if off() then "$zeron.disabled" else 1
 			end,
 			ui.div {
 				absolute = true,
 				left = 0,
-				top = 8,
-				bottom = 8,
+				top = 6,
+				bottom = 6,
 				w = 1,
-				bg = if tone == "primary" then "$zeron.primary.text" elseif tone == "accent" then "$accent.text" elseif tone == "danger" then "$zeron.destructive.text" else "$text.primary",
+				bg = if tone == "primary" or tone == "accent" then "$zeron.primary.text" elseif tone == "danger" then "$zeron.tone.danger.ink" else "$text.primary",
 				opacity = 0.25,
 			},
 		},

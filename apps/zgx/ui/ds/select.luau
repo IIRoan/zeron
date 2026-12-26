@@ -72,7 +72,7 @@ return ui.component(function(props: Props): Node
 		dim = control.dim(props.disabled),
 		h = control.H[size],
 		px = control.PAD[size],
-		pr = "$space.2",
+		pr = "$zeron.space.tight",
 		gap = "$space.2",
 		w_full = true,
 		rounded = control.RADIUS[size],
@@ -116,7 +116,11 @@ return ui.component(function(props: Props): Node
 			end
 			return false
 		end,
-		ui.presence(function(): string
+		-- (An empty presence would still take the row's gap.)
+		ui.show(function(): boolean
+				local o = chosen()
+				return o ~= nil and o.mark ~= nil
+			end, ui.presence(function(): string
 				local o = chosen()
 				return if o and o.mark then o.mark else ""
 			end, function(mark: string): Node
@@ -124,7 +128,7 @@ return ui.component(function(props: Props): Node
 					return ui.div {}
 				end
 				return ui.div { shrink = 0, y = -0.5, color = "$text.secondary", Mark { name = mark, size = control.ICON[size], bare = true } }
-			end),
+			end)),
 		ui.show(function(): boolean
 				local o = chosen()
 				return o ~= nil and o.icon ~= nil
@@ -204,12 +208,9 @@ return ui.component(function(props: Props): Node
 				else name,
 			ui.row { h = "$font.line.md", shrink = 0, items = "center", Menu.check(on) },
 		}, tall), i, lit, rows)
-		if not tall then
-			p.h = control.H[size] - 4
-		end
 		p.px = nil
 		p.pl = ui.raw(control.PAD_PT[size] + 1, "a field's inset, past its 1 edge")
-		p.pr = ui.raw(9, "the button's 8 end inset, past its 1 edge")
+		p.pr = ui.raw(7, "the button's 6 end inset, past its 1 edge")
 		return ui.menu_item(p)
 	end
 
@@ -256,7 +257,7 @@ return ui.component(function(props: Props): Node
 				local group = control.text(o.group)
 				if group and group ~= heading then
 					heading = group
-					table.insert(items, Menu.Heading { o.group, first = #items == 0 })
+					table.insert(items, Menu.Heading { o.group })
 				end
 				table.insert(items, row(i, o, rows, now.icons, tall))
 			end
@@ -272,7 +273,7 @@ return ui.component(function(props: Props): Node
 						for i, o in list_now do
 							if rows[i] and (o.value == value:peek() or (value:peek() == nil and not o.disabled)) then
 								rows[i]:focus()
-								local step = control.H[size] - 4 + GAP
+								local step = (ui.theme.get("zeron.menu.row") :: number) + GAP
 								offset:set(math.max(0, (i - 1) * step - (VIEW - step) / 2))
 								return
 							end

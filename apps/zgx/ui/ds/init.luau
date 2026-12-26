@@ -111,6 +111,8 @@ return {
 	Dialog = dialog.Dialog,
 	Sheet = dialog.Sheet,
 	EmptyState = require("@self/empty_state"),
+	Pane = require("@self/pane"),
+	StatusGlyph = require("@self/status_glyph"),
 	Skeleton = skeleton.Bar,
 	SkeletonRow = skeleton.Row,
 	ProgressBar = progress.ProgressBar,

@@ -31,7 +31,7 @@ function M.ListRow(props: Props): Node
 		role = props.role or "button",
 		label = props.label,
 		focusable = on_click ~= nil,
-		rounded = 0,
+		rounded = "$radius.md",
 		border = 0,
 		w_full = true,
 		h = props.h,

@@ -4,8 +4,11 @@ local M = {}
 
 export type Kind = "card" | "tip"
 
-function M.frame(props: { [any]: any }, _kind: Kind?): { [any]: any }
+function M.frame(props: { [any]: any }, kind: Kind?): { [any]: any }
 	props.class = if props.class then `{props.class} hover-card-frame` else "hover-card-frame"
+	if kind == "tip" then
+		props.rounded = props.rounded or "$radius.md"
+	end
 	return glass.style(props, "menu")
 end
 

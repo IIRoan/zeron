@@ -209,7 +209,7 @@ function M.Row(props: RowProps): Node
 		table.insert(p, t)
 	end
 	if props.shortcut then
-		table.insert(p, Kbd { keys = props.shortcut, look = "plain", size = "md", tone = if enabled then "quiet" else "disabled" })
+		table.insert(p, Kbd { keys = props.shortcut, tone = if enabled then "quiet" else "disabled" })
 	end
 	if props.checked then
 		table.insert(p, M.check(props.checked))
@@ -221,19 +221,17 @@ function M.Row(props: RowProps): Node
 end
 
 function M.Heading(props: { [any]: any }): Node
-	local first = props.first == true
 	return ui.row {
 		w_full = true,
-		h = if first then nil else "$zeron.menu.heading",
-		pb = if first then "$space.1" else nil,
+		h = "$zeron.menu.heading",
 		px = "$space.2",
-		items = if first then "end" else "center",
+		items = "center",
 		shrink = 0,
 		aria_hidden = true,
 		ui.text {
 			props[1],
 			literal = true,
-			text_size = "$font.size.xs",
+			text_size = "$font.size.sm",
 			weight = "$font.weight.medium",
 			color = "$text.tertiary",
 		},
@@ -255,7 +253,7 @@ function M.Group(props: { heading: (string | Message)?, [any]: any }): Node
 	if heading then
 		p.role = p.role or "group"
 		p.label = p.label or heading
-		table.insert(p, 1, M.Heading { heading, first = true })
+		table.insert(p, 1, M.Heading { heading })
 	end
 	return ui.column(p)
 end
@@ -276,11 +274,9 @@ function M.List(props: { lines: Node, h: any, before: { Node }?, [any]: any }): 
 	return ui.column(col)
 end
 
-local function line_height(line: string, i: number, row: number): number
+local function line_height(line: string, row: number): number
 	if line == "heading" then
-		local heading = (ui.theme.get("zeron.menu.heading") :: number?) or 24
-		local inset = (ui.theme.get("space.1") :: number?) or 4
-		return if i == 1 then heading - inset else heading
+		return (ui.theme.get("zeron.menu.heading") :: number?) or 28
 	end
 	return row
 end
@@ -291,7 +287,7 @@ end
 function M.list_height(lines: { string }, rows: number, row: number): number
 	local h, n, any = 0, 0, false
 	local gap = list_gap()
-	for i, line in lines do
+	for _, line in lines do
 		if line == "row" then
 			n += 1
 			if n > rows then
@@ -302,7 +298,7 @@ function M.list_height(lines: { string }, rows: number, row: number): number
 			h += gap
 		end
 		any = true
-		h += line_height(line, i, row)
+		h += line_height(line, row)
 	end
 	return h
 end
@@ -321,7 +317,7 @@ function M.reveal(offset: State<number>, lines: { string }, at: number, rows: nu
 		if i == from then
 			top = y
 		end
-		y += line_height(lines[i], i, row)
+		y += line_height(lines[i], row)
 	end
 	local view = M.list_height(lines, rows, row)
 	top = math.max(top, y - view)
