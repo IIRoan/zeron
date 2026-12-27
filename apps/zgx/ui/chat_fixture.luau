@@ -2382,6 +2382,20 @@ ui.command {
 }
 
 ui.command {
+	id = "model_named_late",
+	title = "A reply from before its model was listed",
+	run = function()
+		store.messages:push { id = "early1", role = "user", text = "Which model is this?" }
+		store.messages:push { id = "early2", role = "assistant", text = "The one you picked.", model = "claude-early-1", worked = 3 }
+		ui.after(300, function()
+			local c = table.clone(store.catalog:peek()) :: any
+			c.models = table.clone(c.models)
+			table.insert(c.models, { value = "claude-code/claude-early-1", label = "Early 1", harness = "claude-code" })
+			store.catalog:set(c)
+		end)
+	end,
+}
+ui.command {
 	id = "catalog_grows",
 	title = "Another agent arrives",
 	run = function()

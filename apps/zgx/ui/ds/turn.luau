@@ -10,6 +10,19 @@ local locale = require("@self/locale")
 
 local M = {}
 
+local catalog = ui.shared("chat.catalog", { state = "looking", harnesses = {}, models = {} } :: any)
+-- A reply made before the models were listed holds its model's id.
+local function model_name(said: string?): string?
+	if said then
+		for _, m in catalog:get().models or {} do
+			if type(m.value) == "string" and string.sub(m.value, -#said - 1) == "/" .. said then
+				return m.label
+			end
+		end
+	end
+	return said
+end
+
 export type Agent = { name: string, mark: Mark.Name? }
 -- Lines only when every edit said its own.
 export type Changed = { files: number, added: number?, removed: number? }
@@ -99,7 +112,7 @@ function M.Head(props: { agent: () -> Agent?, model: () -> string? }): Node
 		},
 		ui.text {
 			function(): string
-				return props.model() or ""
+				return model_name(props.model()) or ""
 			end,
 			literal = true,
 			truncate = true,
@@ -222,7 +235,7 @@ local function Summary(props: { message: string, changed: () -> Changed?, now: (
 			return if s then locale.elapsed(s) else nil
 		end),
 		meta(function(): string?
-			return props.now().model
+			return model_name(props.now().model)
 		end),
 		ui.div { grow = 1 },
 		ui.show(reviews, function(): Node
@@ -372,7 +385,7 @@ M.Foot = ui.component(function(props: FootProps): Node
 						table.insert(parts, locale.elapsed(n.worked))
 					end
 					if n.model then
-						table.insert(parts, n.model)
+						table.insert(parts, model_name(n.model) :: string)
 					end
 				end
 				local mode = if last() and actions.access then actions.access() else nil

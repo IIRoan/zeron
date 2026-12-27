@@ -58,6 +58,17 @@ test("a turn that changed files ends with what it changed; one that didn't has n
 	expect(other:has(".turn-summary")).to_be(false)
 end)
 
+test("a reply from before its model was listed says its name once it is", function()
+	local app = chat("s6")
+	app:command("model_named_late")
+	settle(app)
+	app:wait("#never-shown", { timeout_ms = 500 })
+	app:frames(10)
+	expect(app:has('~"Early 1"')).to_be(true)
+	expect(app:has('~"claude-early-1"')).to_be(false)
+	expect(app:error()).to_be(nil)
+end)
+
 test("a usage limit says when it resets and offers another account, not Retry", function()
 	local app = chat("s10")
 	expect(app:has('.turn-error >> "Usage limit reached"')).to_be(true)
