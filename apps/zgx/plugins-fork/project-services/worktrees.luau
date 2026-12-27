@@ -361,7 +361,7 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
                             on_click=function() w.section:set(item[1]) end,ui.text {item[2],text_size="$font.size.sm"}})
                     end)},
                     ui.presence(function() return `{w.selected:get()}:{w.section:get()}:{w.epoch:get()}` end,form,fm.swap {grow=1,min_w=0})},
-                Dialog {open=w.remove,title="Remove worktree?",tone="danger",body="Services stop first, then the saved cleanup workflow runs. The Git branch and archived conversation history are kept.",
+                Dialog {open=w.remove,title="Remove worktree?",tone="danger",body="Services stop first, then the saved cleanup workflow runs. The Git branch and archived conversation history are kept. Files Git ignores, such as .env, are deleted with the folder.",
                     confirm={label="Remove worktree",on_click=remove},Checkbox {value=w.force,label="Discard uncommitted changes"}},
                 Dialog {open=w.log_open,title="Worktree setup log",size="lg",ui.scroll {w_full=true,h=360,p="$space.3",rounded="$radius.md",bg="$surface.sunken",
                     ui.text {function() return if w.log:get()=="" then "No output yet" else w.log:get() end,font="$font.mono",wrap=true,selectable=true,text_size="$font.size.xs"}}},

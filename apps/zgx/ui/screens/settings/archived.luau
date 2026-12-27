@@ -8,6 +8,8 @@ local ContextMenu = require("@ds/context_menu")
 local locale = require("@ds/locale")
 local sessions = require("@account/sessions")
 local route = require("@app/screens/shell/route")
+local data = require("@app/screens/worktrees/data")
+local worktrees = require("@app/screens/worktrees/actions")
 
 local M = {}
 
@@ -119,6 +121,7 @@ local function title_of(c: sessions.Chat): string
 end
 local function ask_delete(id: string)
 	deleting:set(id)
+	worktrees.deleting({ id })
 	delete_open:set(true)
 end
 
@@ -276,6 +279,21 @@ function M.delete_all_body(count: number, on_cloud: number): string
 		what ..= locale.s("settings.archived.machines", { n = on_cloud })
 	end
 	return locale.s("settings.archived.delete_all_body", { what = what })
+end
+
+-- Whether deleting them all can take a worktree of this device along.
+local function in_worktrees(): boolean
+	local mine: { [string]: boolean } = {}
+	for _, id in delete_all_ids:get() do
+		mine[id] = true
+	end
+	for _, c in all() do
+		local at = if mine[c.id] and c.device == sessions.here:get() then data.checkout_of(c) else nil
+		if at and not at.main then
+			return true
+		end
+	end
+	return false
 end
 
 local function delete_all()
@@ -445,7 +463,7 @@ function M.view(): Node
 					local id = deleting:peek()
 					deleting:set(nil)
 					if id then
-						sessions.delete(id)
+						sessions.delete(id, worktrees.delete_choice(id))
 					end
 				end,
 			},
@@ -458,6 +476,7 @@ function M.view(): Node
 				end
 				return ""
 			end),
+			worktrees.delete_notes(),
 		},
 		ds.Dialog {
 			open = delete_all_open,
@@ -482,6 +501,9 @@ function M.view(): Node
 				end
 				return M.delete_all_body(#ids, on_cloud)
 			end),
+			ui.show(in_worktrees, body(function(): string
+				return locale.s("settings.archived.delete_all_worktrees")
+			end)),
 		},
 	}
 end

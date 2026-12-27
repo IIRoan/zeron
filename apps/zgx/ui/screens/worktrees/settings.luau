@@ -153,6 +153,9 @@ return ui.component(function(props: { project: string }): Node
 				},
 				ds.Settings.Row {
 					label = t("set_archive"),
+					description = function(): string
+						return if archived:get() == "remove" then t("ignored_too"):get() else ""
+					end,
 					control = Dropdown {
 						value = archived,
 						label = t("set_archive"),

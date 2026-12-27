@@ -31,7 +31,7 @@ ui.shared("sessions", {}):set {
 		{ id = "harbour", name = "Harbour", device = "box", path = "/work/harbour", git = true },
 	},
 	chats = { chat("c1", "Rate limit uploads", "/trees/keen-falcon"), chat("c2", "Passkeys", "/trees/cobalt-lynx"), chat("c3", "Side question", "/trees/cobalt-lynx"), away },
-	archived = {},
+	archived = { chat("c7", "Old uploads", "/trees/warm-aspen"), chat("c8", "Old drafts", "/trees/quiet-otter") },
 	places = { pinned = {}, sections = {} },
 	places_ready = true,
 }
@@ -120,6 +120,10 @@ data.host.call = function(name: string, arg: any): any
 		end,
 	}
 end
+sessions.delete = function(id: string, worktree: string?): any
+	note(`delete:{id}:{worktree or "none"}`)
+	return nil
+end
 sessions.unarchive = function(id: string)
 	note(`back:{id}`)
 end
@@ -201,6 +205,9 @@ end }
 ui.command { id = "delete_choice", title = "d", run = function()
 	note(`choice:{actions.delete_choice("c1") or "none"}`)
 end }
+ui.command { id = "remove_heron", title = "q", run = function()
+	actions.ask_remove(data.project("atlas") :: any, "/trees/still-heron")
+end }
 ui.command { id = "merge_c1", title = "e", run = function()
 	actions.ask_merge(data.project("atlas") :: any, "/trees/cobalt-lynx", "c2")
 end }
@@ -228,6 +235,9 @@ return ui.row {
 		h_full = true,
 		ui.show(ui.state("show_pane", false), function(): Node
 			return pane.Tab { data = { project = "atlas" } }
+		end),
+		ui.show(ui.state("show_archived", false), function(): Node
+			return require("@app/screens/settings/archived").view()
 		end),
 	},
 	ui.column {

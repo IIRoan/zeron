@@ -595,6 +595,7 @@ function M.delete_notes(): Node
 					label = function(): string
 						return s("delete_discard", { n = (delete_changes()) })
 					end,
+					description = t("ignored_too"),
 				},
 			}
 		end),
