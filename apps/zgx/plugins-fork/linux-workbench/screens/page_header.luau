@@ -325,12 +325,33 @@ local function title(): Node
 	)
 end
 
-return function(props: { width: () -> number }): Node
+local M = {}
+
+-- The page's menu, for the title bar.
+function M.More(): Node
+	local box = ui.ref()
+	return ds.IconButton {
+		id = "page-more",
+		ref = box,
+		icon = "more-horizontal",
+		tone = "bar",
+		label = function(): string
+			return locale.s(if head:get().kind == "session" then "shell.header.more" else "shell.header.page_more")
+		end,
+		tooltip = locale.s("shell.header.more"),
+		tooltip_side = "bottom",
+		on_click = function()
+			drop(box, more(), true)
+		end,
+	}
+end
+
+function M.Header(props: { width: () -> number }): Node
 	local function full(): boolean
 		local w = props.width()
 		return w <= 0 or w >= FULL_FROM
 	end
-	local project_box, more_box = ui.ref(), ui.ref()
+	local project_box = ui.ref()
 	local function shows(what: () -> boolean, node: () -> Node): Node
 		return ui.show(what, node)
 	end
@@ -678,19 +699,7 @@ return function(props: { width: () -> number }): Node
 		ui.div { grow = 1, min_w = 0 },
 		ui.slot("linux-workbench.page-header", { direction = "row", items = "center", gap = "$space.1", shrink = 0 }),
 		agent_chip,
-		ds.IconButton {
-			id = "page-more",
-			ref = more_box,
-			icon = "more-horizontal",
-			size = "lg",
-			label = function(): string
-				return locale.s(if head:get().kind == "session" then "shell.header.more" else "shell.header.page_more")
-			end,
-			tooltip = locale.s("shell.header.more"),
-			tooltip_side = "bottom",
-			on_click = function()
-				drop(more_box, more(), true)
-			end,
-		},
 	}
 end
+
+return M

@@ -108,10 +108,6 @@ return function(props: Props): Node
 	local function grouped(): boolean
 		return grouped_now:get()
 	end
-	-- (A split has no page header: its composers say where each side works, the focused one too.)
-	ui.effect(function()
-		route.header_says_where:set(not grouped())
-	end)
 	local function box_of(id: string?): any
 		local b = if id then splits.shown_frames:get()[id] else nil
 		return b or splits.WHOLE
@@ -1544,10 +1540,11 @@ return function(props: Props): Node
 				h_full = true,
 				-- (Settings take the page's place: the chat out of their way.)
 				hidden = away,
-				-- (A split's sides have heads of their own.)
+				-- (A plugin's page only: a chat's tab says its title, and the line
+				-- under its composer where it works, as before 2.0.)
 				ui.show(function(): boolean
-					return (not grouped() or on_plugin()) and not own_header()
-				end, require("./page_header") {
+					return on_plugin() and not own_header()
+				end, require("./page_header").Header {
 					width = function(): number
 						return conversation_box.width or 0
 					end,

@@ -16,9 +16,11 @@ local motion = require("@self/motion")
 local M = {}
 
 M.H = 28
-local SLOT, PAD, GAP, OVERLAP = 16, 8, model.GAP, 4
+local SLOT, PAD, GAP, OVERLAP = 16, 10, model.GAP, 4
 -- The hairline after the pinned tabs, with its margins; "4 more" with its glyph.
 local PIN_RULE, MORE_W, MENU_W = 9, 92, 340
+-- The hairline between the tools' tabs and the rest, with its margins.
+local TOOL_RULE = 13
 
 function M.Wash(lit: () -> boolean): Node
 	local on = ui.computed(function(): number
@@ -77,7 +79,6 @@ export type Props = {
 	label: Label,
 	items: () -> { string },
 	active: () -> string?,
-	focused: (() -> boolean)?,
 	title: (id: string) -> string,
 	lead: (id: string) -> Node,
 	-- How many marks its lead has (a split's two); one if not said.
@@ -90,6 +91,8 @@ export type Props = {
 	status: ((id: string) -> string?)?,
 	detail: ((id: string) -> string)?,
 	pinned: ((id: string) -> boolean)?,
+	-- A tool's tab (the file tree, Source control), known by its icon: its name shows while it's open.
+	tool: ((id: string) -> boolean)?,
 	preview: ((id: string) -> boolean)?,
 	card: ((id: string) -> Node)?,
 	menu: ((id: string) -> { any })?,
@@ -160,8 +163,18 @@ local function button(props: { [string]: any }): Node
 	return IconButton(props)
 end
 
--- What a tab shows of itself: its lead, its label, what's said after it.
-local function face(props: Props, id: string, lit: (() -> boolean)?): { Node }
+local function lead_alone(props: Props, id: string): boolean
+	return props.tool ~= nil and props.tool(id) and props.active() ~= id
+end
+
+-- What a tab shows of itself: its lead (or, under the pointer, the × in its place: `closes`), its label, what's said after it.
+local function face(props: Props, id: string, lit: (() -> boolean)?, closes: (() -> boolean)?): { Node }
+	local function count(): string?
+		return if props.count then props.count(id) else nil
+	end
+	local function closing(): boolean
+		return closes ~= nil and closes()
+	end
 	local function pinned(): boolean
 		return props.pinned ~= nil and props.pinned(id)
 	end
@@ -172,11 +185,41 @@ local function face(props: Props, id: string, lit: (() -> boolean)?): { Node }
 			items = "center",
 			justify = "center",
 			min_w = SLOT,
-			props.lead(id),
+			relative = true,
+			ui.row {
+				items = "center",
+				opacity = function(): number
+					if closing() then
+						return 0
+					end
+					-- (A state's glyph is never dimmed.)
+					local quiet = lit ~= nil and not lit() and not (props.status ~= nil and props.status(id) ~= nil)
+					return if quiet then 0.75 else 1
+				end,
+				props.lead(id),
+			},
+			ui.show(closing, function(): Node
+				return ui.row {
+					absolute = true,
+					left = 0,
+					right = 0,
+					top = 0,
+					bottom = 0,
+					items = "center",
+					justify = "center",
+					button {
+						label = locale.t("ds.tab_strip.close"),
+						tooltip = false,
+						on_click = function()
+							props.close(id)
+						end,
+					},
+				}
+			end),
 		},
 		ui.show(
 			function(): boolean
-				return not pinned()
+				return not pinned() and not (lead_alone(props, id) and count() == nil)
 			end,
 			ui.row {
 				grow = 1,
@@ -191,15 +234,18 @@ local function face(props: Props, id: string, lit: (() -> boolean)?): { Node }
 					min_w = 0,
 					truncate = true,
 					text_size = "$font.size.sm",
+					hidden = function(): boolean
+						return lead_alone(props, id)
+					end,
 					weight = function(): string
-						return if props.preview and props.preview(id) then "$font.weight.regular" else "$font.weight.medium"
+						return if lit == nil or lit() then "$font.weight.medium" else "$font.weight.regular"
 					end,
 				},
 				ui.show(function(): boolean
-					return props.count ~= nil and props.count(id) ~= nil
+					return count() ~= nil
 				end, ui.text {
 					function(): string
-						return if props.count then props.count(id) or "" else ""
+						return count() or ""
 					end,
 					literal = true,
 					shrink = 0,
@@ -371,6 +417,14 @@ M.Bar = ui.component(function(props: Props): Node
 		local r = refs[id]
 		return if r then r.width or 0 else 0
 	end
+	-- How wide a tab's own words make it, once it was laid out with them: it's only ever narrower for want of room.
+	local widest = ui.use_state({} :: { [string]: number })
+	local function words_of(id: string): string
+		return `{id}\0{props.title(id)}\0{if props.count then props.count(id) or "" else ""}`
+	end
+	local function natural(id: string): number
+		return widest:get()[words_of(id)] or 0
+	end
 	local function pinned_w(id: string): number
 		local n = if props.marks then props.marks(id) else 1
 		return model.PINNED + (n - 1) * (SLOT - OVERLAP)
@@ -403,9 +457,10 @@ M.Bar = ui.component(function(props: Props): Node
 					return pinned_w(id)
 				elseif id == active then
 					local w = measured(id)
-					return if w > 0 then math.clamp(w, model.LEAST, model.MOST) else model.MOST
+					return if w > 0 then math.min(w, model.MOST) else model.MOST
 				end
-				return model.LEAST
+				local w = if lead_alone(props, id) then measured(id) else natural(id)
+				return if w > 0 then math.min(w, model.LEAST) else model.LEAST
 			end,
 			room = if (frame.width or 0) > 0 then math.max((frame.width or 0) - tail_w - rule, 1) else 0,
 			more = MORE_W,
@@ -441,6 +496,18 @@ M.Bar = ui.component(function(props: Props): Node
 		return last
 	end
 
+	-- The last of the tools the strip begins with, before the rest.
+	local last_tool = ui.computed(function(): string?
+		local last: string? = nil
+		for _, id in order:get() do
+			if not (props.tool ~= nil and props.tool(id)) then
+				return last
+			end
+			last = id
+		end
+		return nil
+	end)
+
 	local function width(id: string): number
 		return if id == held:peek() then held_w else measured(id)
 	end
@@ -453,6 +520,8 @@ M.Bar = ui.component(function(props: Props): Node
 			x += width(k) + GAP
 			if is_pinned(k) and not (list[i + 1] and is_pinned(list[i + 1])) then
 				x += PIN_RULE
+			elseif k == last_tool:peek() then
+				x += TOOL_RULE
 			end
 		end
 		return x
@@ -597,6 +666,8 @@ M.Bar = ui.component(function(props: Props): Node
 
 	local function tab(id: string): Node
 		local hovered = ui.use_state(false)
+		-- (An icon pressed to open its tool is no × under the same pointer: it comes as the pointer comes back.)
+		local came_open = ui.use_state(false)
 		local over = ui.use_state(false)
 		local ref = ui.ref()
 		refs[id] = ref
@@ -654,7 +725,7 @@ M.Bar = ui.component(function(props: Props): Node
 			w_full = true,
 			h = M.H,
 			px = function(): number
-				return if pinned() then ui.raw((model.PINNED - SLOT) / 2, "its lead in the middle") else PAD
+				return if pinned() then ui.raw((model.PINNED - SLOT) / 2, "its lead in the middle") else ui.raw(PAD, "a tab hugs its words")
 			end,
 			gap = "$space.2",
 			items = "center",
@@ -662,14 +733,21 @@ M.Bar = ui.component(function(props: Props): Node
 			cursor = "pointer",
 			relative = true,
 			color = function(): string
-				if active() then
+				if active() or hovered:get() then
 					return "$text.primary"
 				end
-				return if hovered:get() or (props.preview ~= nil and props.preview(id)) then "$text.secondary" else "$text.tertiary"
+				return if props.preview ~= nil and props.preview(id) then "$text.tertiary" else "$text.secondary"
 			end,
 			tooltip = tooltip,
 			tooltip_placement = { side = "bottom", align = "start", offset = 6 },
+			on_resize = function(size: { w: number, h: number })
+				local as = words_of(id)
+				if not lead_alone(props, id) and size.w > (widest:peek()[as] or 0) then
+					widest:set_key(as, size.w)
+				end
+			end,
 			on_hover = function(inside: boolean)
+				came_open:set(inside and not lead_alone(props, id))
 				hovered:set(inside)
 			end,
 			on_click = function()
@@ -784,10 +862,12 @@ M.Bar = ui.component(function(props: Props): Node
 				opacity = function(): number
 					return if lifted_now() then 0 else 1
 				end,
-				table.unpack(face(props, id, active)),
+				table.unpack(face(props, id, active, function(): boolean
+					return hovered:get() and came_open:get() and closable() and not pinned() and not lead_alone(props, id) and not lifted_now()
+				end)),
 			},
 			ui.show(function(): boolean
-				return not pinned()
+				return not pinned() and props.dot ~= nil and props.dot(id) ~= nil
 			end, ui.row {
 				w = SLOT,
 				h = SLOT,
@@ -798,40 +878,10 @@ M.Bar = ui.component(function(props: Props): Node
 					return if lifted_now() then 0 else 1
 				end,
 				ui.presence(function(): string
-					if (hovered:get() or active()) and closable() then
-						-- (An active tab still says it's unsaved; under the pointer it's the ×.)
-						local dot = if props.dot then props.dot(id) else nil
-						return if dot == "unsaved" and not hovered:get() then dot else "close"
-					end
 					return (if props.dot then props.dot(id) else nil) or ""
 				end, function(which: string): Node
-					if which == "" then
-						return ui.div {}
-					elseif which == "close" then
-						return button {
-							label = locale.t("ds.tab_strip.close"),
-							tooltip = false,
-							on_click = function()
-								props.close(id)
-							end,
-						}
-					end
-					return M.Dot(which)
+					return if which == "" then ui.div {} else M.Dot(which)
 				end, { shrink = 0 }),
-			}),
-			-- Which level has the keys: the bar under its active tab.
-			ui.show(function(): boolean
-				return active() and props.focused ~= nil and props.focused() and not lifted_now()
-			end, ui.div {
-				class = "tab-level",
-				absolute = true,
-				left = PAD,
-				right = PAD,
-				bottom = -4,
-				h = 2,
-				rounded = "$radius.full",
-				bg = "$accent",
-				pointer_events = "none",
 			}),
 		}
 		for k, v in if props.extra then props.extra(id) else {} do
@@ -861,27 +911,29 @@ M.Bar = ui.component(function(props: Props): Node
 			label = locale.t("ds.tab_strip.actions"),
 			ring = "$radius.md",
 			shrink = function(): number
-				return if active() or pinned() then 0 else 1
+				return if active() or pinned() or lead_alone(props, id) then 0 else 1
 			end,
 			w = function(): any
 				return if pinned() then ui.raw(pinned_w(id), "its lead alone") else "auto"
 			end,
 			min_w = function(): number
-				return if pinned() then 0 else model.LEAST
+				return if pinned() or lead_alone(props, id) then 0 else math.min(natural(id), model.LEAST)
 			end,
 			max_w = model.MOST,
-			mr = function(): number
-				return if last_pinned() == id then PIN_RULE else 0
+			mr = function(): any
+				return ui.raw(if last_pinned() == id then PIN_RULE elseif last_tool:get() == id then TOOL_RULE else 0, "the hairline after it, with its margins")
 			end,
 			items = function(): { any }
 				return if props.menu then props.menu(id) else {}
 			end,
 			ui.row(box),
 			ui.show(function(): boolean
-				return last_pinned() == id
+				return last_pinned() == id or last_tool:get() == id
 			end, ui.div {
 				absolute = true,
-				right = ui.raw(-(PIN_RULE + GAP) / 2, "between the pinned tabs and the rest"),
+				right = function(): any
+					return ui.raw(-((if last_pinned() == id then PIN_RULE else TOOL_RULE) + GAP) / 2, "between these tabs and the rest")
+				end,
 				top = 6,
 				h = 16,
 				w = 1,

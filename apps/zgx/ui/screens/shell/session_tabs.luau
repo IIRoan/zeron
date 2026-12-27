@@ -586,7 +586,6 @@ function M.Strip(props: Props?): Node
 			return shown:get()
 		end,
 		active = active,
-		focused = levels.on("page"),
 		title = title,
 		lead = lead,
 		marks = function(key: string): number

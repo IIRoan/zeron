@@ -1,8 +1,8 @@
 -- The title bar: one bar from the tools rail to the window's right edge.
--- Back and Forward, the open chats, what there is to update, the search
--- field, the columns' toggles, then room for the window's own buttons.
+-- The open chats and what there is to update; over the chat list, the
+-- panel's toggle, Back, Forward and the page's menu, then the list's own
+-- toggle and room for the window's buttons. (Search is the list's.)
 local ds = require("@ds")
-local Kbd = require("@ds/kbd")
 local locale = require("@ds/locale")
 local route = require("@app/screens/shell/route")
 local fit = require("@app/screens/shell/fit")
@@ -12,15 +12,13 @@ local updates = require("@app/screens/shell/updates")
 local session_tabs = require("@app/screens/shell/session_tabs")
 local RAIL = require("./fork_layout").RAIL
 local details = require("./rail").details
+local page_header = require("./page_header")
 
 export type Props = {
 	collapsed: State<boolean>,
 	files: State<boolean>,
-	width: () -> number,
 }
 
--- Below this wide the search field is an icon.
-local SEARCH_FOLDS = 1200
 local BAR = 36
 
 -- The window with a column: the panel's at its left, the chat list's at its right.
@@ -124,49 +122,6 @@ local function session_details(): Node
 	end)
 end
 
-local function search(width: () -> number): Node
-	local function open()
-		view.palette:set(true)
-	end
-	return ui.show(function(): boolean
-		return width() >= SEARCH_FOLDS
-	end, ui.button {
-		id = "titlebar-search",
-		label = ui.t("shell.title_bar.search"),
-		w = 240,
-		h = "$zeron.size.button",
-		shrink = 0,
-		pl = "$space.2",
-		pr = "$space.1",
-		gap = "$space.2",
-		items = "center",
-		justify = "start",
-		rounded = "$radius.md",
-		border = 1,
-		border_color = "$border",
-		bg = "#00000000",
-		hover = { bg = "$hover", border_color = "$border.strong" },
-		active = { bg = "$pressed" },
-		color = "$text.tertiary",
-		on_click = open,
-		ds.Icon { name = "search", size = 16 },
-		ui.text { ui.t("shell.title_bar.search"), grow = 1, min_w = 0, truncate = true, text_size = "$font.size.sm", color = "$text.tertiary" },
-		ui.presence(function(): string
-			return keys.combo("shell.palette")
-		end, function(combo: string): Node
-			return if combo == "" then ui.div {} else Kbd { keys = combo, tone = "quiet" }
-		end),
-	}, ds.IconButton {
-		id = "titlebar-search",
-		icon = "search",
-		label = ui.t("shell.title_bar.search"),
-		tooltip = tip("shell.title_bar.search", "shell.palette"),
-		tooltip_side = "bottom",
-		size = "lg",
-		on_click = open,
-	})
-end
-
 return function(props: Props): Node
 	-- The window's own buttons (zgx draws them over the bar), on the side the
 	-- desktop asks: the room they take at each end.
@@ -193,24 +148,24 @@ return function(props: Props): Node
 		pl = function(): number
 			return ui.raw(buttons("left"), "clear of the window's buttons at the left")
 		end,
-		step("arrow-left", "common.back", route.can_back, route.back),
-		step("arrow-right", "ds.title_bar.forward", route.can_forward, route.forward),
 		ui.row {
 			id = "titlebar-tabs",
 			grow = 1,
 			min_w = 0,
 			h_full = true,
-			mx = "$space.2",
+			mr = "$space.2",
 			session_tabs.Strip {},
 		},
+		ui.show(updates.shown, ui.row { shrink = 0, items = "center", mr = "$space.2", updates.Button { words = true } }),
 		ui.row {
 			id = "titlebar-actions",
 			shrink = 0,
 			gap = "$space.1",
 			items = "center",
-			ui.show(updates.shown, updates.Button { words = true }),
-			search(props.width),
-			session_details(),
+			-- (As wide as the chat list under it, which its controls stand over.)
+			min_w = function(): number
+				return view.sidebar_shown:get() - (if buttons("right") > 0 then buttons("right") + 9 else 8)
+			end,
 			ui.show(function(): boolean
 				local name = route.chat:get().name
 				return name == "session" or name == "plugin" or name == "home"
@@ -229,6 +184,11 @@ return function(props: Props): Node
 				end,
 				columns_glyph('<path d="M9.5 4v16"/>', panel_shown),
 			}),
+			step("arrow-left", "common.back", route.can_back, route.back),
+			step("arrow-right", "ds.title_bar.forward", route.can_forward, route.forward),
+			page_header.More(),
+			ui.div { grow = 1 },
+			session_details(),
 			toggle {
 				id = "titlebar-list",
 				label = ui.t("ds.title_bar.toggle_sidebar"),

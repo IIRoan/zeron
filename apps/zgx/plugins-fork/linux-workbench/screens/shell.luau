@@ -410,7 +410,7 @@ return function(): Node
 				min_w = 0,
 				h_full = true,
 				boundary.screen(boundary.named("shell.boundary.screen.title_bar"), "@app/screens/shell/title_bar", function(TitleBar): Node
-					return TitleBar { collapsed = collapsed :: any, files = files, width = window_w }
+					return TitleBar { collapsed = collapsed :: any, files = files }
 				end, { pass = true }),
 				ui.row {
 					grow = 1,

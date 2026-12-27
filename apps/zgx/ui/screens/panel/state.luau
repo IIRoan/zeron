@@ -156,6 +156,11 @@ function M.new_id(): string
 end
 
 -- Puts a tab in front, at the end; the launcher in front makes way for it, in its place.
+-- A tool's tab: the file tree, a plugin's page. (Not a plugin's on one thing, a commit or a pull request.)
+function M.tool(t: Tab): boolean
+	return (t.kind == "files" and t.path == nil) or (t.kind == "plugin" and not (type(t.data) == "table" and t.data.key ~= nil))
+end
+
 local function add(s: Session, tab: Tab, at: number?)
 	local place = at or #s.tabs + 1
 	for i, t in s.tabs do
@@ -167,6 +172,13 @@ local function add(s: Session, tab: Tab, at: number?)
 			end
 			place = i
 			break
+		end
+	end
+	-- (A tool opens beside the tools the strip begins with.)
+	if at == nil and M.tool(tab) then
+		place = 1
+		while s.tabs[place] and M.tool(s.tabs[place]) do
+			place += 1
 		end
 	end
 	table.insert(s.tabs, math.clamp(place, 1, #s.tabs + 1), tab)

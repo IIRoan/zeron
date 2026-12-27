@@ -166,7 +166,6 @@ return ui.component(function(_: any): Node
 		scope = key,
 		items = ids,
 		active = active,
-		focused = levels.on("dock"),
 		title = function(id: string): string
 			local tab = find(id)
 			return if tab then TermTab.title(tab) else ""

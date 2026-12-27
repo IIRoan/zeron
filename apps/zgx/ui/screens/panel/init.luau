@@ -943,7 +943,10 @@ M.Panel = ui.component(function(props: Props): Node
 			return out
 		end,
 		active = active,
-		focused = levels.on("panel"),
+		tool = function(id: string): boolean
+			local tab = find(id)
+			return tab ~= nil and state.tool(tab) and (tab.kind ~= "files" or file_of(tab) == nil)
+		end,
 		title = function(id: string): string
 			local tab = find(id)
 			return if tab then (title_of(tab)) else ""
