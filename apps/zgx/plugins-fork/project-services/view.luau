@@ -257,7 +257,7 @@ return function(zeron: any, Model: any)
                 local lines=#visible:get()+failed+(if #apps:get()>0 then 1 else 0)+(if #shared:get()>0 then 1 else 0)
                     +(if wide() then 1 else 0)
                     +(if #others:get()>0 then 1+(if others_open:get() then #others:get() else 0) else 0)
-                return math.min(math.max(lines,1)*28+8,math.max(120,(box.height or 600)*0.5))
+                return math.min(math.max(lines,1)*(ui.theme.get("zeron.size.row") :: number)+8,math.max(120,(box.height or 600)*0.5))
             end
             return ui.scroll {id="services-list",w_full=true,shrink=0,h=height,on_key=step,border_sides={0,0,1,0},border_color="$border",
                 ui.column {w_full=true,p="$space.1",
