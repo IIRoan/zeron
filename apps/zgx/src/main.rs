@@ -298,7 +298,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if cfg!(feature = "beta") {
         application = application
-            .application_id("sh.zeron.app")?
+            // (Linux fork) One window per id on the session bus: a second install
+            // beside this one (its own profile and port) brings an id of its own.
+            .application_id(std::env::var("ZERON_APP_ID").ok().filter(|id| engine::manager::LINUX_FORK && !id.is_empty()).unwrap_or_else(|| "sh.zeron.app".into()))?
             .on_application_event(|event, _| {
                 if let zgx_desktop::ApplicationEvent::OpenUrls(urls) = event {
                     for url in urls {
