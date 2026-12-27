@@ -65,6 +65,22 @@ impl ProjectTerminals {
         Ok(rows)
     }
 
+    /// The terminals services run in now, each with its folder.
+    pub(crate) fn run_terminals(&self) -> Vec<(String, String)> {
+        let projects = self
+            .inner
+            .projects
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        projects
+            .values()
+            .flat_map(|project| &project.runs)
+            .filter(|run| matches!(run.status, Status::Running | Status::Restarting))
+            .filter_map(|run| run.terminal.as_ref())
+            .map(|terminal| (terminal.id.clone(), terminal.cwd.clone()))
+            .collect()
+    }
+
     /// Stop the run the person saw, even when a different checkout is selected.
     /// A stale click must never stop its replacement after a restart.
     pub fn stop_active_run(
