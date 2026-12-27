@@ -25,7 +25,6 @@ local view = require("@app/screens/shell/view")
 local fit = require("@app/screens/shell/fit")
 local motion = require("@ds/motion")
 local boundary = require("@app/screens/shell/boundary")
-local control = require("@ds/control")
 local locale = require("@ds/locale")
 local ds_session_row = require("@ds/session_row")
 local activity = require("@app/screens/shell/activity")
@@ -689,7 +688,6 @@ local function user(): User
 	return { name = locale.s("shell.sidebar.local") }
 end
 
-local star: () -> Node
 local CONNECTION: { [string]: string } = {
 	unsaved = "shell.sidebar.connection.unsaved",
 	offline = "shell.sidebar.connection.offline",
@@ -748,76 +746,17 @@ local function connection_line(): Node
 end
 
 local function foot_notes(): Node
-	local notice_h = ui.use_state(0)
 	return ui.column {
 		w_full = true,
 		shrink = 0,
 		connection_line(),
 		ui.div {
 			w_full = true,
-			on_resize = function(size)
-				if math.abs(notice_h:peek() - size.h) >= 0.5 then
-					notice_h:set(size.h)
-				end
-			end,
 			boundary.screen(boundary.named("shell.boundary.screen.update_notice"), "@app/screens/engine/update", function(update): Node
 				return update.Notice()
 			end, { pass = true }),
 		},
-		ui.div {
-			w_full = true,
-			mt = function(): any
-				return if notice_h:get() > 0 then "$zeron.list.gap" else 0
-			end,
-			star(),
-		},
 	}
-end
-
-local REPO = "https://github.com/zeronsh/comet"
-local starred = Prefs.persist("shell_star_banner_dismissed", false)
-function star(): Node
-	local function away()
-		starred:set(true)
-	end
-	return ui.show(
-		function(): boolean
-			return not starred:get()
-		end,
-		ui.row {
-			id = "star-banner",
-			role = "link",
-			label = ui.t("shell.sidebar.star"),
-			w_full = true,
-			h = "$zeron.size.row",
-			shrink = 0,
-			pl = "$space.2",
-			pr = "$space.1",
-			gap = "$zeron.space.tight",
-			items = "center",
-			rounded = "$radius.lg",
-			bg = "$zeron.tone.accent.wash",
-			hover = { bg = "$zeron.tone.accent.edge" },
-			color = "$zeron.tone.accent.ink",
-			cursor = "pointer",
-			on_click = function()
-				ui.invoke("open_url", REPO)
-				away()
-			end,
-			context_menu = require("@ds/links").outside_menu(function(): string
-				return REPO
-			end, function()
-				ui.invoke("open_url", REPO)
-				away()
-			end),
-			ui.div { shrink = 0, y = 0.5, ds.Icon { name = "star-bold", size = 12 } },
-			ui.text { ui.t("shell.sidebar.star"), grow = 1, min_w = 0, text_size = "$font.size.xs", weight = "$font.weight.medium" },
-			ui.div {
-				theme = { zeron = { icon_button = { radius = control.nest("$radius.lg", "$space.1") } } },
-				ds.IconButton { icon = "close", label = ui.t("common.dismiss"), tooltip = locale.s("common.dismiss"), size = "sm", tone = "quiet", on_click = away },
-			},
-		}
-	)
 end
 
 local renaming = ui.state("shell_renaming", nil :: string?)
