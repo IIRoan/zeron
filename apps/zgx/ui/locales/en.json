@@ -3174,7 +3174,8 @@
       "model_tip": "Choose model",
       "more": "Chat actions",
       "page_more": "Page actions",
-      "checkout": "Checkout {name}"
+      "checkout": "Checkout {name}",
+      "fork": "Fork chat"
     },
     "tabs": {
       "label": "Open chats",

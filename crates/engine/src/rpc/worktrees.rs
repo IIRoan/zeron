@@ -53,6 +53,23 @@ impl EngineRpc {
                 "An agent is working in this worktree. Wait for it to finish, or stop it.".into(),
             ));
         }
+        // A merge moves the base branch's files too, wherever it is checked out.
+        if let Op::Merge { .. } = &op {
+            let base = repos.base_branch(&root).await.map_err(failed)?;
+            if let Some(folder) = repos.base_checkout(&root, &base).await.map_err(failed)? {
+                for chat in self.chats_in(&folder)? {
+                    // (A worktree kept inside the project's folder isn't in it.)
+                    let Some(cwd) = chat.cwd.clone() else { continue };
+                    let top = crate::checkout_git::text(Path::new(&cwd), &["rev-parse", "--show-toplevel"]).await;
+                    let here = top.is_ok_and(|top| Path::new(&top).canonicalize().ok() == folder.canonicalize().ok());
+                    if here && self.agents_working(std::slice::from_ref(&chat)) {
+                        return Err(RpcError::Failed(format!(
+                            "An agent is working where {base} is checked out. Wait for it to finish, or stop it."
+                        )));
+                    }
+                }
+            }
+        }
         match op {
             Op::Propose { name } => {
                 RpcReply::value(&repos.propose_worktree(&root, name.as_deref()).await.map_err(failed)?)

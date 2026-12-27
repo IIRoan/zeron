@@ -3174,7 +3174,8 @@
       "model_tip": "选择模型",
       "more": "对话操作",
       "page_more": "页面操作",
-      "checkout": "检出 {name}"
+      "checkout": "检出 {name}",
+      "fork": "分叉对话"
     },
     "tabs": {
       "label": "打开的对话",

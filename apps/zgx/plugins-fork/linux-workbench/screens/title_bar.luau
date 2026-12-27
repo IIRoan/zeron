@@ -4,12 +4,10 @@
 local ds = require("@ds")
 local Kbd = require("@ds/kbd")
 local locale = require("@ds/locale")
-local motion = require("@ds/motion")
 local route = require("@app/screens/shell/route")
 local fit = require("@app/screens/shell/fit")
 local view = require("@app/screens/shell/view")
 local keys = require("@app/screens/shell/keys")
-local boundary = require("@app/screens/shell/boundary")
 local updates = require("@app/screens/shell/updates")
 local session_tabs = require("@app/screens/shell/session_tabs")
 local RAIL = require("./fork_layout").RAIL
@@ -23,17 +21,6 @@ export type Props = {
 -- Below this wide the search field is an icon.
 local SEARCH_FOLDS = 1200
 local BAR = 36
-
--- A chat's corner card (its side chats and subagents).
-local function corner_card(size: number, ink: () -> string): Node
-	return ui.div {
-		w = size,
-		h = size,
-		relative = true,
-		ui.div { absolute = true, left = 1.5, right = 1.5, top = 2.5, bottom = 2.5, rounded = "$radius.sm", border = "$zeron.glyph.stroke", border_color = ink },
-		ui.div { absolute = true, right = 4, top = 5, w = 4, h = 3, bg = ink },
-	}
-end
 
 -- The window with a column at its right: the panel's, the chat list's.
 local function columns_glyph(column: string, lit: State<boolean>): Node
@@ -83,65 +70,6 @@ local function step(icon: string, label: string, able: State<boolean> | () -> bo
 		end,
 		on_click = go,
 	}
-end
-
-local function details(): Node
-	local function lanes(name: string): any
-		local l: any = boundary.load("@app/screens/chat/lanes")
-		return if l and l[name] then l[name]() else nil
-	end
-	local function shown(): boolean
-		return lanes("shown") == true
-	end
-	local function badge(): number
-		return lanes("badge") or 0
-	end
-	return ui.show(function(): boolean
-		return route.current:get().name == "session" and lanes("on") == true
-	end, ui.div {
-		relative = true,
-		toggle {
-			id = "titlebar-session-details",
-			label = function(): string
-				return locale.s(if lanes("shown") then "shell.title_bar.hide_details" else "shell.title_bar.show_details")
-			end,
-			tooltip = function(): string
-				return locale.s(if lanes("shown") then "shell.title_bar.hide_details" else "shell.title_bar.show_details")
-			end,
-			lit = shown,
-			on_click = function()
-				lanes("toggle")
-			end,
-			corner_card(16, function(): string
-				return if shown() then "$text.primary" else "$text.secondary"
-			end),
-		},
-		ui.show(function(): boolean
-			return badge() > 0
-		end, ui.row {
-			absolute = true,
-			right = -2,
-			top = -2,
-			h = 14,
-			min_w = 14,
-			px = "$zeron.space.hair",
-			items = "center",
-			justify = "center",
-			rounded = "$radius.full",
-			bg = "$zeron.status.working",
-			pointer_events = "none",
-			ui.text {
-				function(): string
-					local n = badge()
-					return if n > 99 then "99+" else tostring(n)
-				end,
-				text_size = "$font.size.xs",
-				weight = "$font.weight.medium",
-				color = "$background",
-				tabular = true,
-			},
-		}),
-	})
 end
 
 local function search(width: () -> number): Node
@@ -230,7 +158,6 @@ return function(props: Props): Node
 			items = "center",
 			ui.show(updates.shown, updates.Button { words = true }),
 			search(props.width),
-			details(),
 			ui.show(function(): boolean
 				local name = route.chat:get().name
 				return name == "session" or name == "plugin" or name == "home"
