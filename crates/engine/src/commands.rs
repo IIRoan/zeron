@@ -6,7 +6,7 @@ use futures::StreamExt as _;
 use futures::stream::BoxStream;
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::sync::{Notify, Semaphore, watch};
+use tokio::sync::{Notify, watch};
 use zeron_harness::process::{Command, Stdio, owned};
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -17,6 +17,7 @@ const RING: usize = 128 * 1024;
 const MAX_READ: usize = 48 * 1024;
 const DRAIN: Duration = Duration::from_millis(250);
 pub const GRACE: Duration = Duration::from_secs(2);
+/// For each chat, so that one cannot use up what the others need.
 pub const MAX_RUNNING: usize = 16;
 pub const MAX_BACKGROUND: usize = 32;
 const MAX_ENDED: usize = 32;
@@ -36,10 +37,38 @@ pub struct Commands {
 struct Inner {
     shell: String,
     kind: ShellKind,
-    running: Semaphore,
+    /// How many commands each chat waits for.
+    running: Mutex<HashMap<Option<String>, usize>>,
     background: Mutex<HashMap<String, Arc<Background>>>,
     changes: watch::Sender<u64>,
     followers: Mutex<HashMap<(String, Option<String>), tokio::task::AbortHandle>>,
+}
+
+/// One of a chat's places for commands it waits for.
+struct Slot(Arc<Inner>, Option<String>);
+
+impl Slot {
+    fn take(inner: &Arc<Inner>, chat: Option<&str>) -> Option<Self> {
+        let chat = chat.map(str::to_owned);
+        let mut running = lock(&inner.running);
+        let mine = running.entry(chat.clone()).or_default();
+        (*mine < MAX_RUNNING).then(|| {
+            *mine += 1;
+            Self(inner.clone(), chat)
+        })
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut running = lock(&self.0.running);
+        if let Some(mine) = running.get_mut(&self.1) {
+            *mine -= 1;
+            if *mine == 0 {
+                running.remove(&self.1);
+            }
+        }
+    }
 }
 
 impl Default for Commands {
@@ -162,7 +191,7 @@ impl Commands {
             inner: Arc::new(Inner {
                 kind: ShellKind::of(&shell),
                 shell,
-                running: Semaphore::new(MAX_RUNNING),
+                running: Mutex::default(),
                 background: Mutex::new(HashMap::new()),
                 changes: watch::Sender::new(0),
                 followers: Mutex::new(HashMap::new()),
@@ -175,7 +204,7 @@ impl Commands {
             .values()
             .filter(|c| c.ended().is_none())
             .count();
-        MAX_RUNNING - self.inner.running.available_permits() + background
+        lock(&self.inner.running).values().sum::<usize>() + background
     }
 
     pub async fn run(
@@ -183,13 +212,14 @@ impl Commands {
         cwd: &str,
         command: &str,
         timeout: Duration,
+        chat: Option<&str>,
     ) -> Result<RunOutcome, String> {
         if command.trim().is_empty() {
             return Err("The command is empty".into());
         }
-        let _slot = self.inner.running.try_acquire().map_err(|_| {
+        let _slot = Slot::take(&self.inner, chat).ok_or_else(|| {
             format!(
-                "{MAX_RUNNING} commands are already running on this device: wait for one to finish"
+                "{MAX_RUNNING} commands are already running in this chat: wait for one to finish"
             )
         })?;
         let timeout = timeout.min(MAX_TIMEOUT);
@@ -211,6 +241,7 @@ impl Commands {
             cwd,
             &script,
             ended_in.as_deref(),
+            chat,
         )?;
         let (sender, mut chunks) = tokio::sync::mpsc::channel::<Vec<u8>>(16);
         let readers = pumps(&mut child, sender);
@@ -268,13 +299,14 @@ impl Commands {
         }
         let mut commands = lock(&self.inner.background);
         forget_ended(&mut commands);
-        if commands.values().filter(|c| c.ended().is_none()).count() >= MAX_BACKGROUND {
+        let mine = |c: &&Arc<Background>| c.chat.as_deref() == chat && c.ended().is_none();
+        if commands.values().filter(mine).count() >= MAX_BACKGROUND {
             return Err(format!(
-                "{MAX_BACKGROUND} background commands are already running on this device: stop one first"
+                "{MAX_BACKGROUND} background commands are already running in this chat: stop one first"
             ));
         }
         let script = self.inner.kind.script(command, false);
-        let mut child = spawn(&self.inner.shell, self.inner.kind, cwd, &script, None)?;
+        let mut child = spawn(&self.inner.shell, self.inner.kind, cwd, &script, None, chat)?;
         let id = format!("cmd-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
         let background = Arc::new(Background {
             id: id.clone(),
@@ -582,6 +614,7 @@ fn spawn(
     cwd: &str,
     script: &str,
     folder_file: Option<&std::path::Path>,
+    chat: Option<&str>,
 ) -> Result<owned::Child, String> {
     if !std::fs::metadata(cwd).is_ok_and(|m| m.is_dir()) {
         return Err(format!("No folder {cwd} on this device"));
@@ -605,6 +638,8 @@ fn spawn(
         .env("GIT_TERMINAL_PROMPT", "0");
     zeron_harness::compose_user_path(&mut cmd);
     owned::configure(&mut cmd);
+    let origin = chat.map_or_else(|| "commands".to_owned(), zeron_proto::chat_origin);
+    zeron_harness::process::groups::enter(&mut cmd, Some(&origin));
     let child = cmd
         .spawn()
         .map_err(|e| format!("Couldn't start {shell}: {e}"))?;
@@ -750,7 +785,7 @@ mod tests {
 
     async fn run(command: &str, timeout: Duration) -> RunOutcome {
         let dir = std::env::temp_dir();
-        sh().run(dir.to_str().unwrap(), command, timeout)
+        sh().run(dir.to_str().unwrap(), command, timeout, None)
             .await
             .unwrap()
     }
@@ -794,7 +829,12 @@ mod tests {
         {
             let commands = Commands::with_shell(shell.into());
             let ran = commands
-                .run(dir.path().to_str().unwrap(), "pwd; cd sub", DEFAULT_TIMEOUT)
+                .run(
+                    dir.path().to_str().unwrap(),
+                    "pwd; cd sub",
+                    DEFAULT_TIMEOUT,
+                    None,
+                )
                 .await
                 .unwrap();
             assert_eq!(
@@ -812,6 +852,7 @@ mod tests {
                     dir.path().to_str().unwrap(),
                     "cd sub && exit 3",
                     DEFAULT_TIMEOUT,
+                    None,
                 )
                 .await
                 .unwrap();
@@ -822,11 +863,11 @@ mod tests {
             );
         }
         assert!(
-            sh().run("/no/such/folder", "pwd", DEFAULT_TIMEOUT)
+            sh().run("/no/such/folder", "pwd", DEFAULT_TIMEOUT, None)
                 .await
                 .is_err()
         );
-        assert!(sh().run("/tmp", "  ", DEFAULT_TIMEOUT).await.is_err());
+        assert!(sh().run("/tmp", "  ", DEFAULT_TIMEOUT, None).await.is_err());
     }
 
     #[tokio::test]
@@ -891,6 +932,32 @@ mod tests {
         assert!(ran.output.starts_with("FIRST\n") && ran.output.ends_with("LAST\n"));
         assert!(ran.omitted_bytes > 900_000);
         assert!(ran.output.len() < HEAD + TAIL + 100);
+    }
+
+    #[tokio::test]
+    async fn a_chat_at_its_limit_leaves_the_others_theirs() {
+        let commands = sh();
+        let waits: Vec<_> = (0..MAX_RUNNING)
+            .map(|_| {
+                let commands = commands.clone();
+                tokio::spawn(async move {
+                    let _ = commands
+                        .run("/tmp", "sleep 5", DEFAULT_TIMEOUT, Some("chat-a"))
+                        .await;
+                })
+            })
+            .collect();
+        until("all of them", || commands.running() == MAX_RUNNING).await;
+        let mine = commands
+            .run("/tmp", "true", DEFAULT_TIMEOUT, Some("chat-a"))
+            .await;
+        assert!(mine.unwrap_err().contains("in this chat"));
+        let other = commands
+            .run("/tmp", "true", DEFAULT_TIMEOUT, Some("chat-b"))
+            .await;
+        assert_eq!(other.unwrap().exit_code, Some(0));
+        waits.iter().for_each(|wait| wait.abort());
+        until("their places back", || commands.running() == 0).await;
     }
 
     #[tokio::test]
@@ -1156,13 +1223,14 @@ mod windows_tests {
                 &here(),
                 "Write-Output \"it's \"\"quoted\"\"\"; exit 3",
                 DEFAULT_TIMEOUT,
+                None,
             )
             .await
             .unwrap();
         assert_eq!(ran.exit_code, Some(3), "{ran:?}");
         assert!(ran.output.contains("it's \"quoted\""), "{ran:?}");
         let ran = commands
-            .run(&here(), "cmd /c exit 5", DEFAULT_TIMEOUT)
+            .run(&here(), "cmd /c exit 5", DEFAULT_TIMEOUT, None)
             .await
             .unwrap();
         assert_eq!(ran.exit_code, Some(5), "{ran:?}");
@@ -1173,6 +1241,7 @@ mod windows_tests {
                 dir.path().to_str().unwrap(),
                 "Set-Location sub",
                 DEFAULT_TIMEOUT,
+                None,
             )
             .await
             .unwrap();
@@ -1189,7 +1258,12 @@ mod windows_tests {
         let commands = Commands::default();
         let started = Instant::now();
         let ran = commands
-            .run(&here(), "ping -n 30 127.0.0.1", Duration::from_millis(500))
+            .run(
+                &here(),
+                "ping -n 30 127.0.0.1",
+                Duration::from_millis(500),
+                None,
+            )
             .await
             .unwrap();
         assert!(ran.timed_out, "{ran:?}");

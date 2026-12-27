@@ -60,6 +60,8 @@ local defaults = ui.state("defaults", {} :: { [string]: any })
 local snapshot = ui.state("snapshot", { worktrees = {}, databases = {}, settings = {} } :: any)
 local merge_answer = ui.state("merge_answer", { state = "merged", base = "main", pushed = false, commits = 2 } :: any)
 local refuses = ui.state("refuses", "")
+-- How long the engine takes to list the checkouts.
+local list_ms = ui.state("list_ms", 0)
 
 data.host.call = function(name: string, arg: any): any
 	local p, method = arg.params, arg.method
@@ -84,7 +86,7 @@ data.host.call = function(name: string, arg: any): any
 		answer = table.clone(snapshot:peek())
 		answer.defaults = defaults:peek()
 	elseif what == "GetWorktreeSetupLog" then
-		answer = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n"
+		answer = "one\ntwo\nthree\nfour\nfive\n\27[1;36msix\27[0m\n\27]0;title\7\27[32mseven\27[39m 10%\r\27[2K\27[32mseven\27[39m 100%\r\n"
 	elseif what == "GetProjectTerminals" then
 		-- (A database is the project's: it says nothing of a checkout.)
 		local runs: { any } = { { serviceId = "db", status = "failed" } }
@@ -97,10 +99,18 @@ data.host.call = function(name: string, arg: any): any
 		answer = { config = { services = { { id = "web" }, { id = "worker" }, { id = "db", setupPrerequisite = {} } } }, runs = runs }
 	elseif what == "merge" then
 		answer = merge_answer:peek()
+	elseif what == "DeleteWorktree" then
+		local left = {}
+		for _, r in rows:peek() do
+			if r.path ~= p.worktreePath then
+				table.insert(left, r)
+			end
+		end
+		rows:set(left)
 	end
 	return {
 		after = function(_: any, ok: (any) -> (), bad: (any) -> ())
-			ui.after(0, function()
+			ui.after(if what == "list" then list_ms:peek() else 0, function()
 				if err then
 					bad({ message = err })
 				else
@@ -159,6 +169,30 @@ ui.command { id = "work_together", title = "i", run = function()
 	say()
 	note(data.where_line(data.chat("c2")) or "")
 end }
+ui.command { id = "homeless", title = "l", run = function()
+	local none = data.homeless(data.chat("c1"))
+	note(`homeless:{if none then `{none.name}:{none.branch}` else "none"}`)
+end }
+ui.command { id = "look", title = "m", run = function()
+	data.look(data.project("atlas") :: any, "/trees/keen-falcon")
+end }
+require("@app/screens/panel").open_plugin_tab = function(c: any, tab: any)
+	note(`tab:{c.id}:{tab.kind}`)
+end
+ui.command { id = "standing", title = "p", run = function()
+	local c = table.clone(data.chat("c1") :: any)
+	note(`standing:{data.standing(c) or "none"}`)
+	c.unplaced = "The branch loose exists already."
+	note(`unplaced:{data.standing(c) or "none"}`)
+end }
+ui.command { id = "show_no_chat", title = "o", run = function()
+	actions.show(nil, "atlas")
+end }
+ui.command { id = "menu_c1", title = "n", run = function()
+	for _, entry in actions.menu(data.project("atlas") :: any, "/trees/keen-falcon", "c1") do
+		note(`menu:{entry.label or entry.heading or ""}`)
+	end
+end }
 ui.command { id = "put_away", title = "j", run = function()
 	actions.archived_toast({ "c1" }, nil)
 	actions.archived_toast({ "c2" }, nil)
@@ -172,7 +206,15 @@ end }
 ui.command { id = "merge_dirty", title = "f", run = function()
 	actions.ask_merge(data.project("atlas") :: any, "/trees/keen-falcon", "c1")
 end }
+local store: any = require("@app/screens/chat/store")
+store.interrupt = function(id: string)
+	note(`interrupt:{id}`)
+end
+ui.command { id = "answered", title = "k", run = function()
+	store.messages:set({ { id = "m1", role = "user", text = "Go" }, { id = "a1", role = "assistant", text = "Done" } })
+end }
 ui.command { id = "send", title = "g", run = function()
+	store.messages:set({ { id = "m1", role = "user", text = "Go", waiting = "sending" } })
 	setup.waiting({ id = "c1", project = "atlas", device = "here", cwd = "/trees/keen-falcon" }, "m1")
 end }
 

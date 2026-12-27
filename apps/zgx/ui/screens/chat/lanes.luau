@@ -320,9 +320,12 @@ function M.send_first(id: string, text: string, picks: { [string]: any }?, place
 end
 
 M.forks = ui.state("chat_lanes_forks", {} :: { [string]: any })
+-- What each fork made in this window was copied from: the host lists a fork as any side chat.
+M.forked = ui.persist("chat_lanes_forked", {} :: { [string]: string })
 
 local function start_fork(id: string, source: string, through: string?)
 	set_in(M.forks, id, { source = source, through = through, state = "forking" })
+	set_in(M.forked, id, source)
 	sessions.fork(source, nil, id, through):after(function()
 		set_in(M.forks, id, nil)
 	end, function(err: any)

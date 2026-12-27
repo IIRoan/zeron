@@ -109,6 +109,12 @@ fn git_reads_only_the_requested_comparison() {
 }
 
 #[test]
+fn git_reads_what_its_watcher_hears_without_reading_all_the_time() {
+    let mut app = run_fork_script("watching");
+    assert!(app.wait_until(|a| a.text("passed") == "passed"), "{:?}", app.error());
+}
+
+#[test]
 fn reopened_git_comparison_lists_the_new_files_and_shows_their_diff() {
     let mut app = run_fork_script("reopen");
     assert!(shows(&mut app, "branch.txt"), "{}", app.tree());
@@ -2100,18 +2106,26 @@ fn a_side_gaining_focus_keeps_its_composer_and_where_it_works() {
     let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
     let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
     app.ui.scene.borrow_mut().resize(1900., 900.);
+    // The host says whose session each pane shows.
+    let shows = |app: &TestApp, pane: &str, id: &str| {
+        app.host.shared(&format!("chat.{pane}session"), zgx_script::Value::Nil).set(super::json_value(&json!({ "id": id, "state": "ready" })));
+    };
+    shows(&app, "", "a1");
+    shows(&app, "lane.split-a3.", "a3");
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
     app.frames(30);
     let tree = json!([{ "kind": "row", "children": [{ "kind": "leaf", "id": "a1" }, { "kind": "leaf", "id": "a3" }] }]);
     app.host.set_state("screens/shell/split.luau::inset_split_trees", super::json_value(&tree)).unwrap();
     app.frames(60);
     let at = |app: &mut TestApp, composer: &str| {
-        let place = app.target(&format!("{composer} >> #composer-place-lead")).map(|_| app.bounds(&format!("{composer} >> #composer-place-lead")));
+        let place = app.target(&format!("{composer} >> #composer-place-project")).map(|_| app.bounds(&format!("{composer} >> #composer-place-project")));
         (app.bounds(&format!("{composer} >> #composer-box")), place.map(|p| (p.x, p.y, p.width)).ok())
     };
     let (window, side) = ("#chat-composer-dock", |id: &str| format!("#lane-composer-split-{id}"));
     let (a1_on, a3_off) = (at(&mut app, window), at(&mut app, &side("a3")));
     app.click("#split-head-a3");
+    shows(&app, "", "a3");
+    shows(&app, "lane.split-a1.", "a1");
     app.frames(60);
     let (a1_off, a3_on) = (at(&mut app, &side("a1")), at(&mut app, window));
     for (id, on, off) in [("a1", a1_on, a1_off), ("a3", a3_on, a3_off)] {

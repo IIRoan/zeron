@@ -279,6 +279,29 @@ local function strip_escapes(s: string): string
 	return s
 end
 
+-- What a line shows once its carriage returns have run (a progress bar's last).
+local function overwritten(line: string): string
+	if string.find(line, "\r", 1, true) then
+		local parts = string.split(line, "\r")
+		for i = #parts, 1, -1 do
+			if parts[i] ~= "" then
+				return parts[i]
+			end
+		end
+		return ""
+	end
+	return line
+end
+
+-- All of a command's output as a terminal ends up showing it, uncoloured.
+function M.plain(text: string): string
+	local lines = string.split(strip_escapes(text), "\n")
+	for i, line in lines do
+		lines[i] = overwritten(line)
+	end
+	return table.concat(lines, "\n")
+end
+
 local function width(s: string): number
 	return utf8.len(s) or #s
 end
@@ -352,17 +375,7 @@ function M.clean(text: string): Clean
 	kept = strip_escapes(kept)
 	local lines: { string } = {}
 	for _, raw in string.split(kept, "\n") do
-		local l = raw
-		if string.find(l, "\r", 1, true) then
-			local parts = string.split(l, "\r")
-			l = ""
-			for i = #parts, 1, -1 do
-				if parts[i] ~= "" then
-					l = parts[i]
-					break
-				end
-			end
-		end
+		local l = overwritten(raw)
 		l = (string.gsub(l, "[\0-\8\11\12\14-\31\127]", ""))
 		table.insert(lines, cut(expand_tabs(l)))
 	end

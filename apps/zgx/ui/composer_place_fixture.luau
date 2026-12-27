@@ -142,6 +142,8 @@ return ui.column {
 			checkout = ui.state("test_place_checkout", "worktree" :: string?),
 			branch = ui.state("test_place_branch", "zeron/create-readme-update-for-onboarding" :: string?),
 			branches = BRANCHES,
+			-- (Its line shows once it has a name.)
+			work = { name = ui.state("test_place_name", "") },
 			reach = ui.state("test_place_reach", nil :: string?),
 			reach_default = function(): string?
 				return reach_default:get()

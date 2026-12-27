@@ -25,6 +25,8 @@ export type Session = {
 	id: string,
 	title: string,
 	status: status.Kind?,
+	-- What its status is, when the kind's own word isn't it ("Setup failed").
+	says: string?,
 	time: (number | string)?,
 	agent: Mark.Name?,
 	harness: string?,
@@ -161,6 +163,9 @@ function M.standing(cur: () -> Session): Node
 		function(): string
 			local s = cur()
 			local key = SAYS[s.status or ""]
+			if s.says then
+				return s.says
+			end
 			return if key then locale.s(key) else M.when(s)
 		end,
 		class = "session-standing",
