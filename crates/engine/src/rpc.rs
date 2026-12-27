@@ -6363,7 +6363,7 @@ impl RpcService for EngineRpc {
                     .unwrap_or(crate::commands::DEFAULT_TIMEOUT);
                 let outcome = self
                     .commands
-                    .run(&cwd, &p.command, timeout)
+                    .run(&cwd, &p.command, timeout, p.chat_id.as_deref())
                     .await
                     .map_err(RpcError::Failed)?;
                 RpcReply::value(&outcome)
