@@ -81,6 +81,8 @@ end)
 local kept = ui.shared("chat.composer.drafts", {} :: { [string]: any })
 local here = ui.shared("chat.composer.here", "")
 M.focus = ui.state("chat_focus", 0)
+-- Whether the page's box has the keyboard.
+M.box_keys = ui.state("chat_box_keys", false)
 M.dock_h = ui.state("chat_dock_h", 52)
 M.dock_target = ui.state("chat_dock_target", 52)
 M.dock_foot = ui.state("chat_dock_foot", 28)
@@ -1234,6 +1236,22 @@ function M.model_accounts(device: () -> string?): any
 			agents.refresh_device(account_key(device()))
 		end,
 	}
+end
+
+-- The model an agent runs on with none chosen: its own default, else the first it has.
+function M.default_of(models: { any }, harness: string?): any
+	local first = nil
+	for _, m in models do
+		local h = harness or m.harness
+		harness = h
+		if m.harness == h then
+			if m.default then
+				return m
+			end
+			first = first or m
+		end
+	end
+	return first
 end
 
 return M

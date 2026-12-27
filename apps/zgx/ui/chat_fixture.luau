@@ -967,6 +967,46 @@ ui.command {
 }
 
 ui.command {
+	id = "ask_question_next",
+	title = "The same ask's second question",
+	run = function()
+		if opened then
+			publish(opened, { ask = { request = "q1", kind = "question", question = { header = "Question", text = "Who reviews it?", page = 2, pages = 3, options = { { value = "ada", label = "Ada" }, { value = "alan", label = "Alan" } } } } })
+		end
+	end,
+}
+local function live_steps(tools: { any })
+	local list = table.clone(store.messages:peek())
+	if list[#list] and list[#list].id == "live1" then
+		table.remove(list)
+	end
+	table.insert(list, { id = "live1", role = "assistant", text = "", streaming = true, blocks = { { id = "lg", kind = "tools", live = true, tools = tools } } })
+	store.messages:set(list)
+	if opened then
+		publish(opened, { running = true })
+	end
+end
+ui.command { id = "parallel_steps", title = "Three subagents, one failed", run = function()
+	live_steps {
+		{ id = "p1", kind = "agent", verb = "Ran a subagent", target = "One", open = true },
+		{ id = "p2", kind = "agent", verb = "Ran a subagent", target = "Two", open = true },
+		{ id = "p3", kind = "agent", verb = "Ran a subagent", target = "Three", open = false, failed = true },
+	}
+end }
+local THOUGHT = { id = "lt", kind = "thought", verb = "Thought process", call = "Which file holds the route, and what calls it.", prose = true, live = false }
+ui.command { id = "thought_alone", title = "It thinks first", run = function()
+	local t = table.clone(THOUGHT)
+	t.live = true
+	live_steps { t }
+end }
+ui.command { id = "thought_then_step", title = "Then it reads", run = function()
+	live_steps { THOUGHT, { id = "lr", kind = "read", verb = "Read", target = "app.rs", open = true } }
+end }
+ui.command { id = "stopped_reply", title = "The person stopped it", run = function()
+	store.messages:push { id = "su", role = "user", text = "Do it", copy = "Do it" }
+	store.messages:push { id = "sa", role = "assistant", text = "Halfway", copy = "Halfway", stopped = true, blocks = { { id = "sp", kind = "text", text = "Halfway" } } }
+end }
+ui.command {
 	id = "ask_scoped",
 	title = "The agent asks, with a scope to allow always",
 	run = function()

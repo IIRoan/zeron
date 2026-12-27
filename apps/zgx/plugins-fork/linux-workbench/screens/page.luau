@@ -69,6 +69,11 @@ return function(props: Props): Node
 	local function on_plugin(): boolean
 		return route.current:get().name == "plugin"
 	end
+	-- (PR Review's page has a header of its own: a pull request's name, checks
+	-- and branch. The page's would say its name twice.)
+	local function own_header(): boolean
+		return on_plugin() and route.current:get().plugin == "pr-review"
+	end
 
 	local view = ui.presence(function(): string
 		if route.chat:get().name == "plugin" then
@@ -1499,7 +1504,7 @@ return function(props: Props): Node
 				hidden = away,
 				-- (A split's sides have heads of their own.)
 				ui.show(function(): boolean
-					return not grouped() or on_plugin()
+					return (not grouped() or on_plugin()) and not own_header()
 				end, require("./page_header") {
 					width = function(): number
 						return conversation_box.width or 0

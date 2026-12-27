@@ -53,20 +53,7 @@ local plugin_default_seen = ui.persist("chat_new_defaults_plugin", 0)
 local FIELDS = { "model", "effort", "fast", "options", "access", "plan" }
 local WHERE = { "checkout", "device", "project", "branch" }
 local DRAFTED: { [string]: boolean } = { model = true, effort = true, fast = true, options = true }
-local function default_of(models: { any }, harness: string?): any
-	local first = nil
-	for _, m in models do
-		local h = harness or m.harness
-		harness = h
-		if m.harness == h then
-			if m.default then
-				return m
-			end
-			first = first or m
-		end
-	end
-	return first
-end
+local default_of = shared.default_of
 local function equal(a: any, b: any): boolean
 	if type(a) == "table" or type(b) == "table" then
 		local x: { [string]: any } = if type(a) == "table" then a else {}
@@ -479,7 +466,7 @@ local function Composer(): Node
 		end,
 		session = open,
 		chosen = shared.chosen,
-		asked = ui.state("chat_asked_by", nil :: any),
+		asked = ui.shared("chat.asked_by", nil :: any),
 		say = function(tone: string, key: string)
 			own_notice:set { tone = tone, key = key, dismissable = true }
 		end,
@@ -1229,6 +1216,7 @@ local function Composer(): Node
 				return true
 			end,
 			drop_overlay = false,
+			has_keys = shared.box_keys,
 			on_send = send,
 			on_stop = function()
 				local id = session_id:peek()

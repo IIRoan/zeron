@@ -7141,6 +7141,12 @@ fn tool_row(part: &Json, live: bool) -> Option<Value> {
     if part["isError"].as_bool() == Some(true) {
         fields.push(("failed", Value::Bool(true)));
     }
+    // (A subagent can outlive the call that started it.)
+    let open = match part["subagentStatus"].as_str() {
+        Some(status) => status == "running",
+        None => part["resolved"].as_bool() == Some(false),
+    };
+    fields.push(("open", Value::Bool(open)));
     if let Some(status) = part["review"]["status"]
         .as_str()
         .filter(|s| matches!(*s, "reviewing" | "approved" | "denied" | "timed-out"))
