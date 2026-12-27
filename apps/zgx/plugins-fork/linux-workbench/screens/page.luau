@@ -687,6 +687,7 @@ return function(props: Props): Node
 			sidebar = f.sidebar and not shell_view.collapsed:peek(),
 			side = if f.sidebar and not shell_view.collapsed:peek() then f.sidebar_limit else 0,
 			files = f.files,
+			away = away(),
 			owner = owner(true),
 		}
 	end
@@ -700,13 +701,15 @@ return function(props: Props): Node
 			sidebar = f.sidebar and not shell_view.collapsed:get(),
 			side = if f.sidebar and not shell_view.collapsed:get() then f.sidebar_limit else 0,
 			files = f.files,
+			away = away(),
 			owner = owner(false),
 		}
 		local to = target()
 		local opened = now.shown ~= seen.shown or now.expanded ~= seen.expanded
 		local flipped = opened or now.sidebar ~= seen.sidebar or now.files ~= seen.files
 		local resized = now.vw ~= seen.vw
-		local moved = now.owner ~= seen.owner
+		-- (Back from settings the panel is as it was left, not opened again: the composer slid out from over it.)
+		local moved = now.owner ~= seen.owner or now.away ~= seen.away
 		local was = seen
 		seen = now
 		if now.shown ~= was.shown and content_el then

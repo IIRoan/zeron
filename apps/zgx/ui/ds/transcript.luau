@@ -2430,7 +2430,8 @@ local function Transcript(props: Props): Node
 			end,
 			measured = true,
 			on_resize = function(size: { w: number, h: number })
-				local held = waiting
+				-- (Resized on its way back to a place, it starts over: rows have new heights.)
+				local held = waiting or returning
 				if held and size.h > 0 and messages:index_of("id", held.id) then
 					waiting = nil
 					go_back(held)

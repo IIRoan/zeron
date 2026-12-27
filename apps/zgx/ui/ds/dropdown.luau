@@ -1081,9 +1081,8 @@ return ui.component(function(props: Props): Node
 							on_key = keys,
 							on_mount = function(el)
 								search_el = el
-								ui.after(0, function()
-									el:focus()
-								end)
+								-- (At once: a frame later, what is typed until then is lost.)
+								el:focus()
 							end,
 						})),
 					}
@@ -1543,9 +1542,7 @@ return ui.component(function(props: Props): Node
 					on_mount = function(el)
 						root = el
 						if not list_when() then
-							ui.after(0, function()
-								el:focus()
-							end)
+							el:focus()
 						end
 					end,
 					table.unpack(rows),

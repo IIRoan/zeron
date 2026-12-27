@@ -946,7 +946,7 @@ function M.setup_words(snapshot: any?): string?
 		end
 	end
 	if s.dependencies == "install" then
-		table.insert(out, if (s.installCommand or "") ~= "" then s.installCommand else snapshot.detectedInstallCommand or "")
+		table.insert(out, Worktrees.install_command(snapshot, s))
 	elseif s.dependencies ~= "skip" then
 		for _, path in s.dependencyPaths or {} do
 			table.insert(out, path)

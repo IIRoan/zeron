@@ -34,3 +34,19 @@ test("acronym, scattered, and long non-matching queries resolve accurately", fun
 	expect(app:error()).to_be_nil()
 	expect(app:has(`"Refresh models"`)).to_be(false)
 end)
+
+-- Under load the first frame can take half a second, and what is typed
+-- meanwhile must not be lost: "split" that arrives as "it" runs another entry.
+-- (No frame is delivered between opening and the keys.)
+test("keys pressed before the first frame reach the search field", function()
+	local app = mount("command_palette_order_fixture.luau")
+	app:resize(900, 600)
+	app:set_state("test_palette_open", false)
+	app:frames(30)
+	app:click("#opener")
+	app:key("o")
+	expect(app:state("test_palette_open")).to_be(true)
+	app:key("down")
+	app:key("enter")
+	expect(app:state("test_palette_ran")).to_be("Restart engine")
+end)

@@ -1812,6 +1812,15 @@ fn npm_without_a_lockfile_does_not_create_one() {
     );
 }
 
+#[test]
+fn a_project_without_packages_has_no_install_command() {
+    let f = Fixture::new();
+    let detected = || f.store.snapshot(&f.root, None, vec![]).unwrap().detected_install_command;
+    assert_eq!(detected(), "");
+    std::fs::write(f.root.join("package.json"), "{}").unwrap();
+    assert_eq!(detected(), "npm install --no-package-lock");
+}
+
 #[tokio::test]
 async fn deleted_worktree_folders_leave_the_environment_list() {
     let f = Fixture::new();

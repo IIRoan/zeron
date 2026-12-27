@@ -54,7 +54,7 @@ test("under the pointer a row offers Archive and its menu; at work, Archive is o
 
 	app:hover(`{ROW}Write the docs"`)
 	app:frames(20)
-	app:click(`{ROW}Write the docs" >> role:button "Session actions"`)
+	app:click(`{ROW}Write the docs" >> role:button "Chat actions"`)
 	app:frames(30)
 	expect(app:has('role:menuitem "Archive"')).to_be(true)
 	expect(app:error()).to_be_nil()

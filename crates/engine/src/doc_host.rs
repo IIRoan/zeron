@@ -6755,7 +6755,8 @@ impl DocHost {
                 request.code_mode = false;
                 request.zeron_mcp_only = false;
                 self.resolve_request_attachments(&mut request);
-                let worktree_spec = request.worktree.take();
+                let worktree_spec = self.awaited_worktree(chat_id, &request);
+                request.worktree = None;
                 let stop = worktree_spec.as_ref().map(|_| self.begin_worktree_send(chat_id));
                 let fresh_worktree = match &worktree_spec {
                     Some(spec) => {
