@@ -240,7 +240,7 @@ local Card = ui.component(function(props: { toast: any }): Node
 	return ui.row(card)
 end)
 
-local function Stack(up: () -> boolean): Node
+local function Stack(up: () -> boolean, right: (() -> number)?): Node
 	local visible = ui.computed(function(): { any }
 		if not up() then
 			return {}
@@ -268,7 +268,7 @@ local function Stack(up: () -> boolean): Node
 		enter = motion.transition({ opacity = { 0, 1 }, y = { 16, 0 }, duration = 260, ease = "out(3)" }),
 		exit = motion.transition({ opacity = { 1, 0 }, scale = { 1, 0.96 }, duration = 160, ease = "in(2)" }),
 		absolute = true,
-		right = 16,
+		right = right or 16,
 		bottom = foot,
 		gap = "$space.2",
 		items = "end",
@@ -293,14 +293,16 @@ local Front = ui.component(function(props: { up: () -> boolean }): Node
 	end)
 end)
 
-function M.Host(props: { front: (() -> boolean)?, [any]: any }?): Node
+-- `right`: how far off the window's right it stands, 16 unless said (a
+-- column there keeps its corner).
+function M.Host(props: { front: (() -> boolean)?, right: (() -> number)?, [any]: any }?): Node
 	local front = if props then props.front else nil
 	if front then
 		return Front { up = front }
 	end
 	return Stack(function(): boolean
 		return fronts:get() == 0
-	end)
+	end, if props then props.right else nil)
 end
 
 return M

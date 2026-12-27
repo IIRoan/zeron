@@ -2452,7 +2452,10 @@ return ui.component(function(props: Props): Node
 					end,
 				})
 			end
-			gap_rows(list, j + 1, chain, place)
+			-- (An empty list has its drop row for the place.)
+			if #sessions > 0 then
+				gap_rows(list, j + 1, chain, place)
+			end
 			counts[list] = j
 		end
 		local function title_h(): number
