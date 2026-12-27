@@ -2630,6 +2630,8 @@ local function component(props: Props): Node
 						end
 						return true
 					elseif e.key == "ArrowDown" or e.key == "Enter" then
+						-- (A big tree filters once typing rests: the keys act on the words as they are.)
+						applied:set(filter:peek())
 						local s = shape_peek()
 						for _, id in s.ids do
 							if id > 0 and nodes[id] and (applied:peek() == "" or (hits[id] and not nodes[id].dir)) then
