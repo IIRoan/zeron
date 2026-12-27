@@ -605,9 +605,8 @@ type View = {
 	is_last: (() -> boolean)?,
 	-- No reply comes after it: an open ask is its own.
 	newest: (() -> boolean)?,
-	begins: (() -> boolean)?,
-	-- The model of the reply before this one.
-	model_before: (() -> string?)?,
+	-- Its model, where it begins a turn and the reply before it had another.
+	changed_model: (() -> string?)?,
 	agent: (() -> Turn.Agent?)?,
 	-- What stands under it, to the foot of the list.
 	below: (() -> number)?,
@@ -1230,16 +1229,10 @@ local function reply(
 		provide = { message = m.id },
 		w_full = true,
 		gap = BLOCK_GAP,
-		if view and view.agent and view.begins then ui.show(view.begins, function(): Node
-			return Turn.Head {
-				agent = view.agent :: () -> Turn.Agent?,
-				model = function(): string?
-					return now().model
-				end,
-				before = view.model_before or function(): string?
-					return nil
-				end,
-			}
+		if view and view.agent and view.changed_model then ui.show(function(): boolean
+			return (view.changed_model :: () -> string?)() ~= nil
+		end, function(): Node
+			return Turn.Head { agent = view.agent :: () -> Turn.Agent?, model = view.changed_model :: () -> string? }
 		end) else nil,
 		if m.runs ~= nil or (m.blocks ~= nil and m.streaming)
 			then ui.presence(function(): string
@@ -2277,18 +2270,21 @@ local function Transcript(props: Props): Node
 		local function hovered(): boolean
 			return hover:get() == m.id
 		end
-		-- The first of a turn's replies, headed by whose it is.
+		-- The first of a turn's replies.
 		local function begins(): boolean
 			local i = index:get()
 			local before = if i > 1 then messages:at(i - 1) else nil
 			return before == nil or before.role ~= "assistant"
 		end
-		-- (Only the nearest: looking further would open folded ones.)
-		local function model_before(): string?
+		local function changed_model(): string?
+			if not begins() then
+				return nil
+			end
+			-- (Only the nearest: looking further would open folded ones.)
 			for i = index:get() - 1, 1, -1 do
 				local before = messages:at(i)
 				if before and before.role == "assistant" then
-					return before.model
+					return Turn.changed_model(state:get().model, before.model)
 				end
 			end
 			return nil
@@ -2415,8 +2411,7 @@ local function Transcript(props: Props): Node
 							return if index:peek() == count:peek() then TAIL + foot_target() else 0
 						end,
 						newest = newest,
-						begins = begins,
-						model_before = model_before,
+						changed_model = changed_model,
 						agent = agent,
 						turn_state = props.turn_state, view = list, offset = offset, at_end = at_end, row = outer, pictures = props.pictures, shown_pictures = props.sent_pictures, open = props.open_link, link_menu = props.link_menu, link_chip = props.link_chip, open_subagent = props.on_open_subagent, chat_of = props.chat_of, open_chat = props.open_sender, find = find_for }),
 			},

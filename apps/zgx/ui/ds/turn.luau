@@ -75,8 +75,14 @@ function M.agent_at(messages: any, switches: { any }, at: number): Agent?
 	return agent
 end
 
--- `before`: the model of the reply before this one. (The message box says the model: a reply says it where it changed.)
-function M.Head(props: { agent: () -> Agent?, model: () -> string?, before: () -> string? }): Node
+-- What to call a reply's model, where the reply before it had another. (Else nil: the message box says it.)
+function M.changed_model(now: string?, before: string?): string?
+	local a, b = model_name(now), model_name(before)
+	return if a and b and a ~= b then a else nil
+end
+
+-- Over a reply another model wrote than the one before it. (A move to another agent has its divider, too.)
+function M.Head(props: { agent: () -> Agent?, model: () -> string? }): Node
 	local agent = ui.computed(props.agent)
 	return ui.row {
 		class = "turn-head",
@@ -101,25 +107,14 @@ function M.Head(props: { agent: () -> Agent?, model: () -> string?, before: () -
 		end, { shrink = 0 }),
 		ui.text {
 			function(): string
-				local a = agent:get()
-				return if a then a.name else ""
-			end,
-			literal = true,
-			shrink = 0,
-			text_size = "$font.size.md",
-			weight = "$font.weight.semibold",
-			color = "$text.primary",
-		},
-		ui.text {
-			function(): string
-				local now, before = model_name(props.model()), model_name(props.before())
-				return if now and before and now ~= before then now else ""
+				return props.model() or ""
 			end,
 			literal = true,
 			truncate = true,
 			min_w = 0,
-			text_size = "$font.size.sm",
-			color = "$text.tertiary",
+			text_size = "$font.size.md",
+			weight = "$font.weight.semibold",
+			color = "$text.primary",
 		},
 	}
 end
