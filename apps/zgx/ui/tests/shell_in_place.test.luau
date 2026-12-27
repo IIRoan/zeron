@@ -100,7 +100,7 @@ test("scrolled down a long list, the sidebar holds its place as sessions change"
 	app:scroll(`{SIDE} >> role:button "Answer the review"`, 4000)
 	app:frames(30)
 	local label = "Many 120"
-	for i = 100, 300 do
+	for i = 40, 300 do
 		if top(app, SIDE, `Many {i}`) then
 			label = `Many {i}`
 			break
@@ -244,6 +244,8 @@ test("archived chats list in settings, and come back", function()
 	local app = open()
 	app:command("shell.settings")
 	app:frames(10)
+	app:scroll("#settings-nav", 400)
+	app:frames(5)
 	app:click('#settings-nav >> "Archived"')
 	app:frames(20)
 	expect(app:state("shell_route_path")).to_be("/settings/archived")
@@ -374,6 +376,8 @@ test("settings is a page of its own, and the chats come back as they were", func
 	expect((app:tree("#shell-sidebar"):match("[^\n]+")) :: string).to_contain(" hidden")
 	expect((app:tree("#shell-page"):match("[^\n]+")) :: string).to_contain(" hidden")
 	expect(app:has('#settings-nav >> "Back to chats"')).to_be(true)
+	app:scroll("#settings-nav", 400)
+	app:frames(5)
 	app:click('#settings-nav >> "Archived"')
 	app:frames(10)
 	expect(app:state("shell_route_path")).to_be("/settings/archived")
@@ -409,6 +413,8 @@ test("settings open again on the page shown last, your profile aside", function(
 	app:command("shell.settings")
 	app:frames(20)
 	expect(app:state("shell_route_path")).to_be("/settings/general")
+	app:scroll("#settings-nav", 400)
+	app:frames(5)
 	app:click('#settings-nav >> "Archived"')
 	app:frames(20)
 	expect(app:state("shell_route_path")).to_be("/settings/archived")

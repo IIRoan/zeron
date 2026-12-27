@@ -1372,7 +1372,7 @@ end
 
 local function settings(old_edge: boolean?): any
 	local app = mount("shell_fixture.luau")
-	app:resize(1200, 900)
+	app:resize(1200, 1200)
 	app:frames(30)
 	app:command("settings_stub.sign_in")
 	app:command("cloud_stub.offer")

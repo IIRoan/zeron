@@ -48,7 +48,7 @@ local function room(app: any): (number, number, string)
 				bottom = math.min(bottom, view_b)
 			end
 			-- (A heading's words stand centred in a row of their own height.)
-			first = first or (if line:match(' text "[^"]*" %S+ %d+x16') then y - 6 else y)
+			first = first or (if line:match(' text "[^"]*" %S+ %d+x16') then y - 8 else y)
 			last = bottom
 			what ..= `\n{line}`
 		end
@@ -192,7 +192,7 @@ test("the launcher's top, its tabs and its keys are each centred on their band's
 	local tree = app:tree("#mention-launcher")
 	local _, top = find(tree, "#mention-launcher")
 	local inset = 4
-	local row = 28
+	local row = 32
 	local mid = top + inset + row / 2
 	local _, ay, _, ah = find(tree, 'text "@"')
 	local _, hy, _, hh = find(tree, 'text "Search files, chats, attachments"')

@@ -211,7 +211,7 @@ local function in_step(rows: { any }, what: string)
 	for i = 2, #rows do
 		local a, b = rows[i - 1], rows[i]
 		if b.n == a.n + 1 then
-			expect(`{what}: Chat {b.n} {b.y - a.y}`).to_be(`{what}: Chat {b.n} {a.h + 4}`)
+			expect(`{what}: Chat {b.n} {b.y - a.y}`).to_be(`{what}: Chat {b.n} {a.h}`)
 		end
 	end
 end
@@ -279,9 +279,9 @@ test("a row's height is what the list was told, at every text size, with a line 
 		app:frames(20)
 		in_step(chats(app), `{size} pt`)
 	end
-	-- One height at every text size: the words still fit its 28.
-	expect(chats(app)[1].h).to_be(at_13[1].h)
-	expect(at_13[1].h).to_be(28)
+	-- Two lines, their own height: taller with larger words.
+	expect(at_13[1].h).to_be(50)
+	expect(chats(app)[1].h > at_13[1].h).to_be(true)
 end)
 
 test("the header's words and the groups' names sit on the cards' text edge", function()

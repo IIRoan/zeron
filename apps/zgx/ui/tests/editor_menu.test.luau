@@ -53,7 +53,7 @@ test("editor menu: a secondary click in an editor opens the design system's menu
 	-- (Wider where the keys are words: "Ctrl+Shift+C".)
 	local wide = tonumber(string.match(panel, " (%d+)x%d+"))
 	expect(wide == 248 or wide == 288).to_be(true)
-	expect(string.find(app:tree('role:menuitem "Cut"'), ` {(wide :: number) - 10}x28`, 1, true) ~= nil).to_be(true)
+	expect(string.find(app:tree('role:menuitem "Cut"'), ` {(wide :: number) - 10}x32`, 1, true) ~= nil).to_be(true)
 	local function keyed(item: string, key: string): boolean
 		return app:has(`role:menuitem "{item}" >> "⌘{key}"`) or app:has(`role:menuitem "{item}" >> "Ctrl+{key}"`)
 	end
