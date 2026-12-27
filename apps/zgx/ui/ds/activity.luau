@@ -40,6 +40,8 @@ export type Tool = {
 	diff: ToolDetail.Diff?,
 	pictures: { { path: string, name: string? } }?,
 	-- How an ask about it was answered, and the words of the answer.
+	-- Still under way; nil from a host that doesn't say.
+	open: boolean?,
 	asked: ("allowed" | "denied" | "approved" | "answered" | "skipped")?,
 	said: string?,
 	-- Reads in a row, shown as one.
@@ -57,6 +59,8 @@ export type Props = {
 	body: (() -> Node)?,
 	open_subagent: ((sub: any) -> ())?,
 	pictures: ReplyPicture.Pictures?,
+	-- The turn still goes: a step that says it is `open` is one of those under way.
+	going: (() -> boolean)?,
 	thought: Writing?,
 	window: Window?,
 	-- What the agent asks, if one of these steps is what it asks about.
@@ -130,6 +134,10 @@ local function summary(tools: { Tool }): (string, number)
 	local seen: { [string]: boolean } = {}
 	local failed = 0
 	for _, t in tools do
+		-- (Turned down, it did nothing: neither work done nor work that failed.)
+		if t.asked == "denied" then
+			continue
+		end
 		local kind = phrase_kind(t)
 		local file = if BY_FILE[kind] and t.target then `{kind}\0{t.call or (t.stats and t.stats[1] and t.stats[1].path) or t.target}` else nil
 		if not file or not seen[file] then
@@ -1270,8 +1278,19 @@ local function merger(): (list: { Tool }) -> { Tool }
 end
 
 return ui.component(function(props: Props): Node
-	local live = props.live or function()
+	local function open_step(): boolean
+		if props.going and props.going() then
+			for _, t in props.tools() do
+				if t.open then
+					return true
+				end
+			end
+		end
 		return false
+	end
+	local under_way = ui.computed(open_step)
+	local function live(): boolean
+		return (props.live ~= nil and props.live()) or under_way:get()
 	end
 	local ask = props.ask
 	local function asked_here(): boolean
@@ -1651,8 +1670,13 @@ return ui.component(function(props: Props): Node
 				end, function(): boolean
 					return place() < count:get()
 				end, function(): boolean
-					return live() and place() == count:get()
-				end, props.open_subagent, props.thought, props.key, resized, place() < count:peek(), props.pictures, alone:peek(), ask)
+					-- Each step says whether it's under way; from a host that doesn't, the last one is.
+					local open = item:get().open
+					if open == nil then
+						return live() and place() == count:get()
+					end
+					return open and live()
+				end, props.open_subagent, props.thought, props.key, resized, if t.open == nil then place() < count:peek() else not (t.open and live()), props.pictures, alone:peek(), ask)
 			end
 			if arriving[id] then
 				arriving[id] = nil
@@ -1692,7 +1716,10 @@ return ui.component(function(props: Props): Node
 					w_full = true,
 					virtualize = "ancestor",
 					data = tools,
-					key = key_of,
+					-- (A thought standing alone is built again as a row once steps follow it.)
+					key = function(t: Tool): string
+						return if alone:get() then `alone:{key_of(t)}` else key_of(t)
+					end,
 					heights = heights,
 					row = row_view,
 				}

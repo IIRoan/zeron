@@ -81,6 +81,8 @@ end)
 local kept = ui.shared("chat.composer.drafts", {} :: { [string]: any })
 local here = ui.shared("chat.composer.here", "")
 M.focus = ui.state("chat_focus", 0)
+-- Whether the page's box has the keyboard.
+M.box_keys = ui.state("chat_box_keys", false)
 M.dock_h = ui.state("chat_dock_h", 52)
 M.dock_target = ui.state("chat_dock_target", 52)
 local made = ui.shared("chat.composer.chips_made", 0)

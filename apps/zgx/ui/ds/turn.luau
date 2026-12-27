@@ -35,6 +35,8 @@ export type Actions = {
 	review_keys: string?,
 	-- Sends the prompt before this reply again, as a new turn.
 	on_again: ((message: string) -> ())?,
+	-- Goes on with a turn the person stopped.
+	on_continue: (() -> ())?,
 	on_fork: ((message: string, last: boolean) -> ())?,
 	-- Whether a fork can end at a reply that isn't the last.
 	forks_anywhere: (() -> boolean)?,
@@ -246,19 +248,18 @@ local function stopped_line(message: string, actions: Actions, last: (() -> bool
 		selectable = false,
 		ui.div { w = 16, h = 16, shrink = 0, items = "center", justify = "center", color = "$text.tertiary", Icon { name = "stop", size = 14 } },
 		ui.text { locale.t("ds.turn.stopped"), grow = 1, text_size = "$font.size.md", color = "$text.secondary" },
-		if actions.on_again
+		-- (Retry, the whole prompt again, is in the row under it.)
+		if actions.on_continue
 			then ui.show(last or function(): boolean
 				return false
 			end, function(): Node
 				return Button {
 					tone = "ghost",
 					size = "sm",
-					label = locale.t("ds.turn.again"),
-					on_click = function()
-						(actions.on_again :: (string) -> ())(message)
-					end,
-					Icon { name = "restart", size = 14 },
-					ui.text { locale.t("ds.turn.again") },
+					label = locale.t("ds.turn.continue"),
+					on_click = actions.on_continue,
+					Icon { name = "alt-arrow-right", size = 14 },
+					ui.text { locale.t("ds.turn.continue") },
 				}
 			end)
 			else nil,
@@ -427,12 +428,12 @@ M.Foot = ui.component(function(props: FootProps): Node
 end)
 
 -- An agent's own words for "you've run out", and when it's over.
-local LIMITS = { "usage limit", "limit reached", "hit your limit", "out of extra usage", "quota exceeded" }
+local LIMITS = { "usage limit", "limit reached", "hit your [^%.\n]-limit", "out of extra usage", "quota exceeded" }
 function M.limit(text: string): (boolean, string?)
 	local low = string.lower(text)
 	local hit = false
 	for _, words in LIMITS do
-		if string.find(low, words, 1, true) then
+		if string.find(low, words) then
 			hit = true
 			break
 		end
@@ -444,8 +445,15 @@ function M.limit(text: string): (boolean, string?)
 	if epoch then
 		return true, os.date("%H:%M", tonumber(epoch) :: number)
 	end
-	local at = string.match(low, "resets?%s+a?t?%s*([^%.\n]+)") or string.match(low, "try again at%s+([^%.\n]+)")
-	return true, if at then (string.gsub(at, "%s+$", "")) else nil
+	-- (Found in small letters, said as it was written.)
+	for _, words in { "resets?%s+at%s+()[^%.\n]+()", "resets?%s+()[^%.\n]+()", "try again at%s+()[^%.\n]+()" } do
+		local from, to = string.match(low, words)
+		if from then
+			local at = string.gsub(string.sub(text, from :: any, (to :: any) - 1), "%s+$", "")
+			return true, if string.find(at, "(", 1, true) then at else (string.gsub(at, "%)$", ""))
+		end
+	end
+	return true, nil
 end
 
 function M.Error(props: { text: () -> string, message: string, actions: Actions?, last: (() -> boolean)? }): Node
