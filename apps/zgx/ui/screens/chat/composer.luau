@@ -781,7 +781,7 @@ local function Composer(): Node
 	local function send(text: string)
 		if editing:peek() then
 			end_edit("commit")
-			return
+			return true
 		end
 		local zeron = completions.command_of(shared.text:peek())
 		if zeron then
@@ -1339,10 +1339,15 @@ local function Composer(): Node
 			approval = asks.approval,
 			on_approve = asks.on_approve,
 			on_deny = asks.on_deny,
-			on_instead = function(text: string)
+			on_instead = function(text: string): boolean?
+				-- A queued edit saved, or a command of Zeron's, says nothing to the agent.
+				if editing:peek() or completions.command_of(shared.text:peek()) then
+					return send(text)
+				end
 				asks.instead(function()
 					send(text)
 				end)
+				return nil
 			end,
 			notice = notice,
 			on_dismiss_notice = function()

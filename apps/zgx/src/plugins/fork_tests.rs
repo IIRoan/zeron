@@ -1687,6 +1687,44 @@ fn the_frame_puts_the_panel_between_the_page_and_the_chats() {
     assert_eq!(app.error(), None);
 }
 
+/// Esc ends the chat's run only as a press of its own from outside a text field: in one it is that
+/// field's, and held down it is still the press before.
+#[test]
+fn esc_in_a_text_field_never_ends_the_run() {
+    use zgx::input::{InputEvent, Key, Modifiers};
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    // (The fixture counts what the window hands the chat; what that ends is `store.escape`'s own.)
+    let taken = |app: &TestApp| app.host.shared("fixture_escapes", zgx_script::Value::Num(0.)).signal().with_untracked(zgx_script::Value::as_f64);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    let esc = |app: &mut TestApp, repeat: bool| {
+        app.ui.dispatch(InputEvent::KeyDown { key: Key::Escape, modifiers: Modifiers::default(), repeat });
+        app.settle();
+        app.frames(4);
+    };
+    app.double_click("#page-title");
+    app.frames(10);
+    assert!(app.find("page-title-input").is_some(), "{}", app.tree());
+    esc(&mut app, false);
+    app.click("#fork-activity >> role:button \"Find in Files\"");
+    assert!(app.wait_until(|a| a.find("fork-code-search").is_some()), "{}", app.tree());
+    app.frames(240);
+    app.click("#fork-code-search >> role:textbox \"Search code\"");
+    esc(&mut app, false);
+    assert_eq!(taken(&app), Some(0.), "Esc in a text field went to the run");
+    // From a control that has no use for it: a tool on the rail.
+    let row = app.find("#fork-activity >> role:button \"Find in Files\"");
+    assert!(row.is_some(), "{}", app.tree());
+    app.ui.input.focus(&app.ui.scene, row);
+    app.frames(4);
+    esc(&mut app, true);
+    assert_eq!(taken(&app), Some(0.), "a held Esc went to the run");
+    esc(&mut app, false);
+    assert_eq!(taken(&app), Some(1.), "a press of its own does: {}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
 /// A split's side stands as it was as it gains focus: its composer (the
 /// window's own, once focused) in the same place, still saying where it works.
 #[test]

@@ -25,6 +25,8 @@ return function(zeron: any, Repo: any, words: any)
 	local HistoryView, CommitView
 
 	local taken: { [string]: boolean } = {}
+	-- The last "Review changes" each chat's tab took, whether or not that tab is still there.
+	local answered: { [string]: number } = {}
 
 	-- What Changes is of: the work tree, the branch, the last turn (a chip
 	-- of the panel's scale, the composer's footer's).
@@ -190,14 +192,13 @@ return function(zeron: any, Repo: any, words: any)
 		end
 		-- "Review changes" on a turn, asked again while this tab is open.
 		local source = ui.shared("zeron.source_control", nil :: any)
-		local answered = ui.use_state(0)
 		local reviewing = false
 		ui.effect(function()
 			local ask = source:get()
-			if view ~= "changes" or type(ask) ~= "table" or ask.chat ~= id or ask.n == answered:peek() then
+			if view ~= "changes" or type(ask) ~= "table" or ask.chat ~= id or ask.n == answered[id] then
 				return
 			end
-			answered:set(ask.n)
+			answered[id] = ask.n
 			reviewing = true
 			m.set_scope(ask.scope, nil)
 		end)

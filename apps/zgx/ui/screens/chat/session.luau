@@ -184,23 +184,27 @@ local function Session(id: Id?): Node
 		min_h = 0,
 		on_key = function(e): boolean
 			local plain = not e.shift and not e.cmd and not e.alt and not e.ctrl
-			local a = if plain then ask.ask() else nil
-			-- (A draft begun means Enter and Esc are the composer's.)
+			if not plain or (e.key ~= "Enter" and e.key ~= "Escape") then
+				return false
+			end
+			local a = ask.ask()
+			-- Held down, neither answers again. (True keeps a button in here from it too.)
+			if e["repeat"] and (a or e.key == "Escape") then
+				return true
+			end
+			-- Enter is whatever has the keys': Deny, a step, or the composer's box. It bubbles through
+			-- here from all of them, so nothing here may take it for a yes.
+			if e.key == "Enter" or e.editing then
+				return false
+			end
+			-- (A draft begun means Esc is the composer's.)
 			if a and a.approval and not ask.typed() then
-				if e.key == "Enter" then
-					if ask.settled() then
-						ask.on_approve("once")
-					end
-					return true
-				elseif e.key == "Escape" then
+				if ask.settled() then
 					ask.on_deny()
-					return true
 				end
+				return true
 			end
-			if e.key == "Escape" and plain then
-				return store.escape()
-			end
-			return false
+			return store.escape()
 		end,
 		ui.presence(kind, function(k: string): Node
 			if k == "waiting" then

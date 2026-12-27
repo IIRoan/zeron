@@ -85,7 +85,7 @@ export type Props = {
 	work: Where.Work?,
 	-- Said elsewhere already (the page's header): no line under the box.
 	place_said: (() -> boolean)?,
-	on_send: ((text: string) -> ())?,
+	on_send: ((text: string) -> ...boolean?)?,
 	on_stop: (() -> ())?,
 	on_escape: (() -> boolean)?,
 	on_attach: (() -> ())?,
@@ -135,7 +135,7 @@ export type Props = {
 	approval: State<ask.Approval?>?,
 	on_approve: ((scope: "once" | "always") -> ())?,
 	on_deny: (() -> ())?,
-	on_instead: ((text: string) -> ())?,
+	on_instead: ((text: string) -> ...boolean?)?,
 	can_always: (boolean | () -> boolean)?,
 
 	notice: State<Notice?>?,
@@ -431,19 +431,51 @@ return ui.component(function(props: Props): Node
 		end
 		value:set("")
 	end
+	local function editing_at(): number?
+		if props.queue then
+			for i, q in props.queue:get() do
+				if q.editing then
+					return i
+				end
+			end
+		end
+		return nil
+	end
+	-- What is asked, by its request: a page turned isn't another ask.
+	local asked = ui.computed(function(): string?
+		local a: any = question() or approval()
+		return if a then a.request or "" else nil
+	end)
+	-- A key already on its way when the ask came was meant for something else: a message to queue,
+	-- a run to stop. It isn't an answer.
+	local fresh_until = 0
+	ui.effect(function()
+		fresh_until = if asked:get() then ui.now() + ENTER_SETTLES else 0
+	end)
+	local function just_asked(): boolean
+		return ui.now() < fresh_until
+	end
 	local function send()
 		if spoken and spoken.before_send() then
 			return
 		end
 		local text = value:peek()
+		-- A queued message being edited is saved, whatever is asked meanwhile. (Saving puts the
+		-- draft it stood in for back.)
+		local at = editing_at()
+		if at and props.queue and props.on_queue_save then
+			props.on_queue_save(props.queue:peek()[at].id)
+			return
+		elseif asking() and just_asked() then
+			return
+		end
 		if question() then
 			answer()
 			return
 		elseif approval() then
 			-- Words said over an approval turn it down and go to the agent
 			-- instead: they're never the approval itself.
-			if string.find(text, "%S") and props.on_instead then
-				props.on_instead(text)
+			if string.find(text, "%S") and props.on_instead and props.on_instead(text) ~= true then
 				value:set("")
 			end
 			return
@@ -454,10 +486,10 @@ return ui.component(function(props: Props): Node
 		if access_blocked() then
 			return
 		end
-		if props.on_send then
-			props.on_send(text)
+		-- (True: the draft was dealt with there.)
+		if not props.on_send or props.on_send(text) ~= true then
+			value:set("")
 		end
-		value:set("")
 	end
 	if spoken then
 		spoken.send = send
@@ -477,7 +509,7 @@ return ui.component(function(props: Props): Node
 		busy_typing()
 	end)
 	local function approve_by_key(): boolean
-		if has_text() or has_cargo() or not props.on_approve or ui.now() < quiet_from then
+		if has_text() or has_cargo() or editing_at() or not props.on_approve or just_asked() or ui.now() < quiet_from then
 			return false
 		end
 		props.on_approve("once")
@@ -485,16 +517,6 @@ return ui.component(function(props: Props): Node
 	end
 
 	local focused = ui.use_state(false)
-	local function editing_at(): number?
-		if props.queue then
-			for i, q in props.queue:get() do
-				if q.editing then
-					return i
-				end
-			end
-		end
-		return nil
-	end
 	local function note(): Notice?
 		local n = if props.notice then props.notice:get() else nil
 		return if n and not n.deck then n else nil
@@ -1253,7 +1275,7 @@ return ui.component(function(props: Props): Node
 			return note() ~= nil
 		end, note_row),
 		ui.show(function(): boolean
-			return editing_at() ~= nil and not asking()
+			return editing_at() ~= nil
 		end, edit_row),
 		ui.presence(function(): string?
 			local q = question()
@@ -1282,7 +1304,9 @@ return ui.component(function(props: Props): Node
 	}
 
 	local function placeholder(): string
-		if question() then
+		if editing_at() then
+			return ""
+		elseif question() then
 			return locale.s(if picked() > 0 then "ds.composer.placeholder.answer_picked" else "ds.composer.placeholder.answer")
 		elseif approval() then
 			return locale.s("ds.composer.placeholder.instead")
@@ -1549,9 +1573,15 @@ return ui.component(function(props: Props): Node
 						end
 						return true
 					end
+					-- A key held down answers once at most, and never what comes after.
+					if e["repeat"] and e.key == "Escape" then
+						return true
+					end
 					if m.keys(e) then
 						return true
 					end
+					local editing = editing_at()
+					local queued = if editing and props.queue then props.queue:peek()[editing] else nil
 					local q = question()
 					if q then
 						local d = string.match(e.key, "^(%d)$")
@@ -1562,8 +1592,10 @@ return ui.component(function(props: Props): Node
 							end
 							return true
 						end
-						if e.key == "Escape" then
-							if (q.page or 1) > 1 and props.on_back then
+						if e.key == "Escape" and not queued then
+							if just_asked() then
+								return true
+							elseif (q.page or 1) > 1 and props.on_back then
 								props.on_back()
 							elseif not can_answer() and props.on_close_question then
 								props.on_close_question()
@@ -1572,14 +1604,14 @@ return ui.component(function(props: Props): Node
 						end
 					end
 					if e.key == "Escape" and not e.shift and not e.cmd and not e.alt then
-						if approval() and not has_text() and props.on_deny then
-							props.on_deny()
+						if queued and props.on_queue_cancel then
+							props.on_queue_cancel(queued.id)
 							return true
 						end
-						local editing = editing_at()
-						local queued = if editing and props.queue then props.queue:peek()[editing] else nil
-						if queued and not asking() and props.on_queue_cancel then
-							props.on_queue_cancel(queued.id)
+						if approval() and not has_text() and props.on_deny then
+							if not just_asked() then
+								props.on_deny()
+							end
 							return true
 						end
 						if props.on_escape and props.on_escape() then
@@ -1594,6 +1626,9 @@ return ui.component(function(props: Props): Node
 					end
 					local enter_breaks = props.send_with ~= nil and props.send_with() == "mod_enter" and not e.cmd
 					if e.key == "Enter" and not e.shift and not enter_breaks then
+						if e["repeat"] then
+							return true
+						end
 						if e.cmd and not has_text() and not has_cargo() and props.queue and props.on_queue_send then
 							local list = props.queue:peek()
 							local newest = list[#list]
@@ -1602,7 +1637,7 @@ return ui.component(function(props: Props): Node
 								return true
 							end
 						end
-						if approval() and not has_text() then
+						if approval() and not has_text() and not queued then
 							approve_by_key()
 							return true
 						end

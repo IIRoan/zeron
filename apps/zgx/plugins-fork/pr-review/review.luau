@@ -1352,7 +1352,9 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 	local function on_enter(go: () -> ()): (e: any) -> boolean?
 		return function(e: any): boolean?
 			if (e.key == "Enter" or e.key == " ") and not (e.cmd or e.ctrl or e.alt) then
-				go()
+				if not e["repeat"] then
+					go()
+				end
 				return true
 			end
 			return nil
@@ -1449,6 +1451,10 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					on_click = function()
 						zeron.open({ session = chat.id })
 					end,
+					-- (Taken here, or the row around it opens the pull request.)
+					on_key = on_enter(function()
+						zeron.open({ session = chat.id })
+					end),
 					Icon { name = "chat-round-line", size = 14 },
 					ui.text { chat.title, literal = true, truncate = true, min_w = 0, text_size = "$font.size.sm" },
 				}

@@ -867,7 +867,8 @@
       "instead": "Or type what to do instead. Sending it denies this and passes your words on.",
       "instead_plan": "Or type what to change. Sending it keeps planning and passes your words on.",
       "own_words": "Or type your own answer in the composer.",
-      "own_words_multi": "Pick one or more, or type your own answer in the composer."
+      "own_words_multi": "Pick one or more, or type your own answer in the composer.",
+      "plan_cut": "This plan is longer than Zeron keeps, so its end isn’t shown here. Ask for the rest before you approve."
     },
     "composer_cargo": {
       "remove": "Remove {name}",
