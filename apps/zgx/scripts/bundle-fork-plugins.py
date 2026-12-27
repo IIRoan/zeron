@@ -24,7 +24,13 @@ def main():
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
     source = Path(__file__).resolve().parents[1] / 'plugins-fork'
-    file_icons = source.parent / 'ui/assets/icons/files'
+    icons = source.parent / 'ui/assets/icons'
+    # Shared parts that draw a picture file run in the plugin's VM: its path
+    # must exist inside the plugin's snapshot, alongside its scripts.
+    pictures = {
+        'zeron-git': {f'files/{name}': digest for name, digest in files(icons / 'files').items()},
+        'windows-vm': {name: digest for name, digest in files(icons).items() if '/' not in name and '-mark' in name},
+    }
     shared = {}
     for line in (source / 'shared-files.txt').read_text().splitlines():
         src, *targets = line.split()
@@ -51,10 +57,8 @@ def main():
             if name in expected:
                 raise SystemExit(f'Remove duplicate shared file: {folder / name}')
             expected[name] = hashlib.sha256(path.read_bytes()).hexdigest()
-        # Shared FileIcon modules run in the plugin's VM: their relative
-        # SVG paths must exist inside its snapshot, alongside its scripts.
-        if plugin['id'] == 'zeron-git':
-            expected.update({f'assets/icons/files/{path}': digest for path, digest in files(file_icons).items()})
+        drawn = pictures.get(plugin['id'], {})
+        expected.update({f'assets/icons/{name}': digest for name, digest in drawn.items()})
         changed = not destination.exists() or expected != files(destination)
         if changed and destination.exists():
             raise SystemExit(f'Use a new release directory; preserve {destination}')
@@ -63,8 +67,10 @@ def main():
             shutil.copytree(folder, destination)
             for name, path in modules.items():
                 shutil.copy2(path, destination / name)
-            if plugin['id'] == 'zeron-git':
-                shutil.copytree(file_icons, destination / 'assets/icons/files')
+            for name in drawn:
+                target = destination / 'assets/icons' / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(icons / name, target)
     print(json.dumps({'applied': args.apply, 'plugins': planned,
                       'disable_stock_plugins': ['git', 'github']}, indent=2))
 
