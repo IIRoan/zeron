@@ -333,6 +333,14 @@
     "prev_thread": "Previous open thread",
     "next_thread": "Next open thread",
     "thread_of": "{i} of {n} open",
+    "threads": "Threads",
+    "threads_of": "{open} of {n} open",
+    "thread_state": {
+      "open": "open",
+      "resolved": "resolved",
+      "outdated": "outdated"
+    },
+    "agent": "Agent review",
     "threads_open": "{n, plural, one {# open thread} other {# open threads}}",
     "fix_all": "Fix all with agent",
     "reviewing": "The chat is reviewing it…",
@@ -434,7 +442,6 @@
     "recent": "Recently viewed",
     "empty_title": "No pull requests yet",
     "empty_body": "Your open pull requests in your projects' repositories, and your chats' ones, show here. Search above for anyone else's.",
-    "no_open_chats": "None of your chats has an open pull request.",
     "pr_label": "{repository} pull request #{number}, {title}, {state}",
     "loading": "Loading your pull requests…",
     "enter_to_open": "Press Enter to open {repository} #{number}",
@@ -455,7 +462,9 @@
     "checks": {
       "failed": "Failing",
       "pending": "Running",
-      "passed": "Passing"
+      "passed": "Passing",
+      "n_failed": "{n} failing",
+      "tip": "{state}: {passed} of {total} checks passed"
     },
     "state": {
       "draft": "Draft",

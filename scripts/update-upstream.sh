@@ -88,6 +88,16 @@ fi
 merge_ok=true
 if ! git merge --no-ff --no-commit "$target"; then
   merge_ok=false
+  # Zeron v2 falls back to the app's own files, so the copies 2.0 took out of
+  # it stay out when upstream edits them. Only there: elsewhere a file the
+  # fork deleted and upstream changed is for a person to look at.
+  while IFS= read -r -d '' entry; do
+    if [[ "$entry" == "DU apps/zgx/ui/templates/zeron-v2/"* ]]; then
+      git rm -q -- "${entry:3}"
+      echo "Left out, as the fork has it: ${entry:3}"
+    fi
+  done < <(git status --porcelain=v1 -z --untracked-files=no)
+  [[ -n "$(git ls-files --unmerged)" ]] || merge_ok=true
 fi
 # Bundle notes even when the merge needs manual repair. GitHub outages use
 # local upstream history; notes never depend on the official binary updater.

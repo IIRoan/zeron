@@ -207,7 +207,8 @@ fn quote_windows(word: &str) -> String {
 }
 
 /// The bridge's command line for terminal `arg.id` (on `device`, another
-/// device's, routed there).
+/// device's, routed there). With `arg.watch` it only shows it: nothing typed
+/// reaches it, so what runs there can't be ended from it (a service's log).
 pub(crate) fn command(arg: Value, device: Option<String>) -> Result<Value, String> {
     let (port, data) = engine::get().ipc_endpoint().ok_or("Zeron isn't available here")?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -223,6 +224,9 @@ pub(crate) fn command(arg: Value, device: Option<String>) -> Result<Value, Strin
     );
     if let Some(device) = device {
         line.push_str(&format!(" --device {}", quote(&device)));
+    }
+    if arg.field("watch").is_some_and(Value::truthy) {
+        line.push_str(" --watch on");
     }
     let line = runnable(line);
     note_issued(&line);
@@ -257,6 +261,7 @@ struct Args {
     open: Option<Map<String, Json>>,
     claim: Option<PathBuf>,
     device: Option<String>,
+    watch: bool,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -266,6 +271,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
     let mut open = None;
     let mut claim = None;
     let mut device = None;
+    let mut watch = false;
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
@@ -282,6 +288,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             }
             "--claim" => claim = Some(PathBuf::from(value)),
             "--device" => device = Some(value.clone()),
+            "--watch" => watch = value == "on",
             other => return Err(format!("unknown flag {other}")),
         }
     }
@@ -295,6 +302,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         open,
         claim,
         device,
+        watch,
     })
 }
 
@@ -527,6 +535,12 @@ fn resizes() -> Option<std::os::fd::OwnedFd> {
     Some(heard)
 }
 
+/// What was typed, for the terminal: nothing of it while only watching.
+fn passed_on(watch: bool, typed: &mut Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+    let all = std::mem::take(typed);
+    if watch { Vec::new() } else { all }
+}
+
 pub fn bridge(args: &[String]) -> i32 {
     #[cfg(all(windows, feature = "beta"))]
     attach_console();
@@ -652,7 +666,7 @@ pub fn bridge(args: &[String]) -> i32 {
                 Err(mpsc::TryRecvError::Disconnected) => return 0,
             }
         }
-        for bytes in typed.drain(..) {
+        for bytes in passed_on(args.watch, &mut typed) {
             let mut p = Map::new();
             p.insert("terminalId".into(), terminal.clone());
             p.insert("data".into(), Json::String(b64.encode(bytes)));
@@ -1133,6 +1147,7 @@ mod tests {
         assert_eq!(parsed.port, 27897);
         assert_eq!(parsed.terminal.as_deref(), Some("t1"));
         assert_eq!(parsed.device.as_deref(), Some("dev"));
+        assert!(!parsed.watch);
         assert!(parse(&["--port".to_string()]).is_err());
         let args: Vec<String> = ["--port", "1", "--data", "/d", "--open", r#"{"chatId":"c1"}"#, "--claim", "/tmp/x"]
             .iter()
@@ -1143,6 +1158,18 @@ mod tests {
         assert_eq!(parsed.open.unwrap()["chatId"], "c1");
         let args: Vec<String> = ["--port", "1", "--data", "/d", "--open", "{}"].iter().map(|s| s.to_string()).collect();
         assert!(parse(&args).is_err(), "a new one needs somewhere to leave its id");
+    }
+
+    /// A service's log can't end the service: Ctrl-C typed in it goes nowhere.
+    #[test]
+    fn a_watching_bridge_passes_nothing_typed_on() {
+        let args: Vec<String> = ["--port", "1", "--data", "/d", "--terminal", "t1", "--watch", "on"].iter().map(|s| s.to_string()).collect();
+        let watch = parse(&args).unwrap().watch;
+        assert!(watch);
+        let mut typed = vec![vec![3u8], b"exit\n".to_vec()];
+        assert!(super::passed_on(watch, &mut typed).is_empty() && typed.is_empty());
+        let mut typed = vec![vec![3u8]];
+        assert_eq!(super::passed_on(false, &mut typed), vec![vec![3u8]]);
     }
 
     #[cfg(windows)]

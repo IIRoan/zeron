@@ -18,6 +18,7 @@ local Tooltip = require("@ds/tooltip")
 local STATUS,PORT,CPU,MEMORY,MORE=88,56,48,64,24
 return function(zeron: any, Model: any)
     local editors = require("./editor")(zeron,Model)
+    local Log = require("./log")(zeron,Model)
     local Pane = ui.component(function(p: any): Node
         local m = Model.get(p.context)
         local box = ui.ref()
@@ -46,7 +47,7 @@ return function(zeron: any, Model: any)
             local busy=m.busy(id)
             -- (Its own start still under way: Stop cancels it.)
             local stoppable=m.can_stop(id)
-            return {
+            local items={
                 {label="Start",icon="action-play",disabled=busy or running,on_select=function() m.control("start",id) end},
                 {label="Stop",icon="stop",disabled=not stoppable and (busy or not running),on_select=function() m.control("stop",id) end},
                 {label="Restart",icon="refresh",disabled=busy,on_select=function() m.control("restart",id) end},
@@ -56,6 +57,10 @@ return function(zeron: any, Model: any)
                     m.selected:set(id);edit(if Model.database(service) then "databases" else "services")
                 end},
             }
+            if p.panel and p.context.session then
+                table.insert(items,6,{label="Open log in the dock",icon="document",on_select=function() Log.open(p.panel,p.context,service) end})
+            end
+            return items
         end
         local function ink(id: string): string
             local run=m.run(id)
@@ -292,6 +297,8 @@ return function(zeron: any, Model: any)
                         busy=function() local id=m.selected:get();return m.pending:get()["*"]~=nil or (m.pending:get()[id]~=nil and not m.can_stop(id)) end,
                         disabled=function() local id=m.selected:get();return id=="" or (m.busy(id) and not m.can_stop(id)) end,
                         on_click=function() local id=m.selected:peek();m.control(if m.going(id) then "stop" else "start",id) end},
+                    if p.panel and p.context.session then IconButton {icon="document",label="Open log in the dock",size="sm",disabled=function() return m.selected:get()=="" end,
+                        on_click=function() local s=m.selected_service();if s then Log.open(p.panel,p.context,s) end end} else nil,
                     IconButton {icon="refresh",label="Restart service",size="sm",disabled=function() return m.selected:get()=="" or m.busy(m.selected:get()) end,
                         on_click=function() m.control("restart",m.selected:peek()) end},
                     IconButton {icon="settings",label="Selected service settings",size="sm",disabled=function() return m.selected:get()=="" end,

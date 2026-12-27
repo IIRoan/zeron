@@ -4,6 +4,7 @@ local Model = require("./model")(zeron)
 local Running = require("./running")(zeron, Model)
 local View, Setup = require("./view")(zeron, Model)
 local PanelHome = require("@ds/panel_home")
+local Log = require("./log")(zeron, Model)
 
 zeron.page {id="running-services",title="Running services",icon="widget",build=function(): Node
     return Running {}
@@ -87,6 +88,16 @@ end}
 zeron.tab("services", function(tab: any): Node
     return View { session = tab.data and tab.data.session, project = tab.data and tab.data.project, panel = zeron.context("panel") }
 end)
+
+zeron.tab(Log.KIND, function(tab: any): Node
+    local data = tab.data or {}
+    return Log.Log { service = data.service, session = data.session, project = data.project }
+end)
+-- (The shell dock has it while one of its tabs is a log.)
+zeron.place { at = "slot:linux-workbench.dock", after = function(): Node
+    local session = zeron.context("session")
+    return if session then Log.Watch { session = session.id } else ui.div {}
+end }
 
 local function open(panel: any, session: string?, project: string?)
     panel.open_tab { kind = "services", title = "Services", icon = "widget",
