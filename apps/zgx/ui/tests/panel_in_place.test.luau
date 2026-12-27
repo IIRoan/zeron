@@ -776,6 +776,8 @@ test("a terminal opened or turned to takes the keyboard: typing reaches its shel
 	app:click('role:treeitem "long.txt"')
 	app:click('#panel-strip >> role:tab "Terminal 1"')
 	expect(typed("b")).to_be(true)
+	-- (The tab with a file moves from the tools to the files.)
+	app:frames(30)
 	app:click('#panel-strip >> role:tab "long.txt"')
 	expect(app:wait('role:treeitem "long.txt"', { timeout_ms = 15000 })).to_be(true)
 	app:click('role:treeitem "long.txt"')
@@ -813,10 +815,10 @@ test("/terminal opens a new terminal each time, with the keyboard; /files shows 
 	app:command("test.show_files")
 	app:command("test.show_files")
 	expect(eventually(app, function(): boolean
-		return tab_titles(app) == "Terminal 1,Terminal 2,Files"
+		return tab_titles(app) == "Files,Terminal 1,Terminal 2"
 	end)).to_be(true)
 	app:frames(10)
-	expect(tab_titles(app)).to_be("Terminal 1,Terminal 2,Files")
+	expect(tab_titles(app)).to_be("Files,Terminal 1,Terminal 2")
 end)
 
 test("a file opened at a line shows with the caret on it, in a new tab or the one it's in; a range is selected", function()
@@ -871,7 +873,7 @@ test("a tab dragged over another takes its place, and stays when dropped", funct
 	open_files(app)
 	pick(app, "zeta.txt")
 	expect(tab_titles(app)).to_be("long.txt,zeta.txt")
-	app:drag('#panel-strip >> role:tab "zeta.txt"', '#panel-strip >> role:tab "long.txt"')
+	app:drag('#panel-strip >> role:tab "zeta.txt" >> "zeta.txt"', '#panel-strip >> role:tab "long.txt"')
 	app:frames(20)
 	expect(tab_titles(app)).to_be("zeta.txt,long.txt")
 	expect(app:error()).to_be_nil()
