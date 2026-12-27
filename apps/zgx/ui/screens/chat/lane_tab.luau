@@ -700,7 +700,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		local is_unsent = lanes.unsent:peek()[chat] ~= nil
 		if is_unsent and where.blocked:peek() then
 			notice:set({ tone = "danger", text = where.blocked:peek(), dismissable = true })
-			return
+			return true
 		end
 		ui.batch(function()
 			draft:set("")

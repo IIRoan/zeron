@@ -215,7 +215,11 @@ function M.bind(b: Bind): any
 			return out
 		end,
 		on_account = function()
-			shared.open_model_picker()
+			if b.open_model then
+				b.open_model()
+			else
+				shared.open_model_picker()
+			end
 		end,
 	}
 end
