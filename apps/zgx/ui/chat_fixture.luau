@@ -1027,6 +1027,19 @@ local function live_steps(tools: { any })
 		publish(opened, { running = true })
 	end
 end
+ui.command { id = "subagent_between", title = "A finished turn with a subagent between its steps", run = function()
+	local list = table.clone(store.messages:peek())
+	local function group(id: string, kind: string, verb: string, target: string): any
+		return { id = id, kind = "tools", tools = { { id = `{id}t`, kind = kind, verb = verb, target = target, open = false } } }
+	end
+	table.insert(list, { id = "sb1", role = "assistant", text = "Done.", worked = 51, blocks = {
+		group("sg1", "exec", "Ran", "bun test"),
+		group("sg2", "agent", "Ran a subagent", "Look at the tests"),
+		group("sg3", "read", "Read", "app.rs"),
+		{ id = "sp", kind = "text", text = "Done." },
+	} })
+	store.messages:set(list)
+end }
 ui.command { id = "parallel_steps", title = "Three subagents, one failed", run = function()
 	live_steps {
 		{ id = "p1", kind = "agent", verb = "Ran a subagent", target = "One", open = true },

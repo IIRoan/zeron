@@ -28,6 +28,17 @@ test("reads in a row are one step, counted once, and open to each file", functio
 	expect(app:error()).to_be(nil)
 end)
 
+test("a turn whose steps a subagent splits doesn't give each part the whole turn's time", function()
+	local app = chat("s4")
+	app:command("subagent_between")
+	settle(app)
+	for _, said in { "ran 1 command", "ran a subagent", "read 1 file" } do
+		expect(app:count(`role:button "Worked · {said}"`)).to_be(1)
+	end
+	expect(app:has('role:button ~"Worked for 51s"')).to_be(false)
+	expect(app:error()).to_be(nil)
+end)
+
 test("a step turned down keeps a tag, and isn't a failure", function()
 	local app = chat("s10")
 	expect(app:has('role:button ~"failed"')).to_be(false)

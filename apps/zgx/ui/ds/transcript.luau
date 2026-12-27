@@ -718,17 +718,6 @@ local function aside_blocks(id: string): { Block }
 	return if ok and type(list) == "table" then list else {}
 end
 
-local function only_group(blocks: { Block }?): boolean
-	local n, before = 0, nil
-	for _, b in blocks or {} do
-		if b.kind == "tools" and before ~= "tools" then
-			n += 1
-		end
-		before = b.kind
-	end
-	return n == 1
-end
-
 -- An ask splits the steps around it in two: here they are one group again.
 local function joined(list: { Block }): { Block }
 	local function plain(b: Block?): boolean
@@ -762,6 +751,18 @@ local function joined(list: { Block }): { Block }
 		end
 	end
 	return out
+end
+
+-- The turn's time is said by its steps only where they're all in one group (its setup aside).
+local function only_group(blocks: { Block }?): boolean
+	local n = 0
+	for _, b in joined(blocks or {}) do
+		local first = if b.kind == "tools" then (b.tools or {})[1] else nil
+		if first and first.kind ~= "cloud" and first.kind ~= "git" then
+			n += 1
+		end
+	end
+	return n == 1
 end
 
 -- `within`: the steps inside a turn's one folded group, whose head already says how long it took.
