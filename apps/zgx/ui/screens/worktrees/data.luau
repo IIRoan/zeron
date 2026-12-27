@@ -41,11 +41,11 @@ M.host = {
 	end,
 }
 
--- Whether a device's engine has these. Unknown until it has answered once;
--- until then, and when it doesn't, nothing that needs it shows.
+-- Whether a device's engine has these: until it has said that it doesn't. An
+-- older one refuses what it is asked, and from then on nothing of them shows.
 local answered = ui.state("worktrees_answered", {} :: { [string]: boolean })
 function M.supports(device: string?): boolean
-	return device ~= nil and answered:get()[device] == true
+	return device ~= nil and answered:get()[device] ~= false
 end
 
 local function why(err: any): string
@@ -93,6 +93,27 @@ function M.ask(project: sessions.Project, op: string, params: { [string]: any }?
 	local asked = table.clone(params or {})
 	asked.op, asked.spaceId = op, project.id
 	M.call(project.device, "ProjectWorktrees", asked, done, failed)
+end
+
+-- For what an older engine would do wrong rather than refuse: only once it has
+-- answered, which the first to want to know asks for.
+local asking: { [string]: boolean } = {}
+function M.answers(device: string): boolean
+	local known = answered:get()[device]
+	if known == nil and not asking[device] then
+		for _, p in sessions.projects:get() do
+			if p.device == device and p.git then
+				asking[device] = true
+				ui.after(0, function()
+					M.ask(p, "status", { path = p.path }, nil, function()
+						asking[device] = nil
+					end)
+				end)
+				break
+			end
+		end
+	end
+	return known == true
 end
 
 -- How setting up went, by folder: from a list, or read by itself while one

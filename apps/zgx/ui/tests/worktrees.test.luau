@@ -42,6 +42,18 @@ test("worktrees: nothing shows of them where the engine doesn't know them", func
 	expect(app:has('~"needs a newer Zeron"')).to_be(true)
 end)
 
+test("worktrees: right after a start, before the engine was asked anything, nothing is left out", function()
+	local function fresh(command: string): any
+		local app = mount("worktrees_fixture.luau")
+		app:resize(1200, 900)
+		run(app, command)
+		return app
+	end
+	expect(fresh("delete_c1"):has('~"keen-falcon has 4 uncommitted changes, so the worktree is kept"')).to_be(true)
+	expect(fresh("archive_c1"):has('~"last open chat in the worktree keen-falcon"')).to_be(true)
+	expect(string.find(calls(fresh("menu_c1")), "Remove worktree", 1, true) ~= nil).to_be(true)
+end)
+
 test("worktrees: archiving asks only for the last open chat in one, and keeps it unless told", function()
 	local app = open()
 	run(app, "archive_c2")

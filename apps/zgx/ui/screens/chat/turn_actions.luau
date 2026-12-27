@@ -184,7 +184,7 @@ function M.bind(b: Bind): any
 		-- (An older engine takes no end for a copy, and would copy it all.)
 		forks_anywhere = function(): boolean
 			local s = b.session()
-			return s ~= nil and Worktrees.supports(s.device)
+			return s ~= nil and Worktrees.answers(s.device)
 		end,
 		more = function(message: string): { any }
 			local at = b.messages:index_of("id", message)
