@@ -549,6 +549,8 @@ fn top_row(
         ("device", Value::from(c["deviceId"].as_str().unwrap_or_default())),
         ("branch", opt(c["branch"].as_str())),
         ("cwd", opt(c["cwd"].as_str())),
+        // Why it has no folder ("" until its worktree is made). Nil: it has one.
+        ("unplaced", c["unplaced"].as_str().filter(|_| c["cwd"].is_null()).map_or(Value::Nil, Value::from)),
         ("source_branch", opt(c["sourceContext"]["branch"].as_str())),
         ("status", with.status.map_or(Value::Nil, Value::from)),
         ("updated", Value::from(updated as f64)),
@@ -1262,6 +1264,12 @@ impl Sessions {
         }
         if let Some(config) = config {
             params["config"] = config;
+        }
+        // (Its first message makes its worktree. Until then it is nowhere,
+        // least of all in the project's own folder.)
+        if args.field("worktree").is_some_and(Value::truthy) {
+            params["worktree"] = Json::Bool(true);
+            params["unplaced"] = Json::from("");
         }
         let device = field("device")
             .or_else(|| params["deviceId"].as_str().map(str::to_owned))

@@ -27,6 +27,8 @@ export type Choices = {
 	active: () -> boolean,
 	slot: string?,
 	remember: boolean?,
+	-- A chat that is there already: only its checkout is still to choose.
+	stays: (() -> boolean)?,
 }
 
 export type Plan = {
@@ -474,6 +476,8 @@ function M.bind(c: Choices)
 	local wanted = ui.state(`chat_where_name.{slot}`, "")
 	local name_error = ui.state(`chat_where_name_error.{slot}`, false)
 	local own_branch = ui.state(`chat_where_own_branch.{slot}`, "")
+	-- What is wrong with the branch typed, as the engine last said.
+	local branch_problem = ui.state(`chat_where_branch_problem.{slot}`, nil :: { branch: string, kind: string, checkout: string? }?)
 	local proposal = ui.state(`chat_where_proposal.{slot}`, nil :: { project: string, name: string, prefix: string, folder: string, base: string }?)
 
 	local function here(): sessions.Project?
@@ -587,6 +591,40 @@ function M.bind(c: Choices)
 		end
 	end)
 
+	local function typed_branch(): string
+		return string.match(own_branch:get(), "^%s*(.-)%s*$") or ""
+	end
+	ui.effect(function()
+		local typed, p = typed_branch(), here()
+		if typed == "" or not p then
+			return
+		end
+		ui.after(250, function()
+			Worktrees.ask(p, "propose", { branch = typed }, function(made: any)
+				local problem = if type(made) == "table" then made.branchProblem else nil
+				branch_problem:set(if problem then { branch = typed, kind = problem.kind, checkout = problem.checkout } else nil)
+			end)
+		end)
+	end)
+	-- (Of the branch as it reads now, not one typed before.)
+	local function problem(): { branch: string, kind: string, checkout: string? }?
+		local known = branch_problem:get()
+		return if known and known.branch == typed_branch() and c.checkout:get() ~= "local" and c.checkout:get() ~= "existing" then known else nil
+	end
+	local function branch_error(): string?
+		local now = problem()
+		if not now then
+			return nil
+		elseif now.kind == "invalid" then
+			return ui.t("chat.where.checkout.branch_invalid"):get()
+		elseif now.checkout then
+			local p = here()
+			local name = if p and p.path == now.checkout then ui.t("ds.where.main"):get() else Worktrees.folder(now.checkout)
+			return ui.t("chat.where.checkout.branch_out", { name = name }):get()
+		end
+		return ui.t("chat.where.checkout.branch_exists"):get()
+	end
+
 	-- The project's own default for new chats, once each time one is begun
 	-- there, and only while nothing was picked meanwhile.
 	local defaulted: string? = nil
@@ -622,6 +660,9 @@ function M.bind(c: Choices)
 		return if p then #Worktrees.chats_in(p.device, p.path) else 0
 	end
 	local work = {
+		stays = function(): boolean
+			return c.stays ~= nil and c.stays()
+		end,
 		existing = existing,
 		worktrees = function(): { any }
 			return worktrees:get()
@@ -666,6 +707,28 @@ function M.bind(c: Choices)
 			propose(nil)
 		end,
 		own_branch = own_branch,
+		branch_error = branch_error,
+		-- The way out of a branch checked out already: work where it is.
+		branch_use = function(): { label: string, run: () -> () }?
+			local now, p = problem(), here()
+			local at = now and now.checkout
+			if not at or not p then
+				return nil
+			end
+			local main = at == p.path
+			return {
+				label = ui.t("chat.where.checkout.branch_use", { name = if main then ui.t("ds.where.main"):get() else Worktrees.folder(at) }):get(),
+				run = function()
+					own_branch:set("")
+					if main then
+						c.checkout:set("local")
+					else
+						existing:set(at)
+						c.checkout:set("existing")
+					end
+				end,
+			}
+		end,
 		prefix = function(): string
 			local now = proposal:get()
 			return if now then now.prefix else ""
@@ -724,6 +787,10 @@ function M.bind(c: Choices)
 		end
 		if on_cloud() and (id == nil or id == M.NO_PROJECT) then
 			return ui.t("chat.where.blocked.cloud_needs_project"):get()
+		end
+		local wrong = if here() then branch_error() else nil
+		if wrong then
+			return `{typed_branch()}: {wrong}`
 		end
 		return nil
 	end)

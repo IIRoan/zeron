@@ -355,6 +355,14 @@ impl EngineCore {
         doc_host.spawn_transcript_salvage(profile.store_root().join("journals"));
         let repos = Repos::new(data_dir, &device_id);
         sessions.set_scratch_root(repos.scratch_root());
+        {
+            let (workspace, device_id) = (workspace.clone(), device_id.clone());
+            repos.set_chat_folders(move |folder| {
+                workspace.read_chats().unwrap_or_default().iter().any(|chat| {
+                    chat.device_id == device_id && chat.cwd.as_ref().is_some_and(|cwd| Path::new(cwd).starts_with(folder))
+                })
+            });
+        }
         doc_host.set_repos(repos.clone());
         let change_requests = CheckoutChangeRequests::start(repos.clone(), &device_id);
         let workspace_files = WorkspaceFiles::with_cloud_checkout(
@@ -391,6 +399,7 @@ impl EngineCore {
         }
         .watch_archives(workspace.watch_chats());
         doc_host.set_project_action_runtime(project_actions.clone(), terminals.clone());
+        doc_host.resume_worktree_sends();
         let previews = zeron_preview::PreviewService::new(
             profile.store_root().join("previews.json"),
             device_id.clone(),

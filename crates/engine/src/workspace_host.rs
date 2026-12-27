@@ -932,10 +932,18 @@ impl WorkspaceHost {
                 space_id: space.as_ref().map(|s| s.id.clone()),
                 last_seen_at: None,
                 child_kind: child_kind.filter(|_| parent.is_some()),
-                parent_chat_id: parent,
+                parent_chat_id: parent.clone(),
                 sleep: None,
+                unplaced: None,
             })
         })?;
+        // A side chat shares its parent's folder, so it has none either.
+        if let Some(parent) = parent
+            && let Some(parent) = self.read(|doc| doc.chat(&parent))?
+            && let Some(why) = parent.unplaced()
+        {
+            self.set_chat_unplaced(chat_id, why)?;
+        }
         Ok(())
     }
 
@@ -1202,6 +1210,10 @@ impl WorkspaceHost {
 
     pub fn set_chat_cwd(&self, chat_id: &str, cwd: &str) -> Result<bool, EngineError> {
         Ok(self.mutate(|doc| doc.set_chat_cwd(chat_id, cwd))?)
+    }
+
+    pub fn set_chat_unplaced(&self, chat_id: &str, why: &str) -> Result<bool, EngineError> {
+        Ok(self.mutate(|doc| doc.set_chat_unplaced(chat_id, why))?)
     }
 
     pub fn set_chat_checkout(&self, chat_id: &str, checkout_id: &str) -> Result<bool, EngineError> {

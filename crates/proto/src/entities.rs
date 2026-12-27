@@ -331,6 +331,10 @@ pub struct Chat {
     pub child_kind: Option<ChildKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sleep: Option<ChatSleep>,
+    /// Why the chat has no folder to run in: empty until its worktree is
+    /// made, else what went wrong. Read it with [`Chat::unplaced`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unplaced: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -384,6 +388,12 @@ where
 impl Chat {
     pub fn is_top_level(&self) -> bool {
         self.parent_chat_id.is_none() && !crate::voice::is_orchestrator_chat(&self.id)
+    }
+
+    /// Set while the chat has no folder: nothing may run for it until a place
+    /// is chosen, least of all in the project's own folder.
+    pub fn unplaced(&self) -> Option<&str> {
+        self.unplaced.as_deref().filter(|_| self.cwd.is_none())
     }
 
     pub fn on_chat2(&self) -> bool {

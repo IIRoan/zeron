@@ -1738,6 +1738,21 @@ impl RegistryDoc {
         Ok(true)
     }
 
+    /// Takes the chat's folder away and says why. Giving it one (`set_chat_cwd`)
+    /// is what ends this.
+    pub fn set_chat_unplaced(&mut self, chat_id: &str, why: &str) -> Result<bool, DocError> {
+        if !self.row_exists(KIND_CHATS, chat_id) {
+            return Ok(false);
+        }
+        self.update_changed(
+            KIND_CHATS,
+            chat_id,
+            fields([("cwd", Value::Null), ("unplaced", json!(why))]),
+            same_value,
+        );
+        Ok(true)
+    }
+
     pub fn set_chat_checkout(
         &mut self,
         chat_id: &str,
