@@ -41,12 +41,29 @@ service while it runs, or live inside it, so an engine stop also removes them; a
 check never starts the engine. Start failures never fall back to
 an unbounded command. These guarantees require this Linux host's cgroup v2,
 pidfd, and systemd user-session support.
+A command that is ended by a signal gives exit code 255, one that reaches its time
+or memory limit 1.
+
+Known limits:
+
+- A check started by a check is not held to the outer one's `--memory`, and its
+  pauses count towards the outer one's time limit.
+- What the command starts through another service manager (`systemd-run`, rootless
+  podman) is not part of the check. A container's network helpers are: they end with
+  the check, or with the engine if an agent started it, and its ports stop working
+  while the container itself runs on.
+- A filter behind the command gets 2 s for its last lines.
+- As a service, the check has the user service's umask and open-file limit, and a
+  reader of stderr that leaves early (`2>&1 | head -1`) replaces the exit code.
+- Extra open files are not passed on, so `zeron-check -- cat <(command)` fails.
+- In Zeron, starting a command takes longer than 2 s only on a computer that is out of
+  memory; the check can then fail with an error and has to be run again.
+
 Timeout escalation uses SIGKILL and disables core dumps for these jobs,
 overriding Fedora's inherited timeout-abort behavior for the isolated jobs.
 
-An environment payload is transferred in a private mode-0600 runtime file,
-deleted before execution. Environment secrets are not copied into command-line
-arguments. Persistent dev servers, databases, and VMs keep their service managers.
+The environment reaches the service through the runner's own memory, never a file
+or command-line arguments, so nothing of it stays behind. Persistent dev servers, databases, and VMs keep their service managers.
 
 The `zeron-checks` skill is installed in `~/.agents/skills/zeron-checks`, with
 links in Codex, Claude, and Pi's native skill folders. It is discoverable in

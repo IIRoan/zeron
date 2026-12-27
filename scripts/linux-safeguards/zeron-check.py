@@ -13,12 +13,9 @@ from pathlib import Path
 import re
 import resource
 import select
-import shutil
 import signal
-import stat
 import subprocess
 import sys
-import tempfile
 import time
 import uuid
 
@@ -31,12 +28,7 @@ def size(value):
 
 
 def execute_payload(filename):
-    path = Path(filename)
-    info = path.stat(follow_symlinks=False)
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise SystemExit("Refusing an unprotected command environment file")
-    payload = json.loads(path.read_text())
-    path.unlink()
+    payload = json.loads(Path(filename).read_text())
     # Opening cgroup.kill before starting work fails closed if this kernel/user
     # session cannot provide complete descendant cleanup.
     group = Path("/sys/fs/cgroup" + own_group())
@@ -54,15 +46,12 @@ def execute_payload(filename):
         raise SystemExit(f"zeron-check: {error}")
     ended = os.pidfd_open(process.pid)
     if owner in select.select([ended, owner], [], [])[0]:
-        try:
-            path.parent.rmdir()
-        except OSError:
-            pass
         os.write(kill_group, b"1\n")
     code = process.wait()
     let_filters_finish(group)
     # Leftovers get no five seconds to stop: systemd reports those as a timeout.
-    while left := others(group):
+    until = time.monotonic() + 5
+    while (left := others(group)) and time.monotonic() < until:
         for pid in left:
             try:
                 os.kill(pid, signal.SIGKILL)
@@ -315,19 +304,14 @@ def main():
         return run_as_job(groups, command, env, args)
     args.memory = args.memory or 8 * 1024**3
     args.swap = 1024**3 if args.swap is None else args.swap
-    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
-    if not runtime.is_dir():
-        parser.error("a running systemd user session is required")
     unit = "zeron-check-" + uuid.uuid4().hex + ".service"
     # The native TypeScript/Go compiler otherwise scales workers to all CPUs.
     # Existing explicit settings always win. These do not disable any checks.
     env.setdefault("GOMAXPROCS", "4")
     env.setdefault("CARGO_BUILD_JOBS", "4")
-    directory = Path(tempfile.mkdtemp(prefix="zeron-check-", dir=runtime))
-    payload = directory / "command.json"
-    fd = os.open(payload, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as handle:
-        json.dump({"cwd": os.getcwd(), "argv": command, "env": env, "ownerPid": os.getpid()}, handle)
+    # Only in memory and gone with this process, however it ends: it holds the environment.
+    payload = f"/proc/{os.getpid()}/fd/{os.memfd_create('zeron-check')}"
+    Path(payload).write_text(json.dumps({"cwd": os.getcwd(), "argv": command, "env": env, "ownerPid": os.getpid()}))
     executable = Path(__file__).resolve()
     invocation = [
         "/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--collect",
@@ -337,7 +321,7 @@ def main():
         "--property=OOMPolicy=kill", "--property=KillMode=control-group",
         "--property=TimeoutStopSec=5s", "--property=RuntimeMaxSec=" + args.timeout,
         "--property=TimeoutStopFailureMode=kill", "--property=LimitCORE=0",
-        "/usr/bin/python3", "-I", str(executable), "--exec-file", str(payload),
+        "/usr/bin/python3", "-I", str(executable), "--exec-file", payload,
     ]
     # An agent-owned check must also end if its engine stops/crashes. BindsTo
     # also pulls the unit in, so bind only to a running engine: a check must
@@ -363,7 +347,6 @@ def main():
             ["/usr/bin/systemctl", "--user", "stop", unit],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False,
         )
-        shutil.rmtree(directory, ignore_errors=True)
 
 
 if __name__ == "__main__":
