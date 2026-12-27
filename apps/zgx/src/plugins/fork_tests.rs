@@ -1657,6 +1657,7 @@ fn replace_all_never_acts_on_an_earlier_search() {
     // One that fails: its matches before stay listed, and stay as they are.
     app.fill(field, "foo");
     assert!(app.wait_until(|a| shows(a, "3 matching lines in 1 file")), "{}", app.tree());
+    app.frames(60);
     app.fill(field, "foo(");
     assert!(app.wait_until(|a| a.find("fork-code-search-error").is_some()), "{}", app.tree());
     app.keys("ctrl+alt+Enter");
@@ -1664,8 +1665,10 @@ fn replace_all_never_acts_on_an_earlier_search() {
     assert!(writes.borrow().is_empty(), "{:?}", writes.borrow());
     // The first line skipped, another replaced and the search asked again:
     // Replace all still leaves the first.
+    let asked = searches.borrow().len();
     app.fill(field, "foo");
-    assert!(app.wait_until(|a| shows(a, "3 matching lines in 1 file")), "{}", app.tree());
+    // (The lines from before are listed until it answers.)
+    assert!(app.wait_until(|_| searches.borrow().len() > asked), "{}", app.tree());
     app.frames(30);
     app.hover("#fork-code-search >> role:button \"a.txt:1 foo one\"");
     app.frames(30);
@@ -1676,7 +1679,7 @@ fn replace_all_never_acts_on_an_earlier_search() {
     app.hover("#fork-code-search >> role:button \"a.txt:2 foo two\"");
     app.frames(30);
     app.click("#fork-code-search >> role:button \"Replace this\"");
-    assert!(app.wait_until(|_| searches.borrow().len() > asked), "{}", app.tree());
+    assert!(app.wait_until(|_| writes.borrow().len() == 1 && searches.borrow().len() > asked), "{}", app.tree());
     assert_eq!(*lines.borrow(), ["foo one", "bar two", "foo three"]);
     app.frames(60);
     assert!(shows(&mut app, "1 matching line in 1 file"), "a skipped match came back: {}", app.tree());
