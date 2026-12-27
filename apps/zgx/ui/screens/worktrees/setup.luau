@@ -76,7 +76,10 @@ function M.steps(snapshot: any, base: string?): { Step }
 		table.insert(out, { key = "env", detail = table.concat(files, ", ") })
 	end
 	if set.dependencies == "install" then
-		table.insert(out, { key = "install", detail = if (set.installCommand or "") ~= "" then set.installCommand else snapshot.detectedInstallCommand })
+		local command = data.install_command(snapshot, set)
+		if command ~= "" then
+			table.insert(out, { key = "install", detail = command })
+		end
 	elseif set.dependencies == "copy" or set.dependencies == "link" then
 		table.insert(out, { key = set.dependencies, detail = table.concat(set.dependencyPaths or {}, ", ") })
 	end
