@@ -23,8 +23,8 @@ end
 local function s(key: string, args: { [string]: any }?): string
 	return t(key, args):get()
 end
-local function complain(title: string, why: string)
-	ds.toast.show { title = title, body = why, tone = "danger" }
+local function complain(title: string, why: string, key: string?)
+	ds.toast.show { title = title, body = why, tone = "danger", key = key }
 end
 
 local function chat_of(id: string): sessions.Chat?
@@ -658,12 +658,14 @@ function M.forget(p: Project, path: string)
 	end)
 end
 function M.restore(p: Project, path: string, branch: string)
-	ds.toast.show { title = s("recreating", { name = data.folder(path) }) }
+	-- (One toast: what came of it takes the place of the one that said so.)
+	local key = `recreate:{path}`
+	ds.toast.show { title = s("recreating", { name = data.folder(path) }), key = key, duration = 0 }
 	data.ask(p, "restore", { path = path, branch = branch }, function()
 		data.refresh(p.id)
-		ds.toast.show { title = s("recreated", { name = data.folder(path) }), tone = "success" }
+		ds.toast.show { title = s("recreated", { name = data.folder(path) }), tone = "success", key = key }
 	end, function(why: string)
-		complain(s("couldnt_recreate", { name = data.folder(path) }), why)
+		complain(s("couldnt_recreate", { name = data.folder(path) }), why, key)
 	end)
 end
 function M.prepare(p: Project, path: string)
