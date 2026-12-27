@@ -322,6 +322,22 @@ test("worktrees: a setup that was stopped is not one that failed", function()
 	expect(app:has('~"setup failed"')).to_be(false)
 end)
 
+test("worktrees: a setup has no install step where there are no packages", function()
+	local app = open()
+	local function sent(command: string?)
+		app:set_state("snapshot", {
+			databases = {},
+			detectedInstallCommand = command,
+			settings = { dependencies = "install", setupCommand = "make setup" },
+			worktrees = { { path = "/trees/keen-falcon", branch = "b", state = { phase = "preparing", step = "Running setup workflow" } } },
+		})
+		run(app, "send")
+	end
+	sent("")
+	expect(app:has('~"make setup"')).to_be(true)
+	expect(app:has('~"Install dependencies"')).to_be(false)
+end)
+
 test("worktrees: a chat's menu names the branch the chat is on, before the list is read again", function()
 	local app = open()
 	run(app, "menu_c1")

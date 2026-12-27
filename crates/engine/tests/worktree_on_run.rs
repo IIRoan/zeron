@@ -1033,11 +1033,26 @@ async fn a_stop_ends_the_setup_and_keeps_the_worktree_and_the_message() {
     assert!(chat.cwd.as_deref().is_some_and(|cwd| cwd.ends_with("/quiet-harbour") && PathBuf::from(cwd).exists()));
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(lab.ran_in(), Vec::<String>::new(), "it wasn't sent");
-    // Its next message prepares it after all, and runs there.
-    std::fs::write(lab.root.join("go"), "").unwrap();
+    // Its next message prepares it after all: a Stop ends that too, and a
+    // restart in the middle takes it up again.
+    let runs = || std::fs::read_to_string(lab.root.join("setup.runs")).unwrap_or_default().lines().count();
     lab.send(&core, "second", None);
-    wait_for(|| lab.ran_in().len() == 1, "the agent").await;
-    assert_eq!(lab.ran_in()[0], chat.cwd.unwrap());
+    wait_for(|| runs() == 2, "setup, again").await;
+    core.doc_host.queue_command(CHAT, SessionCommandPayload::Interrupt {}).unwrap();
+    wait_for(|| lab.queued(&core).iter().any(|row| row == "second"), "the second to come back").await;
+    lab.send(&core, "third", None);
+    wait_for(|| runs() == 3, "setup, a third time").await;
+    core.shutdown().await;
+    drop(core);
+    let core = lab.start().await;
+    wait_for(|| runs() == 4, "setup, after the restart").await;
+    assert_eq!(lab.ran_in(), Vec::<String>::new());
+    std::fs::write(lab.root.join("go"), "").unwrap();
+    // The two that came back were still in the queue: they follow it, once each.
+    wait_for(|| complete_assistant_count(&core) == 3, "the agent").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(lab.ran_in(), vec![chat.cwd.unwrap(); 3]);
+    assert_eq!((lab.sent(&core)[0].as_str(), lab.sent(&core).len(), runs()), ("third", 3, 4));
     core.shutdown().await;
 }
 

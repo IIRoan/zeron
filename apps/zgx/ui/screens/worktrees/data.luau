@@ -398,6 +398,12 @@ local read_at: { [string]: number } = {}
 function M.settings(project: string?): any?
 	return if project then settings:get()[project] else nil
 end
+-- What installs a new worktree's packages, "" when nothing does: the engine
+-- finds no command where there is no package.json, whatever is set.
+function M.install_command(snapshot: any, set: any): string
+	local found = snapshot.detectedInstallCommand
+	return if found ~= "" and (set.installCommand or "") ~= "" then set.installCommand else found or ""
+end
 function M.read_settings(p: sessions.Project, again: boolean?)
 	if not again and read_at[p.id] and os.time() - read_at[p.id] < 60 then
 		return

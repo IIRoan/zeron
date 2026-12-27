@@ -435,7 +435,12 @@ impl WorktreeSettingsStore {
                 has_overrides,
                 detected_env_files: detected.0,
                 detected_dependency_paths: detected.1,
-                detected_install_command: detect_install(root),
+                // Empty where nothing is installed: there is no package.json.
+                detected_install_command: if root.join("package.json").is_file() {
+                    detect_install(root)
+                } else {
+                    String::new()
+                },
                 detected_workflow: root
                     .join("tools/worktrees/src/commands/codex-sync.ts")
                     .is_file()
