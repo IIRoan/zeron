@@ -453,7 +453,7 @@ return function(zeron: any)
 		panel.open_tab {
 			kind = if history then M.KINDS.history else M.KINDS.changes,
 			title = zeron.s(if history then "tab.history" else "tab.changes"),
-			icon = if history then "git-commit" else "file-diff",
+			icon = if history then "git-commit" else "git-branch",
 			data = { session = session },
 		}
 	end

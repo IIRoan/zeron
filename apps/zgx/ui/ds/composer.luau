@@ -87,6 +87,8 @@ export type Props = {
 	place_said: (() -> boolean)?,
 	on_send: ((text: string) -> ...boolean?)?,
 	on_stop: (() -> ())?,
+	-- Whether the box has the keyboard, for what says its keys elsewhere.
+	has_keys: State<boolean>?,
 	on_escape: (() -> boolean)?,
 	on_attach: (() -> ())?,
 	menus_below: (boolean | () -> boolean)?,
@@ -516,7 +518,7 @@ return ui.component(function(props: Props): Node
 		return true
 	end
 
-	local focused = ui.use_state(false)
+	local focused = props.has_keys or ui.use_state(false)
 	local function note(): Notice?
 		local n = if props.notice then props.notice:get() else nil
 		return if n and not n.deck then n else nil
@@ -968,6 +970,8 @@ return ui.component(function(props: Props): Node
 			color = function(): string
 				return if send_off() then "$text.tertiary" else "$zeron.primary.text"
 			end,
+			hover = { bg = "$zeron.primary.hover", color = "$zeron.primary.text" },
+			active = { bg = "$zeron.primary.active" },
 			focus = control.ring,
 			disabled = send_off,
 			on_press = if spoken then spoken.on_send_press else nil,
@@ -1286,6 +1290,12 @@ return ui.component(function(props: Props): Node
 			return if a then `approval:{a.title}:{a.command or ""}` else nil
 		end, function(_key: string): Node
 			return ask.Strip {
+				keys = function(): boolean
+					return focused:get()
+				end,
+				allows = function(): boolean
+					return focused:get() and not has_text()
+				end,
 				question = question(),
 				approval = approval(),
 				picked = picked,

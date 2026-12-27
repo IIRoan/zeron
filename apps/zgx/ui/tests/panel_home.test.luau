@@ -1156,3 +1156,16 @@ test("a side chats' group has the sidebar's \"+\" under the pointer: a new side 
 	app:frames(20)
 	expect(app:state(`chat_lane_project_{id2}`)).to_be("p1")
 end)
+
+test("what it opens stands over the actions; Files first, what a chat starts last", function()
+	local app = home()
+	expect(app:wait(".panel-home-action", { timeout_ms = 15000 })).to_be(true)
+	local tree = app:tree("#panel-home-block")
+	local last = 0
+	for _, id in { "#panel-open-files", "#panel-open-browser", "#panel-open-terminal", "#panel-open-side-chat", "#panel-open-fork", "#panel-home-actions" } do
+		local at = tree:find(id, 1, true) or 0
+		expect(at > last).to_be(true)
+		last = at
+	end
+	expect(app:has('.panel-home-action >> "npm run dev"')).to_be(true)
+end)

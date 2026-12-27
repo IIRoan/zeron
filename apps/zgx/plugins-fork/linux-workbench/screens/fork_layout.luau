@@ -24,10 +24,7 @@ end)
 local held=ui.state("fork.terminal_held",{} :: {[string]: {any}})
 -- Whether the chat in front stands in its project's folder only until its worktree is made.
 function M.waiting(): boolean
-    local chat=route.session:get();local from=if chat then store.making:get()[chat.id] else nil
-    if not chat or not from then return false end
-    local project=route.project:get();local cwd=chat.cwd or ""
-    return cwd=="" or cwd==from or (project~=nil and cwd==project.path)
+    return store.awaits_worktree(route.session:get(),route.project:get())
 end
 function M.dock_key(): string?
     local chat=route.session:get();if not chat or M.waiting() then return nil end

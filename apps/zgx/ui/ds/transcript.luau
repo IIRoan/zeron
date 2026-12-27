@@ -740,6 +740,9 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 					else nil,
 				thought = thought_of(m, now, draft),
 				ask = if view then view.ask else nil,
+				going = function(): boolean
+					return now().streaming == true
+				end,
 				worked = function(): number?
 					return if b.kind == "work" or (not within and only_group(now().blocks)) then now().worked else nil
 				end,

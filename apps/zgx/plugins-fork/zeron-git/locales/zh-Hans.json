@@ -5,14 +5,14 @@
     "unknown": "这个对话所在的设备"
   },
   "tab": {
-    "changes": "更改",
+    "changes": "源代码管理",
     "history": "历史",
     "asking": "正在询问 git…",
     "no_session_title": "这里没有对话",
     "no_session_body": "Git 显示一个对话的检出。请从对话的面板中打开。"
   },
   "empty_page": {
-    "changes": "更改",
+    "changes": "源代码管理",
     "history": "历史"
   },
   "scope": {

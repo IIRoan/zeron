@@ -545,6 +545,15 @@ local function badge_of(v: any): state.Badge?
 	return if BADGES[v.dot] then { dot = v.dot } else nil
 end
 
+-- Whether a plugin's tab says anything of its own: one that only says whose it is (its chat, its project) is the only one of its kind.
+local function plain(data: any): boolean
+	for name in if type(data) == "table" then data else {} do
+		if name ~= "session" and name ~= "project" and name ~= "badge" and name ~= "scope" and name ~= "opened" then
+			return false
+		end
+	end
+	return true
+end
 function M.open_plugin_tab(session: any, tab: { [string]: any })
 	if tab.plugin == "project-sandbox" and tab.kind == "shell-terminal" and M.open_dock then
 		M.open_dock(session)
@@ -589,7 +598,7 @@ function M.open_plugin_tab(session: any, tab: { [string]: any })
 	for _, t in state.of(k).tabs do
 		if t.kind == "plugin" and t.plugin == tab.plugin and t.plugin_kind == tab.kind then
 			local there = if type(t.data) == "table" then t.data else {}
-				local same = if key ~= nil then there.key == key else t.title == tab.title or (address ~= nil and there.url == address)
+				local same = if key ~= nil then there.key == key else (plain(data) and plain(there)) or t.title == tab.title or (address ~= nil and there.url == address)
 			if same then
 				found = t.id
 			end
@@ -1096,6 +1105,26 @@ M.Panel = ui.component(function(props: Props): Node
 		items = "center",
 		window_drag = true,
 		strip,
+		-- (Zeron's own page has one in its title bar; the Workbench asks for it here.)
+		if M.maximise and shell_view
+			then ui.presence(function(): string
+				return if string.sub(key:get() or "", 1, 5) ~= "chat:" then "" elseif shell_view.expanded:get() then "collapse" else "expand"
+			end, function(which: string): Node
+				if which == "" then
+					return ui.div {}
+				end
+				return IconButton {
+					id = "panel-maximise",
+					icon = if which == "collapse" then "collapse-arrows" else "expand-arrows",
+					label = ui.t(if which == "collapse" then "panel.strip.restore" else "panel.strip.maximise"),
+					size = "sm",
+					tone = "quiet",
+					w = TabStrip.H,
+					h = TabStrip.H,
+					on_click = shell_view.toggle_expanded,
+				}
+			end)
+			else nil,
 		ui.show(function(): boolean
 			local splits = shell_split()
 			return splits ~= nil and #splits.members:get() >= 2 and string.sub(key:get() or "", 1, 5) == "chat:"

@@ -7,12 +7,18 @@ local levels = require("@app/screens/shell/levels")
 local route = require("@app/screens/shell/route")
 local splits = require("@app/screens/shell/split")
 local session_tabs = require("@app/screens/shell/session_tabs")
+local view = require("@app/screens/shell/view")
 local model = require("@ds/tab_model")
 
 return function(runs: { [string]: () -> ...unknown })
 	runs["shell.close"] = levels.close
 	runs["shell.reopen_tab"] = levels.reopen
 	runs["shell.new_tab"] = levels.new
+	-- (Closed, it opens at its largest.)
+	runs["shell.maximise_panel"] = function()
+		view.set_files(true)
+		view.toggle_expanded()
+	end
 	runs["shell.next_session"] = function()
 		levels.step(1)
 	end
