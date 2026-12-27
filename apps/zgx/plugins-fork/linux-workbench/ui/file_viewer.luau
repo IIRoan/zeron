@@ -50,6 +50,8 @@ export type Props = {
 	on_open_default: ((path: string) -> ())?,
 	openable: (() -> boolean)?,
 	more_menu: ((path: string, kind: "file" | "folder") -> { any })?,
+	-- After the file's name: what went wrong.
+	notice: Node?,
 	on_retry: ((path: string) -> ())?,
 	on_save: ((path: string, text: string) -> ())?,
 	on_discard: ((path: string) -> ())?,
@@ -1337,6 +1339,7 @@ local function component(props: Props): Node
 		border_sides = { 0, 0, 1, 0 },
 		border_color = "$border",
 		title(),
+		props.notice,
 		ui.row {
 			hook = if props.hooks then props.hooks.actions else nil,
 			shrink = 0,
@@ -1761,7 +1764,7 @@ local function component(props: Props): Node
 
 	local box: { [any]: any } = {}
 	for k, v in props do
-		if k ~= "find_open" and k ~= "doc" and k ~= "root" and k ~= "limit" and k ~= "readonly" and k ~= "blocks" and k ~= "block_view" and k ~= "head" and k ~= "lead" and k ~= "hooks" and k ~= "drafts" and k ~= "keeps" and k ~= "rendered" and k ~= "base_text" and k ~= "commands" and k ~= "places" and k ~= "openable" and k ~= "more_menu" and k ~= "wrap_default" and k ~= "autosave" and k ~= "code_size" and k ~= "picture" and k ~= "reveal_line" and k ~= "escape_hint" and string.sub(tostring(k), 1, 3) ~= "on_" and k ~= "children" then
+		if k ~= "find_open" and k ~= "doc" and k ~= "root" and k ~= "limit" and k ~= "readonly" and k ~= "blocks" and k ~= "block_view" and k ~= "head" and k ~= "lead" and k ~= "hooks" and k ~= "drafts" and k ~= "keeps" and k ~= "rendered" and k ~= "base_text" and k ~= "commands" and k ~= "places" and k ~= "openable" and k ~= "more_menu" and k ~= "notice" and k ~= "wrap_default" and k ~= "autosave" and k ~= "code_size" and k ~= "picture" and k ~= "reveal_line" and k ~= "escape_hint" and string.sub(tostring(k), 1, 3) ~= "on_" and k ~= "children" then
 			box[k] = v
 		end
 	end

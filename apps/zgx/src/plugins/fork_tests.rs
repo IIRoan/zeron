@@ -1802,6 +1802,50 @@ fn find_in_files_is_the_explorer_s_code_view() {
     assert_eq!(app.error(), None);
 }
 
+/// What goes wrong with a file is said from a bar beside the files, which
+/// stay where they are (plugins-fork/README.md, Problems; 3fe05fe90): from the
+/// directory's row, or from the file's own bar while the tree is hidden.
+#[test]
+fn an_explorer_problem_takes_no_room_from_the_files() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Explorer\"");
+    app.frames(240);
+    let slots: Vec<String> = app.host.states().iter().map(|(n, _)| n.clone()).filter(|n| n.contains("slot") && n.ends_with(".problem")).collect();
+    assert!(!slots.is_empty(), "no workspace says its problems");
+    let say = |app: &mut TestApp, problem: serde_json::Value| {
+        for slot in &slots {
+            app.host.set_state(slot, super::json_value(&problem)).unwrap();
+        }
+        app.frames(60);
+    };
+    let problem = json!({ "what": "files.workspace.not_saved", "name": "README.md", "why": "No space left on device" });
+    let (tree, pane) = (app.bounds("file-tree"), app.bounds("files-pane"));
+    say(&mut app, problem.clone());
+    assert_eq!(app.error(), None);
+    assert!(app.shown("files-problem"), "{}", app.tree());
+    assert_eq!((app.bounds("file-tree"), app.bounds("files-pane")), (tree, pane), "the problem moved the files");
+    say(&mut app, json!(null));
+    // A file with the pane to itself: the tree, and its row, are hidden.
+    app.click("#file-tree >> role:treeitem \"README.md\"");
+    app.frames(240);
+    assert!(!app.shown("file-tree"), "{}", app.tree());
+    let viewer = app.bounds("file-viewer-head");
+    say(&mut app, problem);
+    assert_eq!(app.bounds("file-viewer-head"), viewer, "the problem moved the file");
+    if app.find("role:button \"Dismiss\"").is_none() {
+        app.click("#file-problem");
+        app.frames(30);
+    }
+    assert!(shows(&mut app, "No space left on device"), "{}", app.tree());
+    app.click("role:button \"Dismiss\"");
+    app.frames(60);
+    assert!(app.find("file-problem").is_none(), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
 /// Replace all acts on what the search in the field found, never on an
 /// earlier one's matches while a new one runs or its pattern fails; a match
 /// skipped stays skipped as the same search answers again.

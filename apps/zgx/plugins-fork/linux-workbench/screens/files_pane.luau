@@ -46,6 +46,8 @@ export type Props = {
 	room: State<number>?,
 	commands: { [string]: () -> () }?,
 	over: State<boolean>?,
+	-- Told whether the tree shows.
+	out: State<boolean>?,
 	-- (The tree with no file beside it: it has the whole pane.)
 	alone: boolean?,
 	-- Opens a search's match beside it.
@@ -53,7 +55,7 @@ export type Props = {
 	[any]: any,
 }
 
-local OWN = { shown = true, tree = true, viewer = true, head = true, width = true, commands = true, room = true, over = true, alone = true, open_at = true, children = true }
+local OWN = { shown = true, tree = true, viewer = true, head = true, width = true, commands = true, room = true, over = true, out = true, alone = true, open_at = true, children = true }
 
 local SLIDE = { duration = 260, ease = "out(3)" }
 local INK = { duration = 160 }
@@ -158,7 +160,7 @@ local made = ui.component(function(props: Props): Node
 			dock_easing = anime.animate(dock_w, motion.params({ value = to, duration = SLIDE.duration, ease = SLIDE.ease }))
 		end
 	end)
-	local lit = ui.use_state(out())
+	local lit = props.out or ui.use_state(out())
 	local ink = ui.use_state(if out() then 1 else 0)
 	local fading: any = nil
 	ui.effect(function()

@@ -32,6 +32,7 @@ local prefs = require("@app/screens/settings/prefs")
 local api = require("@app/screens/files/api")
 local paths = require("@app/screens/files/paths")
 local Search = require("./files_search")
+local Notice = require("../ui/fork_notice")
 local fm = require("../ui/fork_motion")
 
 type Workspace = Workspace.Workspace
@@ -148,51 +149,49 @@ local DeleteQuestion = ui.component(function(props: { w: Workspace }): Node
 	}
 end)
 
-local function notice(w: Workspace): Node
-	local function title(): string
-		local p = w.problem:get()
-		if not p then
-			return ""
-		end
-		local args: { [string]: any } = { name = p.name or "" }
-		if p.what == "files.workspace.not_revealed" then
-			args.platform = ds.Locale.platform()
-		end
-		return ui.t(p.what, args):get()
-	end
-	local function body(): string
-		local p = w.problem:get()
-		if not p then
-			return ""
-		end
-		return if p.why_key then ui.t(p.why_key):get() else p.why or ""
-	end
+-- What went wrong, in a bar beside the files, never over them (../ui/
+-- fork_notice): in the directory's row, or by the file's name while the tree
+-- is hidden (`here`).
+local function notice(w: Workspace, id: string, align: "start" | "end", here: () -> boolean): Node
 	local function dismiss()
 		w.problem:set(nil)
 	end
-	return ui.div { hook = "files.notice", w_full = true, shrink = 0, ui.show(function(): boolean
-		return w.problem:get() ~= nil
-	end, function(): Node
-		return ds.Banner {
-			edge = true,
-			tone = "warning",
-			title = title,
-			body = body,
-			actions = if (w.problem:peek() or {} :: any).retry == true
-				then { {
-					label = ui.t("common.try_again") :: any,
-					on_click = function()
-						local retry = w.retry
-						w.problem:set(nil)
-						if retry then
-							retry()
-						end
-					end,
-				} }
-				else nil,
-			on_dismiss = dismiss,
-		}
-	end) }
+	return ui.div { hook = "files.notice", shrink = 0, Notice {
+		id = id,
+		align = align,
+		items = function(): { Notice.Item }
+			local p = w.problem:get()
+			if not p or not here() then
+				return {}
+			end
+			local args: { [string]: any } = { name = p.name or "" }
+			if p.what == "files.workspace.not_revealed" then
+				args.platform = ds.Locale.platform()
+			end
+			return { {
+				tone = "warning",
+				title = ui.t(p.what, args):get(),
+				body = if p.why_key then ui.t(p.why_key):get() else p.why or "",
+				action = if p.retry == true
+					then {
+						label = ui.t("common.try_again") :: any,
+						on_click = function()
+							local retry = w.retry
+							w.problem:set(nil)
+							if retry then
+								retry()
+							end
+						end,
+					}
+					else nil,
+				dismiss = dismiss,
+			} }
+		end,
+		-- (Saved by itself as you type: never opened over your typing.)
+		eager = function(): boolean
+			return not prefs.autosave:get()
+		end,
+	} }
 end
 
 local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): Node
@@ -365,6 +364,10 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			end,
 		}
 	end
+	local tree_out = ui.use_state(true)
+	local function tree_row_shows(): boolean
+		return tree_out:get() and Search.mode:get() ~= "code"
+	end
 	local root_row = ui.row {
 		id = "fork-files-directory",
 		w_full = true,
@@ -392,6 +395,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			text_size = "$font.size.sm",
 			color = "$text.tertiary",
 		},
+		notice(w, "files-problem", "start", tree_row_shows),
 		ui.menu(Menu.panel {
 			open = root_open,
 			anchor = root_menu,
@@ -408,6 +412,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		id = "files-pane",
 		hook = "files.pane",
 		shown = shown,
+		out = tree_out,
 		-- Narrow with a file open, the tree over it: kept by the view, so a
 		-- pane made again shows it as it was.
 		over = ui.state(`files_tree_over:{v.id}`, false),
@@ -476,6 +481,9 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			id = "file-viewer",
             find_open=find_open,
 			commands = commands,
+			notice = notice(w, "file-problem", "end", function(): boolean
+				return not tree_row_shows()
+			end),
 			base_text = function(path: string): string?
 				local d = v.doc:get()
 				return if d and d.path == path and d.status == "modified" then heads:get()[head_key(path)] else nil
@@ -644,7 +652,6 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		w_full = true,
 		h_full = true,
 		min_h = 0,
-		notice(w),
 		ui.presence(function(): string
 			local s = w.status:get()
 			return if s == "offline" or s == "failed" then s else "pane"
