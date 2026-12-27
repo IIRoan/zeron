@@ -320,8 +320,8 @@ fn windowed_diff(path: String, raw_old: Option<&str>, raw_new: &str) -> ToolDiff
     }
 }
 
-/// The change between two texts, its unchanged ends left off and at most 64 KB of each kept, which
-/// it then says.
+/// The change between two texts, whole up to 64 KB each. Of longer ones the unchanged ends are left
+/// off and at most 64 KB kept, which it then says.
 pub fn file_diff(path: String, old_text: Option<&str>, new_text: &str) -> Option<ToolDiff> {
     if old_text.unwrap_or("") == new_text {
         return None;

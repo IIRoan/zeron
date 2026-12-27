@@ -520,7 +520,7 @@ mod tests {
             call("p1", ToolCall::ApplyPatch { path: Some("/w/e.rs".into()) }),
         ]);
         let diff = read_diff(&journal, "chat-1", "e1", Some(&key_for("e1"))).unwrap();
-        assert_eq!((Some(&diff), diff.start_line), (made.as_ref(), Some(3)));
+        assert_eq!((Some(&diff), diff.start_line), (made.as_ref(), None), "a small file, whole");
         let diff = read_diff(&journal, "chat-1", "e2", None).unwrap();
         assert_eq!((diff.old_text.as_deref(), diff.new_text.as_str(), diff.start_line), (Some("before"), "after", Some(0)));
         let diff = read_diff(&journal, "chat-1", "w1", None).unwrap();
@@ -551,8 +551,8 @@ mod tests {
             call("w1", ToolCall::WriteFile { path: path.into(), content: Some("1\n2\n".into()) }),
         ]);
         let diff = read_diff(&journal, "chat-1", "e1", None).unwrap();
-        assert_eq!(diff.old_text.as_deref(), Some("3\n4\n5\nlet a = 1;\n7\n"));
-        assert_eq!((diff.new_text.as_str(), diff.start_line), ("3\n4\n5\nlet a = 2;\n7\n", Some(3)));
+        assert_eq!(diff.old_text.as_deref(), Some("1\n2\n3\n4\n5\nlet a = 1;\n7\n"));
+        assert_eq!((diff.new_text.as_str(), diff.start_line), ("1\n2\n3\n4\n5\nlet a = 2;\n7\n", None));
         std::fs::write(&file, "let a = 1;\nlet b = a = 1;\n").unwrap();
         let diff = read_diff(&journal, "chat-1", "e1", None).unwrap();
         assert_eq!(diff.new_text, "let a = 2;\nlet b = a = 2;\n", "everywhere it would be made");
