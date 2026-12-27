@@ -332,6 +332,15 @@ ui.command {
 		NEVER_OPEN:set(true)
 	end,
 }
+ui.command {
+	id = "told_open",
+	title = "What a chat runs as is known before its transcript is here",
+	run = function()
+		for _, m in META do
+			m.agent = "claude"
+		end
+	end,
+}
 local pending_history: { any }? = nil
 ui.command {
 	id = "history",

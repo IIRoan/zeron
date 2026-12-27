@@ -148,6 +148,8 @@ export type Props = {
 	on_cancel_dictation: (() -> ())?,
 	dictation: any?,
 	disabled: (boolean | () -> boolean)?,
+	-- What the chat runs as isn't known yet: its controls hold their shape and nothing is sent.
+	unknown: State<boolean>?,
 	mentions: any?,
 	narrow: (() -> boolean)?,
 	focus: State<number>?,
@@ -380,6 +382,9 @@ return ui.component(function(props: Props): Node
 	local function disabled(): boolean
 		return read(props.disabled) == true
 	end
+	local function unknown(): boolean
+		return props.unknown ~= nil and props.unknown:get()
+	end
 	local function access_blocked(): boolean
 		return props.access ~= nil
 			and props.access_auto ~= nil
@@ -458,6 +463,9 @@ return ui.component(function(props: Props): Node
 		return ui.now() < fresh_until
 	end
 	local function send()
+		if props.unknown and props.unknown:peek() then
+			return
+		end
 		if spoken and spoken.before_send() then
 			return
 		end
@@ -835,7 +843,9 @@ return ui.component(function(props: Props): Node
 			options = props.options,
 			harnesses = props.harnesses :: any,
 			models = props.models :: any,
-			loading = props.models_loading,
+			loading = function(): boolean
+				return unknown() or (props.models_loading ~= nil and props.models_loading())
+			end,
 			model_label = props.model_label,
 			default_model = props.default_model,
 			accounts = props.accounts,
@@ -871,6 +881,9 @@ return ui.component(function(props: Props): Node
 					end
 					else nil,
 				value = mode,
+				loading = if props.unknown then unknown else nil,
+				-- (Another chat's mode is there at once, it doesn't roll in.)
+				roll_in_panel = true,
 				items = function(): { Dropdown.Item }
 					local chosen = mode:get()
 					return ACCESS(offers_auto(), chosen)
@@ -946,7 +959,7 @@ return ui.component(function(props: Props): Node
 		return locale.s(if queues() then "ds.composer.queue_message" else "ds.composer.send_message")
 	end
 	local function send_off(): boolean
-		if disabled() or access_blocked() then
+		if disabled() or unknown() or access_blocked() then
 			return true
 		elseif question() then
 			return not can_answer()
@@ -1786,6 +1799,7 @@ return ui.component(function(props: Props): Node
 				left,
 				ui.row {
 					min_w = 0,
+					hidden = unknown,
 					if static
 						then ui.show(function(): boolean
 							return (fixed :: any)() ~= nil
