@@ -54,6 +54,13 @@ return function(zeron: any)
 		return if percent >= 95 then "critical" elseif percent >= 80 then "warning" else "normal"
 	end
 
+	function M.listed(names: { string }): string
+		if #names <= 2 then
+			return table.concat(names, " and ")
+		end
+		return `{table.concat(names, ", ", 1, #names - 1)} and {names[#names]}`
+	end
+
 	-- Its ports not all connected, as a notice says it (fork_notice).
 	function M.tunnel_problem(m: any): any?
 		local r = m.reply:get()
@@ -302,6 +309,19 @@ return function(zeron: any)
 		end
 		function m.release()
 			act("link", { link = "" })
+		end
+
+		-- Who and what a shutdown would cut off, asked in `chat` ("": in none).
+		function m.cut_off(chat: string?): string
+			local apps, l = m.overview().apps or {}, m.link(chat)
+			local out = {}
+			if l and l.working then
+				table.insert(out, `{if l.mine then "This chat" else l.title} is working in it now and loses what it is doing there.`)
+			end
+			if #apps > 0 then
+				table.insert(out, `{M.listed(apps)} will close. Save your work there first.`)
+			end
+			return if #out > 0 then table.concat(out, " ") else "Nothing is open in it."
 		end
 
 		-- The agent that uses it now.
