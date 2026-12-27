@@ -1914,6 +1914,15 @@ fn the_panel_widens_beside_the_tree_and_goes_back() {
         app.frames(120);
         assert!((app.bounds("#shell-files").width - own).abs() < 1., "round {round}: it added up, {own} → {}", app.bounds("#shell-files").width);
     }
+    // Back from settings it stands as it was left, not opened again: the
+    // composer slid out from over it.
+    let composer = app.bounds("#chat-composer").x;
+    assert!(app.host.run_command("shell.settings"));
+    app.frames(60);
+    assert!(app.find("shell-settings").is_some(), "{}", app.tree());
+    app.keys("Escape");
+    app.frames(2);
+    assert!((app.bounds("#chat-composer").x - composer).abs() < 1., "the composer is at {}, not {composer}", app.bounds("#chat-composer").x);
     assert_eq!(app.error(), None);
 }
 
