@@ -27,6 +27,8 @@ local function transcript_top(app: any, side: string): number
 	local _, y = box(app, `{SIDES[side]} >> #transcript`)
 	return y
 end
+-- The line over a side chat's transcript that says what it is, and its border.
+local LANE_BAR = 35 + 1
 
 local function last_bottom(app: any, side: string): number
 	local bottom = -1
@@ -61,7 +63,7 @@ test("the composer sits as far from the foot, the top inset is the same, the las
 	local _, page_y, _, page_h = box(app, "#parity-page")
 	local _, lane_y, _, lane_h = box(app, "#parity-lane")
 	same(page_y + page_h - composer_top(app, "page"), lane_y + lane_h - composer_top(app, "lane"), "the composer's distance from the foot")
-	same(transcript_top(app, "page") - page_y, transcript_top(app, "lane") - lane_y, "the transcript's top inset")
+	same(transcript_top(app, "page") - page_y, transcript_top(app, "lane") - lane_y - LANE_BAR, "the transcript's top inset")
 	same(composer_top(app, "page") - last_bottom(app, "page"), composer_top(app, "lane") - last_bottom(app, "lane"), "the last row's room above the composer")
 end)
 
@@ -80,7 +82,7 @@ test("a sent prompt glides to the same place, its working row as far above the c
 	local lane_prompt = top_of(app, "lane", "Tell me a long story")
 	expect(page_prompt ~= nil and lane_prompt ~= nil).to_be(true)
 	same((page_prompt :: number) - transcript_top(app, "page"), (lane_prompt :: number) - transcript_top(app, "lane"), "the sent prompt's place under the top")
-	same(composer_top(app, "page") - last_bottom(app, "page"), composer_top(app, "lane") - last_bottom(app, "lane"), "the working row's room above the composer")
+	same(composer_top(app, "page") - last_bottom(app, "page"), composer_top(app, "lane") - last_bottom(app, "lane") + LANE_BAR, "the working row's room above the composer")
 	expect(composer_top(app, "lane") - last_bottom(app, "lane") > 0).to_be(true)
 end)
 
