@@ -110,6 +110,8 @@ return ui.component(function(props: { head: number?, lead: number?, open: ((path
 			local el = field:peek()
 			if el then
 				el:focus()
+				-- (Typing replaces what it opened with.)
+				el:select_all()
 			end
 		end)
 	end)

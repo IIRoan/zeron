@@ -1829,13 +1829,28 @@ local function component(props: Props): Node
 			end
 			return if strong() then "$text.primary" else "$text.secondary"
 		end
-		local inner: Node
-		local where = if hits[id] and marking.mode ~= "path" then matched(n.lower, marking.q) else nil
-		if where and #where > 0 and applied:peek() ~= "" then
+		-- (Marked as the filter moves, a row already showing too: made again only as its marks change.)
+		local function marks(): { number }?
+			shape()
+			return if applied:get() ~= "" and hits[id] and marking.mode ~= "path" then matched(n.lower, marking.q) else nil
+		end
+		local inner = ui.presence(function(): string
+			return table.concat(marks() or {}, ",")
+		end, function(key: string): Node
+			if key == "" then
+				return ui.text {
+					n.name,
+					literal = true,
+					ref = text_ref,
+					shrink = 0,
+					text_size = "$font.size.md",
+					color = ink,
+				}
+			end
 			local spans: RichProps = {}
 			local mark: { [number]: boolean } = {}
-			for _, w in where do
-				mark[w] = true
+			for _, w in string.split(key, ",") do
+				mark[tonumber(w) :: number] = true
 			end
 			local run, run_on = "", false
 			local function flush()
@@ -1859,17 +1874,8 @@ local function component(props: Props): Node
 			spans.shrink = 0
 			spans.text_size = "$font.size.md"
 			spans.color = ink
-			inner = ui.rich(spans)
-		else
-			inner = ui.text {
-				n.name,
-				literal = true,
-				ref = text_ref,
-				shrink = 0,
-				text_size = "$font.size.md",
-				color = ink,
-			}
-		end
+			return ui.rich(spans)
+		end, { shrink = 0 })
 		return ui.row {
 			ref = clip_ref,
 			grow = 1,

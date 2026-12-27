@@ -1845,6 +1845,37 @@ fn replace_all_never_acts_on_an_earlier_search() {
     assert_eq!(app.error(), None);
 }
 
+/// The panel is up to 840 wide while the Explorer's tree shows, the page
+/// keeping 480, and is what it was without the tree: the tree's room is
+/// never kept as the person's width, however often it comes and goes.
+#[test]
+fn the_panel_widens_beside_the_tree_and_goes_back() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.ui.scene.borrow_mut().resize(1700., 900.);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Explorer\"");
+    app.frames(120);
+    let toggle = "#files-pane >> role:button \"Toggle file tree\"";
+    let wide = app.bounds("#shell-files").width;
+    let page = app.bounds("#fork-conversation-column").width;
+    assert!(wide <= 840.5 && page >= 479.5, "the panel is {wide}, the page {page}");
+    app.click(toggle);
+    app.frames(120);
+    let own = app.bounds("#shell-files").width;
+    assert!(own < wide - 40., "no wider beside the tree: {own} → {wide}");
+    for round in 0..3 {
+        app.click(toggle);
+        app.frames(120);
+        assert!((app.bounds("#shell-files").width - wide).abs() < 1., "round {round}: {}", app.bounds("#shell-files").width);
+        app.click(toggle);
+        app.frames(120);
+        assert!((app.bounds("#shell-files").width - own).abs() < 1., "round {round}: it added up, {own} → {}", app.bounds("#shell-files").width);
+    }
+    assert_eq!(app.error(), None);
+}
+
 /// The tools rail says which tool is in front, and the shell dock which
 /// terminal: one of its tabs selected, moved by click and by arrow, its
 /// height by its edge's keys.

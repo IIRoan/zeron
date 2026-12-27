@@ -249,7 +249,11 @@
         "body": "其中还没有内容。"
       },
       "lines": "{n, plural, other {# 行}}",
-      "toggle_fit": "连按两下以切换适合窗口"
+      "toggle_fit": "连按两下以切换适合窗口",
+      "compare": "比较",
+      "compare_title": "{name}：磁盘版本与你的版本",
+      "compare_body": "红色为磁盘上的行，绿色为你的行。",
+      "edits_kept": "你的编辑已保留。"
     },
     "dropdown": {
       "placeholder": "选择…",
@@ -2809,7 +2813,10 @@
         "delete": "删除…",
         "rename": "重命名…",
         "remove": "移除…",
-        "edit_project": "编辑项目…"
+        "edit_project": "编辑项目…",
+        "notify": "通知我",
+        "notify_done": "完成时",
+        "notify_needs": "需要我时"
       },
       "project": {
         "rename_title": "重命名项目",
@@ -2886,6 +2893,9 @@
         "rename_title": "重命名会话",
         "name": "名称",
         "name_placeholder": "会话名称"
+      },
+      "card": {
+        "allow": "允许"
       }
     },
     "boundary": {
@@ -3013,7 +3023,8 @@
       "commands": "命令",
       "run": "运行",
       "default_interface": "使用 Zeron v3",
-      "open_files": "打开的文件"
+      "open_files": "打开的文件",
+      "commit": "提交更改…"
     },
     "add_project": {
       "something_went_wrong": "出错了",
@@ -3871,7 +3882,9 @@
     "comment": {
       "placeholder": "添加评论",
       "submit": "评论",
-      "you": "你"
+      "you": "你",
+      "goes_with": "随下一条消息发送",
+      "line": "第 {n} 行 · 随下一条消息发送"
     },
     "unreachable": {
       "title": "无法连接到这些文件",

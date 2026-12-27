@@ -1190,6 +1190,19 @@ zeron.serve("selection_diff",function(args: any): any
 		return diff({cwd=cwd,a=a,b=b,path=args.path,old=args.old})
 	end)
 end,{safe=true})
+-- A file as last committed (nil: it isn't there, isn't text, or is too big),
+-- for the Explorer's bars beside changed lines.
+zeron.serve("head_text", function(args: any): any
+	local cwd = check_cwd(args.cwd)
+	assert(type(args.path) == "string" and args.path ~= "", "head_text needs a path")
+	local spec = "HEAD:./" .. args.path
+	local size = run(cwd, { "cat-file", "-s", spec })
+	if size.status ~= 0 or (tonumber(trim(size.stdout)) or math.huge) > 1024 * 1024 then
+		return {}
+	end
+	local blob = run(cwd, { "cat-file", "blob", spec })
+	return { text = if blob.status == 0 and not string.find(blob.stdout, "\0", 1, true) then blob.stdout else nil }
+end, { safe = true })
 zeron.serve("history", history, { safe = true })
 zeron.serve("branches", branches, { safe = true })
 zeron.serve("commit_info", commit_of, { safe = true })

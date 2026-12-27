@@ -42,3 +42,17 @@ test("another file keeps the header, its shared folders in place", function()
 	expect(node(app, "#stack", "text", "Added")).to_be_nil()
 	expect(app:has('#path >> "zeron/src/ds/parts/card.luau"')).to_be(true)
 end)
+
+test("a drawing is its own size, from its width and height or its viewBox, and drawn whole", function()
+	local app = mount("viewer_fixture.luau")
+	app:resize(700, 700)
+	local function said(svg: string): string
+		app:set_state("test_viewer_doc", { path = "logo.svg", state = "ready", text = svg })
+		settle(app)
+		return app:tree("#line")
+	end
+	expect(said('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 320"><rect width="9" height="9"/></svg>')).to_contain("640 × 320")
+	expect(said('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="600px"><rect width="1200" height="600"/></svg>')).to_contain("1200 × 600")
+	expect(said('<svg xmlns="http://www.w3.org/2000/svg" width="100" viewBox="0 0 40 20"></svg>')).to_contain("100 × 50")
+	expect(said('<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 48 24"></svg>')).to_contain("48 × 24")
+end)

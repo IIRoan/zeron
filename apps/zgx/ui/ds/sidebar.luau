@@ -124,6 +124,8 @@ export type Props = {
 	on_unarchive: ((id: string) -> ())?,
 	renaming_session: State<string?>?,
 	on_rename: ((id: string, title: string) -> ())?,
+	-- True while the pointer is on that card, which stays then.
+	card_over: State<boolean>?,
 	on_card: ((card: { id: string, x: number, y: number, w: number, h: number }?) -> ())?,
 	narrowed: (() -> boolean)?,
 	notice: Node?,
@@ -1105,6 +1107,9 @@ return ui.component(function(props: Props): Node
 		local waiting: string? = nil
 		local cancel: (() -> ())? = nil
 		local gone_at = -math.huge
+		-- The row under the pointer, and the way from it to its card.
+		local under: string? = nil
+		local BRIDGE = 220
 		local function hide(cold: boolean?)
 			if cancel then
 				cancel()
@@ -1121,7 +1126,23 @@ return ui.component(function(props: Props): Node
 				gone_at = -math.huge
 			end
 		end
+		local function let_go(id: string)
+			ui.after(BRIDGE, function()
+				if shown == id and under ~= id and not (props.card_over and props.card_over:peek()) then
+					hide()
+				end
+			end)
+		end
+		if props.card_over then
+			local over = props.card_over
+			ui.effect(function()
+				if not over:get() and shown then
+					let_go(shown)
+				end
+			end)
+		end
 		local function rest(id: string, el: Ref)
+			under = id
 			if not props.on_card or shown == id or waiting == id then
 				return
 			end
@@ -1148,8 +1169,13 @@ return ui.component(function(props: Props): Node
 			end
 		end
 		local function leave(id: string)
+			if under == id then
+				under = nil
+			end
 			if waiting == id then
 				hide()
+			elseif shown == id and props.card_over then
+				let_go(id)
 			elseif shown == id then
 				hide()
 			end
