@@ -152,7 +152,8 @@ local function Composer(): Node
 		end)
 		-- (Whatever it says by then is so.)
 		ui.after(5000, function()
-			if made_with:peek() == now then
+			local held = made_with:peek()
+			if held and held.id == id then
 				made_with:set(nil)
 			end
 		end)
@@ -170,10 +171,17 @@ local function Composer(): Node
 	if was:peek() == "?" then
 		forget_base()
 	end
+	local left = session_id:peek()
 	ui.effect(function()
 		local id = session_id:get()
 		local s = open() or (if unknown:get() then told() else nil)
 		local made = made_with:get()
+		-- (Left, it is a chat like any other: what was picked in it since is so.)
+		if made and left == made.id and id ~= made.id then
+			made = nil
+			made_with:set(nil)
+		end
+		left = id
 		if s and made and made.id == id and (s.access ~= made.access or (s.plan == true) ~= made.plan) then
 			return
 		end

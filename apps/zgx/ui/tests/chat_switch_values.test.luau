@@ -122,3 +122,40 @@ test("a chat just made keeps what it was sent with, though the host says it a mo
 	expect(app:state("calls")).never.to_contain("configure:")
 	expect(app:error()).to_be(nil)
 end)
+
+for how, change in {
+	access = function(app: any)
+		app:click('role:button "Access"')
+		app:frames(20)
+		app:click('role:option "Supervised"')
+	end,
+	plan = function(app: any)
+		app:command("made_plans")
+	end,
+} do
+	for _, wait in { 200, 5500 } do
+		test(`a chat just made whose {how} is changed is known when it is come back to, {wait} ms on`, function()
+			local app = mount("chat_fixture.luau")
+			app:resize(900, 700)
+			app:command("go_new")
+			app:frames(30)
+			app:type('role:textbox "Message"', "Go")
+			app:key("Enter")
+			app:frames(20)
+			change(app)
+			app:frames(20)
+			app:wait("#never-shown", { timeout_ms = wait })
+			open(app, "s1")
+			rest(app)
+			app:command("go_made")
+			app:frames(1)
+			rest(app)
+			expect(chip(app, "Access")).to_contain(if how == "access" then "Supervised" else "Full access")
+			app:type('role:textbox "Message"', "Then this")
+			app:key("Enter")
+			app:frames(10)
+			expect(app:state("calls")).to_contain("Then this")
+			expect(app:error()).to_be(nil)
+		end)
+	end
+end

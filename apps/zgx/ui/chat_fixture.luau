@@ -468,6 +468,13 @@ end
 stub.warm_taken = function(id: string)
 	note(`warm_taken:{id}`)
 end
+local made_here: string? = nil
+ui.command { id = "go_made", title = "Open the chat made here", run = function()
+	route.open_session(made_here :: string)
+end }
+ui.command { id = "made_plans", title = "The chat made here plans from now on", run = function()
+	store.configure(made_here :: string, { plan = true })
+end }
 local CONFIG_LATE = ui.state("fixture_config_late", false)
 ui.command { id = "config_late", title = "A new chat is heard of before what it was sent with", run = function()
 	CONFIG_LATE:set(true)
@@ -516,6 +523,7 @@ stub.send = function(req: any)
 		end)
 	end
 	if req.fresh then
+		made_here = req.session
 		local m = META[req.session]
 		local on_cloud = m ~= nil and type(m.device) == "string" and string.sub(m.device, 1, 6) == "cloud-"
 		TRANSCRIPTS[req.session] = {
@@ -1087,6 +1095,10 @@ ui.command { id = "thought_alone", title = "It thinks first", run = function()
 end }
 ui.command { id = "thought_then_step", title = "Then it reads", run = function()
 	live_steps { THOUGHT, { id = "lr", kind = "read", verb = "Read", target = "app.rs", open = true } }
+end }
+ui.command { id = "changed_reply", title = "A turn that changed files ends", run = function()
+	store.messages:push { id = "cu", role = "user", text = "Do it", copy = "Do it" }
+	store.messages:push { id = "ca", role = "assistant", text = "Done", copy = "Done", changed = { files = 1, added = 2, removed = 1 }, blocks = { { id = "cp", kind = "text", text = "Done" } } }
 end }
 ui.command { id = "stopped_reply", title = "The person stopped it", run = function()
 	store.messages:push { id = "su", role = "user", text = "Do it", copy = "Do it" }
