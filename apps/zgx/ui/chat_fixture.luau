@@ -1015,6 +1015,22 @@ ui.command {
 	end,
 }
 
+local LONG_COMMAND = `cd build && {string.rep("make check && ", 20)}rm -rf ~/work`
+for id, asked in {
+	ask_long_command = { request = "r1", command = LONG_COMMAND },
+	ask_two_lines = { request = "r1", command = "make check\nrm -rf ~/work" },
+	ask_flagged = { request = "r1", command = "git push", detail = "Auto review flagged this: it force-pushes" },
+	ask_next = { request = "r2", command = "rm -rf ~/work" },
+} do
+	ui.command { id = id, title = `The agent asks ({id})`, run = function()
+		if opened then
+			publish(opened, { ask = { request = asked.request, kind = "approval", approval = { title = "Run this command?", command = asked.command, detail = asked.detail } } })
+		end
+	end }
+end
+ui.command { id = "send_with_mod_enter", title = "Messages are sent with a modifier and Enter", run = function()
+	require("@app/screens/settings/prefs").send_with:set("mod_enter")
+end }
 -- (The same file edited in two worktrees: the same words, by requests of the same name.)
 ui.command {
 	id = "ask_same_edit",

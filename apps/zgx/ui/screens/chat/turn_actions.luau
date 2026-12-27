@@ -2,6 +2,7 @@
 -- window's, a side chat's, a split pane's.
 
 local T = require("@ds/transcript")
+local Ask = require("@ds/composer_ask")
 local locale = require("@ds/locale")
 local sessions = require("@account/sessions")
 local lanes = require("@app/screens/chat/lanes")
@@ -134,7 +135,7 @@ function M.bind(b: Bind): any
 				end
 				local plan = ask.approval.plan ~= nil
 				return {
-					{ keys = "enter", label = locale.s(if plan then "ds.composer_ask.approve" else "ds.composer.allow") },
+					{ keys = Ask.enter_key(), label = locale.s(if plan then "ds.composer_ask.approve" else "ds.composer.allow") },
 					{ keys = "escape", label = locale.s(if plan then "ds.composer_ask.keep_planning" else "ds.composer.deny") },
 				}
 			elseif ask then

@@ -136,6 +136,8 @@ export type Props = {
 	-- (With the approval drawn: that one is answered.)
 	on_approve: ((scope: "once" | "always", drawn: any?) -> ())?,
 	on_deny: ((drawn: any?) -> ())?,
+	-- Brings the transcript's end into sight, where the card of what is asked stands.
+	on_show_ask: (() -> ())?,
 	on_instead: ((text: string) -> ...boolean?)?,
 	can_always: (boolean | () -> boolean)?,
 
@@ -506,11 +508,14 @@ return ui.component(function(props: Props): Node
 		local _ = approval(), value:get()
 		busy_typing()
 	end)
+	local gate: { may: (() -> boolean)? } = {}
 	local function approve_by_key(): boolean
 		if has_text() or has_cargo() or editing_at() or not props.on_approve or just_asked() or ui.now() < quiet_from then
 			return false
 		end
-		props.on_approve("once", approval())
+		if gate.may == nil or gate.may() then
+			props.on_approve("once", approval())
+		end
 		return true
 	end
 
@@ -1266,6 +1271,8 @@ return ui.component(function(props: Props): Node
 				on_answer = answer,
 				on_back = props.on_back,
 				on_close = props.on_close_question,
+				gate = gate,
+				on_show = props.on_show_ask,
 				on_approve = function(scope: "once" | "always")
 					if props.on_approve then
 						props.on_approve(scope, drawn)

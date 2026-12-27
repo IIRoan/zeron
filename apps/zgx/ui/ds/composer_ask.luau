@@ -68,6 +68,8 @@ export type View = {
 	on_access: ((mode: string) -> ())?,
 	keys: (() -> boolean)?,
 	allows: (() -> boolean)?,
+	-- Where Esc says no: also with the keys in the transcript.
+	escapes: (() -> boolean)?,
 }
 
 export type StripProps = {
@@ -80,6 +82,10 @@ export type StripProps = {
 	on_close: (() -> ())?,
 	on_approve: ((scope: "once" | "always") -> ())?,
 	on_deny: (() -> ())?,
+	-- Given the question whether a yes may be said here: all that is asked can be read, in the
+	-- strip or in its card. A press that may not brings the card into sight.
+	gate: { may: (() -> boolean)? }?,
+	on_show: (() -> ())?,
 	-- Whether the box has the keys: for Enter and Esc, and for a yes from Enter.
 	keys: (() -> boolean)?,
 	allows: (() -> boolean)?,
@@ -90,13 +96,59 @@ function M.whose(a: any): string
 	return `{a.chat or ""}:{a.request or ""}`
 end
 
+-- Whether a line of text says all there is: no line break folded into a space, nothing that hides
+-- or turns round what stands beside it.
+function M.plain(text: string): boolean
+	if string.find(text, "%c") then
+		return false
+	end
+	for _, c in utf8.codes(text) do
+		if (c >= 0x200B and c <= 0x200F) or (c >= 0x2028 and c <= 0x202E) or (c >= 0x2060 and c <= 0x206F) or c == 0x061C or c == 0xFEFF then
+			return false
+		end
+	end
+	return true
+end
+
+-- The cards in sight, by their ask: the row of answers, right under what is asked.
+local cards: { [string]: { on: boolean, el: Element } } = {}
+
+-- Whether what is asked can be read in its card, above `below` (the box floats over the transcript's end).
+function M.card_in_sight(a: any, below: Element?): boolean
+	local c = cards[M.whose(a)]
+	if not c or not c.on or not c.el.y or not c.el.height or not below or not below.y then
+		return false
+	end
+	return c.el.y + c.el.height <= below.y + 1
+end
+
+-- Brings an ask's card into sight: the end of the transcript, and the card itself if it stands higher.
+function M.show_card(a: any, latest: (() -> ())?, below: Element?)
+	if latest then
+		latest()
+	end
+	ui.after(60, function()
+		local c = cards[M.whose(a)]
+		if c and not M.card_in_sight(a, below) then
+			c.el:scroll_into_view { block = "center" }
+		end
+	end)
+end
+
 function M.title(a: Approval): string
 	return if a.plan then locale.s("ds.composer_ask.plan_ready") else a.title
 end
 
+-- How a message is sent, which is also how a yes is said: "enter", or "mod_enter" where Enter breaks the line.
+M.sends_with = nil :: State<string>?
+function M.enter_key(): string
+	return if M.sends_with and M.sends_with:peek() == "mod_enter" then "cmd+enter" else "enter"
+end
+
 -- A key, said only while pressing it would do that. (A press on the button that holds it mustn't take the keys from the box:
 -- the cap would go, and the button move from under the pointer before the click lands.)
-local function cap(keys: string, works: (() -> boolean)?, tone: any): Node
+local function cap(named: string, works: (() -> boolean)?, tone: any): Node
+	local keys = if named == "enter" then M.enter_key() else named
 	return if works then ui.show(works, Kbd { keys = keys, tone = tone }) else Kbd { keys = keys, tone = tone }
 end
 
@@ -127,7 +179,7 @@ function M.KeyButton(props: { keys: string, works: (() -> boolean)?, label: any,
 end
 
 local function dot(size: number): Node
-	return ui.div { w = size, h = size, shrink = 0, rounded = "$radius.full", bg = "$warning", aria_hidden = true }
+	return ui.div { w = size, h = size, shrink = 0, rounded = "$radius.full", bg = "$zeron.status.approval", aria_hidden = true }
 end
 
 local function last_page(q: Question): boolean
@@ -135,7 +187,9 @@ local function last_page(q: Question): boolean
 end
 
 function M.Strip(props: StripProps): Node
+	local strip = ui.ref()
 	local row: { [any]: any } = {
+		ref = strip,
 		w_full = true,
 		mb = "$space.1",
 		h = "$zeron.size.row",
@@ -206,12 +260,29 @@ function M.Strip(props: StripProps): Node
 	elseif a then
 		say(M.title(a))
 		local name, folder = ask_file(a)
+		local fits: { now: (() -> boolean)? } = {}
+		local whole = a.plan == nil and (a.command == nil or a.detail == nil) and M.plain(a.command or a.detail or "")
+		local settles = 0
+		local function may(): boolean
+			if ui.now() < settles then
+				return false
+			elseif (whole and fits.now and fits.now()) or M.card_in_sight(a, strip:peek()) then
+				return true
+			end
+			settles = ui.now() + M.ENTER_SETTLES
+			M.show_card(a, props.on_show, strip:peek())
+			return false
+		end
+		if props.gate then
+			props.gate.may = may
+		end
 		if name then
 			table.insert(row, ui.text { name, literal = true, truncate = true, min_w = 0, shrink = 1, font = "$font.mono", text_size = "$font.size.sm", color = "$text.primary" })
 		end
 		table.insert(row, FadeText {
 			if name then folder or "" else (string.gsub(a.command or a.detail or "", "%s+", " ")),
 			literal = true,
+			fits = fits,
 			grow = 1,
 			basis = 0,
 			font = if a.command or name then "$font.mono" else nil,
@@ -223,7 +294,7 @@ function M.Strip(props: StripProps): Node
 			works = props.allows,
 			label = locale.t(if a.plan then "ds.composer_ask.approve" else "ds.composer.allow"),
 			on_click = function()
-				if props.on_approve then
+				if props.on_approve and may() then
 					props.on_approve("once")
 				end
 			end,
@@ -251,7 +322,7 @@ local function needs_you(): Node
 		items = "center",
 		rounded = "$radius.sm",
 		bg = "$zeron.ask.wash",
-		color = "$warning",
+		color = "$zeron.status.approval",
 		text_size = "$font.size.sm",
 		weight = "$font.weight.medium",
 		dot(6),
@@ -266,7 +337,7 @@ local function head(icon: Icon.Name, title: string, ...: Node?): Node
 		px = "$space.2",
 		gap = "$space.2",
 		items = "center",
-		ui.div { shrink = 0, color = "$warning", Icon { name = icon, size = 16 } },
+		ui.div { shrink = 0, color = "$zeron.status.approval", Icon { name = icon, size = 16 } },
 		ui.text {
 			title,
 			literal = true,
@@ -478,7 +549,8 @@ local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Nod
 			}, DIFF_TALL)
 		end))
 	end
-	table.insert(out, actions(
+	local key = if asked then M.whose(asked) else ""
+	local row: any = actions(
 		Button {
 			ui.text { locale.t(if a.plan then "ds.composer_ask.approve_plan" else "ds.composer.allow") },
 			cap("enter", view.allows, "inherit"),
@@ -490,7 +562,7 @@ local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Nod
 		},
 		Button {
 			ui.text { locale.t(if a.plan then "ds.composer_ask.keep_planning" else "ds.composer.deny") },
-			cap("escape", view.allows, "inherit"),
+			cap("escape", view.escapes or view.allows, "inherit"),
 			label = locale.t(if a.plan then "ds.composer_ask.keep_planning" else "ds.composer.deny"),
 			tone = "secondary",
 			focus_on_press = false,
@@ -517,7 +589,21 @@ local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Nod
 				AccessAfter { view = view },
 			}
 			else nil
-	))
+	)
+	local mine: { on: boolean, el: Element }? = nil
+	table.insert(out, ui.div {
+		w_full = true,
+		on_visible = function(on: boolean, el: Element)
+			mine = { on = on, el = el }
+			cards[key] = mine :: any
+		end,
+		row,
+	})
+	ui.on_cleanup(function()
+		if cards[key] == mine then
+			cards[key] = nil :: any
+		end
+	end)
 	table.insert(out, hint(if a.plan then "ds.composer_ask.instead_plan" else "ds.composer_ask.instead"))
 	return out
 end

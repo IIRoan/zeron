@@ -171,6 +171,10 @@ local function Session(id: Id?): Node
 		asked = ui.shared("chat.asked_by", nil :: any),
 		has_keys = shared.box_keys,
 	}, shared.text)
+	local has_keys = ui.state("chat_session_has_keys", false)
+	ask.escapes = function(): boolean
+		return ask.allows() or (has_keys:get() and not ask.typed())
+	end
 	local turn = TurnActions.bind { id = which, session = open_session, messages = store.messages, home = which, allows = ask.allows }
 	local zone = shared.drop_zone("session")
 	return ui.column {
@@ -186,6 +190,12 @@ local function Session(id: Id?): Node
 		w_full = true,
 		h_full = true,
 		min_h = 0,
+		on_focus = function()
+			has_keys:set(true)
+		end,
+		on_blur = function()
+			has_keys:set(false)
+		end,
 		on_key = function(e): boolean
 			local plain = not e.shift and not e.cmd and not e.alt and not e.ctrl
 			if not plain or (e.key ~= "Enter" and e.key ~= "Escape") then

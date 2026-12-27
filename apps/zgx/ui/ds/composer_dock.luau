@@ -11,6 +11,7 @@ local cargo = require("@self/composer_cargo")
 local locale = require("@self/locale")
 local Grid = require("@self/grid")
 local SelectionMenu = require("@self/selection_menu")
+local ENTER_SETTLES = require("@self/composer_ask").ENTER_SETTLES
 
 local M = {}
 
@@ -738,6 +739,15 @@ end
 
 local ASK_HOLD = 4000
 local function ask_card(t: Task, asked: () -> Ask?, props: Props): Node
+	-- (Another ask in its place isn't what a press already on its way was for.)
+	local request = ui.computed(function(): string?
+		local a: any = asked()
+		return if a then a.id else nil
+	end)
+	local quiet_from = 0
+	ui.effect(function()
+		quiet_from = if request:get() then ui.now() + ENTER_SETTLES else 0
+	end)
 	local held = ui.use_state(nil :: string?)
 	local letting_go: (() -> ())? = nil
 	ui.on_cleanup(function()
@@ -746,7 +756,7 @@ local function ask_card(t: Task, asked: () -> Ask?, props: Props): Node
 		end
 	end)
 	local function pick(id: string)
-		if not props.on_answer_task or held:peek() then
+		if not props.on_answer_task or held:peek() or (id ~= "open" and ui.now() < quiet_from) then
 			return
 		end
 		if id ~= "open" then

@@ -1540,6 +1540,7 @@ local function Composer(): Node
 			approval = asks.approval,
 			on_approve = asks.on_approve,
 			on_deny = asks.on_deny,
+			on_show_ask = T.latest,
 			on_instead = function(text: string): boolean?
 				-- A queued edit saved, or a command of Zeron's, says nothing to the agent.
 				if editing:peek() or completions.command_of(shared.text:peek()) then

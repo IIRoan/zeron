@@ -7,7 +7,9 @@ local T = require("@ds/transcript")
 local Draft = require("@ds/draft_text")
 
 local Ask = require("@ds/composer_ask")
+local prefs = require("@app/screens/settings/prefs")
 local ENTER_SETTLES = Ask.ENTER_SETTLES
+Ask.sends_with = prefs.send_with
 local PASSES = 10000
 
 local M = {}
@@ -165,6 +167,18 @@ function M.bind(b: Bind): { [string]: any }
 			return if s and s[key] then s[key] else {}
 		end)
 	end
+	-- An ask that takes another's place, or comes under the pointer, isn't what a press already on its way was for.
+	local request = ui.computed(function(): string?
+		local a = ask:get()
+		return if a then Ask.whose(a) else nil
+	end)
+	local quiet_from = 0
+	ui.effect(function()
+		quiet_from = if request:get() then ui.now() + ENTER_SETTLES else 0
+	end)
+	local function settled(): boolean
+		return ui.now() >= quiet_from
+	end
 	local queue = list("queue")
 	-- (`drawn`: the ask on screen; without one, the open chat's.)
 	local function on_ask(f: (id: string, request: string) -> ()): (drawn: any?) -> ()
@@ -266,11 +280,18 @@ function M.bind(b: Bind): { [string]: any }
 			end, function() end)
 		end),
 		on_approve = function(scope: string, drawn: any?)
-			on_ask(function(id: string, request: string)
-				store.approve(id, request, scope)
-			end)(drawn)
+			if settled() then
+				on_ask(function(id: string, request: string)
+					store.approve(id, request, scope)
+				end)(drawn)
+			end
 		end,
-		on_deny = on_ask(store.deny),
+		on_deny = function(drawn: any?)
+			if settled() then
+				on_ask(store.deny)(drawn)
+			end
+		end,
+		settled = settled,
 		queue = queue,
 		on_queue_send = function(item: string)
 			local id = b.id()
@@ -306,15 +327,6 @@ end
 -- draft too (`typed`).
 function M.view(b: Bind, typed: State<string>): any
 	local asks = M.bind(b)
-	-- An Esc already on its way when the ask came was meant for something else.
-	local request = ui.computed(function(): string?
-		local a = asks.ask:get()
-		return if a then Ask.whose(a) else nil
-	end)
-	local quiet_from = 0
-	ui.effect(function()
-		quiet_from = if request:get() then ui.now() + ENTER_SETTLES else 0
-	end)
 	return {
 		ask = function(): any
 			return asks.ask:get()
@@ -325,9 +337,7 @@ function M.view(b: Bind, typed: State<string>): any
 		allows = function(): boolean
 			return b.has_keys ~= nil and b.has_keys:get() and not Draft.has_text(typed)
 		end,
-		settled = function(): boolean
-			return ui.now() >= quiet_from
-		end,
+		settled = asks.settled,
 		chosen = asks.chosen,
 		typed = function(): boolean
 			return Draft.has_text(typed)

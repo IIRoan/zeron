@@ -906,6 +906,9 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		approval = asks.approval,
 		on_approve = asks.on_approve,
 		on_deny = asks.on_deny,
+		on_show_ask = function()
+			T.latest(name)
+		end,
 		on_instead = function(text: string): boolean?
 			if own_words() then
 				return send(text)
