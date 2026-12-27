@@ -1007,6 +1007,17 @@ ui.command {
 	end,
 }
 
+-- (The same file edited in two worktrees: the same words, by requests of the same name.)
+ui.command {
+	id = "ask_same_edit",
+	title = "The agent asks to edit a file of this chat's own checkout",
+	run = function()
+		if opened then
+			publish(opened, { ask = { request = "r1", kind = "approval", approval = { title = "Edit limits.ts?", detail = `~/worktrees/{opened}/limits.ts` } } })
+		end
+	end,
+}
+
 ui.command {
 	id = "ask_question_next",
 	title = "The same ask's second question",

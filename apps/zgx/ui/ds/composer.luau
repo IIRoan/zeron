@@ -135,8 +135,9 @@ export type Props = {
 	on_back: (() -> ())?,
 	on_close_question: (() -> ())?,
 	approval: State<ask.Approval?>?,
-	on_approve: ((scope: "once" | "always") -> ())?,
-	on_deny: (() -> ())?,
+	-- (With the approval drawn: that one is answered.)
+	on_approve: ((scope: "once" | "always", drawn: any?) -> ())?,
+	on_deny: ((drawn: any?) -> ())?,
 	on_instead: ((text: string) -> ...boolean?)?,
 	can_always: (boolean | () -> boolean)?,
 
@@ -438,7 +439,7 @@ return ui.component(function(props: Props): Node
 	-- What is asked, by its request: a page turned isn't another ask.
 	local asked = ui.computed(function(): string?
 		local a: any = question() or approval()
-		return if a then a.request or "" else nil
+		return if a then ask.whose(a) else nil
 	end)
 	-- A key already on its way when the ask came was meant for something else: a message to queue,
 	-- a run to stop. It isn't an answer.
@@ -509,7 +510,7 @@ return ui.component(function(props: Props): Node
 		if has_text() or has_cargo() or editing_at() or not props.on_approve or just_asked() or ui.now() < quiet_from then
 			return false
 		end
-		props.on_approve("once")
+		props.on_approve("once", approval())
 		return true
 	end
 
@@ -1298,11 +1299,13 @@ return ui.component(function(props: Props): Node
 		ui.presence(function(): string?
 			local q = question()
 			if q then
-				return `question:{q.text}:{q.page or 1}`
+				return `question:{ask.whose(q)}:{q.text}:{q.page or 1}`
 			end
 			local a = approval()
-			return if a then `approval:{a.title}:{a.command or ""}` else nil
+			return if a then `approval:{ask.whose(a)}:{a.title}:{a.command or a.detail or ""}` else nil
 		end, function(_key: string): Node
+			-- (Its buttons answer the ask it says, not the one open when they're pressed.)
+			local drawn = approval()
 			return ask.Strip {
 				keys = function(): boolean
 					return focused:get()
@@ -1311,14 +1314,22 @@ return ui.component(function(props: Props): Node
 					return focused:get() and not has_text()
 				end,
 				question = question(),
-				approval = approval(),
+				approval = drawn,
 				picked = picked,
 				can_answer = can_answer,
 				on_answer = answer,
 				on_back = props.on_back,
 				on_close = props.on_close_question,
-				on_approve = props.on_approve,
-				on_deny = props.on_deny,
+				on_approve = function(scope: "once" | "always")
+					if props.on_approve then
+						props.on_approve(scope, drawn)
+					end
+				end,
+				on_deny = function()
+					if props.on_deny then
+						props.on_deny(drawn)
+					end
+				end,
 			}
 		end, {
 			w_full = true,
@@ -1634,7 +1645,7 @@ return ui.component(function(props: Props): Node
 						end
 						if approval() and not has_text() and props.on_deny then
 							if not just_asked() then
-								props.on_deny()
+								props.on_deny(approval())
 							end
 							return true
 						end

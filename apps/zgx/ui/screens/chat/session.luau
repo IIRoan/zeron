@@ -204,7 +204,7 @@ local function Session(id: Id?): Node
 			-- (A draft begun means Esc is the composer's.)
 			if a and a.approval and not ask.typed() then
 				if ask.settled() then
-					ask.on_deny()
+					ask.on_deny(a)
 				end
 				return true
 			end

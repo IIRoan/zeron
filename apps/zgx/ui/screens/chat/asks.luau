@@ -6,7 +6,8 @@ local ComposerAtoms = require("@ds/composer_atoms")
 local T = require("@ds/transcript")
 local Draft = require("@ds/draft_text")
 
-local ENTER_SETTLES = require("@ds/composer_ask").ENTER_SETTLES
+local Ask = require("@ds/composer_ask")
+local ENTER_SETTLES = Ask.ENTER_SETTLES
 local PASSES = 10000
 
 local M = {}
@@ -114,14 +115,20 @@ export type Bind = {
 }
 
 function M.bind(b: Bind): { [string]: any }
+	-- What's asked, with whose request it is: what is drawn keeps both, and its
+	-- buttons answer that one, whichever chat is open by the time they're pressed.
 	local ask = ui.computed(function(): store.Ask?
 		local s = b.session()
-		return if s then s.ask else nil
+		if not s or not s.ask then
+			return nil
+		end
+		local out: any = table.clone(s.ask)
+		out.chat = s.id or b.id()
+		return out
 	end)
-	-- What it says, with whose request it is.
 	local function of(a: any, what: any): any
 		local out = table.clone(what)
-		out.request = a.request
+		out.request, out.chat = a.request, a.chat
 		return out
 	end
 	local question = ui.computed(function(): any
@@ -154,11 +161,12 @@ function M.bind(b: Bind): { [string]: any }
 		end)
 	end
 	local queue = list("queue")
-	local function on_ask(f: (id: string, request: string) -> ())
-		return function()
-			local id, a = b.id(), ask:peek()
-			if id and a then
-				f(id, a.request)
+	-- (`drawn`: the ask on screen; without one, the open chat's.)
+	local function on_ask(f: (id: string, request: string) -> ()): (drawn: any?) -> ()
+		return function(drawn: any?)
+			local a: any = if type(drawn) == "table" and drawn.request then drawn else ask:peek()
+			if a and a.chat then
+				f(a.chat, a.request)
 			end
 		end
 	end
@@ -187,8 +195,8 @@ function M.bind(b: Bind): { [string]: any }
 		end
 	end)
 	local function submit(text: string): boolean
-		local id, a = b.id(), ask:peek()
-		if not id or not a or not a.question then
+		local a: any = ask:peek()
+		if not a or not a.chat or not a.question then
 			return false
 		end
 		local values: { string } = {}
@@ -200,7 +208,7 @@ function M.bind(b: Bind): { [string]: any }
 		if #values == 0 and not string.find(text, "%S") then
 			return false
 		end
-		store.answer(id, a.request, { values = values, text = text })
+		store.answer(a.chat, a.request, { values = values, text = text })
 		return true
 	end
 	return {
@@ -234,11 +242,10 @@ function M.bind(b: Bind): { [string]: any }
 			end
 			b.chosen:set(now)
 		end,
-		on_answer = function(answer: any)
-			local id, a = b.id(), ask:peek()
-			if id and a then
-				store.answer(id, a.request, answer)
-			end
+		on_answer = function(answer: any, drawn: any?)
+			on_ask(function(id: string, request: string)
+				store.answer(id, request, answer)
+			end)(drawn)
 		end,
 		on_close_question = on_ask(store.deny),
 		on_back = on_ask(function(id: string, request: string)
@@ -253,11 +260,10 @@ function M.bind(b: Bind): { [string]: any }
 				b.chosen:set(now)
 			end, function() end)
 		end),
-		on_approve = function(scope: string)
-			local id, a = b.id(), ask:peek()
-			if id and a then
-				store.approve(id, a.request, scope)
-			end
+		on_approve = function(scope: string, drawn: any?)
+			on_ask(function(id: string, request: string)
+				store.approve(id, request, scope)
+			end)(drawn)
 		end,
 		on_deny = on_ask(store.deny),
 		queue = queue,
@@ -298,7 +304,7 @@ function M.view(b: Bind, typed: State<string>): any
 	-- An Esc already on its way when the ask came was meant for something else.
 	local request = ui.computed(function(): string?
 		local a = asks.ask:get()
-		return if a then a.request else nil
+		return if a then Ask.whose(a) else nil
 	end)
 	local quiet_from = 0
 	ui.effect(function()

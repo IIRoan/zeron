@@ -38,6 +38,8 @@ export type Approval = {
 }
 export type Ask = {
 	request: string,
+	-- Whose it is: two chats can ask the same thing, by the same request's name.
+	chat: string?,
 	kind: string?,
 	tool: string?,
 	-- The edit it would allow, for its lines.
@@ -56,8 +58,9 @@ export type View = {
 	on_submit: () -> (),
 	on_back: () -> (),
 	on_close: () -> (),
-	on_approve: (scope: "once" | "always") -> (),
-	on_deny: () -> (),
+	-- (With the ask drawn: that one is answered, whatever is open by then.)
+	on_approve: (scope: "once" | "always", drawn: any?) -> (),
+	on_deny: (drawn: any?) -> (),
 	-- The chat's access mode, which an approved plan is carried out in.
 	access: (() -> string?)?,
 	access_auto: (() -> boolean)?,
@@ -80,6 +83,11 @@ export type StripProps = {
 	keys: (() -> boolean)?,
 	allows: (() -> boolean)?,
 }
+
+-- Whose ask it is, and which.
+function M.whose(a: any): string
+	return `{a.chat or ""}:{a.request or ""}`
+end
 
 function M.title(a: Approval): string
 	return if a.plan then locale.s("ds.composer_ask.plan_ready") else a.title
@@ -472,7 +480,7 @@ local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Nod
 			label = locale.t(if a.plan then "ds.composer_ask.approve_plan" else "ds.composer.allow"),
 			focus_on_press = false,
 			on_click = function()
-				view.on_approve("once")
+				view.on_approve("once", asked)
 			end,
 		},
 		Button {
@@ -481,7 +489,9 @@ local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Nod
 			label = locale.t(if a.plan then "ds.composer_ask.keep_planning" else "ds.composer.deny"),
 			tone = "secondary",
 			focus_on_press = false,
-			on_click = view.on_deny,
+			on_click = function()
+				view.on_deny(asked)
+			end,
 		},
 		if a.scope then ui.div { grow = 1 } else nil,
 		if a.scope
@@ -489,7 +499,7 @@ local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Nod
 				locale.t("ds.composer_ask.always_allow", { scope = a.scope }),
 				tone = "ghost",
 				on_click = function()
-					view.on_approve("always")
+					view.on_approve("always", asked)
 				end,
 			}
 			else nil,
@@ -664,7 +674,7 @@ function M.key(a: Ask?): string?
 	if not a then
 		return nil
 	end
-	return `{a.request}:{if a.question then a.question.page or 1 else 0}`
+	return `{M.whose(a)}:{if a.question then a.question.page or 1 else 0}`
 end
 
 M.Card = ui.component(function(props: { view: View, tool: (() -> any)? }): Node
