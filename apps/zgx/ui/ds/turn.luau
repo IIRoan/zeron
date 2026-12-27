@@ -29,7 +29,6 @@ export type Changed = { files: number, added: number?, removed: number? }
 export type Said = {
 	copy: string?,
 	at: string?,
-	model: string?,
 	worked: number?,
 	changed: Changed?,
 	stopped: boolean?,
@@ -76,7 +75,8 @@ function M.agent_at(messages: any, switches: { any }, at: number): Agent?
 	return agent
 end
 
-function M.Head(props: { agent: () -> Agent?, model: () -> string? }): Node
+-- `before`: the model of the reply before this one. (The message box says the model: a reply says it where it changed.)
+function M.Head(props: { agent: () -> Agent?, model: () -> string?, before: () -> string? }): Node
 	local agent = ui.computed(props.agent)
 	return ui.row {
 		class = "turn-head",
@@ -112,7 +112,8 @@ function M.Head(props: { agent: () -> Agent?, model: () -> string? }): Node
 		},
 		ui.text {
 			function(): string
-				return model_name(props.model()) or ""
+				local now, before = model_name(props.model()), model_name(props.before())
+				return if now and before and now ~= before then now else ""
 			end,
 			literal = true,
 			truncate = true,
@@ -163,7 +164,7 @@ end
 
 local function Summary(props: { message: string, changed: () -> Changed?, now: () -> Said, actions: Actions }): Node
 	local actions = props.actions
-	-- (Narrow, beside another chat: the time and model go first, then the lines, so the button stays whole.)
+	-- (Narrow, beside another chat: the time goes first, then the lines, so the button stays whole.)
 	local card = ui.ref()
 	local function room(least: number): boolean
 		return (card.width or least) >= least
@@ -240,9 +241,6 @@ local function Summary(props: { message: string, changed: () -> Changed?, now: (
 		meta(function(): string?
 			local s = props.now().worked
 			return if s then locale.elapsed(s) else nil
-		end),
-		meta(function(): string?
-			return model_name(props.now().model)
 		end),
 		ui.div { grow = 1 },
 		ui.show(reviews, function(): Node
@@ -390,9 +388,6 @@ M.Foot = ui.component(function(props: FootProps): Node
 				if not changed:get() then
 					if n.worked then
 						table.insert(parts, locale.elapsed(n.worked))
-					end
-					if n.model then
-						table.insert(parts, model_name(n.model) :: string)
 					end
 				end
 				local mode = if last() and actions.access then actions.access() else nil

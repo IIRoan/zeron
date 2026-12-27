@@ -51,9 +51,10 @@ test("a turn that changed files ends with what it changed; one that didn't has n
 	local app = chat("s10")
 	expect(app:count(".turn-summary")).to_be(1)
 	local card = app:tree(".turn-summary")
-	for _, words in { "2 files edited", "+42", "−3", "1m 12s", "Opus" } do
+	for _, words in { "2 files edited", "+42", "−3", "1m 12s" } do
 		expect(card).to_contain(words)
 	end
+	expect(card).never.to_contain("Opus")
 	local other = chat("s6")
 	expect(other:has(".turn-summary")).to_be(false)
 end)
@@ -66,6 +67,10 @@ test("a reply from before its model was listed says its name once it is", functi
 	app:frames(10)
 	expect(app:has('~"Early 1"')).to_be(true)
 	expect(app:has('~"claude-early-1"')).to_be(false)
+	-- (Said at the top of the first reply another model wrote, and nowhere else.)
+	expect(app:count('.turn-head >> ~"Early 1"')).to_be(1)
+	expect(app:count('.message-assistant >> ~"Early 1"')).to_be(1)
+	expect(app:has('.message-assistant >> ~"GPT-5.5"')).to_be(false)
 	expect(app:error()).to_be(nil)
 end)
 
