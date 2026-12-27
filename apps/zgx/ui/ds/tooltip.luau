@@ -40,19 +40,21 @@ function M.of(v: any): (string | Node)?
 	if v == nil or v == false then
 		return nil
 	end
+	-- (Words too: zgx's own chip for a plain string is GNOME's, near black in
+	-- a light theme as well.)
 	if type(v) == "string" then
-		return v
+		return if v == "" then nil else build({ v })
 	end
 	if typeof(v) == "NodeUd" then
 		return v
 	end
 	if control.is_message(v) then
-		return (v :: Message):get()
+		return build({ (v :: Message):get() })
 	end
 	if type(v) == "function" or control.is_readable(v) then
 		return build({ v })
 	end
-	return tostring(v)
+	return build({ tostring(v) })
 end
 
 type Tooltip = typeof(M) & ((props: Props) -> Node)

@@ -21,6 +21,8 @@ local function project(view: any, id: string, lane: boolean)
 			if not (first and first.id == `{id}-m`) then
 				view.messages:set({ { id = `{id}-m`, role = "assistant", text = `This is {id}` } })
 			end
+			-- (The host always says whose session a pane shows.)
+			view.session:set({ id = id, state = "ready" })
 		end
 		return
 	end

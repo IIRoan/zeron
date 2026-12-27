@@ -274,6 +274,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			offset = w.offset,
 			folds = w.folds,
 			filter = w.filter,
+			show_ignored = w.all,
 			revision = w.revision,
 			trash = false,
 			hooks = { tools = "files.tree.tools" },
@@ -358,6 +359,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 						value = draft_text,
 						placeholder = ui.t("files.comment.placeholder") :: any,
 						submit = ui.t("files.comment.submit") :: any,
+						hint = ui.t("files.comment.goes_with"),
 						on_cancel = function()
 							draft:set(nil)
 							draft_text:set("")
@@ -386,6 +388,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 						body = b.body,
 						mine = true,
 						compact = true,
+						badge = ui.text { ui.t("files.comment.line", { n = b.line }), shrink = 1, min_w = 0, truncate = true, text_size = "$font.size.sm", color = "$text.tertiary" },
 						on_edit = function()
 							draft_text:set(b.body)
 							draft:set({ path = path, line = b.line, editing = b.key })

@@ -5,6 +5,7 @@ local Mark = require("@self/mark")
 local AgentMark = require("@self/agent_mark")
 local status = require("@self/status")
 local FadeText = require("@self/fade_text")
+local Tooltip = require("@self/tooltip")
 local Surface = require("@self/surface")
 local Tile = require("@self/tile")
 local tree_line = require("@self/tree_line")
@@ -53,8 +54,11 @@ function M.line(text: Node, ...: Node?): Node
 end
 
 function M.label(text: string | () -> string, strong: (() -> boolean)?, weight: string?, class: string?, ink: string?): Node
-	return FadeText {
+	return ui.text {
 		text,
+		literal = true,
+		truncate = true,
+		min_w = 0,
 		class = class,
 		grow = 1,
 		text_size = "$font.size.md",
@@ -121,7 +125,7 @@ function M.state(kind: status.Kind): Node
 		items = "center",
 		justify = "center",
 		color = `$zeron.status.{kind}`,
-		tooltip = k.long,
+		tooltip = Tooltip.of(k.long),
 		label = k.long,
 		status.StatusIcon { kind = kind, size = 16 },
 	}
@@ -240,9 +244,11 @@ function M.pr_badge(pr: { number: number, state: string?, title: string? }): Nod
 		gap = "$zeron.space.hair",
 		items = "center",
 		rounded = "$radius.sm",
-		tooltip = if pr.title
-			then locale.s("ds.sidebar.pr.tooltip", { state = named, title = pr.title })
-			else locale.s("ds.sidebar.pr.tooltip_untitled", { state = named }),
+		tooltip = Tooltip.of(
+			if pr.title
+				then locale.s("ds.sidebar.pr.tooltip", { state = named, title = pr.title })
+				else locale.s("ds.sidebar.pr.tooltip_untitled", { state = named })
+		),
 		label = locale.t("ds.sidebar.pr.label", { n = tostring(pr.number), state = state }),
 		ui.div { absolute = true, left = 0, right = 0, top = 0, bottom = 0, rounded = "$radius.sm", bg = hue, opacity = 0.1 },
 		ui.div {
@@ -400,8 +406,11 @@ function M.second_line(
 		h = 16,
 		pr = "$space.2",
 		items = "center",
-		FadeText {
+		ui.text {
 			text,
+			literal = true,
+			truncate = true,
+			min_w = 0,
 			grow = 1,
 			text_size = "$font.size.xs",
 			font = "$font.mono",
@@ -456,8 +465,10 @@ function M.header_words(name: () -> string, count: () -> string, folded: () -> b
 			min_w = 0,
 			gap = "$zeron.space.tight",
 			items = "center",
-			FadeText {
+			ui.text {
 				name,
+				literal = true,
+				truncate = true,
 				min_w = 0,
 				shrink = 1,
 				text_size = "$font.size.sm",
@@ -539,8 +550,10 @@ function M.Section(props: SectionProps): Node
 			min_w = 0,
 			gap = "$zeron.space.tight",
 			items = "center",
-			FadeText {
+			ui.text {
 				props.title,
+				literal = true,
+				truncate = true,
 				min_w = 0,
 				shrink = 1,
 				text_size = "$font.size.sm",

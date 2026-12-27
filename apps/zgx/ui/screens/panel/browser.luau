@@ -1,6 +1,7 @@
 -- A browser tab: a web page beside the chat, as Zeron's right panel has it (crates/ui/src/browser: the address bar, back and forward, reload, open in the default
 
 local ds = require("@ds")
+local Tooltip = require("@ds/tooltip")
 local Icon = require("@ds/icon")
 local IconButton = require("@ds/icon_button").IconButton
 local FileIcon = require("@ds/file_icons")
@@ -841,7 +842,7 @@ Page = ui.component(function(props: Props): Node
 						return ui.t("panel.browser.zoom.reset_to", { level = data.percent(zoom_now()) }):get()
 					end,
 					-- zgx-lint: allow(untracked-get)
-					tooltip = ui.t("panel.browser.zoom.reset"):get(),
+					tooltip = Tooltip.of(ui.t("panel.browser.zoom.reset"):get()),
 					h = 20,
 					px = "$space.2",
 					rounded = "$radius.full",

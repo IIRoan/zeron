@@ -1516,7 +1516,7 @@ pub fn enable(mut sandbox: Sandbox, log_to_file: bool) -> Result<Status, EngineE
             .map_err(|e| EngineError::Other(format!("{what} {}: {e}", path.display())))
     };
     sandbox.root = real(&sandbox.root, "Project folder")?;
-    let _building = Building::start(&sandbox.root);
+    let building = Building::start(&sandbox.root);
     // With `log_to_file`, the build log says each step as it starts (what
     // the app shows while it runs, [`build_of`]) and how it ended.
     let log = sandbox.build_log();
@@ -1528,6 +1528,7 @@ pub fn enable(mut sandbox: Sandbox, log_to_file: bool) -> Result<Status, EngineE
         false => None,
     };
     let step = |text: &str| {
+        building.step();
         if let Some(mut file) = file.as_ref() {
             let _ = std::io::Write::write_all(&mut file, format!("▸ {text}\n").as_bytes());
         }
@@ -1592,8 +1593,9 @@ pub fn enable(mut sandbox: Sandbox, log_to_file: bool) -> Result<Status, EngineE
     result
 }
 
-/// Projects whose sandbox [`enable`] is building now.
-static BUILDING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+/// Projects whose sandbox [`enable`] is building now, since when (Unix
+/// seconds) and how many steps in.
+static BUILDING: std::sync::Mutex<Vec<(PathBuf, i64, u32)>> = std::sync::Mutex::new(Vec::new());
 
 /// `root` in [`BUILDING`] while it lives.
 struct Building(PathBuf);
@@ -1601,15 +1603,22 @@ struct Building(PathBuf);
 impl Building {
     fn start(root: &Path) -> Self {
         let mut building = BUILDING.lock().unwrap_or_else(|e| e.into_inner());
-        building.push(root.to_path_buf());
+        building.push((root.to_path_buf(), chrono::Utc::now().timestamp(), 0));
         Self(root.to_path_buf())
+    }
+
+    fn step(&self) {
+        let mut building = BUILDING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((.., step)) = building.iter_mut().find(|(root, ..)| *root == self.0) {
+            *step += 1;
+        }
     }
 }
 
 impl Drop for Building {
     fn drop(&mut self) {
         let mut building = BUILDING.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(at) = building.iter().position(|root| *root == self.0) {
+        if let Some(at) = building.iter().position(|(root, ..)| *root == self.0) {
             building.remove(at);
         }
     }
@@ -1622,22 +1631,35 @@ impl Drop for Building {
 pub struct Build {
     pub running: bool,
     pub log: String,
+    /// While it runs: since when (Unix seconds), and the step it is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<u32>,
+    /// When the last one ended, in Unix seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finished: Option<i64>,
 }
 
 /// The build of the project at `root`, sandboxed yet or not.
 pub fn build_of(root: &Path) -> Build {
     let root = resolve(root);
+    let now = BUILDING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(building, ..)| *building == root)
+        .cloned();
+    let path = data_dir().join("sandbox").join(key_of(&root)).join("build.log");
+    let written = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
     Build {
-        running: BUILDING
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(&root),
-        log: log_tail(
-            &data_dir()
-                .join("sandbox")
-                .join(key_of(&root))
-                .join("build.log"),
-        ),
+        running: now.is_some(),
+        log: log_tail(&path),
+        since: now.as_ref().map(|(_, since, _)| *since),
+        step: now.as_ref().map(|(.., step)| *step).filter(|step| *step > 0),
+        finished: written
+            .filter(|_| now.is_none())
+            .map(|at| chrono::DateTime::<chrono::Utc>::from(at).timestamp()),
     }
 }
 
@@ -1950,6 +1972,22 @@ mod tests {
         std::fs::write(&path, format!("{}\nlast\n", "x".repeat(70 * 1024))).unwrap();
         assert_eq!(log_tail(&path), "last");
         assert_eq!(log_tail(&temp.path().join("none")), "");
+    }
+
+    #[test]
+    fn a_build_says_since_when_and_which_step() {
+        let root = tempfile::tempdir().unwrap();
+        let root = resolve(root.path());
+        assert!(!build_of(&root).running);
+        let building = Building::start(&root);
+        building.step();
+        building.step();
+        let now = build_of(&root);
+        assert!(now.running && now.step == Some(2) && now.finished.is_none());
+        assert!(now.since.is_some_and(|at| at > 1_700_000_000));
+        drop(building);
+        let after = build_of(&root);
+        assert!(!after.running && after.since.is_none() && after.step.is_none());
     }
 
     #[test]

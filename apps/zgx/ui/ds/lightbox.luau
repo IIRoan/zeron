@@ -1,4 +1,5 @@
 local Icon = require("@self/icon")
+local Tooltip = require("@self/tooltip")
 local IconButton = require("@self/icon_button").IconButton
 local glass = require("@self/glass")
 local control = require("@self/control")
@@ -805,7 +806,7 @@ local StageView = ui.component(function(st: Stage): Node
 	end))
 	table.insert(island_props, ui.button {
 		label = locale.t("ds.lightbox.fit_or_own"),
-		tooltip = locale.s("ds.lightbox.fit_tip", { fit = ui.shortcut_text("cmd+0"), actual = ui.shortcut_text("cmd+1") }),
+		tooltip = Tooltip.of(locale.s("ds.lightbox.fit_tip", { fit = ui.shortcut_text("cmd+0"), actual = ui.shortcut_text("cmd+1") })),
 		tooltip_placement = { side = "top", offset = 6 },
 		h = "$zeron.island.control",
 		min_w = 48,

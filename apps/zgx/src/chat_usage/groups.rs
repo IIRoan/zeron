@@ -28,6 +28,20 @@ pub fn services(snapshot: &Json, checkout_shared: bool) -> Vec<Group> {
         .collect()
 }
 
+/// Each running service of a snapshot, named by its id.
+pub fn runs(snapshot: &Json) -> Vec<Group> {
+    snapshot["runs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|run| run["status"] == "running" || run["status"] == "restarting")
+        .filter_map(|run| {
+            let terminal = run["terminal"]["id"].as_str().filter(|id| !id.is_empty())?;
+            Some(group(run["serviceId"].as_str()?, false, vec![format!("terminal:{terminal}")], vec![]))
+        })
+        .collect()
+}
+
 /// The Windows VM's processes from winvm's pid files, each only while it's
 /// still winvm's (a stale pid may be another process's by now).
 pub fn vm() -> Option<Group> {
@@ -70,6 +84,11 @@ mod tests {
                 group("Databases", true, vec!["terminal:t-db".into()], vec![]),
                 group("Backend", false, vec!["terminal:t-api".into()], vec![]),
             ]
+        );
+        assert_eq!(
+            runs(&snapshot),
+            [group("db", false, vec!["terminal:t-db".into()], vec![]), group("api", false, vec!["terminal:t-api".into()], vec![])],
+            "by id, and only what runs"
         );
         // Another chat in the same checkout: its services are that chat's too.
         assert!(services(&snapshot, true).iter().all(|g| g.shared));

@@ -110,6 +110,18 @@ local function Composer(): Node
 		end
 		return nil
 	end
+	-- (What it runs as is known before its transcript is here.)
+	local function told(): store.Session?
+		local s = store.session:get()
+		local id = session_id:get()
+		return if s and id and s.id == id and (s.state == "ready" or (s :: any).agent ~= nil) then s else nil
+	end
+	-- Whose model, access and place the controls hold: "" for a new chat's.
+	local values_of = ui.state("chat_composer_values_of", "")
+	local unknown = ui.computed(function(): boolean
+		local id = session_id:get()
+		return id ~= nil and values_of:get() ~= id
+	end)
 
 	local model = ui.state("chat_model", nil :: string?)
 	local effort = ui.state("chat_effort", nil :: string?)
@@ -132,8 +144,15 @@ local function Composer(): Node
 	local was = ui.state("chat_composer_was", "?" :: string?)
 	ui.effect(function()
 		local id = session_id:get()
-		local s = open()
+		local s = open() or (if unknown:get() then told() else nil)
 		ui.batch(function()
+			if id == nil or s then
+				values_of:set(id or "")
+			elseif unknown:peek() then
+				for _, k in FIELDS do
+					locals[k]:set(NONE[k])
+				end
+			end
 			if id == nil then
 				if was:peek() ~= nil then
 					local d = defaults:peek()
@@ -286,7 +305,7 @@ local function Composer(): Node
 			return
 		end
 		local s = store.session:peek()
-		if not s or s.id ~= id or s.state ~= "ready" then
+		if not s or s.id ~= id or unknown:peek() then
 			return
 		end
 		local pick: { [string]: any } = {}
@@ -448,7 +467,7 @@ local function Composer(): Node
 	end)
 
 	local running = ui.computed(function(): boolean
-		local s = open()
+		local s = told()
 		return s ~= nil and s.running == true
 	end)
 	local own_notice = ui.state("chat_own_notice", nil :: any)
@@ -928,6 +947,7 @@ local function Composer(): Node
 			store.creating(req)
 			store.open(chat_id)
 			slide_to = chat_id
+			values_of:set(chat_id)
 			route.open_session(chat_id)
 			sessions
 				.create({ id = chat_id, project = plan.project, branch = plan.branch, cloud = true, reach = reach:peek() })
@@ -990,6 +1010,7 @@ local function Composer(): Node
 				own_notice:set(nil)
 				store.open(id)
 				slide_to = id
+				values_of:set(id)
 				route.open_session(id)
 				store.send(req):after(function() end, function(e: any)
 					first_send_failed(id, e)
@@ -1037,7 +1058,7 @@ local function Composer(): Node
 	end)
 	local accounts = shared.model_accounts(run_device)
 	local branch_fixed_state = ui.computed(function(): ds.ComposerFixed?
-		local s = open()
+		local s = told()
 		if not s then
 			return nil
 		end
@@ -1099,6 +1120,7 @@ local function Composer(): Node
 				if math.abs(shared.dock_h:peek() - sizes.presented) > 0.01 then
 					shared.dock_h:set(sizes.presented)
 				end
+				shared.dock_foot:set(sizes.foot)
 				if math.abs(shared.dock_target:peek() - sizes.target) > 0.01 then
 					shared.dock_target:set(sizes.target)
 				end
@@ -1130,15 +1152,16 @@ local function Composer(): Node
 			models_loading = function(): boolean
 				return store.catalog:get().complete ~= true
 			end,
+			unknown = unknown,
 			model_label = function(): string?
-				local s = open()
+				local s = told()
 				if s and s.model == model:get() then
 					return s.model_label
 				end
 				return nil
 			end,
 			default_model = function(): string?
-				local s = open()
+				local s = told()
 				if not s or s.model ~= nil or s.harness == nil then
 					return nil
 				end
@@ -1181,7 +1204,7 @@ local function Composer(): Node
 			-- (A Cloud chat's reach is still picked there.)
 			place_said = function(): boolean
 				local f = branch_fixed()
-				return route.header_says_where:get() and f ~= nil and f.project ~= nil and not f.cloud
+				return route.header_says_where:get() and not new_chat() and (f == nil or f.project ~= nil and not f.cloud)
 			end,
 			on_reach = function(r: string)
 				local s = open()

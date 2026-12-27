@@ -85,9 +85,11 @@ export type SheetProps = {
 	dismissable: boolean?,
 	on_close: (() -> ())?,
 	title: string | Message | () -> string,
-	description: (string | Message | () -> string)?,
 	side: ("end" | "bottom")?,
 	size: number?,
+	-- What stands after the title, and how far under the window's top it ends.
+	about: Node?,
+	top: number?,
 	foot: Node?,
 	[number]: Child,
 }
@@ -126,7 +128,7 @@ M.Sheet = ui.component(function(props: SheetProps): Node
 			return props.size or 360
 		end
 		local at = foot:get()
-		return if at then at - EDGE else nil
+		return if at then at - EDGE - (props.top or 0) else nil
 	end
 	local function travel(): number
 		return if bottom then (height() or 0) + EDGE else width + EDGE
@@ -157,35 +159,28 @@ M.Sheet = ui.component(function(props: SheetProps): Node
 				gap = 0,
 				overflow = "hidden",
 				ui.row {
-					px = "$space.5",
-					pt = "$space.5",
-					pb = "$space.4",
+					px = "$space.4",
+					min_h = ui.raw(48, "a dialog's head"),
 					gap = "$space.3",
-					items = "start",
+					items = "center",
 					shrink = 0,
-					ui.column {
-						grow = 1,
-						min_w = 0,
-						gap = "$zeron.space.tight",
-						ui.text { props.title, literal = true, heading = 2, text_size = "$font.size.lg", line_height = "$font.line.lg", weight = "$font.weight.semibold", color = "$text.primary" },
-						if props.description
-							then ui.text { props.description, literal = true, text_size = "$font.size.md", line_height = 20, color = "$text.secondary", wrap = true }
-							else nil,
+					border_sides = { 0, 0, 1, 0 },
+					border_color = "$border",
+					ui.text { props.title, literal = true, heading = 2, shrink = 0, text_size = "$font.size.lg", line_height = "$font.line.lg", weight = "$font.weight.semibold", color = "$text.primary" },
+					props.about,
+					ui.div { grow = 1 },
+					IconButton {
+						icon = "close",
+						label = locale.t("common.close"),
+						tooltip = false,
+						on_click = function()
+							if props.on_close then
+								props.on_close()
+							else
+								open:set(false)
+							end
+						end,
 					},
-					if props.foot
-						then nil
-						else ui.div {
-							mt = ui.raw(-2, "centres the × on the title's line"),
-							mr = ui.raw(-4, "the ×'s glyph on the sheet's padding edge"),
-							IconButton {
-								icon = "close",
-								label = locale.t("common.close"),
-								tooltip = false,
-								on_click = function()
-									open:set(false)
-								end,
-							},
-						},
 				},
 				ui.scroll {
 					grow = 1,
@@ -193,18 +188,18 @@ M.Sheet = ui.component(function(props: SheetProps): Node
 					w_full = true,
 					fade = { 12, 12 },
 					fade_overflow = true,
-					ui.column { w_full = true, px = "$space.5", pb = "$space.5", gap = "$space.4", table.unpack(children) },
+					ui.column { w_full = true, p = "$space.4", gap = "$space.4", table.unpack(children) },
 				},
 				if props.foot
 					then ui.row {
 						shrink = 0,
-						px = "$space.5",
-						py = "$space.4",
+						px = "$space.4",
+						h = ui.raw(48, "a dialog's foot"),
 						gap = "$space.2",
 						justify = "end",
 						items = "center",
 						border_sides = { 1, 0, 0, 0 },
-						border_color = "$border.subtle",
+						border_color = "$border",
 						props.foot,
 					}
 					else nil,

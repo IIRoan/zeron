@@ -14,6 +14,7 @@ pub enum Kind {
     Git,
     Services,
     ServiceTerminal,
+    ServiceUsage,
     Sandbox,
     WindowsVm,
 }
@@ -34,6 +35,7 @@ fn kind(method: &str) -> Result<Kind, String> {
         | "GetWorktreeSettings" | "SaveWorktreeSettings" | "GetWorktreeSetupLog"
         | "PrepareWorktree" | "CancelWorktreeSetup" | "DeleteWorktree" => Kind::Services,
         "ProjectServiceTerminal" => Kind::ServiceTerminal,
+        "ProjectServiceUsage" => Kind::ServiceUsage,
         "GetProjectSandbox" | "SetProjectSandbox" => Kind::Sandbox,
         "GetProjectWindowsVm" | "SetProjectWindowsVm" | "ControlProjectWindowsVm" => Kind::WindowsVm,
         "HighlightGitDiff" | "GetCheckoutChanges" | "GetCheckoutChangeDiff" | "GetCheckoutDiff"
@@ -147,7 +149,7 @@ pub fn prepare(item: &Item, records: &Json, asked: &Json) -> Result<Request, Str
         object.insert("deleteBranch".into(), json!(false));
         object.insert("archiveSessions".into(), json!(true));
     }
-    if session.is_none() && matches!(method,"GetProjectTerminals"|"SaveProjectTerminals"|"ControlProjectTerminals") {
+    if session.is_none() && matches!(method,"GetProjectTerminals"|"SaveProjectTerminals"|"ControlProjectTerminals"|"ProjectServiceTerminal"|"ProjectServiceUsage") {
         if let Some(selected)=asked["params"]["checkoutPath"].as_str().filter(|p| !p.is_empty()) {
             // As above, the engine checks that the checkout belongs to this project.
             object.insert("checkoutPath".into(),json!(selected));
@@ -174,7 +176,7 @@ pub fn prepare(item: &Item, records: &Json, asked: &Json) -> Result<Request, Str
     if kind == Kind::ServiceTerminal && service.as_ref().is_none_or(|id| id.is_empty()) {
         return Err("Choose a service to show its output".into());
     }
-    Ok(Request { kind, method: if kind == Kind::ServiceTerminal { "GetProjectTerminals".into() } else { method.into() },
+    Ok(Request { kind, method: if matches!(kind, Kind::ServiceTerminal | Kind::ServiceUsage) { "GetProjectTerminals".into() } else { method.into() },
                  params, device: device.into(), service })
 }
 

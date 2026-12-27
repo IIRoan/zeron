@@ -355,7 +355,7 @@ function M.FileStatus(props: { status: FileState, look: ("letter" | "badge")? })
 		text_size = "$font.size.sm",
 		weight = "$font.weight.medium",
 		color = `$zeron.git.{props.status}`,
-		tooltip = locale.s(s.label),
+		tooltip = Tooltip.of(locale.s(s.label)),
 	}
 end
 

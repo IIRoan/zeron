@@ -2,6 +2,7 @@ local motion = require("@self/motion")
 local Icon = require("@self/icon")
 local prefers = require("@self/prefers")
 local StatusGlyph = require("@self/status_glyph")
+local Tooltip = require("@self/tooltip")
 local locale = require("@self/locale")
 
 local M = {}
@@ -256,7 +257,7 @@ function M.StatusDot(props: { kind: Kind, size: number? }): Node
 		shrink = 0,
 		rounded = "$radius.full",
 		bg = `$zeron.status.dot.{hue(props.kind)}`,
-		tooltip = k.long,
+		tooltip = Tooltip.of(k.long),
 		label = k.long,
 	}
 	if not k.pulse then

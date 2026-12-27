@@ -19,6 +19,48 @@ local TONE: { [Kind]: toast.Tone } = { done = "success", request = "warning", at
 -- What each chat's toast says now.
 local said = ui.state("settings_chat_notices", {} :: { [string]: Kind })
 
+-- What a chat is asked to keep to itself, per chat: "done", "needs". The engine's banners read it too.
+local quiet = ui.state("settings_quiet_chats", {} :: { [string]: { string } })
+local function heed(prefs: any)
+	if type(prefs) == "table" and type(prefs.quiet) == "table" then
+		quiet:set(prefs.quiet)
+	end
+end
+host.call("notifications.get"):after(heed, function() end)
+function M.tells(id: string, about: "done" | "needs"): boolean
+	return table.find(quiet:get()[id] or {}, about) == nil
+end
+function M.set_tells(ids: { string }, about: "done" | "needs", on: boolean)
+	local known: { [string]: boolean } = {}
+	local now = sessions.now:peek()
+	for _, list in { now.chats, now.archived or {} } do
+		for _, c in list do
+			known[c.id] = true
+		end
+	end
+	local next_quiet: { [string]: { string } } = {}
+	for id, kinds in quiet:peek() do
+		if known[id] then
+			next_quiet[id] = table.clone(kinds)
+		end
+	end
+	for _, id in ids do
+		local kinds = next_quiet[id] or {}
+		local at = table.find(kinds, about)
+		if on and at then
+			table.remove(kinds, at)
+		elseif not on and not at then
+			table.insert(kinds, about)
+		end
+		next_quiet[id] = if #kinds > 0 then kinds else nil
+	end
+	local was = quiet:peek()
+	quiet:set(next_quiet)
+	host.call("notifications.set", { quiet = next_quiet }):after(function() end, function()
+		quiet:set(was)
+	end)
+end
+
 local function key(id: string): string
 	return `chat:{id}`
 end
@@ -30,7 +72,7 @@ local function on_screen(id: string): boolean
 end
 
 function M.say(id: string, kind: Kind)
-	if ui.window.active:peek() == false then
+	if ui.window.active:peek() == false or not M.tells(id, if kind == "done" then "done" else "needs") then
 		return
 	end
 	host.call("notifications.get"):after(function(prefs: any)
@@ -62,6 +104,7 @@ function M.say(id: string, kind: Kind)
 			title = locale.s(`shell.chat_notice.{kind}`, { title = chat.title }),
 			body = if #about > 0 then table.concat(about, " · ") else nil,
 			tone = TONE[kind],
+			stays = kind == "request",
 			action = {
 				label = locale.s("common.open"),
 				run = function()

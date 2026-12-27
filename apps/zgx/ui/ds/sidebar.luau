@@ -3,6 +3,7 @@ local Icon = require("@self/icon")
 local Mark = require("@self/mark")
 local status = require("@self/status")
 local FadeText = require("@self/fade_text")
+local Tooltip = require("@self/tooltip")
 local island = require("@self/island")
 local TitleBar = require("@self/title_bar")
 local Tile = require("@self/tile")
@@ -123,6 +124,8 @@ export type Props = {
 	on_unarchive: ((id: string) -> ())?,
 	renaming_session: State<string?>?,
 	on_rename: ((id: string, title: string) -> ())?,
+	-- True while the pointer is on that card, which stays then.
+	card_over: State<boolean>?,
 	on_card: ((card: { id: string, x: number, y: number, w: number, h: number }?) -> ())?,
 	narrowed: (() -> boolean)?,
 	notice: Node?,
@@ -1054,7 +1057,7 @@ return ui.component(function(props: Props): Node
 				top = 0,
 				w = SLOT,
 				h = SLOT,
-				tooltip = name,
+				tooltip = Tooltip.of(name),
 				tooltip_delay = 150,
 				pointer_events = "none",
 			}
@@ -1104,6 +1107,9 @@ return ui.component(function(props: Props): Node
 		local waiting: string? = nil
 		local cancel: (() -> ())? = nil
 		local gone_at = -math.huge
+		-- The row under the pointer, and the way from it to its card.
+		local under: string? = nil
+		local BRIDGE = 220
 		local function hide(cold: boolean?)
 			if cancel then
 				cancel()
@@ -1120,7 +1126,23 @@ return ui.component(function(props: Props): Node
 				gone_at = -math.huge
 			end
 		end
+		local function let_go(id: string)
+			ui.after(BRIDGE, function()
+				if shown == id and under ~= id and not (props.card_over and props.card_over:peek()) then
+					hide()
+				end
+			end)
+		end
+		if props.card_over then
+			local over = props.card_over
+			ui.effect(function()
+				if not over:get() and shown then
+					let_go(shown)
+				end
+			end)
+		end
 		local function rest(id: string, el: Ref)
+			under = id
 			if not props.on_card or shown == id or waiting == id then
 				return
 			end
@@ -1147,8 +1169,13 @@ return ui.component(function(props: Props): Node
 			end
 		end
 		local function leave(id: string)
+			if under == id then
+				under = nil
+			end
 			if waiting == id then
 				hide()
+			elseif shown == id and props.card_over then
+				let_go(id)
 			elseif shown == id then
 				hide()
 			end
@@ -1340,7 +1367,7 @@ return ui.component(function(props: Props): Node
 						end)
 					end,
 					function(): Node
-						return IconButton {
+						return icon_button.Explained {
 							icon = "archive-minimalistic",
 							label = locale.t("ds.sidebar.archive"),
 							tooltip = function(): string
@@ -3139,10 +3166,12 @@ return ui.component(function(props: Props): Node
 					min_w = 0,
 					gap = "$zeron.space.tight",
 					items = "center",
-					FadeText {
+					ui.text {
 						function(): string
 							return sec_now().name
 						end,
+						literal = true,
+						truncate = true,
 						min_w = 0,
 						shrink = 1,
 						text_size = "$font.size.sm",
@@ -3344,7 +3373,9 @@ return ui.component(function(props: Props): Node
 					end
 				end
 				for _, it in next.items do
-					if not was_at[it.key] and GLIDES[it.kind] and settled(it, t) then
+					-- (A section's title too: at its full height at once, the title under
+					-- it, on its way down, would be drawn over it.)
+					if not was_at[it.key] and (GLIDES[it.kind] or it.kind == "title" or it.kind == "room") and settled(it, t) then
 						local key = it.key
 						local g: Anim
 						g = ease_to(nil, 0, 1, function()
@@ -3744,7 +3775,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 					tabular = true,
 				},
 				ui.presence(says, function(name: string): Node
-					return ui.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, tooltip = name, tooltip_delay = 150, pointer_events = "none" }
+					return ui.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, tooltip = Tooltip.of(name), tooltip_delay = 150, pointer_events = "none" }
 				end),
 			}
 			frame.relative = true

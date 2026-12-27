@@ -164,6 +164,24 @@ pub(super) fn with_changes(
 }
 
 impl EngineRpc {
+    /// Each run's web servers, by the terminal their process belongs to.
+    pub(super) fn fill_ports<'a>(
+        &self,
+        runs: impl Iterator<Item = &'a mut zeron_proto::ProjectTerminalRun>,
+    ) {
+        let Some(previews) = &self.previews else { return };
+        let found = previews.catalog().snapshot().services;
+        for run in runs {
+            let Some(terminal) = &run.terminal else { continue };
+            run.ports = found
+                .iter()
+                .filter(|service| service.terminal_id.as_ref() == Some(&terminal.id))
+                .map(|service| service.port)
+                .collect();
+            run.ports.sort_unstable();
+        }
+    }
+
     pub(super) fn chat_services_params(
         &self,
         method: &str,

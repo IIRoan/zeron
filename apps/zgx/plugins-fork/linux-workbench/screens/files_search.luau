@@ -24,6 +24,8 @@ local M = {
 	keep_case = ui.state("fork.search.keep_case", false),
 	-- The files the Explorer has open now: what has unsaved edits.
 	workspace = nil :: any,
+	-- What is selected in the Explorer's editor, or the word its caret is in.
+	selected = nil :: (() -> string)?,
 	-- Moved to put the keys in the search field.
 	focus = ui.state("fork.search.focus", 0),
 }
@@ -34,6 +36,11 @@ function M.show(folder: string?)
 	M.folder:set(folder or "")
 	if folder and folder ~= "" then
 		M.filters_open:set(true)
+	elseif M.mode:peek() ~= "code" and M.selected then
+		local ok, said = pcall(M.selected)
+		if ok and said ~= "" then
+			M.query:set(said)
+		end
 	end
 	M.mode:set("code")
 	M.focus:set(M.focus:peek() + 1)

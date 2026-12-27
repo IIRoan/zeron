@@ -20,6 +20,7 @@ local Prefs=require("./prefs")
 -- Deleting's question is out of their reach.
 
 local ds = require("@ds")
+local Tooltip = require("@ds/tooltip")
 local control = require("@ds/control")
 local token = require("@ds/token")
 local Menu = require("@ds/menu")
@@ -257,6 +258,38 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		last = a
 		Workspace.open(v, a)
 	end)
+	-- The file as last committed, for the bars beside changed lines: Source
+	-- control reads it (zeron-git/init.luau), asked as the file opens and as
+	-- git's word on it changes.
+	local heads = ui.shared("files.heads", {} :: { [string]: string })
+	local head_wanted = ui.shared("files.head_wanted", nil :: any)
+	local function head_key(path: string): string
+		return `{w.key}\n{path}`
+	end
+	local asked = ""
+	ui.effect(function()
+		local d = v.doc:get()
+		if d and d.state == "ready" and d.status == "modified" and w.target.root then
+			local meta = w.meta[d.path]
+			local now = `{d.path}\n{if meta then meta.hash or "" else ""}`
+			if now ~= asked then
+				asked = now
+				head_wanted:set({ key = head_key(d.path), device = w.target.device, cwd = w.target.root, path = d.path })
+			end
+		elseif d and d.state == "ready" then
+			asked = ""
+		end
+	end)
+	local commands: { [string]: any } = {}
+	local function selected(): string
+		return if commands.selected then commands.selected() else ""
+	end
+	Search.selected = selected
+	ui.on_cleanup(function()
+		if Search.selected == selected then
+			Search.selected = nil
+		end
+	end)
 	local query = ui.debounced(w.filter, 160)
 	-- (Asked again as the folder changes, or its refresh is pressed: a file
 	-- added since is found too.)
@@ -340,7 +373,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		pr = "$space.1",
 		gap = "$space.2",
 		items = "center",
-		tooltip = where,
+		tooltip = Tooltip.of(where),
 		ui.div { shrink = 0, color = "$text.tertiary", ds.Icon { name = "folder", size = 16 } },
 		ui.text { w.name, literal = true, shrink = 0, text_size = "$font.size.md", weight = "$font.weight.medium", color = "$text.primary" },
 		ds.FadeText {
@@ -401,6 +434,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			offset = w.offset,
 			folds = w.folds,
 			filter = w.filter,
+			show_ignored = w.all,
 			revision = w.revision,
 			trash = false,
 			hooks = { tools = "files.tree.tools" },
@@ -433,6 +467,11 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		viewer = {
 			id = "file-viewer",
             find_open=find_open,
+			commands = commands,
+			base_text = function(path: string): string?
+				local d = v.doc:get()
+				return if d and d.path == path and d.status == "modified" then heads:get()[head_key(path)] else nil
+			end,
 			-- (What's under it, for plugins: the open file, as a token.)
 			provide = {
 				file = ui.computed(function(): string?
@@ -488,6 +527,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 						value = draft_text,
 						placeholder = ui.t("files.comment.placeholder") :: any,
 						submit = ui.t("files.comment.submit") :: any,
+						hint = ui.t("files.comment.goes_with"),
 						on_cancel = function()
 							draft:set(nil)
 							draft_text:set("")
@@ -516,6 +556,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 						body = b.body,
 						mine = true,
 						compact = true,
+						badge = ui.text { ui.t("files.comment.line", { n = b.line }), shrink = 1, min_w = 0, truncate = true, text_size = "$font.size.sm", color = "$text.tertiary" },
 						on_edit = function()
 							draft_text:set(b.body)
 							draft:set({ path = path, line = b.line, editing = b.key })

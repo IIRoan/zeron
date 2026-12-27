@@ -27,17 +27,20 @@ local STATES = {
 local LEVEL_INK = { normal = "$accent", warning = "$warning", critical = "$danger" }
 
 return function(zeron: any, Model: any)
-	local function Section(title: string, ...: Node?): Node
-		return ui.column {
+	-- A part of the stack: its name (and what acts on it), then a card of rows.
+	local function Head(title: string, ...: Node?): Node
+		return ui.row {
 			w_full = true,
+			h = "$zeron.size.row",
+			px = "$space.2",
 			gap = "$space.2",
-			p = "$space.3",
-			rounded = "$radius.xl",
-			border = 1,
-			border_color = "$border",
-			ui.text { title, weight = "$font.weight.medium", text_size = "$font.size.sm" },
+			items = "center",
+			ui.text { title, shrink = 0, weight = "$font.weight.medium", text_size = "$font.size.sm", color = "$text.secondary" },
 			...,
 		}
+	end
+	local function Card(...: Node?): Node
+		return ui.column { w_full = true, px = "$space.3", py = "$space.1", rounded = "$radius.lg", border = 1, border_color = "$border", bg = "$surface.raised", ... }
 	end
 
 	-- A meter: what, how full (0-100), and the numbers behind it.
@@ -86,11 +89,10 @@ return function(zeron: any, Model: any)
 		local open = ui.use_state(false)
 		return ui.column {
 			w_full = true,
-			gap = "$space.1",
 			ui.button {
 				w_full = true,
-				h = 28,
-				px = "$space.2",
+				h = "$zeron.size.row",
+				px = 0,
 				justify = "start",
 				items = "center",
 				gap = "$space.2",
@@ -122,7 +124,7 @@ return function(zeron: any, Model: any)
 			},
 			fm.show(open, ui.column {
 				w_full = true,
-				pl = ui.raw(28, "under the title, past the chevron"),
+				pl = ui.raw(20, "under the title, past the chevron"),
 				pb = "$space.1",
 				ui.text {
 					function()
@@ -142,6 +144,7 @@ return function(zeron: any, Model: any)
 		local m = Model.get(p.context)
 		local command = ui.use_state("")
 		local box = ui.ref()
+		local clock = ui.use_state(os.time())
 		ui.after(0, function()
 			m.refresh()
 		end)
@@ -162,6 +165,7 @@ return function(zeron: any, Model: any)
 			if Project.showing(zeron, box) then
 				m.poll()
 				m.recapture()
+				clock:set(os.time())
 			end
 		end)
 
@@ -202,6 +206,7 @@ return function(zeron: any, Model: any)
 			return table.concat(parts, " · ")
 		end
 
+		local over = ui.use_state(false)
 		local function screen(): Node
 			return ui.presence(function()
 				local state = m.state()
@@ -230,6 +235,10 @@ return function(zeron: any, Model: any)
 						rounded = "$radius.lg",
 						-- A picture of the screen, taken again every few seconds.
 						label = "Windows' screen: open the live viewer",
+						relative = true,
+						on_hover = function(inside: boolean)
+							over:set(inside)
+						end,
 						on_click = function()
 							m.control("view")
 						end,
@@ -246,6 +255,20 @@ return function(zeron: any, Model: any)
 							fit = "contain",
 							rounded = "$radius.lg",
 						},
+						ui.show(over, ui.row {
+							absolute = true,
+							right = 8,
+							bottom = 8,
+							h = "$zeron.size.button_sm",
+							px = "$space.2",
+							items = "center",
+							rounded = "$radius.md",
+							border = 1,
+							border_color = "$border.strong",
+							bg = "$surface.overlay",
+							pointer_events = "none",
+							ui.text { "Open viewer", text_size = "$font.size.sm", color = "$text.primary" },
+						}),
 					}
 				elseif kind == "capturing" then
 					return say("monitor", function()
@@ -292,96 +315,93 @@ return function(zeron: any, Model: any)
 		end
 
 		local function ports(title: string, list: () -> { number }?, empty: () -> string): Node
-			return ui.column {
+			return ui.row {
 				w_full = true,
-				gap = "$space.1",
-				ui.text { title, color = "$text.tertiary", text_size = "$font.size.sm" },
+				min_h = "$zeron.size.row",
+				py = "$zeron.space.hair",
+				gap = "$space.3",
+				items = "center",
+				ui.text { title, w = 112, shrink = 0, color = "$text.tertiary", text_size = "$font.size.md" },
 				ui.presence(function()
 					return zeron.ports.format(list())
 				end, function(text: string): Node
 					if text == "" then
-						return ui.text { empty, color = "$text.secondary", text_size = "$font.size.sm" }
+						return ui.text { empty, wrap = true, min_w = 0, color = "$text.secondary", text_size = "$font.size.sm" }
 					end
-					local tags = { gap = "$space.1", wrap = true }
+					local tags = { gap = "$space.1", flex_wrap = true }
 					for _, port in zeron.words(text) do
 						table.insert(tags, Tag { port, size = "sm" })
 					end
 					return ui.row(tags)
-				end, fm.swap()),
+				end, { grow = 1, min_w = 0 }),
 			}
 		end
 
+		-- Under the picture: how old it is, and what acts on the machine.
 		local function machine(): Node
+			return ui.row {
+				w_full = true,
+				min_h = "$zeron.size.row",
+				px = "$space.2",
+				gap = "$space.2",
+				items = "center",
+				ui.text {
+					function()
+						local at = m.screen_at:get()
+						if at == 0 or m.state() ~= "running" then
+							return ""
+						end
+						return `Screen updated {math.max(0, clock:get() - at)}s ago`
+					end,
+					literal = true,
+					grow = 1,
+					min_w = 0,
+					truncate = true,
+					tabular = true,
+					color = "$text.tertiary",
+					text_size = "$font.size.sm",
+				},
+				Button {
+					"Reconnect ports",
+					tone = "ghost",
+					size = "sm",
+					disabled = busy,
+					on_click = function()
+						m.control("start")
+					end,
+				},
+				Button {
+					"Shut down",
+					tone = "ghost",
+					size = "sm",
+					color = "$danger",
+					disabled = busy,
+					on_click = function()
+						m.control("stop")
+					end,
+				},
+			}
+		end
+
+		local function reaches(): Node
 			return ui.column {
 				w_full = true,
-				gap = "$space.3",
-				ui.column {
-					w_full = true,
-					Meter("CPU", function()
-						local h = health()
-						local load = h.cpuLoadPercent
-						return load, if load then `{math.floor(load)}%` else "–"
+				Head("Ports"),
+				Card(
+					ports("Into Windows", function()
+						return vm().toVm
+					end, function()
+						local r = m.reply:get()
+						local auto = not (r and r.settings and r.settings.autoPorts == false)
+						return if auto then "None yet · this project's servers connect by themselves" else "None · list them in settings"
 					end),
-					Meter("Memory", function()
-						local memory = health().memoryMB
-						if not memory or not memory.total or memory.total <= 0 then
-							return nil, "–"
-						end
-						local used = memory.total - (memory.free or 0)
-						return 100 * used / memory.total, `{math.floor(used / 1024 * 10) / 10} / {math.floor(memory.total / 1024 * 10) / 10} GB`
-					end),
-					Meter("Disk C:", function()
-						local disk = health().diskGB
-						if not disk or not disk.total or disk.total <= 0 then
-							return nil, "–"
-						end
-						local used = disk.total - (disk.free or 0)
-						return 100 * used / disk.total, `{math.floor(used)} / {math.floor(disk.total)} GB`
-					end),
-				},
-				ports("Ports in Windows", function()
-					return vm().toVm
-				end, function()
-					local r = m.reply:get()
-					local auto = not (r and r.settings and r.settings.autoPorts == false)
-					return if auto then "None yet · this project's servers connect by themselves" else "None · list them in settings"
-				end),
-				ports("Ports from Windows", function()
-					local r = m.reply:get()
-					return r and r.settings and r.settings.fromVm
-				end, function()
-					return "None"
-				end),
-				ui.row {
-					gap = "$space.2",
-					Button {
-						"Open viewer",
-						tone = "secondary",
-						size = "sm",
-						disabled = busy,
-						on_click = function()
-							m.control("view")
-						end,
-					},
-					Button {
-						"Reconnect ports",
-						tone = "secondary",
-						size = "sm",
-						disabled = busy,
-						on_click = function()
-							m.control("start")
-						end,
-					},
-					Button {
-						"Shut down",
-						tone = "ghost",
-						size = "sm",
-						disabled = busy,
-						on_click = function()
-							m.control("stop")
-						end,
-					},
-				},
+					ports("From Windows", function()
+						local r = m.reply:get()
+						return r and r.settings and r.settings.fromVm
+					end, function()
+						return "None"
+					end)
+				),
 			}
 		end
 
@@ -392,24 +412,33 @@ return function(zeron: any, Model: any)
 					m.control(action, text)
 				end
 			end
-			return Section(
-				"Run in Windows",
-				TextField {
-					value = command,
-					placeholder = "hostname",
-					w_full = true,
-					font = "$font.mono",
-					-- Enter runs it in PowerShell.
-					on_commit = function()
-						go("exec")
-					end,
-				},
+			return ui.column {
+				w_full = true,
+				gap = "$space.1",
+				Head("Run in Windows"),
 				ui.row {
+					w_full = true,
 					gap = "$space.2",
+					items = "center",
+					ui.div {
+						grow = 1,
+						min_w = 0,
+						TextField {
+							value = command,
+							name = "Run in Windows",
+							placeholder = "hostname",
+							w_full = true,
+							font = "$font.mono",
+							-- Enter runs it in PowerShell.
+							on_commit = function()
+								go("exec")
+							end,
+						},
+					},
 					Button {
-						"Run in PowerShell",
+						"Run",
+						label = "Run in PowerShell",
 						tone = "secondary",
-						size = "sm",
 						busy = function()
 							return m.busy:get() == "exec"
 						end,
@@ -418,10 +447,9 @@ return function(zeron: any, Model: any)
 							go("exec")
 						end,
 					},
-					Button {
-						"Start on the desktop",
-						tone = "ghost",
-						size = "sm",
+					IconButton {
+						icon = "monitor",
+						label = "Start on the desktop",
 						disabled = busy,
 						on_click = function()
 							go("launch")
@@ -477,8 +505,8 @@ return function(zeron: any, Model: any)
 							},
 						},
 					}
-				end, fm.swap { w_full = true })
-			)
+				end, fm.swap { w_full = true }),
+			}
 		end
 
 		local function healthy(): Node
@@ -491,48 +519,65 @@ return function(zeron: any, Model: any)
 					return out
 				end
 			end
-			return Section(
-				"Health",
-				ui.row {
-					w_full = true,
-					items = "center",
-					gap = "$space.2",
+			return ui.column {
+				w_full = true,
+				Head(
+					"Health",
 					ui.text {
 						function()
+							clock:get()
 							local at = m.health_at:get()
 							if m.reading:get() then
-								return "Reading Windows' health…"
-							end
-							if at == 0 then
-								return "No reading yet."
+								return "reading…"
+							elseif at == 0 then
+								return "no reading yet"
 							end
 							local age = Status.since(at)
-							return if age < 60 then "Read just now" else `Read {Model.duration(age)} ago`
+							local display = health().display
+							return (if age < 60 then "read just now" else `read {Model.duration(age)} ago`) .. (if display then ` · display {display}` else "")
 						end,
+						literal = true,
 						grow = 1,
+						min_w = 0,
+						truncate = true,
 						color = "$text.tertiary",
 						text_size = "$font.size.sm",
 					},
-					IconButton { icon = "refresh", label = "Read again", size = "sm", disabled = m.reading, on_click = m.diagnose },
-				},
-				ui.text {
-					function()
-						local d = health().display
-						return if d then `Display · {d}` else ""
-					end,
-					text_size = "$font.size.sm",
-					color = "$text.secondary",
-				},
-				Fold {
-					title = "Biggest processes",
-					items = list("topProcesses", function(p: any): string
-						return `{p.name} · {p.pid} · {math.floor(p.memoryMB or 0)} MB`
+					IconButton { icon = "refresh", label = "Read again", size = "sm", disabled = m.reading, on_click = m.diagnose }
+				),
+				Card(
+					Meter("CPU", function()
+						local h = health()
+						local load = h.cpuLoadPercent
+						return load, if load then `{math.floor(load)}%` else "–"
 					end),
-				},
-				Fold { title = "Listening ports", items = list("listeningPorts") },
-				Fold { title = "Automatic services that are stopped", items = list("stoppedAutomaticServices") },
-				Fold { title = "Errors in the last hour", items = list("recentErrors") }
-			)
+					Meter("Memory", function()
+						local memory = health().memoryMB
+						if not memory or not memory.total or memory.total <= 0 then
+							return nil, "–"
+						end
+						local used = memory.total - (memory.free or 0)
+						return 100 * used / memory.total, `{math.floor(used / 1024 * 10) / 10} / {math.floor(memory.total / 1024 * 10) / 10} GB`
+					end),
+					Meter("Disk C:", function()
+						local disk = health().diskGB
+						if not disk or not disk.total or disk.total <= 0 then
+							return nil, "–"
+						end
+						local used = disk.total - (disk.free or 0)
+						return 100 * used / disk.total, `{math.floor(used)} / {math.floor(disk.total)} GB`
+					end),
+					Fold {
+						title = "Biggest processes",
+						items = list("topProcesses", function(p: any): string
+							return `{p.name} · {p.pid} · {math.floor(p.memoryMB or 0)} MB`
+						end),
+					},
+					Fold { title = "Stopped automatic services", items = list("stoppedAutomaticServices") },
+					Fold { title = "Errors in the last hour", items = list("recentErrors") },
+					Fold { title = "Listening ports", items = list("listeningPorts") }
+				),
+			}
 		end
 
 		return ui.column {
@@ -579,8 +624,8 @@ return function(zeron: any, Model: any)
 			min_h = 0,
 			ui.column {
 				w_full = true,
-				gap = "$space.4",
-				p = "$space.4",
+				gap = "$space.2",
+				p = "$space.3",
 				screen(),
 				fm.show(function()
 					local s = m.state()
@@ -588,10 +633,7 @@ return function(zeron: any, Model: any)
 				end, machine()),
 				fm.show(function()
 					return m.state() == "running"
-				end, run()),
-				fm.show(function()
-					return m.state() == "running"
-				end, healthy()),
+				end, ui.column { w_full = true, gap = "$space.2", healthy(), reaches(), run() }),
 			},
 			},
 		}

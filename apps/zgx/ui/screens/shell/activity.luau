@@ -32,7 +32,7 @@ M.on = ui.persist("shell_sidebar_activity", true)
 M.archive_after = ui.persist("activity_archive_after", 0)
 
 local UNDER_WAY: { [string]: boolean } = { working = true, connecting = true, waiting = true }
-local NEEDS_YOU: { [string]: boolean } = { input = true, approval = true, failed = true, limited = true, woke = true }
+local NEEDS_YOU: { [string]: boolean } = { input = true, approval = true, plan = true, failed = true, limited = true, woke = true }
 
 local minute = ui.state("activity_minute", 0)
 

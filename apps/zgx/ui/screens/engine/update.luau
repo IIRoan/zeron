@@ -1,6 +1,7 @@
 -- An engine older than the one on disk (src/engine_update.rs says, as shared state `engine.update`: `{ stale, ours }`): one this app started is started again on i
 
 local sessions = require("@account/sessions")
+local Tooltip = require("@ds/tooltip")
 local Icon = require("@ds/icon")
 local FadeText = require("@ds/fade_text")
 local locale = require("@ds/locale")
@@ -100,7 +101,7 @@ M.Notice = ui.component(function(): Node
 			id = "engine-update",
 			role = if mine then "button" else "status",
 			label = if mine then ui.t("engine.update.restart") else ui.t("engine.update.out_of_date"),
-			tooltip = if mine then locale.s("engine.update.restart_tip") else locale.s("engine.update.theirs_tip"),
+			tooltip = Tooltip.of(if mine then locale.s("engine.update.restart_tip") else locale.s("engine.update.theirs_tip")),
 			w_full = true,
 			h = ui.raw(30, "a sidebar row's height (ds/sidebar's SLOT)"),
 			shrink = 0,
@@ -130,7 +131,7 @@ function M.Old(): Node
 		id = "engine-update",
 		role = "button",
 		label = ui.t("engine.update.old"),
-		tooltip = locale.s("engine.update.old_tip"),
+		tooltip = Tooltip.of(locale.s("engine.update.old_tip")),
 		w_full = true,
 		h = ui.raw(30, "a sidebar row's height (ds/sidebar's SLOT)"),
 		shrink = 0,

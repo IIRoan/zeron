@@ -13,7 +13,7 @@ local M = {}
 M.ID = "members"
 M.TITLE = "Members"
 
-search.index(M.ID, ui.t("settings.members.title"), ui.t("settings.members.terms"), {
+M.INDEX = { M.ID, ui.t("settings.members.title"), ui.t("settings.members.terms"), {
 	{
 		key = "org_name",
 		title = ui.t("settings.members.org_name.label"),
@@ -23,7 +23,7 @@ search.index(M.ID, ui.t("settings.members.title"), ui.t("settings.members.terms"
 	{ key = "people", title = ui.t("settings.members.people.label"), terms = ui.t("settings.members.people.terms") },
 	{ key = "people", title = ui.t("settings.members.invite.label"), terms = ui.t("settings.members.invite.terms") },
 	{ key = "invitations", title = ui.t("settings.members.invitations.label"), terms = ui.t("settings.members.invitations.terms") },
-})
+} }
 
 local query = ui.state("settings_members_query", "")
 local removing = ui.state("settings_members_removing", "")

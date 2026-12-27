@@ -169,7 +169,8 @@ return function(zeron: any, Repo: any, words: any)
 
 	-- (Linux fork) Whose changes these are, by the checkout's name, and the way
 	-- to the project's others: the app's Worktrees tab.
-	local function checkout_chip(id: string, panel: any): Node
+	-- (`tight`: the bar short of room, its glyph alone.)
+	local function checkout_chip(id: string, panel: any, tight: () -> boolean): Node
 		-- (The chat's row can come after the tab, or move to another checkout.)
 		return ui.presence(function(): string
 			local chat = zeron.context_of("session", id)
@@ -201,7 +202,9 @@ return function(zeron: any, Repo: any, words: any)
 					end
 				end,
 				Icon { name = icon :: any, size = 14 },
-				ui.text { name, literal = true, truncate = true, min_w = 0, max_w = 120 },
+				ui.show(function(): boolean
+					return not tight()
+				end, ui.text { name, literal = true, truncate = true, min_w = 0, max_w = 120 }),
 			}
 		end, { shrink = 0 })
 	end
@@ -261,8 +264,18 @@ return function(zeron: any, Repo: any, words: any)
 		local scope_wrapped = ui.use_state(false)
 		local scope_w = ui.use_state(0)
 
+		-- The bar in a narrow panel: the checkout's name goes, then the sync
+		-- button's words. Refresh and ⋯ keep their place at any width.
+		local bar = ui.ref()
+		local function under(w: number): () -> boolean
+			return function(): boolean
+				local now = bar.width or 0
+				return now > 0 and now < w
+			end
+		end
 		local head = ui.row {
 			id = "git-head",
+			ref = bar,
 			w_full = true,
 			min_h = "$zeron.size.bar",
 			py = ui.raw(6, "a 36 bar of 24 controls"),
@@ -270,7 +283,7 @@ return function(zeron: any, Repo: any, words: any)
 			shrink = 0,
 			gap = "$space.1",
 			items = "start",
-			checkout_chip(id, props.panel or zeron.context("panel")),
+			checkout_chip(id, props.panel or zeron.context("panel"), under(520)),
 			if view == "changes"
 				then ui.row {
 					id = "git-scope-group",
@@ -299,7 +312,7 @@ return function(zeron: any, Repo: any, words: any)
 				id = "git-branch-room",
 				grow = 1,
 				basis = 0,
-				min_w = 64,
+				min_w = 48,
 				justify = "end",
 				items = "center",
 				Branches.Button(m),
@@ -310,7 +323,7 @@ return function(zeron: any, Repo: any, words: any)
 				shrink = 0,
 				gap = "$space.1",
 				items = "center",
-				SyncCounts(m),
+				SyncCounts(m, under(480)),
 				IconButton {
 					id = "git-refresh",
 					icon = "refresh",

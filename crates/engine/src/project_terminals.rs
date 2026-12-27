@@ -439,6 +439,9 @@ impl ProjectTerminals {
                         message: Some(error.to_string()),
                         terminal: None,
                         readiness: None,
+                        since: None,
+                        cause: None,
+                        ports: Vec::new(),
                     },
                 );
                 return Err(error);
@@ -463,6 +466,9 @@ impl ProjectTerminals {
                 message: None,
                 terminal: Some(session.clone()),
                 readiness: None,
+                since: None,
+                cause: None,
+                ports: Vec::new(),
             },
         );
         let weak = Arc::downgrade(&self.inner);
@@ -558,7 +564,8 @@ impl ProjectTerminals {
         Ok(())
     }
 
-    fn update(&self, space: &str, run: ProjectTerminalRun) {
+    fn update(&self, space: &str, mut run: ProjectTerminalRun) {
+        run.since = Some(chrono::Utc::now().timestamp());
         let mut projects = self
             .inner
             .projects
@@ -1516,6 +1523,9 @@ impl ProjectTerminals {
                             message: (!token.is_cancelled()).then(|| error.to_string()),
                             terminal: previous.and_then(|run| run.terminal),
                             readiness: None,
+                            since: None,
+                            cause: None,
+                            ports: Vec::new(),
                         },
                     );
                 }
@@ -1883,6 +1893,58 @@ impl ProjectTerminals {
 
 }
 
+/// The end of what a terminal printed, as text.
+fn printed(terminals: &Terminals, id: &str) -> Option<String> {
+    use base64::Engine as _;
+    let mut stream = terminals.subscribe(id, None).ok()?;
+    let mut bytes = Vec::new();
+    while let Ok(event) = stream.try_recv() {
+        if let TerminalEvent::Data { data, .. } = event
+            && let Ok(chunk) = base64::engine::general_purpose::STANDARD.decode(data)
+        {
+            bytes.extend(chunk);
+        }
+    }
+    let from = bytes.len().saturating_sub(16 * 1024);
+    Some(String::from_utf8_lossy(&bytes[from..]).into_owned())
+}
+
+/// The line that says why it ended: the last of the final forty that names an
+/// error, else the last that isn't a stack frame or a tool's own closing
+/// words. Secrets are taken out: it is kept with the run.
+fn last_words(output: &str) -> Option<String> {
+    const NAMES: &[&str] = &[
+        "error", "exception", "panic", "fatal", "cannot", "can't", "could not", "couldn't",
+        "not found", "not set", "no such", "missing", "refused", "denied", "failed", "in use",
+        "required", "invalid", "undefined",
+    ];
+    const NOISE: &[&str] = &[
+        "at ", "npm err", "npm error", "info visit", "error command failed", "error: script ",
+        "elifecycle", "node.js v", "exit status", "exited with", "stack backtrace", "note: run with",
+        "make: ***",
+    ];
+    let text = zeron_proto::redact::redact_output(output);
+    let lines: Vec<&str> = text
+        .lines()
+        .map(|line| line.rsplit('\r').find(|part| !part.trim().is_empty()).unwrap_or("").trim())
+        .filter(|line| line.chars().any(char::is_alphanumeric))
+        .filter(|line| {
+            let low = line.to_lowercase();
+            !NOISE.iter().any(|noise| low.starts_with(noise) || low.trim_start_matches(|c: char| !c.is_alphanumeric()).starts_with(noise))
+        })
+        .collect();
+    let tail = &lines[lines.len().saturating_sub(40)..];
+    let line = tail
+        .iter()
+        .rev()
+        .find(|line| {
+            let low = line.to_lowercase();
+            NAMES.iter().any(|name| low.contains(name))
+        })
+        .or(tail.last())?;
+    Some(line.chars().take(300).collect())
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn supervise(
     weak: Weak<Inner>,
@@ -1926,6 +1988,11 @@ async fn supervise(
                 return;
             }
             let retry = code != 0 && service.restart_on_failure && restarts < MAX_RESTARTS;
+            let cause = if code == 0 {
+                None
+            } else {
+                printed(&terminals, &session.id).and_then(|text| last_words(&text))
+            };
             store.update(
                 &key.0,
                 ProjectTerminalRun {
@@ -1950,6 +2017,9 @@ async fn supervise(
                     }),
                     terminal: Some(session.clone()),
                     readiness: None,
+                    since: None,
+                    cause,
+                    ports: Vec::new(),
                 },
             );
             if !retry {
@@ -2005,6 +2075,9 @@ async fn supervise(
                                 message: None,
                                 terminal: Some(next.clone()),
                                 readiness: None,
+                                since: None,
+                                cause: None,
+                                ports: Vec::new(),
                             },
                         );
                         Some(next)
@@ -2023,6 +2096,9 @@ async fn supervise(
                                 message: Some(error.to_string()),
                                 terminal: Some(failed),
                                 readiness: None,
+                                since: None,
+                                cause: None,
+                                ports: Vec::new(),
                             },
                         );
                         None
@@ -2303,4 +2379,30 @@ fn service_directory(root: &Path, relative: &str) -> Result<PathBuf, EngineError
         )));
     }
     Ok(path)
+}
+
+#[cfg(test)]
+mod last_words_tests {
+    use super::last_words;
+
+    #[test]
+    fn a_failed_service_says_its_own_reason() {
+        for (output, said) in [
+            (
+                "worker starting\r\n\u{1b}[31merror\u{1b}[0m REDIS_URL not set\r\n    at connect (redis.ts:14:11)\r\n    at main (worker.ts:8:3)\r\n\r\nNode.js v22.1.0\r\n",
+                Some("error REDIS_URL not set"),
+            ),
+            (
+                "Error: listen EADDRINUSE: address already in use :::3000\nnpm ERR! code ELIFECYCLE\n ELIFECYCLE  Command failed with exit code 1.\n",
+                Some("Error: listen EADDRINUSE: address already in use :::3000"),
+            ),
+            ("reading config\nbye for now\n---\n", Some("bye for now")),
+            ("50%\r100%\n", Some("100%")),
+            ("\n \n", None),
+        ] {
+            assert_eq!(last_words(output).as_deref(), said, "{output:?}");
+        }
+        let secret = last_words("error: bad login postgres://ada:hunter2@db/app").unwrap();
+        assert!(!secret.contains("hunter2"), "{secret}");
+    }
 }

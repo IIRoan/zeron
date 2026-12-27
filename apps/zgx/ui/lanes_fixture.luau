@@ -201,12 +201,20 @@ stub_store.interrupt = function(id: string)
 	note(`stop:{id}`)
 end
 local stub_lanes = lanes :: any
+local sides_late = ui.state("lanes_sides_late", false)
+ui.command { id = "sides_late", title = "A side chat's session comes later than its tab", run = function()
+	sides_late:set(true)
+end }
 stub_lanes.watch = function(slot: string, id: string?, frozen: boolean?, _chat: string?)
 	note(`watch:{id or "none"}{if frozen then ":frozen" else ""}`)
 	if id then
 		lanes.view(slot).messages:set({ { id = `{id}-m`, role = "assistant", text = `This is {id}` } })
 		if id == "side-a" then
 			lanes.view(slot).session:set({ id = id, state = "ready", harness = "codex", model = "codex/gpt-6.1", effort = "medium", access = "edits", project = "p1", device = "d", branch = "feature", cwd = "/proj/.zeron/worktrees/feature", running = false, steers = true, context_tokens = 52000, context_window = 200000 })
+		elseif sides_late:peek() then
+			ui.after(3000, function()
+				lanes.view(slot).session:set({ id = id, state = "ready", harness = "claude-code", model = "claude-code/opus-5.5", effort = "high", access = "supervised", project = "p1", device = "d", running = false })
+			end)
 		end
 	end
 end

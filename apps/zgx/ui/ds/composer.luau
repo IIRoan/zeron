@@ -43,7 +43,7 @@ export type Notice = {
 }
 export type Answer = { values: { string }, text: string }
 export type Fixed = Where.Fixed
-export type Sizes = { rest: number, target: number, presented: number, active: boolean, ready: boolean, settling: boolean, context: number }
+export type Sizes = { rest: number, target: number, presented: number, active: boolean, ready: boolean, settling: boolean, context: number, foot: number }
 export type Props = {
 	on_sizes: ((sizes: Sizes) -> ())?,
 	value: State<string>,
@@ -148,6 +148,8 @@ export type Props = {
 	on_cancel_dictation: (() -> ())?,
 	dictation: any?,
 	disabled: (boolean | () -> boolean)?,
+	-- What the chat runs as isn't known yet: its controls hold their shape and nothing is sent.
+	unknown: State<boolean>?,
 	mentions: any?,
 	narrow: (() -> boolean)?,
 	focus: State<number>?,
@@ -380,6 +382,9 @@ return ui.component(function(props: Props): Node
 	local function disabled(): boolean
 		return read(props.disabled) == true
 	end
+	local function unknown(): boolean
+		return props.unknown ~= nil and props.unknown:get()
+	end
 	local function access_blocked(): boolean
 		return props.access ~= nil
 			and props.access_auto ~= nil
@@ -458,6 +463,9 @@ return ui.component(function(props: Props): Node
 		return ui.now() < fresh_until
 	end
 	local function send()
+		if props.unknown and props.unknown:peek() then
+			return
+		end
 		if spoken and spoken.before_send() then
 			return
 		end
@@ -631,6 +639,14 @@ return ui.component(function(props: Props): Node
 		local below = props.menus_below
 		local on = if type(below) == "function" then below() else below == true
 		return if on then "bottom" else "top"
+	end
+	-- Said elsewhere, there's no line under the box, and the context ring stands in its bar.
+	local function place_said(): boolean
+		return props.place_said ~= nil and props.place_said()
+	end
+	local function usage_known(): boolean
+		local u = if props.usage then props.usage() else nil
+		return u ~= nil and u.window ~= nil and u.window > 0
 	end
 	local function left_fold(lv: number): number
 		return math.clamp(lv - 1, 0, 3)
@@ -827,7 +843,9 @@ return ui.component(function(props: Props): Node
 			options = props.options,
 			harnesses = props.harnesses :: any,
 			models = props.models :: any,
-			loading = props.models_loading,
+			loading = function(): boolean
+				return unknown() or (props.models_loading ~= nil and props.models_loading())
+			end,
 			model_label = props.model_label,
 			default_model = props.default_model,
 			accounts = props.accounts,
@@ -863,6 +881,9 @@ return ui.component(function(props: Props): Node
 					end
 					else nil,
 				value = mode,
+				loading = if props.unknown then unknown else nil,
+				-- (Another chat's mode is there at once, it doesn't roll in.)
+				roll_in_panel = true,
 				items = function(): { Dropdown.Item }
 					local chosen = mode:get()
 					return ACCESS(offers_auto(), chosen)
@@ -938,7 +959,7 @@ return ui.component(function(props: Props): Node
 		return locale.s(if queues() then "ds.composer.queue_message" else "ds.composer.send_message")
 	end
 	local function send_off(): boolean
-		if disabled() or access_blocked() then
+		if disabled() or unknown() or access_blocked() then
 			return true
 		elseif question() then
 			return not can_answer()
@@ -1721,6 +1742,11 @@ return ui.component(function(props: Props): Node
 				shrink = 0,
 				items = "center",
 				gap = "$space.1",
+				ui.show(function(): boolean
+					return place_said() and usage_known() and not asking() and not dictating()
+				end, function(): Node
+					return ring(0, props.usage, side)
+				end),
 				ui.show(function()
 					return not asking()
 				end, if spoken then spoken.mic() else mic),
@@ -1773,9 +1799,7 @@ return ui.component(function(props: Props): Node
 				left,
 				ui.row {
 					min_w = 0,
-					hidden = function(): boolean
-						return props.place_said ~= nil and props.place_said()
-					end,
+					hidden = unknown,
 					if static
 						then ui.show(function(): boolean
 							return (fixed :: any)() ~= nil
@@ -1786,6 +1810,7 @@ return ui.component(function(props: Props): Node
 		end
 		footer = ui.row {
 			id = props.toolbar_id,
+			hidden = place_said,
 			on_resize = measure(footer_w, "w"),
 			relative = true,
 			h = 24,
@@ -1822,10 +1847,7 @@ return ui.component(function(props: Props): Node
 				items = "center",
 				shrink = 0,
 				if props.usage
-					then ui.show(function(): boolean
-						local u = (props.usage :: () -> Usage?)()
-						return u ~= nil and u.window ~= nil and u.window > 0
-					end, function(): Node
+					then ui.show(usage_known, function(): Node
 					return ring(0, props.usage, side)
 				end)
 					elseif props.context then ring(props.context, nil, side)
@@ -1898,7 +1920,7 @@ return ui.component(function(props: Props): Node
 			return if disabled() then (ui.theme.get("zeron.disabled") :: number?) or 0.4 else 1
 		end,
 		ui.presence(function(): string?
-			return if footer_on_tray and footer_on_tray() then "tray" else nil
+			return if footer_on_tray and footer_on_tray() and not place_said() then "tray" else nil
 		end, function(): Node
 			return ui.div {
 				class = "composer-tray",
@@ -1990,11 +2012,11 @@ return ui.component(function(props: Props): Node
 			end
 			local sizes: Sizes = { rest = rest:get() + footer_h + deck_h, target = target_h:get() + footer_h + deck_h,
 				presented = actual, active = transition.active:get(), ready = ready:get(),
-				settling = transition.settling:get(), context = context }
+				settling = transition.settling:get(), context = context, foot = footer_h }
 			local was = last
 			if was and was.rest == sizes.rest and was.target == sizes.target and was.presented == sizes.presented
 				and was.active == sizes.active and was.ready == sizes.ready and was.settling == sizes.settling
-				and was.context == sizes.context then
+				and was.context == sizes.context and was.foot == sizes.foot then
 				return
 			end
 			last = sizes
