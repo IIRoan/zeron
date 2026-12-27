@@ -90,11 +90,13 @@ function M.IconButton(props: Props): Node
 	elseif props.tooltip == nil then
 		local label: any = props.label
 		p.tooltip = if type(label) == "string" then label elseif control.is_message(label) then label:get() else nil
-	else
-		p.tooltip = Tooltip.of(props.tooltip)
+	elseif control.is_message(props.tooltip) then
+		p.tooltip = (props.tooltip :: any):get()
 	end
-	if props.keys and type(p.tooltip) == "string" then
+	if type(p.tooltip) == "string" and p.tooltip ~= "" then
 		p.tooltip = Tooltip { p.tooltip, keys = props.keys }
+	else
+		p.tooltip = Tooltip.of(p.tooltip)
 	end
 	if p.tooltip then
 		p.tooltip_placement = props.tooltip_placement or M.placement(props.tooltip_side)
@@ -105,6 +107,27 @@ function M.IconButton(props: Props): Node
 		p[1] = Icon { name = name, size = glyph_size(size) }
 	end
 	return ui.button(p)
+end
+
+-- One that says why it's off: a disabled button takes no pointer, so its
+-- tooltip never showed (and what it stood on lost its hover). The words are
+-- on a box around it, which has the pointer while the button lets it by.
+function M.Explained(props: Props): Node
+	local p = table.clone(props) :: any
+	local off = props.disabled :: any
+	local function is_off(): boolean
+		return if type(off) == "function" then off() == true else off == true
+	end
+	p.tooltip = false
+	p.pointer_events = function(): any
+		return if is_off() then "none" else "auto"
+	end
+	return ui.div {
+		shrink = 0,
+		tooltip = Tooltip.of(props.tooltip),
+		tooltip_placement = props.tooltip_placement or M.placement(props.tooltip_side),
+		M.IconButton(p),
+	}
 end
 
 return M

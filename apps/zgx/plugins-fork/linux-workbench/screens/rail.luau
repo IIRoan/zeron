@@ -5,6 +5,8 @@ local ds = require("@ds")
 local HoverCard = require("@ds/hover_card")
 local SVGS: { [string]: string } = require("@ds/icon_svgs")
 local Kbd = require("@ds/kbd")
+local Tooltip = require("@ds/tooltip")
+local icon_button = require("@ds/icon_button")
 local motion = require("@ds/motion")
 local route = require("@app/screens/shell/route")
 local keys = require("@app/screens/shell/keys")
@@ -184,7 +186,7 @@ local function button(tool: Tool): Node
 				return if tool.on() then 1 else 0
 			end), { duration = 160, ease = "out(3)" }),
 		},
-		ds.IconButton {
+		icon_button.Explained {
 			label = ui.t(tool.label),
 			w = BUTTON,
 			h = BUTTON,
@@ -283,7 +285,7 @@ function M.Rail(): Node
 			justify = "center",
 			role = "img",
 			label = "Solace",
-			tooltip = "Solace",
+			tooltip = Tooltip.of("Solace"),
 			tooltip_placement = { side = "right", align = "center", offset = 8 },
 			opacity = function(): number
 				return if buttons_left() then 0 else 1

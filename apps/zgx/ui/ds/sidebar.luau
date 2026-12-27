@@ -3,6 +3,7 @@ local Icon = require("@self/icon")
 local Mark = require("@self/mark")
 local status = require("@self/status")
 local FadeText = require("@self/fade_text")
+local Tooltip = require("@self/tooltip")
 local island = require("@self/island")
 local TitleBar = require("@self/title_bar")
 local Tile = require("@self/tile")
@@ -1054,7 +1055,7 @@ return ui.component(function(props: Props): Node
 				top = 0,
 				w = SLOT,
 				h = SLOT,
-				tooltip = name,
+				tooltip = Tooltip.of(name),
 				tooltip_delay = 150,
 				pointer_events = "none",
 			}
@@ -1340,7 +1341,7 @@ return ui.component(function(props: Props): Node
 						end)
 					end,
 					function(): Node
-						return IconButton {
+						return icon_button.Explained {
 							icon = "archive-minimalistic",
 							label = locale.t("ds.sidebar.archive"),
 							tooltip = function(): string
@@ -3746,7 +3747,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 					tabular = true,
 				},
 				ui.presence(says, function(name: string): Node
-					return ui.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, tooltip = name, tooltip_delay = 150, pointer_events = "none" }
+					return ui.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, tooltip = Tooltip.of(name), tooltip_delay = 150, pointer_events = "none" }
 				end),
 			}
 			frame.relative = true
