@@ -84,6 +84,9 @@ zeron sandbox disable ~/Documents/muute-monorepo
   signatures (`git log --show-signature`) isn't relayed. Without it, commits
   there are unsigned, a repository with `commit.gpgsign` refuses them, and
   the socket is gone: turning the setting off closes it at once.
+- A worktree with an initialized submodule isn't removed from the app: Zeron
+  runs no git in a submodule there, so it can't tell whether its commits are
+  pushed. Push them, then `git worktree remove --force` it yourself.
 - Edit the config and run `enable` again to rebuild. `disable` keeps the image
   and the home volume.
 

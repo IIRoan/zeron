@@ -1847,6 +1847,16 @@ impl Repos {
                 if !git_dir.exists() {
                     continue; // not initialized
                 }
+                // Its Git folder is gone, as when its files were copied here:
+                // there is nothing but those, and they are to be discarded.
+                if force
+                    && std::fs::read_to_string(&git_dir).is_ok_and(|link| {
+                        link.strip_prefix("gitdir:")
+                            .is_some_and(|folder| !module.join(folder.trim()).exists())
+                    })
+                {
+                    continue;
+                }
                 if sandboxed {
                     modules.push((name, git_dir));
                     continue;
@@ -1886,8 +1896,7 @@ impl Repos {
             ));
         }
         for (name, git_dir) in modules {
-            let read = |file: &str| std::fs::read_to_string(git_dir.join(file)).unwrap_or_default();
-            let (head, fetched) = (read("HEAD"), read("FETCH_HEAD"));
+            let log = std::fs::read_to_string(git_dir.join("logs/HEAD")).unwrap_or_default();
             let mut args = vec![
                 "--git-dir=.",
                 "--work-tree=.",
@@ -1899,13 +1908,9 @@ impl Repos {
                 "--not",
                 "--remotes",
             ];
-            // `git submodule update` fetches a commit that is on no branch by
-            // its id. (Without a colon it came from a folder, maybe this one.)
-            if fetched
-                .lines()
-                .any(|line| line.starts_with(head.trim()) && line.contains(':'))
-            {
-                args.push(head.trim());
+            // (With checkouts of its own, a commit could come from one of those.)
+            if !git_dir.join("worktrees").exists() {
+                args.extend(commits_from_elsewhere(&log));
             }
             let only_here = match text(&git_dir, &args).await {
                 Ok(commits) => commits,
@@ -2272,6 +2277,28 @@ fn worktree_entry(common: &Path, worktree: &Path) -> std::io::Result<Option<Path
         }
     }
     Ok(None)
+}
+
+/// The commits a submodule was given, by the log of its HEAD: it was cloned at
+/// them, or they were checked out by their id, as `git submodule update` does,
+/// and no command here ever made them. The branch they were on may be gone
+/// since, merged and deleted. A log that lost its beginning says nothing.
+fn commits_from_elsewhere(log: &str) -> Vec<&str> {
+    let mut commits = std::collections::BTreeMap::new();
+    if log.starts_with(&"0".repeat(40)) {
+        for line in log.lines() {
+            let (ids, done) = line.split_once('\t').unwrap_or((line, ""));
+            let Some(commit) = ids.split(' ').nth(1) else {
+                return Vec::new();
+            };
+            let given = done.starts_with("clone: from ")
+                || done.starts_with("checkout: moving from ")
+                    && done.ends_with(&format!(" to {commit}"));
+            *commits.entry(commit).or_insert(true) &= given;
+        }
+    }
+    commits.retain(|_, given| *given);
+    commits.into_keys().collect()
 }
 
 /// The Git folders of the submodules under `modules`, with their names. A

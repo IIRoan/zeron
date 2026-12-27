@@ -1463,6 +1463,26 @@ async fn removing_a_worktree_never_loses_submodule_commits_that_are_nowhere_else
         .unwrap();
     assert!(!path.exists());
 
+    // At a commit whose branch was merged and deleted, with nothing changed: it
+    // came from the remote, so it goes, also with the remote out of reach.
+    let (path, module, _) = worktree().await;
+    let merged = commit(&f.a, "merged.txt", "squashed since");
+    git(&f.a, &["reset", "--hard", "HEAD~1"]);
+    let recorded = format!("160000,{merged},libs/module");
+    git(&path, &["update-index", "--cacheinfo", &recorded]);
+    git(&path, &["commit", "-m", "the submodule before its merge"]);
+    git(&path, &[&allow[..], &["update"][..]].concat());
+    assert_eq!(git(&module, &["rev-parse", "HEAD"]), merged);
+    git(&module, &["fetch", "--prune"]); // (Git's note of the fetch before is gone with this.)
+    let away = f.temp.path().join("offline");
+    std::fs::rename(&f.a, &away).unwrap();
+    repos
+        .remove_worktree(&f.root, &path, false, false)
+        .await
+        .unwrap();
+    assert!(!path.exists());
+    std::fs::rename(&away, &f.a).unwrap();
+
     // They are in the project's Git folder, so still there without the checkout.
     let (path, module, _) = worktree().await;
     commit(&module, "own.txt", "only here");
