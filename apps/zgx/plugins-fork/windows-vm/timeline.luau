@@ -19,6 +19,13 @@ local TIME_W, TIME_GAP, MARK = 60, 8, 16
 
 local M = {}
 
+-- What didn't happen, after "couldn't": the words, with the name of what it was about where it's worth saying.
+local FAILED: { [string]: string } = {
+	start = "start Windows", stop = "shut Windows down", force_stop = "force Windows off", restart = "restart Windows", view = "open the desktop",
+	send = "send % to Windows", get = "get % from Windows", picture = "take a picture", input = "use the mouse or keyboard", clipboard = "change clipboard sharing",
+	snapshot = "save the snapshot %", snapshot_restore = "go back to %", snapshot_delete = "delete the snapshot %", media = "attach %",
+}
+
 -- What a step says: words, then what was run or named (as typed), then more words. `you` starts a sentence of the person's own.
 function M.words(e: any): (string, string?, string?)
 	local you = e.who == "you"
@@ -29,6 +36,9 @@ function M.words(e: any): (string, string?, string?)
 			return `{e.service or "A service"} stopped`
 		elseif kind == "stuck" then
 			local step = e.command or "starting"
+			if step == "not answering" then
+				return "Windows stopped answering"
+			end
 			return `{string.upper(string.sub(step, 1, 1))}{string.sub(step, 2)} takes too long`
 		elseif kind == "start" then
 			return "Windows started"
@@ -37,6 +47,9 @@ function M.words(e: any): (string, string?, string?)
 		elseif kind == "restart" then
 			return "Windows restarted"
 		end
+	elseif e.failed and FAILED[kind] then
+		local before, after = string.match(FAILED[kind], "^(.-)%%(.*)$")
+		return `{who} couldn't {if before then before .. (e.command or "it") .. after else FAILED[kind]}`
 	elseif kind == "using" then
 		return `{who} is using Windows`
 	elseif kind == "did" then
@@ -52,6 +65,10 @@ function M.words(e: any): (string, string?, string?)
 		return `{who} restarted Windows`
 	elseif kind == "view" then
 		return `{who} opened the desktop`
+	elseif kind == "link" then
+		return `{who} gave Windows to {e.command or "a chat"}`
+	elseif kind == "unlink" then
+		return `{who} released Windows`
 	elseif kind == "exec" then
 		return `{who} ran`, e.command, if e.failed then "failed" else nil
 	elseif kind == "launch" then
@@ -68,9 +85,13 @@ function M.words(e: any): (string, string?, string?)
 	elseif kind == "input" then
 		return `{who} used the mouse or keyboard`
 	elseif kind == "clipboard" then
-		return `{who} changed clipboard sharing`
+		return `{who} turned clipboard sharing {e.command or "on"}`
 	elseif kind == "snapshot" then
 		return `{who} saved a snapshot`, e.command
+	elseif kind == "snapshot_restore" then
+		return `{who} went back to`, e.command
+	elseif kind == "snapshot_delete" then
+		return `{who} deleted the snapshot`, e.command
 	elseif kind == "media" then
 		return `{who} attached`, e.command or "an ISO"
 	end
@@ -165,7 +186,7 @@ function M.view(zeron: any, m: any, open: any, busy: () -> boolean, clock: any, 
 						bg = "$surface.sunken",
 						ui.text {
 							function(): string
-								return (string.gsub(now().output or "", "%s+$", ""))
+								return (string.gsub(string.gsub(now().output or "", "%s+$", ""), "^%s*\n", ""))
 							end,
 							-- (As printed: a `{` in JSON or PowerShell isn't a template.)
 							literal = true,
@@ -227,6 +248,10 @@ function M.view(zeron: any, m: any, open: any, busy: () -> boolean, clock: any, 
 
 	function line(e: any, inside: boolean): Node
 		local said, code, more = M.words(e)
+		-- (Going back to a snapshot can take minutes: it isn't done yet.)
+		if e.running then
+			more = "running…"
+		end
 		local folds = opens(e)
 		local function is_open(): boolean
 			return open:get()[e.id] == true
@@ -310,11 +335,14 @@ function M.view(zeron: any, m: any, open: any, busy: () -> boolean, clock: any, 
 		}
 	end
 
+	-- (The headings move by the day, not the second.)
+	local minute = ui.computed(function(): number
+		return clock:get() // 60 * 60
+	end)
 	local rows = ui.computed(function(): { any }
 		local all = m.timeline()
 		local list = if shown:get() == "problems" then M.problems(all) else all
-		-- (The headings move by the day, not the second.)
-		local now = clock:get() // 60 * 60
+		local now = minute:get()
 		local out, last = {}, nil :: string?
 		for _, e in list do
 			local day = if e.now then nil else M.day(e.at, now)

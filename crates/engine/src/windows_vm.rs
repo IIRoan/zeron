@@ -19,6 +19,9 @@ use serde_json::{Value, json};
 
 use crate::EngineError;
 
+pub mod history;
+pub mod live;
+
 /// Ports listed per direction, at most.
 pub const MAX_PORTS: usize = 64;
 /// What a tool call returns of a command's output, per stream (its end).
@@ -159,7 +162,20 @@ pub fn start_with_services(root: &Path, started: &[&str]) {
         return;
     }
     tokio::spawn(async move {
-        match start(&vm).await {
+        let up = live::state()
+            .await
+            .is_ok_and(|now| now["state"] == "running");
+        // (Already up, only its ports are looked at: nothing happened.)
+        let step = (!up).then(|| history::begin(&history::By::windows(), "start", None));
+        let started = start(&vm).await;
+        if let Some(step) = step {
+            step.end(history::Outcome {
+                failed: started.is_err(),
+                output: started.as_ref().err().map(ToString::to_string).unwrap_or_default(),
+                ..Default::default()
+            });
+        }
+        match started {
             Ok(status) => {
                 if let Some(error) = status["tunnelError"].as_str() {
                     tracing::warn!(
@@ -218,10 +234,17 @@ pub fn disable(root: &Path) -> Result<(), EngineError> {
     save(projects)
 }
 
-/// `winvm`: `ZERON_WINVM`, else `~/.local/bin/winvm`, else on `PATH`.
+/// `winvm`: `ZERON_WINVM`, else the one installed with this engine, else
+/// `~/.local/bin/winvm`, else on `PATH`.
 pub fn tool() -> PathBuf {
     if let Some(path) = std::env::var_os("ZERON_WINVM") {
         return PathBuf::from(path);
+    }
+    let own = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join("winvm/winvm")));
+    if let Some(own) = own.filter(|own| own.is_file()) {
+        return own;
     }
     let local = crate::repos::home_dir().join(".local/bin/winvm");
     if local.is_file() {
@@ -260,9 +283,24 @@ impl Ran {
     }
 }
 
+/// `winvm`, with a place of its own for Python's compiled files: on a
+/// read-only system Python compiles its library anew each time, four fifths of
+/// what a short `winvm` takes.
+fn command() -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(tool());
+    command.env("PYTHONPYCACHEPREFIX", data_dir().join("cache/winvm"));
+    command
+}
+
+/// Whose ports these are to `winvm`: another Zeron on this machine keeps its
+/// own beside them.
+fn owner() -> String {
+    data_dir().to_string_lossy().into_owned()
+}
+
 /// Run `winvm args`, stopping it at `timeout`.
 async fn run(args: &[&str], timeout: Duration) -> Result<Ran, EngineError> {
-    let mut command = tokio::process::Command::new(tool());
+    let mut command = command();
     command
         .args(args)
         .stdin(std::process::Stdio::null())
@@ -299,7 +337,12 @@ fn port_list(ports: &[u16]) -> String {
 
 /// `winvm up`'s (or `winvm ports`') arguments for these ports.
 fn port_args(command: &str, ports: &Ports, viewer: bool) -> Vec<String> {
-    let mut args = vec![command.to_owned(), "--json".to_owned()];
+    let mut args = vec![
+        command.to_owned(),
+        "--json".to_owned(),
+        "--owner".to_owned(),
+        owner(),
+    ];
     if !ports.to_vm.is_empty() {
         args.extend(["--to-vm".to_owned(), port_list(&ports.to_vm)]);
     }
@@ -398,9 +441,13 @@ const PORT_LINGER: Duration = Duration::from_secs(45);
 /// those don't change.
 const PORT_RECHECK: Duration = Duration::from_secs(30);
 
-/// The ports a running VM has connected, from its status.
-fn connected_ports(vm: &Value) -> Ports {
-    let ports = |key: &str| serde_json::from_value(vm[key].clone()).unwrap_or_default();
+/// The ports a running VM has connected for `owner`, from its status.
+fn connected_ports(vm: &Value, owner: &str) -> Ports {
+    let own = match &vm["owners"] {
+        Value::Null => vm,
+        owners => &owners[owner],
+    };
+    let ports = |key: &str| serde_json::from_value(own[key].clone()).unwrap_or_default();
     Ports {
         to_vm: ports("toVm"),
         from_vm: ports("fromVm"),
@@ -461,7 +508,7 @@ pub fn keep_ports_current() {
                 idle = 5;
                 continue;
             };
-            if connected_ports(&vm) != wanted {
+            if connected_ports(&vm, &owner()) != wanted {
                 let args = port_args("ports", &wanted, false);
                 let args: Vec<&str> = args.iter().map(String::as_str).collect();
                 match run(&args, Duration::from_secs(60)).await {
@@ -498,18 +545,30 @@ pub async fn status() -> Result<Value, EngineError> {
 /// Returns its status; a `tunnelError` there means the VM is up but some
 /// ports are not connected.
 pub async fn start(vm: &WindowsVm) -> Result<Value, EngineError> {
-    let ports = wanted_ports(
-        &projects()?,
-        &listening().await.unwrap_or_default(),
-        &reserved(),
-    );
+    let ports = wanted_now().await?;
     let args = port_args("up", &ports, vm.viewer);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let ran = run(&args, Duration::from_secs(700)).await?;
     match serde_json::from_slice::<Value>(&ran.stdout) {
-        Ok(status) => Ok(status),
+        Ok(status) => {
+            live::found(&status);
+            Ok(status)
+        }
         Err(_) => Err(ran.error()),
     }
+}
+
+async fn wanted_now() -> Result<Ports, EngineError> {
+    Ok(wanted_ports(
+        &projects()?,
+        &listening().await.unwrap_or_default(),
+        &reserved(),
+    ))
+}
+
+/// The ports a start would connect into the VM now.
+pub async fn ports_to_connect() -> Vec<u16> {
+    wanted_now().await.unwrap_or_default().to_vm
 }
 
 /// The guest's health in one reading: load, memory, disk, display, its
@@ -523,24 +582,137 @@ pub async fn diagnostics() -> Result<Value, EngineError> {
     }
 }
 
-/// Shut Windows down and stop the VM.
-pub async fn stop() -> Result<(), EngineError> {
-    let ran = run(&["down"], Duration::from_secs(400)).await?;
+/// `winvm args`, for its text (nothing for most) or why it failed.
+async fn done(args: &[&str], timeout: u64) -> Result<String, EngineError> {
+    let ran = run(args, Duration::from_secs(timeout)).await?;
     if ran.code == Some(0) {
-        Ok(())
+        Ok(String::from_utf8_lossy(&ran.stdout).trim().to_owned())
     } else {
         Err(ran.error())
     }
 }
 
+/// Shut Windows down and stop the VM.
+pub async fn stop() -> Result<(), EngineError> {
+    done(&["down"], 400).await?;
+    live::found(&json!({"state": "stopped"}));
+    Ok(())
+}
+
+/// Switch the VM off without asking Windows, for one that hangs.
+pub async fn force_stop() -> Result<(), EngineError> {
+    done(&["kill"], 60).await?;
+    live::found(&json!({"state": "stopped"}));
+    Ok(())
+}
+
+/// Restart Windows and wait until it answers; its ports come back by
+/// themselves.
+pub async fn restart() -> Result<(), EngineError> {
+    done(&["restart"], 400).await.map(drop)
+}
+
 /// Open the viewer window on this machine's desktop.
 pub async fn view() -> Result<(), EngineError> {
-    let ran = run(&["view"], Duration::from_secs(20)).await?;
-    if ran.code == Some(0) {
-        Ok(())
-    } else {
-        Err(ran.error())
+    done(&["view"], 20).await.map(drop)
+}
+
+/// Copy this machine's files or folders onto the desktop in Windows, beside
+/// what is there already; returns the new names of those whose own was taken.
+pub async fn send(paths: &[String]) -> Result<Vec<String>, EngineError> {
+    let list = r#"Get-ChildItem -Force -Name -LiteralPath "$HOME\Desktop" -ErrorAction Stop"#;
+    let there = done(&["exec", "--timeout", "30", "--", list], 60).await?;
+    // (To Windows "A.txt" and "a.txt" are one name.)
+    let mut taken: std::collections::HashSet<String> =
+        there.lines().map(str::to_lowercase).collect();
+    let mut together = Vec::new();
+    let mut renamed = Vec::new();
+    for path in paths {
+        let own = Path::new(path).file_name().unwrap_or(path.as_ref());
+        let name = numbered(Path::new(own))
+            .map(|name| name.to_string_lossy().into_owned())
+            .find(|name| taken.insert(name.to_lowercase()))
+            .expect("names don't run out");
+        if own == name.as_str() {
+            together.push(path.as_str());
+        } else {
+            renamed.push((path, name));
+        }
     }
+    // One that can't be copied doesn't keep the others here.
+    let mut copied = Ok(());
+    if !together.is_empty() {
+        let args = [&["copy", "--"], &together[..], &["Desktop"]].concat();
+        copied = done(&args, 3600).await.map(drop);
+    }
+    for (path, name) in &renamed {
+        let to = format!("Desktop/{name}");
+        let one = done(&["copy", "--", path, &to], 3600).await.map(drop);
+        copied = copied.and(one);
+    }
+    copied.map(|()| renamed.into_iter().map(|(_, name)| name).collect())
+}
+
+/// Copy a file or folder out of Windows into this machine's Downloads,
+/// beside what is there already; returns where it is now.
+pub async fn get(path: &str) -> Result<String, EngineError> {
+    let downloads = crate::repos::home_dir().join("Downloads");
+    std::fs::create_dir_all(&downloads)?;
+    let arrived = tempfile::Builder::new()
+        .prefix(".from-windows-")
+        .tempdir_in(&downloads)?;
+    let into = arrived.path().to_string_lossy();
+    done(&["copy", "--from-vm", "--", path, &into], 3600).await?;
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(arrived.path())? {
+        let entry = entry?;
+        let to = free_name(&downloads, Path::new(&entry.file_name()));
+        std::fs::rename(entry.path(), &to)?;
+        out.push(to.display().to_string());
+    }
+    Ok(out.join("\n"))
+}
+
+/// `name`, then "name (2)", "name (3)", …
+fn numbered(name: &Path) -> impl Iterator<Item = PathBuf> {
+    let stem = name.file_stem().unwrap_or_default().to_string_lossy();
+    let extension = name
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    std::iter::once(name.to_path_buf())
+        .chain((2..).map(move |n| format!("{stem} ({n}){extension}").into()))
+}
+
+/// `name` in `dir`, or "name (2)", … when there is one already.
+fn free_name(dir: &Path, name: &Path) -> PathBuf {
+    numbered(name)
+        .map(|name| dir.join(name))
+        .find(|path| path.symlink_metadata().is_err())
+        .expect("names don't run out")
+}
+
+/// Put an ISO in the running VM as a disc; returns its drive letter.
+pub async fn media(iso: &str) -> Result<String, EngineError> {
+    done(&["media", "--", iso], 90).await
+}
+
+/// The disk's snapshots: `[{name, at}]`.
+pub async fn snapshots() -> Result<Value, EngineError> {
+    serde_json::from_str(&done(&["snapshot", "list", "--json"], 30).await?)
+        .map_err(|e| EngineError::Other(format!("winvm snapshot: {e}")))
+}
+
+/// `save`, `restore` or `delete` a snapshot of the stopped VM.
+pub async fn snapshot(operation: &str, name: &str) -> Result<(), EngineError> {
+    done(&["snapshot", "--", operation, name], 600).await.map(drop)
+}
+
+/// Share text between the clipboards of Windows and this machine.
+pub async fn clipboard(shared: bool) -> Result<(), EngineError> {
+    done(&["clipboard", if shared { "on" } else { "off" }], 20)
+        .await
+        .map(drop)
 }
 
 fn tail(bytes: &[u8]) -> String {
@@ -589,12 +761,7 @@ pub async fn exec(
 
 /// Start a program on the guest's logged-in desktop.
 pub async fn launch(command: &str) -> Result<(), EngineError> {
-    let ran = run(&["launch", "--", command], Duration::from_secs(90)).await?;
-    if ran.code == Some(0) {
-        Ok(())
-    } else {
-        Err(ran.error())
-    }
+    done(&["launch", "--", command], 90).await.map(drop)
 }
 
 /// The guest's screen as a PNG, and its size.
@@ -619,12 +786,7 @@ pub async fn input(action: &str, values: &[String]) -> Result<(), EngineError> {
     // After `--`: text to type may start with a dash.
     let mut args = vec!["input", action, "--"];
     args.extend(values.iter().map(String::as_str));
-    let ran = run(&args, Duration::from_secs(120)).await?;
-    if ran.code == Some(0) {
-        Ok(())
-    } else {
-        Err(ran.error())
-    }
+    done(&args, 120).await.map(drop)
 }
 
 #[cfg(test)]
@@ -723,7 +885,11 @@ mod tests {
 
     #[test]
     fn up_names_only_the_ports_there_are() {
-        assert_eq!(port_args("up", &Ports::default(), false), ["up", "--json"]);
+        let owner = owner();
+        assert_eq!(
+            port_args("up", &Ports::default(), false),
+            ["up", "--json", "--owner", &owner]
+        );
         let ports = Ports {
             to_vm: vec![3000, 3001],
             from_vm: vec![9222],
@@ -733,12 +899,38 @@ mod tests {
             [
                 "up",
                 "--json",
+                "--owner",
+                &owner,
                 "--to-vm",
                 "3000,3001",
                 "--from-vm",
                 "9222",
                 "--view"
             ]
+        );
+    }
+
+    #[test]
+    fn another_zerons_ports_are_not_taken_for_ours() {
+        let vm = json!({"toVm":[3000,4000],"fromVm":[],"owners":{"us":{"toVm":[3000],"fromVm":[]},"them":{"toVm":[4000],"fromVm":[]}}});
+        assert_eq!(connected_ports(&vm, "us").to_vm, [3000]);
+        assert!(connected_ports(&vm, "new").to_vm.is_empty());
+        // A `winvm` from before there were owners.
+        let old = json!({"toVm":[3000],"fromVm":[9222]});
+        assert_eq!(connected_ports(&old, "us").from_vm, [9222]);
+    }
+
+    #[test]
+    fn a_file_from_windows_replaces_none_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = Path::new("report.txt");
+        assert_eq!(free_name(dir.path(), name), dir.path().join("report.txt"));
+        for file in ["report.txt", "report (2).txt"] {
+            std::fs::write(dir.path().join(file), "").unwrap();
+        }
+        assert_eq!(
+            free_name(dir.path(), name),
+            dir.path().join("report (3).txt")
         );
     }
 

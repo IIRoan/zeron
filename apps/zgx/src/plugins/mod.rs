@@ -3409,25 +3409,39 @@ impl Bridge {
                     let records = value_json(&bridge.sources(false).1);
                     let mut request = workbench::prepare(&item, &records, &value_json(&asked))?;
                     let watch = request.params.as_object_mut().and_then(|p| p.remove("watch")).is_some_and(|w| w == true);
-                    let screenshot = request.kind == workbench::Kind::WindowsVm && request.params["action"] == "screenshot";
+                    let vm = request.kind == workbench::Kind::WindowsVm;
+                    let action = request.params["action"].as_str().unwrap_or_default().to_owned();
+                    // (Its whole screen, into the message box of this chat.)
+                    let attach = request.params.as_object_mut().and_then(|p| p.remove("attach")).filter(|_| vm && action == "screenshot");
                     let space = request.params["spaceId"].as_str().unwrap_or_default().to_owned();
+                    let step = request.params["command"].as_str().filter(|_| action == "step").map(str::to_owned);
                     let mut reply = if request.method == "HighlightGitDiff" {
                         off_thread(move || highlight::diff(&request.params)).await.ok_or("The highlighter stopped")??
                     } else { call(&request.method, request.params.clone()).await? };
                     // The VM's screen: decoded here and lent as a `host:` image
                     // (a plugin reads no file outside its folder), replaced in
-                    // place by the next one, so what shows it follows.
-                    if screenshot {
-                        let data = reply["result"]["data"].as_str().ok_or("The VM sent no picture")?.to_owned();
-                        let image = off_thread(move || {
-                            use base64::Engine as _;
-                            let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
-                            zgx_gpu::assets::decode_image(&bytes).map_err(|e| e.to_string())
-                        }).await.ok_or("The picture's decoder stopped")??;
-                        let name = workbench::screen_name(&plugin, &request.device, &space);
-                        let size = (image.width(), image.height());
-                        bridge.host.image(&name, Some(image));
-                        reply["result"] = json!({"src": format!("host:{name}"), "width": size.0, "height": size.1});
+                    // place by the next one, so what shows it follows. A step's
+                    // picture has a name of its own; a screen that didn't change
+                    // comes without one.
+                    if vm && let Some(data) = reply["result"]["data"].as_str().map(str::to_owned) {
+                        use base64::Engine as _;
+                        let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
+                        if let Some(chat) = attach.as_ref().and_then(Json::as_str) {
+                            workbench::row(&records, "chats", chat)?;
+                            let path = off_thread(move || crate::pasted::write(&bytes)).await.ok_or("The picture couldn't be kept")??;
+                            bridge.request("attach_picture", &plugin, json_value(&json!({"path": path, "session": chat})));
+                            reply["result"] = json!({"attached": true});
+                        } else {
+                            let image = off_thread(move || zgx_gpu::assets::decode_image_kept(bytes.into()).map_err(|e| e.to_string()))
+                                .await.ok_or("The picture's decoder stopped")??;
+                            let mut name = workbench::screen_name(&plugin, &request.device, &space);
+                            if let Some(step) = step { name = format!("{name}/{step}"); }
+                            let size = (image.width(), image.height());
+                            bridge.host.image(&name, Some(image));
+                            let result = reply["result"].as_object_mut().expect("it had data");
+                            result.remove("data");
+                            result.extend([("src".into(), json!(format!("host:{name}"))), ("width".into(), json!(size.0)), ("height".into(), json!(size.1))]);
+                        }
                     }
                     // Revoking/removing the plugin while an action runs must
                     // not lend its reply to a replacement of the same id.

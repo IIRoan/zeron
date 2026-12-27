@@ -10,6 +10,10 @@ powercfg /change monitor-timeout-dc 0
 powercfg /change standby-timeout-ac 0
 powercfg /change standby-timeout-dc 0
 powercfg /hibernate off
+# (Windows expires a local password after 42 days and then waits at the sign-in screen for a new one)
+Set-LocalUser dev -PasswordNeverExpires $true
+# (after two hard power-offs it would stop at a repair screen)
+bcdedit /set '{current}' bootstatuspolicy ignoreallfailures
 # a development VM: no surprise restarts, and nothing replaces the display driver
 Stop-Service wuauserv -Force -ErrorAction SilentlyContinue
 Set-Service wuauserv -StartupType Disabled
@@ -23,7 +27,11 @@ icacls C:\ProgramData\ssh\administrators_authorized_keys /inheritance:r /grant "
 New-Item -Force HKLM:\SOFTWARE\OpenSSH | Out-Null
 New-ItemProperty -Path HKLM:\SOFTWARE\OpenSSH -Name DefaultShell -Value "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -PropertyType String -Force
 Set-Service sshd -StartupType Automatic
-Start-Service sshd
+Start-Service sshd        # (writes its default sshd_config)
+# its server refuses an address for 15 s and more after a few connections that ended early; only this machine can reach it
+$conf = 'C:\ProgramData\ssh\sshd_config'
+[IO.File]::WriteAllLines($conf, [string[]](@('PerSourcePenalties no') + @(Get-Content $conf)))
+Restart-Service sshd
 New-NetFirewallRule -Name winvm-ssh -DisplayName 'winvm ssh' -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 -Profile Any
 Start-Process "$src\virtio-win-guest-tools.exe" -ArgumentList '/install', '/passive', '/norestart' -Wait
 # guest resolution follows the host window; clipboard agent talks to the host

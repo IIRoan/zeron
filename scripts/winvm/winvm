@@ -8,7 +8,7 @@ The guest never sees this machine's localhost. Ports cross only through `--to-vm
 that the guest reaches on its own localhost) and `--from-vm` (a guest port this machine reaches on its
 localhost), carried by one SSH connection.
 """
-import argparse, base64, hashlib, json, os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, time
+import argparse, base64, contextlib, fcntl, hashlib, json, os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -37,11 +37,15 @@ def config():
 
 
 # ---- processes ------------------------------------------------------------------------------------------------------
+WORDS = {'qemu': 'qemu-system', 'tunnel': '_tunnel', 'commands': 'commands.sock'}
+
+
 def pid_of(name):
-    """The live process recorded in RUN/<name>.pid, or None."""
+    """The live process recorded in RUN/<name>.pid, or None: also when it ended (a zombie has no words) or its number is another's by now."""
     try:
-        pid = int((RUN / f'{name}.pid').read_text().split()[0]); os.kill(pid, 0); return pid
-    except (FileNotFoundError, ValueError, IndexError, ProcessLookupError, PermissionError):
+        pid = int((RUN / f'{name}.pid').read_text().split()[0])
+        return pid if WORDS.get(name, name).encode() in Path(f'/proc/{pid}/cmdline').read_bytes() else None
+    except (OSError, ValueError, IndexError):
         return None
 
 
@@ -67,6 +71,12 @@ def resource_scope():
     return 'winvm-desktop.scope' if 'WINVM_HOME' not in os.environ else 'winvm-' + hashlib.sha256(str(HOME).encode()).hexdigest()[:12] + '-desktop.scope'
 
 
+def memory_limit():
+    """What the VM may take of this machine, in bytes: its own memory, and 3 GB for QEMU, the viewer and its helpers."""
+    size = config()['memory'].strip().upper().removesuffix('B').removesuffix('I')
+    return int(float(size.rstrip('KMGT')) * 1024 ** (' KMGT'.index(size[-1]) if size[-1] in 'KMGT' else 2)) + 3 * 1024 ** 3
+
+
 def protect_processes(pids):
     """Keep the VM and its helpers separate from the engine's build/agent processes, without restarting them."""
     live = []
@@ -84,9 +94,9 @@ def protect_processes(pids):
         if state.stdout.strip() == 'active':
             result = subprocess.run(attach, capture_output=True, text=True, timeout=5)
         else:
-            result = subprocess.run(bus + ['StartTransientUnit', 'ssa(sv)a(sa(sv))', scope, 'fail', '7',
+            result = subprocess.run(bus + ['StartTransientUnit', 'ssa(sv)a(sa(sv))', scope, 'fail', '8',
                 'Description', 's', 'Windows VM and viewer', 'Slice', 's', 'session.slice',
-                'CPUWeight', 't', '500', 'MemorySwapMax', 't', '0', 'CollectMode', 's', 'inactive-or-failed',
+                'CPUWeight', 't', '500', 'MemorySwapMax', 't', '0', 'MemoryMax', 't', str(memory_limit()), 'CollectMode', 's', 'inactive-or-failed',
                 'Delegate', 'b', 'true',
                 'PIDs', 'au', str(len(pids)), *map(str, pids), '0'], capture_output=True, text=True, timeout=5)
             if result.returncode:  # Another VM action may have created the scope meanwhile.
@@ -144,8 +154,20 @@ def ssh_args(*extra):
             '-o', 'ConnectTimeout=5', *extra, f"{c['user']}@127.0.0.1"]
 
 
+def shared():
+    """ssh's options to run over the connection kept open for commands: signing in to Windows costs 0.3 s each time.
+    A command sent before that connection stands, or beyond what it carries at once, makes its own (ssh falls back)."""
+    sock = RUN / 'commands.sock'
+    if pid_of('commands') is None:
+        sock.unlink(missing_ok=True)
+        spawn('commands', ssh_args('-N', '-M', '-S', str(sock), '-o', 'ServerAliveInterval=5', '-o', 'ServerAliveCountMax=3'), 'commands.log')
+    return ['-S', str(sock)]
+
+
 def ssh_ready(timeout=2.0):
-    """The guest's SSH server answers (its banner arrives through the forwarded port)."""
+    """The guest's SSH server answers: over the connection kept open for commands, else by its banner. (The server counts a
+    connection that never signs in against its caller, and then refuses every other for 15 s and more.)"""
+    if pid_of('commands') and mux('check', sock='commands.sock').returncode == 0: return True
     try:
         with socket.create_connection(('127.0.0.1', config()['ssh_port']), timeout=timeout) as s:
             s.settimeout(timeout); return s.recv(8).startswith(b'SSH-')
@@ -155,20 +177,41 @@ def ssh_ready(timeout=2.0):
 
 def powershell(script, timeout=120, cwd=None, capture=True):
     """Run PowerShell in the guest as its administrator (no desktop: use `launch` for windows). Returns the process."""
-    body = "$ProgressPreference='SilentlyContinue'; "
+    body = "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=New-Object Text.UTF8Encoding $false; "
     if cwd: body += f"Set-Location -LiteralPath '{cwd.replace(chr(39), chr(39) * 2)}'; "
     # Errors go to stderr as plain text (PowerShell would wrap them in CLIXML); a thrown error fails the command.
     body += (f"try {{ & {{ {script} }} 2>&1 | ForEach-Object {{ if ($_ -is [System.Management.Automation.ErrorRecord]) "
              "{ [Console]::Error.WriteLine(\"$_\") } else { $_ } } | Out-String -Stream -Width 4096 } catch { [Console]::Error.WriteLine(\"$_\"); exit 1 }; exit $LASTEXITCODE")
-    encoded = base64.b64encode(body.encode('utf-16-le')).decode()
-    # The guest's login shell is PowerShell too; without the explicit exit it would flatten every failure to 1.
-    return subprocess.run(ssh_args('-n') + [f'powershell -NoProfile -NonInteractive -EncodedCommand {encoded}; exit $LASTEXITCODE'],
-                          capture_output=capture, timeout=timeout)
+    return subprocess.run(ssh_args('-n', *shared()) + [in_login_shell(body)], capture_output=capture, timeout=timeout)
+
+
+def in_login_shell(body):
+    """`body` as the guest's login shell runs it. That shell is PowerShell already: a second one inside it costs another 0.2 s."""
+    encoded = base64.b64encode(body.encode()).decode()
+    return f"& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded}')))); exit $LASTEXITCODE"
+
+
+def revive_ssh():
+    """Windows' SSH server stops picking up connections for good when one is cut just as it arrives, which Windows does itself as
+    it recognises its network. QEMU's own agent in the guest starts it again (1.3 s); connections signed in already carry on.
+    False: the agent doesn't answer either, so Windows isn't up."""
+    with contextlib.suppress(OSError, ValueError, KeyError), socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(3); s.connect(str(RUN / 'qga.sock')); f = s.makefile('rw')
+        def ask(name, **arguments): f.write(json.dumps({'execute': name, 'arguments': arguments}) + '\n'); f.flush()
+        ask('guest-sync', id=os.getpid())
+        while json.loads(f.readline()).get('return') != os.getpid(): pass          # (what an earlier caller left unread)
+        ask('guest-exec', path='powershell.exe', arg=['-NoProfile', '-Command',
+            'Stop-Process -Force -Name sshd; for ($i = 0; $i -lt 30 -and -not (Get-Process sshd -ea 0); $i++) { Start-Service sshd -ea 0; Start-Sleep -Milliseconds 100 }'])      # (a stuck one can't be asked to stop; each session is a process of its own)
+        pid = json.loads(f.readline())['return']['pid']
+        for _ in range(40):
+            time.sleep(0.25); ask('guest-exec-status', pid=pid)
+            if (done := json.loads(f.readline())['return'])['exited']: return done.get('exitcode') == 0
+    return False
 
 
 def need_running():
     if not running(): die('the VM is not running (winvm up)', 3)
-    if not ssh_ready(5): die('the VM is still starting: Windows is not answering yet', 4)
+    if not ssh_ready(5) and not (revive_ssh() and ssh_ready(5)): die('the VM is still starting: Windows is not answering yet', 4)
 
 
 # ---- start / stop ---------------------------------------------------------------------------------------------------
@@ -196,10 +239,13 @@ def dbus_display_module():
 def start_vm(extra=()):
     c = config(); disk = HOME / 'img/win.qcow2'
     if not disk.exists(): die(f'no VM in {HOME} (winvm create)')
+    if (HOME / 'img/restoring').exists(): die('going back to a snapshot was cut off: do it again first (winvm snapshot restore NAME)')
     RUN.mkdir(parents=True, exist_ok=True)
-    for helper in ('passt', 'swtpm'): stop(helper)
-    time.sleep(0.5)                       # an old swtpm still exiting would remove the new socket
-    for stale in ('qmp.sock', 'qga.sock', 'swtpm.sock', 'passt.sock'): (RUN / stale).unlink(missing_ok=True)
+    left = [pid for helper in ('passt', 'swtpm') if (pid := pid_of(helper))]
+    for helper in ('passt', 'swtpm', 'commands'): stop(helper)
+    deadline = time.time() + 2            # an old swtpm still exiting would remove the new socket
+    while any(Path(f'/proc/{pid}').exists() for pid in left) and time.time() < deadline: time.sleep(0.02)
+    for stale in ('qmp.sock', 'qga.sock', 'swtpm.sock', 'passt.sock', 'commands.sock', 'stopping'): (RUN / stale).unlink(missing_ok=True)
     (HOME / 'tpm').mkdir(exist_ok=True)
     subprocess.run(['swtpm', 'socket', '--tpm2', '--tpmstate', f'dir={HOME / "tpm"}', '--ctrl', f'type=unixio,path={RUN / "swtpm.sock"}',
                     '--pid', f'file={RUN / "swtpm.pid"}', '--daemon'], check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -236,10 +282,11 @@ def start_vm(extra=()):
             '-qmp', f"unix:{RUN / 'qmp.sock'},server=on,wait=off", '-display', 'dbus,p2p=yes', *extra]
     if c['pin']: qemu = ['taskset', '-c', str(c['pin'])] + qemu
     process = spawn('qemu', qemu, 'qemu.log', env)
-    for _ in range(100):
-        if (RUN / 'qmp.sock').exists() or process.poll() is not None: break
-        time.sleep(0.1)
-    time.sleep(1)
+    protect_processes([pid for helper in ('passt', 'swtpm') if (pid := pid_of(helper))])   # else they end with whatever started the VM, and Windows has no network
+    for _ in range(300):                    # up once its monitor answers
+        if process.poll() is not None: break
+        try: qmp('query-status', timeout=2); break
+        except (OSError, RuntimeError, ValueError): time.sleep(0.05)
     if process.poll() is not None:          # (a finished child still answers signals until it is reaped)
         (RUN / 'qemu.pid').unlink(missing_ok=True)
         tail = (RUN / 'qemu.log').read_text(errors='replace').strip().splitlines()[-3:]
@@ -247,12 +294,69 @@ def start_vm(extra=()):
 
 
 def wait_ssh(seconds):
-    deadline = time.time() + seconds
+    deadline = time.time() + seconds; revive = time.time() + 25
     while time.time() < deadline:
         if not running(): die('the VM stopped while starting; see ' + str(RUN / 'qemu.log'))
-        if ssh_ready(): return True
-        time.sleep(2)
+        if ssh_ready(1.5): return True
+        if time.time() > revive: revive_ssh(); revive = time.time() + 25
+        time.sleep(0.2)
     return False
+
+
+# What a guest built by an older winvm still needs, done once per disk (setup.ps1 does it in a new one):
+# - Windows expires a local password after 42 days, and then waits at the sign-in screen for a new one: nothing opens on the
+#   desktop, though commands still run. This account is a development machine's, signed in by itself; its password never
+#   expires. Where it had already, the sign-in is started again.
+# - Its SSH server refuses an address for 15 s and more after a few connections that ended early. Only this machine can reach it.
+PREPARE = r'''
+$name = 'USER'; $expires = (Get-LocalUser $name).PasswordExpires
+if ($expires) { Set-LocalUser $name -PasswordNeverExpires $true }
+if ($expires -and $expires -lt (Get-Date) -and -not (Get-Process explorer -ErrorAction SilentlyContinue)) {
+  $logon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+  Set-ItemProperty $logon ForceAutoLogon '1'
+  Get-Process winlogon | Where-Object SessionId -ne 0 | Stop-Process -Force
+  for ($i = 0; $i -lt 60 -and -not (Get-Process explorer -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
+  Remove-ItemProperty $logon ForceAutoLogon
+  'signed in again: the password had expired'
+}
+$conf = 'C:\ProgramData\ssh\sshd_config'; $lines = @(Get-Content $conf)
+if (-not ($lines -match '^\s*PerSourcePenalties')) {
+  [IO.File]::WriteAllLines($conf, [string[]](@('PerSourcePenalties no') + $lines))
+  Restart-Service sshd
+}
+bcdedit /set '{current}' bootstatuspolicy ignoreallfailures | Out-Null
+'''
+
+
+def prepare_guest():
+    """Once per disk: what would otherwise keep Windows from coming up or answering (an expired password, its SSH server's
+    penalties, the repair screen it stops at after two hard power-offs)."""
+    done, this = HOME / 'guest-prepared', hashlib.sha256(PREPARE.encode()).hexdigest()
+    if done.exists() and done.read_text() == this: return
+    try: p = powershell(PREPARE.replace('USER', config()['user']), timeout=90)
+    except subprocess.TimeoutExpired: return
+    if p.returncode == 0: done.write_text(this)
+    if p.stdout.strip(): print('winvm: ' + p.stdout.decode(errors='replace').strip(), file=sys.stderr)
+
+
+def settled():
+    """Just started, Windows cuts every connection once: as it recognises its network. Wait for that, so nothing after it is lost."""
+    known = "$n = [Activator]::CreateInstance([Type]::GetTypeFromCLSID('DCB00C01-570F-4A9B-8D69-199FDBA5723B')); " \
+            "for ($i = 0; $i -lt 50 -and (@($n.GetNetworks(1)) | Where-Object { $_.GetName() -like 'Identifying*' }); $i++) { Start-Sleep -Milliseconds 200 }; exit 0"
+    for _ in range(5):
+        try:
+            if powershell(known, timeout=20).returncode == 0: return
+        except subprocess.TimeoutExpired: pass
+        wait_ssh(30)
+
+
+def usual_start(took=None):
+    """How long the last starts took, in seconds, until Windows answered (None: not known). `took` adds one."""
+    try: starts = json.loads((HOME / 'starts.json').read_text())
+    except (FileNotFoundError, ValueError): starts = []
+    if took is not None:
+        starts = (starts + [round(took)])[-5:]; (HOME / 'starts.json').write_text(json.dumps(starts))
+    return sorted(starts)[len(starts) // 2] if starts else None
 
 
 # ---- tunnels --------------------------------------------------------------------------------------------------------
@@ -272,16 +376,16 @@ def forward(port, to_vm):
 
 def tunnel_command(ports):
     # A port that is taken on the other side is left out (ssh warns, tunnel_error reports it); the rest still cross.
-    c = config(); args = [a for a in ssh_args('-N', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3') if a != '-q']
+    c = config(); args = [a for a in ssh_args('-N', '-o', 'ServerAliveInterval=5', '-o', 'ServerAliveCountMax=3') if a != '-q']
     args[1:1] = ['-o', 'LogLevel=INFO', '-M', '-S', str(RUN / 'mux.sock')]   # the first value wins: ssh's warnings name the ports
     for port in sorted(set(ports['toVm']) | {c['clip_port']}): args[1:1] = forward(port, True)
     for port in sorted(set(ports['fromVm'])): args[1:1] = forward(port, False)
     return args
 
 
-def mux(operation, *options):
+def mux(operation, *options, sock='mux.sock'):
     """Ask the running tunnel connection to check itself, or to add (forward) or drop (cancel) forwards."""
-    return subprocess.run(['ssh', '-S', str(RUN / 'mux.sock'), '-O', operation, *options, 'winvm'], capture_output=True, text=True, timeout=15)
+    return subprocess.run(['ssh', '-S', str(RUN / sock), '-O', operation, *options, 'winvm'], capture_output=True, text=True, timeout=15)
 
 
 REFUSED = {True: 'remote port forwarding failed for listen port {}', False: 'cannot listen to port: {}'}   # ssh's own words
@@ -303,17 +407,32 @@ def change_ports(old, new):
     return True
 
 
-def set_ports(to_vm, from_vm):
-    """(Re)start the tunnel with exactly these ports. Returns an error message, or None when it is up.
+def owned(ports, owner, to_vm, from_vm):
+    """The ports connected now, with `owner`'s replaced by these. Two Zerons (or a person) share one VM: each names its own,
+    and what is connected is all of them. A port two owners want in opposite directions goes the way `owner` wants it."""
+    owners = dict(ports.get('owners') or ({'': {k: ports[k] for k in ('toVm', 'fromVm')}} if ports['toVm'] or ports['fromVm'] else {}))
+    owners[owner] = {'toVm': sorted(set(to_vm)), 'fromVm': sorted(set(from_vm))}
+    owners = {name: o for name, o in owners.items() if o['toVm'] or o['fromVm']}
+    mine = owners.get(owner, {'toVm': [], 'fromVm': []})
+    every = lambda key, not_in: sorted({p for o in owners.values() for p in o[key]} - set(mine[not_in]))
+    out = {'toVm': every('toVm', 'fromVm'), 'fromVm': every('fromVm', 'toVm')}
+    out['fromVm'] = [p for p in out['fromVm'] if p in mine['fromVm'] or p not in out['toVm']]
+    return {**out, 'owners': owners}
+
+
+def set_ports(to_vm, from_vm, owner=''):
+    """(Re)start the tunnel with exactly these ports, and other owners' own. Returns an error message, or None when it is up.
     Ports that can't be asked for end the command (exit 2) with nothing changed."""
-    c = config(); ports = {'toVm': sorted(set(to_vm)), 'fromVm': sorted(set(from_vm))}
+    c = config(); ports = owned(ports_file(), owner, to_vm, from_vm)
     reserved = {c['ssh_port'], c['clip_port']}
     bad = [p for p in ports['toVm'] + ports['fromVm'] if not 1 <= p <= 65535 or p in reserved]
     if bad: die(f'ports {bad} are not allowed ({sorted(reserved)} are winvm\'s own); no ports were changed', 2)
     # Windows' SSH server has about 250 sockets per connection: two per port into the VM, one per open connection.
     if max(len(ports['toVm']), len(ports['fromVm'])) > MAX_PORTS: die(f'at most {MAX_PORTS} ports can be connected per direction; no ports were changed', 2)
     old = ports_file(); (RUN / 'ports.json').write_text(json.dumps(ports))
-    if tunnel_error() in (None, refused_ports(tunnel_said(), old)) and change_ports(old, ports): return tunnel_error()
+    error, said = tunnel_error(), [line.strip() for line in tunnel_said().splitlines()]
+    known = {key: [p for p in old[key] if not any(l.endswith(REFUSED[key == 'toVm'].format(p)) for l in said)] for key in ('toVm', 'fromVm')}   # a refused port is asked for again
+    if error in (None, refused_ports(tunnel_said(), old)) and change_ports(known, ports): return tunnel_error()
     stop('tunnel', group=True)
     (RUN / 'tunnel.log').write_text('')
     spawn('tunnel', [sys.executable, str(Path(__file__).resolve()), '_tunnel'], 'tunnel.log')
@@ -352,7 +471,6 @@ def tunnel_loop():
         sys.exit(0)
     signal.signal(signal.SIGTERM, leave)
     while running():
-        started = time.time()
         with open(RUN / 'tunnel.err', 'w') as err:
             child = subprocess.Popen(tunnel_command(ports_file()), stdin=subprocess.DEVNULL, stderr=err)
         time.sleep(2)
@@ -361,7 +479,8 @@ def tunnel_loop():
         if not running(): break
         said = [l for l in (RUN / 'tunnel.err').read_text(errors='replace').splitlines() if l.strip() and 'forwarding' not in l and 'listen' not in l]
         print(said[-1] if said else 'the tunnel connection ended', flush=True)
-        time.sleep(1 if time.time() - started > 30 else 5)
+        if said and re.fullmatch('Connection to .* timed out', said[-1].strip()): revive_ssh()      # connected, and never greeted
+        time.sleep(1)
 
 
 def check():
@@ -374,6 +493,12 @@ def check():
     assert refused_ports(said, {'toVm': [3000], 'fromVm': []}) is None          # a port no longer wanted is no longer a problem
     assert refused_ports('Warning: Permanently added [127.0.0.1]:2222 to the list of known hosts.', wanted) is None
     assert REFUSED[True].format(3389) in said and REFUSED[False].format(9222) in said
+    first = owned({'toVm': [3000], 'fromVm': []}, 'zeron-2', [5173], [9229])     # written by an older winvm: nobody's in particular
+    assert (first['toVm'], first['fromVm']) == ([3000, 5173], [9229]), first
+    assert owned(first, 'zeron-2', [5174], [])['toVm'] == [3000, 5174]          # an owner replaces only its own
+    assert owned(first, '', [], [])['toVm'] == [5173]
+    turned = owned(first, '', [9229], [])                                        # wanted both ways: as the one asking says
+    assert (turned['toVm'], turned['fromVm']) == ([5173, 9229], []), turned
     print('ok')
 
 
@@ -381,12 +506,116 @@ def check():
 def status():
     state = 'stopped'
     if running(): state = 'running' if ssh_ready() else 'starting'
+    return described(state)
+
+
+def described(state):
     ports = ports_file() if state != 'stopped' else {'toVm': [], 'fromVm': []}
-    out = {'state': state, 'home': str(HOME), 'viewer': pid_of('viewer') is not None, 'clipboard': config()['clipboard'], **ports}
-    if state == 'running':
+    out = {'state': state, 'home': str(HOME), 'run': str(RUN), 'viewer': pid_of('viewer') is not None, 'clipboard': config()['clipboard'], **ports}
+    if state != 'stopped':
+        try: out['startedAt'] = int((RUN / 'qemu.pid').stat().st_mtime)
+        except FileNotFoundError: pass
+        if (RUN / 'stopping').exists(): out['stopping'] = True
+    if (usual := usual_start()) is not None: out['usualStart'] = usual
+    if state == 'running' and not out.get('stopping'):
         error = tunnel_error()
         if error: out['tunnelError'] = error
     return out
+
+
+# What runs in Windows while someone looks: one PowerShell that says every two seconds how the machine is (starting one per
+# question takes 3 s of Windows' own time), and one on the desktop that says which windows are open, as only a program there
+# can see them. Both end by themselves when nobody asks any more.
+DESK = r'''
+while ((Get-Item C:\winvm\desk.want -ErrorAction SilentlyContinue).LastWriteTime -gt (Get-Date).AddSeconds(-15)) {
+  $apps = @(Get-Process | Where-Object { $_.MainWindowTitle -and $_.ProcessName -notin 'TextInputHost', 'ShellExperienceHost', 'StartMenuExperienceHost', 'SearchHost', 'LockApp' } | ForEach-Object {
+    $about = ''; try { $about = '' + $_.MainModule.FileVersionInfo.FileDescription } catch {}
+    [ordered]@{ name = $_.ProcessName; about = $about.Trim(); title = $_.MainWindowTitle; pid = $_.Id; memoryMB = [int]($_.WorkingSet64 / 1MB) } })
+  [IO.File]::WriteAllText('C:\winvm\desk.new', (ConvertTo-Json -Compress -InputObject $apps)); Move-Item -Force C:\winvm\desk.new C:\winvm\desk.json
+  Start-Sleep 2
+}
+Remove-Item C:\winvm\desk.json -ErrorAction SilentlyContinue
+'''
+FEED = r'''
+[IO.File]::WriteAllText('C:\winvm\desk.ps1', [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('DESK')))
+$cpu = New-Object Diagnostics.PerformanceCounter 'Processor', '% Processor Time', '_Total'; [void]$cpu.NextValue()
+$free = New-Object Diagnostics.PerformanceCounter 'Memory', 'Available MBytes'
+$os = Get-CimInstance Win32_OperatingSystem; $total = [int]($os.TotalVisibleMemorySize / 1KB); $booted = $os.LastBootUpTime
+$reader = [Console]::OpenStandardInput(); $buffer = New-Object byte[] 64; $answer = $reader.ReadAsync($buffer, 0, 64); $heard = Get-Date   # each line is answered; when none was for a while, nobody reads
+$drive = [IO.DriveInfo]'C'; $asked = [DateTime]::MinValue
+while ($true) {
+  $in = [bool](Get-Process explorer -ErrorAction SilentlyContinue); $apps = '[]'
+  if ($in) {
+    [IO.File]::WriteAllText('C:\winvm\desk.want', '')
+    $said = Get-Item C:\winvm\desk.json -ErrorAction SilentlyContinue
+    if ($said -and $said.LastWriteTime -gt (Get-Date).AddSeconds(-10)) { try { $apps = [IO.File]::ReadAllText($said.FullName) } catch {} }
+    elseif ($asked -lt (Get-Date).AddSeconds(-20)) {
+      $asked = Get-Date
+      schtasks /create /tn winvm-desk /tr 'conhost.exe --headless powershell -NoProfile -ExecutionPolicy Bypass -File C:\winvm\desk.ps1' /sc once /st 23:59 /it /ru USER /rl limited /f 2>&1 | Out-Null
+      schtasks /run /tn winvm-desk 2>&1 | Out-Null; schtasks /delete /tn winvm-desk /f 2>&1 | Out-Null
+    }
+  }
+  $line = '{"signedIn":' + "$in".ToLower() + ',"uptimeSeconds":' + [int]((Get-Date) - $booted).TotalSeconds + ',"cpuLoadPercent":' + [int]$cpu.NextValue() +
+    ',"memoryMB":{"total":' + $total + ',"free":' + [int]$free.NextValue() + '},"diskGB":{"total":' + [int]($drive.TotalSize / 1GB) + ',"free":' + [int]($drive.AvailableFreeSpace / 1GB) + '},"apps":' + $apps + '}'
+  [Console]::Out.WriteLine($line)
+  if ($answer.IsCompleted) { if ($answer.Result -eq 0) { exit }; $heard = Get-Date; $answer = $reader.ReadAsync($buffer, 0, 64) }
+  if ($heard -lt (Get-Date).AddSeconds(-15)) { exit }
+  Start-Sleep 2
+}
+'''
+QUIET = 12          # seconds without a word from Windows before it counts as not answering
+
+
+class Feed:
+    """What Windows says of itself, line by line, over the connection kept open for commands."""
+    def __init__(self):
+        body = FEED.replace('DESK\'', base64.b64encode(DESK.encode()).decode() + "'").replace('USER', config()['user'])
+        body = "$ErrorActionPreference='SilentlyContinue'; [Console]::OutputEncoding=New-Object Text.UTF8Encoding $false; " + body
+        self.health, self.at = None, time.monotonic()
+        self.process = subprocess.Popen(ssh_args(*shared()) + [in_login_shell(body)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        for line in self.process.stdout:
+            try: self.health = json.loads(line)
+            except ValueError: continue
+            self.at = time.monotonic()
+            with contextlib.suppress(OSError): self.process.stdin.write(b'\n'); self.process.stdin.flush()
+
+    def alive(self): return self.process.poll() is None and time.monotonic() - self.at < QUIET
+    def close(self): self.process.kill()
+
+
+def cmd_watch(a):
+    """The VM's state as one JSON line per change, until standard input closes: `status`, plus `health` (load, memory, disk,
+    the open apps), `signedIn`, and while it is not ready `step` (`starting`, `signing in`, `not answering`) and `stepSince`."""
+    def leave():
+        while sys.stdin.buffer.read(4096): pass
+        if feed: feed.close()
+        os._exit(0)
+    feed, said, step, since, answered, heard, revive = None, None, None, time.time(), False, time.time(), 0
+    threading.Thread(target=leave, daemon=True).start()
+    while True:
+        up = running()
+        if not up:
+            if feed: feed.close(); feed = None
+            now, state, answered, heard = None, 'stopped', False, time.time()
+        else:
+            if feed and not feed.alive(): feed.close(); feed = None
+            if not feed and ssh_ready(1.5): feed = Feed()
+            health = feed.health if feed else None
+            if health or not answered: heard = time.time()
+            quiet = time.time() - heard
+            if quiet > 5 and not feed and time.time() > revive and not (RUN / 'stopping').exists(): revive_ssh(); revive = time.time() + 15
+            if feed and quiet < 20: state, now, answered = 'running', None if health is None or health['signedIn'] else 'signing in', True
+            else: state, now = 'starting', 'not answering' if answered else 'starting'
+        if now != step: step, since = now, time.time()
+        out = described(state)
+        if feed and feed.health: out |= {'health': feed.health, 'signedIn': feed.health['signedIn']}
+        if step: out |= {'step': step, 'stepSince': int(since)}
+        line = json.dumps(out)
+        if line != said: print(line, flush=True); said = line
+        time.sleep(0.5 if up else 1)
 
 
 def cmd_status(a):
@@ -417,9 +646,17 @@ def cmd_clipboard(a):
 
 
 def cmd_up(a):
-    if not running(): start_vm()
+    begun = None
+    RUN.mkdir(parents=True, exist_ok=True)
+    with open(RUN / 'start.lock', 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)                          # two at once would take each other's network and TPM
+        deadline = time.time() + a.wait
+        while running() and (RUN / 'stopping').exists() and time.time() < deadline: time.sleep(0.2)     # it is going off: then start it
+        if not running(): begun = time.time(); start_vm()
     if not wait_ssh(a.wait): die(f'Windows did not answer within {a.wait} s; it may still be starting (winvm status)', 4)
-    error = set_ports(a.to_vm, a.from_vm)
+    if begun: settled(); usual_start(time.time() - begun)
+    prepare_guest()
+    error = set_ports(a.to_vm, a.from_vm, a.owner)
     if a.view: open_viewer()
     if a.json: print(json.dumps(status()))
     if error: die(f'the VM is up, but its ports are not connected: {error}', 5)
@@ -427,26 +664,48 @@ def cmd_up(a):
 
 
 def cmd_ports(a):
-    need_running(); error = set_ports(a.to_vm, a.from_vm)
+    need_running(); error = set_ports(a.to_vm, a.from_vm, a.owner)
     if error: die(error, 5)
     cmd_status(a)
 
 
 def cmd_down(a):
+    if running(): (RUN / 'stopping').touch()
     stop('viewer'); stop('tunnel', group=True)
     if running():
-        if ssh_ready(): powershell('shutdown /s /f /t 0', timeout=30)
-        else:
-            try: qmp('system_powerdown')
-            except (OSError, RuntimeError): pass
+        try: asked = ssh_ready() and powershell('shutdown /s /f /t 0', timeout=30).returncode == 0
+        except subprocess.TimeoutExpired: asked = False
+        if not asked:
+            with contextlib.suppress(OSError, RuntimeError, ValueError): qmp('system_powerdown')
         deadline = time.time() + a.wait       # Windows can take minutes; killing it mid-way costs a long recovery boot
-        while running() and time.time() < deadline: time.sleep(1)
-        if running():
-            print(f'winvm: Windows did not shut down in {a.wait} s, powering off', file=sys.stderr); stop('qemu')
-    for helper in ('qemu', 'passt', 'swtpm'): stop(helper)
-    for leftover in RUN.glob('*.sock'): leftover.unlink(missing_ok=True)
-    (RUN / 'ports.json').unlink(missing_ok=True)
+        while running() and time.time() < deadline: time.sleep(0.2)
+        if running(): (RUN / 'stopping').unlink(missing_ok=True); die(f'Windows did not shut down in {a.wait} s and still runs; a forced stop (winvm kill) switches it off')
+    cmd_kill(a)
+
+
+def cmd_kill(a):
+    """Switch the machine off without asking Windows. QEMU ends by itself first: what it still holds reaches the disk image."""
+    pid = pid_of('qemu')
+    if pid:
+        (RUN / 'stopping').touch()
+        try: qmp('quit')
+        except (OSError, RuntimeError, ValueError): pass
+        deadline = time.time() + 10
+        while running() and time.time() < deadline: time.sleep(0.05)
+    stop('viewer'); stop('tunnel', group=True)
+    for helper in ('qemu', 'commands', 'passt', 'swtpm'): stop(helper)
+    for leftover in [*RUN.glob('*.sock'), RUN / 'ports.json', RUN / 'stopping']: leftover.unlink(missing_ok=True)
     print('stopped')
+
+
+def cmd_restart(a):
+    """Restart Windows and wait until it answers again. The ports come back by themselves."""
+    need_running(); powershell('shutdown /r /f /t 0', timeout=30)
+    stop('commands')
+    deadline = time.time() + 120
+    while ssh_ready(1.5) and time.time() < deadline: time.sleep(0.2)
+    if not wait_ssh(a.wait): die(f'Windows did not answer within {a.wait} s after restarting; its screen shows why', 4)
+    settled()
 
 
 def cmd_exec(a):
@@ -490,23 +749,27 @@ def cmd_copy(a):
     need_running(); c = config()
     remote = lambda path: f"{c['user']}@127.0.0.1:{path.replace(chr(92), '/')}"       # scp wants C:/dir, not C:\\dir
     paths = [remote(p) for p in a.paths[:-1]] + [a.paths[-1]] if a.from_vm else a.paths[:-1] + [remote(a.paths[-1])]
-    scp = ['scp', '-q', '-r', '-i', str(HOME / 'id_ed25519'), '-o', 'IdentitiesOnly=yes', '-P', str(c['ssh_port']),
+    if a.from_vm: Path(a.paths[-1]).mkdir(parents=True, exist_ok=True)
+    scp = ['scp', '-q', '-r', '-o', f'ControlPath={shared()[1]}', '-i', str(HOME / 'id_ed25519'), '-o', 'IdentitiesOnly=yes', '-P', str(c['ssh_port']),
            '-o', 'StrictHostKeyChecking=no', '-o', f'UserKnownHostsFile={HOME / "known_hosts"}', '-o', 'LogLevel=ERROR']
-    sys.exit(subprocess.run(scp + paths).returncode)
+    done = subprocess.run(scp + paths, stderr=subprocess.PIPE, text=True); sys.stderr.write(re.sub(r'(?m)^scp: ', '', done.stderr)); sys.exit(done.returncode)
 
 
 def cmd_media(a):
     """Attach an ISO to the running VM as a USB disc (until the VM stops); prints its drive letter."""
     need_running(); iso = Path(a.iso).resolve()
     if not iso.is_file(): die(f'{iso} is not a file')
-    name = 'media' + str(abs(hash(str(iso))) % 100000)
+    name = 'media' + hashlib.sha256(str(iso).encode()).hexdigest()[:10]
+    discs = "@(Get-Volume | Where-Object { $_.DriveType -eq 'CD-ROM' -and $_.Size -gt 0 } | Sort-Object DriveLetter)"
+    before = int(powershell(f'{discs}.Count').stdout or 0)
     qmp('human-monitor-command', {'command-line': f'drive_add 0 file={iso},if=none,id={name},media=cdrom,readonly=on,format=raw'})
     try: qmp('device_add', {'driver': 'usb-storage', 'drive': name, 'id': name + 'dev'})
     except RuntimeError as e:
-        if 'Duplicate' not in str(e) and 'already' not in str(e): raise
-    time.sleep(6)
-    p = powershell("(Get-Volume | Where-Object { $_.DriveType -eq 'CD-ROM' -and $_.Size -gt 0 } | Sort-Object DriveLetter | Select-Object -Last 1).DriveLetter", timeout=60)
-    print(p.stdout.decode().strip())
+        die('this disc is attached already' if 'Duplicate' in str(e) else str(e))
+    p = powershell(f"for ($i = 0; $i -lt 60 -and {discs}.Count -le {before}; $i++) {{ Start-Sleep -Milliseconds 250 }}; ({discs} | Select-Object -Last 1).DriveLetter", timeout=60)
+    letter = p.stdout.decode().strip()
+    if not letter: die('Windows did not read the disc')
+    print(letter)
 
 
 def launch(command_line):
@@ -514,6 +777,8 @@ def launch(command_line):
     name = f'winvm-{os.getpid()}-{int(time.time())}'
     payload = base64.b64encode((command_line + '\r\n').encode()).decode()
     return powershell(
+        "for ($i = 0; -not (Get-Process explorer -ErrorAction SilentlyContinue); $i++) { "    # (its windows need a desktop: Windows may still be signing in)
+        "if ($i -ge 60) { throw 'nobody is signed in to Windows, so nothing can open on its desktop: its screen shows why' }; Start-Sleep -Milliseconds 500 }; "
         "Get-ChildItem C:\\winvm\\winvm-*.cmd | Where-Object LastWriteTime -lt (Get-Date).AddDays(-1) | Remove-Item; "   # earlier launches' scripts
         f"[IO.File]::WriteAllBytes('C:\\winvm\\{name}.cmd',[Convert]::FromBase64String('{payload}')); "
         f"schtasks /create /tn {name} /tr 'conhost.exe --headless C:\\winvm\\{name}.cmd' /sc once /st 23:59 /it /ru {config()['user']} /rl limited /f | Out-Null; "
@@ -596,20 +861,46 @@ def open_viewer():
 
 def cmd_view(a):
     if not running(): die('the VM is not running (winvm up)', 3)
-    p = open_viewer()
-    # A viewer that can't open its window exits within a second; say so instead of reporting success.
-    try:
-        if p: p.wait(timeout=3); die(f'the viewer closed straight away: see {RUN / "viewer.log"}')
-    except subprocess.TimeoutExpired: pass
+    log = RUN / 'viewer.log'; before = log.stat().st_size if log.exists() else 0
+    p = open_viewer(); deadline = time.time() + 5
+    # Done as its window stands and shows Windows; one that can't open ends within a second, and says so.
+    while p and time.time() < deadline:
+        if p.poll() is not None: die(f'the viewer closed straight away: see {log}')
+        with open(log, 'rb') as f:
+            f.seek(before)
+            if b' connected' in f.read(): return
+        time.sleep(0.05)
 
 
 def cmd_snapshot(a):
-    disk = str(HOME / 'img/win.qcow2')
-    if a.action == 'list': sys.exit(subprocess.run(['qemu-img', 'snapshot', '-l', disk]).returncode)
-    if running(): die('stop the VM first (winvm down): snapshots are taken of the disk at rest')
-    flag = {'save': '-c', 'restore': '-a', 'delete': '-d'}[a.action]
-    if a.action == 'save': subprocess.run(['qemu-img', 'snapshot', '-d', a.name, disk], capture_output=True)   # replace
-    sys.exit(subprocess.run(['qemu-img', 'snapshot', flag, a.name, disk]).returncode)
+    file, cut = str(HOME / 'img/win.qcow2'), HOME / 'img/restoring'      # `restoring` is left behind by a restore that was cut off
+    if a.action == 'list' and not a.json: sys.exit(subprocess.run(['qemu-img', 'snapshot', '-l', file]).returncode)
+    if a.action != 'list' and running(): die('stop the VM first (winvm down): snapshots are taken of the disk at rest')
+    if a.name.isdigit(): die('a snapshot needs a name that is not only digits: a bare number could be taken for the id of another snapshot')
+    info = subprocess.run(['qemu-img', 'info', '-U', '--output=json', file], capture_output=True, text=True)
+    if info.returncode: die(info.stderr.strip())
+    have = json.loads(info.stdout).get('snapshots', [])
+    if a.action == 'list': return print(json.dumps([{'name': x['name'], 'at': x['date-sec']} for x in have]))
+    known = a.name in [x['name'] for x in have]
+    if a.action == 'save' and known: die(f'there is a snapshot "{a.name}" already: pick another name, or delete that one first')
+    if a.action != 'save' and not known: die(f'there is no snapshot "{a.name}"')
+    # By default qemu-img holds the reference counts of 8 GB of disk; on a fragmented disk nearly every step then drops a
+    # block, with a flush each time, and a restore takes many minutes. 64 MB holds those of 2 TB, and takes what it uses.
+    # Giving freed space back to this machine is off: qemu searches the list of all of it for each freed block (minutes
+    # again). The space stays in the file, and Windows' next writes use it.
+    disk = 'json:' + json.dumps({'driver': 'qcow2', 'refcount-cache-size': 64 << 20, 'pass-discard-snapshot': False, 'file': {'driver': 'file', 'filename': file}})
+    # Cut off halfway, a restore leaves the old or the restored content, never a mix, but may mark blocks it shares with the
+    # snapshot as its own: written to, they would change the snapshot. So that is repaired before anything else.
+    repair = lambda: subprocess.run(['qemu-img', 'check', '-q', '-r', 'all', disk], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    if cut.exists():
+        if not repair(): die('an earlier restore is still running, or was cut off and the disk could not be repaired (qemu-img check says why)')
+        cut.unlink()
+    if a.action == 'restore':
+        (HOME / 'guest-prepared').unlink(missing_ok=True)
+        with open(cut, 'w') as mark: os.fsync(mark.fileno())
+    failed = subprocess.run(['qemu-img', 'snapshot', {'save': '-c', 'restore': '-a', 'delete': '-d'}[a.action], a.name, disk]).returncode
+    if a.action == 'restore' and (not failed or repair()): cut.unlink()
+    sys.exit(failed)
 
 
 # ---- building a VM --------------------------------------------------------------------------------------------------
@@ -694,10 +985,15 @@ def main():
     p = add('up', cmd_up, 'start the VM (if needed), wait for Windows, connect the ports')
     p.add_argument('--to-vm', type=ports, default=[], help="ports on this machine the VM reaches on its localhost, e.g. 3000,3001")
     p.add_argument('--from-vm', type=ports, default=[], help='VM ports this machine reaches on its localhost')
+    p.add_argument('--owner', default='', help='whose ports these are: other owners\' stay connected')
     p.add_argument('--view', action='store_true', help='open the viewer window'); p.add_argument('--wait', type=int, default=600); p.add_argument('--json', action='store_true')
     p = add('ports', cmd_ports, 'replace the connected ports of the running VM')
+    p.add_argument('--owner', default='', help='whose ports these are: other owners\' stay connected')
     p.add_argument('--to-vm', type=ports, default=[]); p.add_argument('--from-vm', type=ports, default=[]); p.add_argument('--json', action='store_true')
     p = add('down', cmd_down, 'shut Windows down and stop the VM'); p.add_argument('--wait', type=int, default=300)
+    p = add('restart', cmd_restart, 'restart Windows and wait until it answers'); p.add_argument('--wait', type=int, default=300)
+    add('kill', cmd_kill, 'switch the VM off at once, without shutting Windows down')
+    add('watch', cmd_watch, 'the state and health as a JSON line per change, until standard input closes')
     p = add('status', cmd_status, 'stopped, starting or running; connected ports'); p.add_argument('--json', action='store_true')
     p = add('clipboard', cmd_clipboard, 'share text with the host: on or off (applies to every project immediately)')
     p.add_argument('sharing', choices=['on', 'off'], nargs='?'); p.add_argument('--json', action='store_true')
@@ -715,7 +1011,7 @@ def main():
     p.add_argument('action', choices=['click', 'doubleclick', 'rightclick', 'move', 'type', 'key']); p.add_argument('args', nargs='+')
     add('view', cmd_view, 'open the viewer window')
     p = add('snapshot', cmd_snapshot, 'disk snapshots: list | save NAME | restore NAME | delete NAME')
-    p.add_argument('action', choices=['list', 'save', 'restore', 'delete']); p.add_argument('name', nargs='?', default='')
+    p.add_argument('action', choices=['list', 'save', 'restore', 'delete']); p.add_argument('name', nargs='?', default=''); p.add_argument('--json', action='store_true')
     p = add('create', cmd_create, 'install Windows into a new VM (unattended, about 15 minutes after downloads)'); p.add_argument('--size', default='96G')
     sub.add_parser('_tunnel').set_defaults(fn=lambda a: tunnel_loop())
     sub.add_parser('_check').set_defaults(fn=lambda a: check())

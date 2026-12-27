@@ -260,6 +260,10 @@ local function run(r: any)
 		if key == shown then
 			ChatShared.focus:add(1)
 		end
+	elseif r.kind == "attach_picture" and type(r.value) == "table" and type(r.value.path) == "string" then
+		-- (Fork: a picture the host took for a plugin, into a chat's message box.)
+		local key = r.value.session
+		ChatShared.attach_pasted_image(r.value.path, if key == ChatShared.showing() then nil else key)
 	elseif r.kind == "compose_comment" and type(r.value) == "table" and type(r.title) == "string" then
 		local c = r.value
 		local line = tonumber(c.line)
