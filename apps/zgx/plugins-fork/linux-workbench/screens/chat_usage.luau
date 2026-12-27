@@ -9,8 +9,11 @@ local sessions = require("@account/sessions")
 local panels = require("@app/screens/panel/state")
 local lanes = require("@app/screens/chat/lanes")
 local store = require("@app/screens/chat/store")
+local Ask = require("@ds/composer_ask")
 
 local W = 320
+-- What of a command shows, in lines and their height.
+local LINES, LINE = 3, 14
 -- Milliseconds: the first reading's window, later ones', and the rest between.
 local FIRST, WINDOW, REST = 250, 500, 500
 local GROUPS, SHARED, TOP = 6, 4, 4
@@ -226,11 +229,27 @@ return function(props: Props): Node
 			end)
 		end
 	end)
-	-- (A plan, or a question, is read before it is answered: only Open.)
+	-- Its command, wrapped: whether all of it shows in the lines there are.
+	local room, words = ui.ref(), ui.ref()
+	local function whole(): boolean
+		local tall, box = words.height or 0, room.height or 0
+		return tall > 0 and box > 0 and tall <= box + 0.5
+	end
+	-- (A plan, a question, a command cut short or with a remark on it is read in the chat: only Open.)
 	local function plain(): boolean
 		local a = ask:get()
-		return a ~= nil and a.kind == "approval" and a.approval ~= nil and a.approval.plan == nil
+		local p = if a and a.kind == "approval" then a.approval else nil
+		return p ~= nil and p.plan == nil and (p.command == nil or p.detail == nil) and Ask.plain(p.command or p.detail or "") and whole()
 	end
+	-- (Another one in its place isn't what a press already on its way was for.)
+	local request = ui.computed(function(): string?
+		local a = ask:get()
+		return if a then a.request else nil
+	end)
+	local quiet_from = 0
+	ui.effect(function()
+		quiet_from = if request:get() then ui.now() + Ask.ENTER_SETTLES else 0
+	end)
 	local function asked(): string
 		local a = ask:get()
 		if not a then
@@ -316,7 +335,16 @@ return function(props: Props): Node
 			text(asked, "$font.size.sm", "$text.primary", { w_full = true, wrap = true, lines = 3, tabular = false }),
 			ui.show(function(): boolean
 				return command() ~= ""
-			end, text(command, "$font.size.xs", "$text.secondary", { w_full = true, wrap = true, lines = 3, font = "$font.mono", tabular = false })),
+			end, ui.div {
+				ref = room,
+				w_full = true,
+				max_h = LINES * LINE,
+				overflow = "hidden",
+				fade = function()
+					return { 0, if whole() then 0 else LINE }
+				end,
+				text(command, "$font.size.xs", "$text.secondary", { ref = words, w_full = true, wrap = true, line_height = LINE, font = "$font.mono", tabular = false }),
+			}),
 		}),
 		ui.row {
 			w_full = true,
@@ -328,7 +356,7 @@ return function(props: Props): Node
 				size = "sm",
 				on_click = function()
 					local a = ask:peek()
-					if a then
+					if a and ui.now() >= quiet_from then
 						store.approve(props.id, a.request, "once")
 					end
 				end,

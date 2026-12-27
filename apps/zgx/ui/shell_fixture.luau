@@ -186,12 +186,17 @@ files_api.search = function(): any
 	})
 end
 local chat_store = store :: any
+local approve = chat_store.approve
 for name, f in chat_store do
 	if type(f) == "function" and name ~= "new_id" then
 		chat_store[name] = function() end
 	end
 end
 chat_store.open = open_store
+-- (As it is where a host hears it, so a test there can.)
+chat_store.approve = function(...)
+	pcall(approve, ...)
+end
 -- An Esc the window took for the chat's run.
 local fixture_escapes = ui.shared("fixture_escapes", 0)
 chat_store.escape = function(): boolean

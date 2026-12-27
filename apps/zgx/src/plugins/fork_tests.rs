@@ -208,6 +208,64 @@ fn chat_usage_keeps_project_identity_and_shows_delegation_details() {
     assert_eq!(app.error(), None);
 }
 
+/// The hover card's Allow stands only beside a command that is all there, and answers the one read.
+#[test]
+fn the_hover_card_allows_only_what_it_shows_whole() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    let calls: Calls = Calls::default();
+    let kept = calls.clone();
+    app.host.async_action("chat.respond", move |asked: zgx_script::Value| {
+        kept.borrow_mut().push(("chat.respond".into(), super::value_json(&asked)));
+        async move { Ok(zgx_script::Value::Nil) }
+    });
+    app.host.async_action("chat.usage", |_: zgx_script::Value| async move {
+        Ok(super::json_value(&json!({
+            "cpu": 1., "memory": 1000, "read": 0, "written": 0,
+            "processes": 1, "threads": 1, "cores": 4, "groups": [], "top": []
+        })))
+    });
+    let ask = |app: &TestApp, request: &str, approval: serde_json::Value| {
+        let session = json!({ "id": "b1", "state": "ready", "ask": { "request": request, "kind": "approval", "approval": approval } });
+        app.host.shared("chat.lane.hover-card.session", zgx_script::Value::Nil).set(super::json_value(&session));
+    };
+    let rest = |app: &mut TestApp| {
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        app.frames(10);
+    };
+    app.hover("#shell-sidebar >> role:button \"Ship the release\"");
+    assert!(app.wait_until(|a| a.find(".chat-usage-card").is_some()), "{}", app.tree());
+    app.frames(10);
+    let command = |c: &str| json!({ "title": "Run this command?", "command": c });
+    ask(&app, "r1", command("make check"));
+    let allow = ".chat-usage-card >> role:button \"Allow\"";
+    assert!(app.wait_until(|a| a.find(allow).is_some()), "{} {:?}", app.tree(), app.error());
+    for (why, approval) in [
+        ("its end is out of sight", command("cd build\nmake\nmake check\nmake install\nrm -rf ~/work")),
+        ("it is longer than its three lines", command(&format!("{}rm -rf ~/work", "make check && ".repeat(20)))),
+        ("the reviewer's remark on it isn't shown", json!({ "title": "Run this command?", "command": "git push", "detail": "Auto review flagged this: it force-pushes" })),
+        ("a plan is read in the chat", json!({ "title": "Allow this?", "detail": "It starts.", "plan": "1. Look" })),
+    ] {
+        ask(&app, "r2", approval);
+        rest(&mut app);
+        assert!(app.find(allow).is_none(), "{why}: {}", app.tree());
+        assert!(app.find(".chat-usage-card >> role:button \"Open\"").is_some());
+    }
+    ask(&app, "r3", command("make check"));
+    rest(&mut app);
+    assert!(app.find(allow).is_some(), "{}", app.tree());
+    ask(&app, "r4", command("rm -rf ~/work"));
+    app.frames(2);
+    app.click(allow);
+    app.frames(4);
+    assert!(calls.borrow().is_empty(), "a press on its way for another command: {:?}", calls.borrow());
+    rest(&mut app);
+    app.click(allow);
+    assert!(app.wait_until(|_| !calls.borrow().is_empty()));
+    assert_eq!(calls.borrow()[0].1["request"], "r4");
+    assert_eq!(app.error(), None);
+}
+
 /// `script` run in a window of its own, the named fork files beside it: it
 /// passes by drawing `passed` (Luau `assert`s fail it).
 fn run_luau(name: &str, files: &[(&str, &str)], script: &str) {
