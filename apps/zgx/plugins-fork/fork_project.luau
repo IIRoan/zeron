@@ -98,7 +98,7 @@ function Project.loading(text: string | () -> string): Node
 	}
 end
 
-function Project.panel(Model: any, Pane: any, icon: string, empty: string)
+function Project.panel(Model: any, Pane: any, icon: string, empty: string?)
 	local fm = require("./fork_motion")
 	return ui.component(function(p: any): Node
 		local context = ui.computed(function() return Model.context(p.session, p.project) end)
@@ -110,7 +110,7 @@ function Project.panel(Model: any, Pane: any, icon: string, empty: string)
 			if key == "" or not c then
 				return require("@ds/empty_state") { icon = icon :: any, size = "sm", fill = true, title = "No project open", body = empty }
 			end
-			return Pane { context = c, panel = p.panel }
+			return Pane { context = c, panel = p.panel, service = p.service }
 		end, fm.swap { w_full = true, h_full = true })
 	end)
 end

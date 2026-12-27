@@ -690,6 +690,8 @@
       "loading_full": "{what, select, diff {正在加载完整差异…} other {正在加载完整输出…}}",
       "failed_full": "{what, select, diff {无法加载完整差异——点按以重试} other {无法加载完整输出——点按以重试}}",
       "earlier_trimmed": "… 更早的输出已省略",
+      "only_end": "… 仅显示结尾：共 {lines} 行中的 {n} 行，总计 {size}",
+      "lines_of": "{lines} 行中的 {n} 行",
       "exit_code": "退出码 {code}",
       "loading_all_lines": "正在加载全部 {n} 行…",
       "whole_offline": "运行此命令的设备已离线。等它重新上线后再试。",
@@ -859,6 +861,8 @@
       "needs_you": "需要你",
       "approve": "批准",
       "approve_plan": "批准计划",
+      "then": "然后",
+      "then_access": "批准计划后的访问模式",
       "keep_planning": "继续规划",
       "always_allow": "始终允许 {scope}",
       "page": "第 {page} 页，共 {pages} 页",
@@ -1241,7 +1245,9 @@
       "new_hint": "隔离副本",
       "renamed": "随对话标题命名，除非你自行输入。",
       "search": "搜索工作树…",
-      "setup": "准备"
+      "setup": "准备",
+      "new_named": "新建工作树 {name}",
+      "made_from": "{branch}（基于 {base}）"
     }
   },
   "settings": {
@@ -3369,7 +3375,14 @@
       "file_too_large": "文件太大，无法上传（最大 24 MB）。",
       "couldnt_fork": "无法分叉此对话",
       "forking": "正在分叉…",
-      "retry": "重试"
+      "retry": "重试",
+      "fork": "分叉",
+      "fork_title": "分叉 · {title}",
+      "beside": "在“{title}”旁边",
+      "fork_of": "来自“{title}” · 独立的对话",
+      "of": "属于“{title}”",
+      "read_only": "只读",
+      "ask_fork": "向分叉提问…"
     },
     "lanes": {
       "subagent": "子智能体",
@@ -3496,7 +3509,10 @@
         "file": "文件"
       },
       "no_worktree": "未能创建工作树。{why} 请选择此对话的工作位置，然后重新发送。",
-      "no_place": "此对话还没有文件夹。请选择其工作位置，然后发送。"
+      "no_place": "此对话还没有文件夹。请选择其工作位置，然后发送。",
+      "folder_gone": "{name} 已不在磁盘上。请为此对话选择其他位置。",
+      "folder_gone_from": "{name} 已不在磁盘上。可从 {branch} 重新创建，或选择其他位置。",
+      "setup_cancelled": "已取消 {name} 的准备，消息未发送。发送后将重新准备。"
     },
     "dictation": {
       "failed": "听写已停止",
@@ -4722,6 +4738,7 @@
     "tag_merged": "已合并",
     "tag_missing": "文件夹缺失",
     "tag_setup": "准备中",
+    "tag_stopped": "准备已停止",
     "tag_unread": "无法读取",
     "tag_unused": "{n} 天未使用",
     "unread": "无法读取此工作树。请关闭后重试。",
@@ -4751,6 +4768,22 @@
     "delete_adrift": "{n, plural, other {{names} 有提交但不在任何分支上，因此会保留工作树}}",
     "delete_away": "{n, plural, other {其工作树 {names} 会保留在 {device} 上。}}",
     "abort_title": "中止 {name} 中的合并？",
-    "abort_body": "{name} 会回到合并之前的状态。已在其中解决的冲突会丢失。"
+    "abort_body": "{name} 会回到合并之前的状态。已在其中解决的冲突会丢失。",
+    "stop_setup": "停止",
+    "cancel_setup": "取消准备",
+    "row_setup": "准备中",
+    "row_failed": "准备失败",
+    "row_stopped": "准备已停止",
+    "row_conflict": "有冲突",
+    "row_no_place": "无文件夹",
+    "commit_instead": "先提交",
+    "commit": "提交…",
+    "open_main": "打开主检出",
+    "open_it": "打开",
+    "merge_do_ask": "合并…",
+    "side_chat_here": "在此新建侧边对话",
+    "terminal_here": "在此打开终端",
+    "all_n": "所有工作树（{n}）",
+    "against_base": "领先 {base} {ahead} 个提交，落后 {behind} 个"
   }
 }

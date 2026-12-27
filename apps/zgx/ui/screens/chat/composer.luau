@@ -15,6 +15,7 @@ local shared = require("@app/screens/chat/shared")
 local sessions = require("@account/sessions")
 local cloud = require("@account/cloud")
 local checkouts = require("@app/screens/worktrees/data")
+local Setup = require("@app/screens/worktrees/setup")
 local LinkNotice = require("@app/screens/chat/link_notice")
 local CloudTray = require("@app/screens/chat/cloud_tray")
 local Held = require("@app/screens/chat/held")
@@ -137,11 +138,20 @@ local function Composer(): Node
 	local locals: { [string]: State<any> } =
 		{ model = model, effort = effort, fast = fast, options = options, access = access, plan = plan }
 
-	ui.effect(function()
-		shared.target:set({ project = project:get(), branch = branch:get(), model = model:get() })
-	end)
 	local applied: { [string]: any } = {}
 	local was = ui.state("chat_composer_was", "?" :: string?)
+	-- (A base picked for one worktree isn't the next one's: From begins at
+	-- the project's own.)
+	local function forget_base()
+		if defaults:peek().branch ~= nil then
+			local d = table.clone(defaults:peek()) :: any
+			d.branch = nil
+			defaults:set(d)
+		end
+	end
+	if was:peek() == "?" then
+		forget_base()
+	end
 	ui.effect(function()
 		local id = session_id:get()
 		local s = open() or (if unknown:get() then told() else nil)
@@ -422,7 +432,41 @@ local function Composer(): Node
 		stays = function(): boolean
 			return not new_chat()
 		end,
+		gone = function(): any
+			local none = homeless:get()
+			return if none and none.gone then { id = session_id:get() or "", name = none.name or "", branch = none.branch } else nil
+		end,
 	}
+	ui.effect(function()
+		local at = where.at()
+		shared.target:set({ project = project:get(), branch = at.branch, checkout = at.checkout, model = model:get() })
+	end)
+	-- Its folder may have gone, or its setup ended, while nothing looked.
+	local looked = ui.computed(function(): string
+		local c = checkouts.chat(session_id:get())
+		local at = checkouts.checkout_of(c)
+		local s = open()
+		return if at and not at.main and s then `{s.id}|{at.path}|{c.status or ""}|{#(s.queue or {})}` else ""
+	end)
+	ui.effect(function()
+		if looked:get() ~= "" then
+			ui.after(100, function()
+				local at = checkouts.checkout_of(checkouts.chat(session_id:peek()))
+				if at and not at.main then
+					checkouts.look(at.project, at.path)
+				end
+			end)
+		end
+	end)
+	-- What came back unsent, by chat, until that chat sends again.
+	local given_back = ui.persist("chat_given_back", {} :: { [string]: { text: string?, attachments: any } })
+	local given: { [string]: boolean } = {}
+	-- Its first message, called back while its worktree was being set up.
+	local function called_back(): boolean
+		local s = open()
+		local at = checkouts.checkout_of(checkouts.chat(session_id:get()))
+		return s ~= nil and at ~= nil and not at.main and not s.running and store.messages:len() == 0
+	end
 	local warm = Warm.bind {
 		session = function(): string?
 			return session_id:get()
@@ -656,16 +700,30 @@ local function Composer(): Node
 			end
 			return mine
 		end
+		local none = homeless:get()
+		if none and none.gone and where.work.lost() then
+			return {
+				tone = "warning",
+				text = ui.t(if (none.branch or "") ~= "" then "chat.composer.folder_gone_from" else "chat.composer.folder_gone", { name = none.name, branch = none.branch }):get(),
+				action = if (none.branch or "") ~= "" then ui.t("worktrees.recreate"):get() else nil,
+			}
+		end
 		local why = where.blocked:get()
 		if why then
 			return { tone = "warning", text = why }
 		end
-		local none = homeless:get()
-		if none and placing() then
+		if none and not none.gone and placing() then
 			local why = none.why or ""
 			return if why ~= ""
 				then { tone = "danger", text = ui.t("chat.composer.no_worktree", { why = why }):get() }
 				else { tone = "warning", text = ui.t("chat.composer.no_place"):get() }
+		end
+		if called_back() then
+			local c = checkouts.chat(session_id:get())
+			local state = checkouts.state(c and c.cwd)
+			if state and state.phase == "interrupted" then
+				return { tone = "neutral", text = ui.t("chat.composer.setup_cancelled", { name = checkouts.folder(c and c.cwd) }):get() }
+			end
 		end
 		local s = open()
 		if s and s.notice then
@@ -781,9 +839,26 @@ local function Composer(): Node
 	-- What a chat without a folder was sent waits first in its queue: it goes
 	-- back into the box, unless something else is being written there.
 	local taking: string? = nil
+	local function fill(words: string?, attachments: any)
+		ui.batch(function()
+			shared.text:set(words or "")
+			shared.atoms:set({})
+			shared.cargo:set(Asks.chips_of(attachments))
+		end)
+	end
 	ui.effect(function()
 		local id, s, head = session_id:get(), open(), queue:get()[1]
-		if not id or not s or s.running or not head or head.locked or not placing() then
+		if not id or not s or s.running or not (placing() or called_back()) then
+			return
+		elseif not head then
+			-- (Taken into the box before a restart, which keeps no chat's draft.)
+			local words = given_back:peek()[id]
+			if words and not given[id] and shared.showing_now() == id and shared.text:peek() == "" and #shared.cargo:peek() == 0 then
+				given[id] = true
+				fill(words.text, words.attachments)
+			end
+			return
+		elseif head.locked then
 			return
 		elseif shared.showing_now() ~= id or taking == head.id or editing:peek() or shared.text:peek() ~= "" or #shared.cargo:peek() > 0 then
 			return
@@ -792,11 +867,9 @@ local function Composer(): Node
 		store.queue_edit(id, head.id):after(function(got: any)
 			local here = shared.showing() == id and shared.text:peek() == "" and #shared.cargo:peek() == 0
 			if here and got then
-				ui.batch(function()
-					shared.text:set(got.text or "")
-					shared.atoms:set({})
-					shared.cargo:set(Asks.chips_of(got.attachments))
-				end)
+				given[id] = true
+				given_back:set_key(id, { text = got.text, attachments = got.attachments })
+				fill(got.text, got.attachments)
 				shared.focus:add(1)
 			end
 			store.queue_finish(id, head.id, if here and got then "discard" else "cancel"):after(function() end, function() end)
@@ -883,17 +956,26 @@ local function Composer(): Node
 					end
 				end
 			end
-			local place = if placing() then where.plan() else nil
+			local place, makes = if placing() then where.plan() else nil, false
 			if place and place.worktree then
 				req.worktree, req.cwd, req.project = true, place.cwd, place.project
 				req.branch, req.worktree_name, req.worktree_branch = place.branch, place.name, place.own_branch
 				where.sent()
 				place = nil
+				makes = true
 			end
 			local function deliver(message_id: string?)
 				local queued = message_id == nil
 				req.message_id = message_id
+				if makes and message_id then
+					Setup.expect(id, message_id)
+				end
 				store.send(req :: any):after(function()
+					if given_back:peek()[id] then
+						local all = table.clone(given_back:peek())
+						all[id] = nil
+						given_back:set(all)
+					end
 					if not queued and (req.model or req.effort or req.fast ~= nil or req.options) then
 						local all = table.clone(shared.picks:peek())
 						if same_pick(all[id], pick) then
@@ -1078,7 +1160,11 @@ local function Composer(): Node
 				req.cwd = plan.cwd
 				req.worktree = plan.worktree
 				req.worktree_name, req.worktree_branch = plan.name, plan.own_branch
+				if plan.worktree then
+					Setup.expect(id, req.message_id :: string)
+				end
 				where.sent()
+				forget_base()
 				own_notice:set(nil)
 				store.open(id)
 				slide_to = id
@@ -1273,10 +1359,11 @@ local function Composer(): Node
 			branches_empty = where.branches_empty,
 			work = where.work,
 			branch_fixed = branch_fixed,
-			-- (A Cloud chat's reach is still picked there.)
+			-- (A Cloud chat's reach is still picked there, and the place of a
+			-- chat that has none.)
 			place_said = function(): boolean
 				local f = branch_fixed()
-				return route.header_says_where:get() and not new_chat() and (f == nil or f.project ~= nil and not f.cloud)
+				return route.header_says_where:get() and not new_chat() and not placing() and (f == nil or f.project ~= nil and not f.cloud)
 			end,
 			on_reach = function(r: string)
 				local s = open()
@@ -1443,7 +1530,16 @@ local function Composer(): Node
 			on_dismiss_notice = function()
 				own_notice:set(nil)
 			end,
-			on_notice_action = machine.wake,
+			on_notice_action = function()
+				local none = homeless:peek()
+				local c = checkouts.chat(session_id:peek())
+				local p = if none and none.gone and c then checkouts.project(c.project) else nil
+				if none and p then
+					require("@app/screens/worktrees/actions").restore(p, none.path :: string, none.branch or "")
+				else
+					machine.wake()
+				end
+			end,
 			alerts = machine.alerts,
 			on_alert_action = machine.on_alert,
 			on_dismiss_alert = machine.dismiss,

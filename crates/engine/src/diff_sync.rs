@@ -30,6 +30,8 @@ const WATCH_DEBOUNCE: Duration = Duration::from_millis(500);
 const REPAIR_INTERVAL: Duration = Duration::from_secs(120);
 const INTEREST_LINGER: Duration = Duration::from_secs(30);
 const CAPTURE_GATE_HOLD: Duration = Duration::from_secs(10);
+/// Checkouts whose changes are read at the same time.
+const CAPTURES: usize = 3;
 const MAX_WATCH_DIRS: usize = 8_000;
 const EMPTY_TREE_SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
@@ -110,7 +112,7 @@ struct DiffSyncInner {
     http: reqwest::Client,
     entries: Mutex<HashMap<String, Arc<CheckoutEntry>>>,
     reconcile_gate: tokio::sync::Mutex<()>,
-    capture_gate: tokio::sync::Mutex<()>,
+    capture_gate: tokio::sync::Semaphore,
     identities: Mutex<HashMap<String, CheckoutIdentity>>,
     orphan_grace: Duration,
     diffs_tx: watch::Sender<Vec<CheckoutDiff>>,
@@ -230,7 +232,7 @@ impl CheckoutDiffSync {
                 http: reqwest::Client::new(),
                 entries: Mutex::new(HashMap::new()),
                 reconcile_gate: tokio::sync::Mutex::new(()),
-                capture_gate: tokio::sync::Mutex::new(()),
+                capture_gate: tokio::sync::Semaphore::new(CAPTURES),
                 identities: Mutex::new(HashMap::new()),
                 orphan_grace,
                 diffs_tx,
@@ -679,11 +681,11 @@ async fn entry_task(
 }
 
 async fn gated<T>(
-    gate: &tokio::sync::Mutex<()>,
+    gate: &tokio::sync::Semaphore,
     hold: Duration,
     capture: impl Future<Output = T>,
 ) -> T {
-    let held = gate.lock().await;
+    let held = gate.acquire().await;
     let mut capture = std::pin::pin!(capture);
     tokio::select! {
         out = &mut capture => out,
@@ -1872,7 +1874,7 @@ mod watch_budget_tests {
     async fn the_capture_gate_takes_turns_and_lets_go_of_a_stuck_capture() {
         use std::sync::Arc;
         use std::time::Duration;
-        let gate = Arc::new(tokio::sync::Mutex::new(()));
+        let gate = Arc::new(tokio::sync::Semaphore::new(1));
         let (release, released) = tokio::sync::oneshot::channel::<()>();
         let first = tokio::spawn({
             let gate = gate.clone();

@@ -783,6 +783,7 @@ impl Runner {
             .iter()
             .map(|q| UserInputQuestion {
                 note: None,
+                about: None,
                 id: string(q, "id").into(),
                 header: string(q, "header").into(),
                 question: string(q, "question").into(),
@@ -976,6 +977,7 @@ mod tests {
     fn question(multi: bool) -> UserInputQuestion {
         UserInputQuestion {
             note: None,
+            about: None,
             id: "q".into(),
             header: "h".into(),
             question: "?".into(),

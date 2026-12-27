@@ -67,8 +67,10 @@ function M.tag(row: Row, chats: number, idle: number): Tag?
 		return { key = "tag_setup", tone = "accent" }
 	elseif row.conflicts > 0 then
 		return { key = "tag_conflict", tone = "warning", n = row.conflicts }
-	elseif row.state.phase == "failed" or row.state.phase == "interrupted" then
+	elseif row.state.phase == "failed" then
 		return { key = "tag_failed", tone = "danger" }
+	elseif row.state.phase == "interrupted" then
+		return { key = "tag_stopped", tone = "warning" }
 	elseif row.error then
 		return { key = "tag_unread", tone = "warning" }
 	elseif row.main then
@@ -83,9 +85,9 @@ end
 function M.glyph(row: Row): string
 	if row.state.phase == "preparing" then
 		return "working"
-	elseif row.missing or row.conflicts > 0 then
+	elseif row.missing or row.conflicts > 0 or row.state.phase == "interrupted" then
 		return "waiting"
-	elseif row.state.phase == "failed" or row.state.phase == "interrupted" then
+	elseif row.state.phase == "failed" then
 		return "failed"
 	end
 	return "idle"
@@ -147,7 +149,8 @@ local function clean_dialog(): Node
 		for _, row in rows() do
 			if ticked:get()[row.path] then
 				n += 1
-				size += data.size(row.path) or 0
+				-- (A folder that is gone frees nothing, whatever it once held.)
+				size += if row.missing then 0 else data.size(row.path) or 0
 			end
 		end
 		return n, size
@@ -338,7 +341,7 @@ local function detail(p: sessions.Project, now: () -> Row): Node
 		end, line("setup", StatusGlyph {
 			kind = function(): any
 				local phase = now().state.phase
-				return if phase == "ready" then "done" elseif phase == "preparing" then "working" elseif phase == "failed" or phase == "interrupted" then "failed" else "idle"
+				return if phase == "ready" then "done" elseif phase == "preparing" then "working" elseif phase == "failed" then "failed" elseif phase == "interrupted" then "waiting" else "idle"
 			end,
 		}, quiet(function(): string
 			local state = now().state
@@ -542,7 +545,7 @@ local function checkout_row(p: sessions.Project, now: State<Row>, open: State<st
 						}
 				end) },
 				ui.show(wide, cell(function(): string
-					return M.bytes(data.size(path))
+					return M.bytes(if row().missing then nil else data.size(path))
 				end, 56)),
 				cell(function(): string
 					return M.ago(data.used(p.device, row()), os.time())
@@ -677,12 +680,15 @@ local View = ui.component(function(props: { project: string }): Node
 	local seen = false
 	ui.effect(function()
 		local shows = (box.width or 0) > 0 and (box.height or 0) > 0
-		if shows and not seen then
+		if not shows then
+			seen = false
+		elseif not seen then
+			-- (Seen once it is read: another size before that starts this over.)
 			ui.after(0, function()
+				seen = true
 				data.refresh(id)
 			end)
 		end
-		seen = shows
 	end)
 	-- (A chat's turn ending may have changed its checkout.)
 	local working = ui.computed(function(): number
@@ -755,9 +761,11 @@ local View = ui.component(function(props: { project: string }): Node
 						local size, all = 0, #rows > 0
 						for _, row in rows do
 							local own = data.size(row.path)
-							if own then
+							if row.missing then
+								continue
+							elseif own then
 								size += own
-							elseif not row.missing then
+							else
 								all = false
 							end
 						end
@@ -879,6 +887,8 @@ local View = ui.component(function(props: { project: string }): Node
 		clean_dialog(),
 	}
 end)
+
+M.View = View
 
 -- The tab: the project it was opened for, or the open chat's.
 function M.Tab(tab: any): Node

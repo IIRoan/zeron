@@ -109,7 +109,20 @@ export type Block = {
 	what: ("subagents" | "chats" | "message")?,
 	tasks: { Handed }?,
 }
-export type Handed = { title: string?, chat: string?, agent: Mark.Name?, pending: boolean?, failed: boolean? }
+export type Handed = {
+	title: string?,
+	chat: string?,
+	agent: Mark.Name?,
+	pending: boolean?,
+	failed: boolean?,
+	-- An agent's own subagent: where it stands, what it does, and since when or for how long.
+	id: string?,
+	state: Delegation.Standing?,
+	detail: string?,
+	since: number?,
+	took: number?,
+	subagent: { ref: string, title: string?, status: string? }?,
+}
 
 local ESTIMATE = 96
 local PROSE: any = {
@@ -297,10 +310,22 @@ local function handed_state(t: Handed, live: Listed?): Delegation.Standing
 	end
 	return st :: any
 end
-local function delegated_row(now: () -> Block, chat_of: ChatOf, open: OpenChat): Node
+local function delegated_row(now: () -> Block, chat_of: ChatOf, open: OpenChat, open_subagent: ((sub: any) -> ())?): Node
 	local rows = ui.computed(function(): { Delegation.Row }
 		local out: { Delegation.Row } = {}
 		for i, t in now().tasks or {} do
+			if t.state then
+				table.insert(out, {
+					id = t.id or tostring(i),
+					title = t.title or locale.s("ds.transcript.delegated.untitled"),
+					state = t.state,
+					detail = Delegation.doing(t.detail),
+					chat = if t.subagent and open_subagent then t.subagent.ref else nil,
+					since = t.since,
+					took = t.took,
+				})
+				continue
+			end
 			local live = if chat_of and t.chat then chat_of(t.chat) else nil
 			table.insert(out, {
 				id = tostring(i),
@@ -329,7 +354,19 @@ local function delegated_row(now: () -> Block, chat_of: ChatOf, open: OpenChat):
 		rows = function(): { Delegation.Row }
 			return rows:get()
 		end,
-		on_open = open,
+		on_open = function(chat: string, title: string)
+			for _, t in now().tasks or {} do
+				if t.subagent and t.subagent.ref == chat then
+					if open_subagent then
+						open_subagent(t.subagent)
+					end
+					return
+				end
+			end
+			if open then
+				open(chat, title)
+			end
+		end,
 	}
 end
 
@@ -771,7 +808,7 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 		if b.kind == "delegated" then
 			return delegated_row(function(): Block
 				return brow:get()
-			end, if view then view.chat_of else nil, if view then view.open_chat else nil)
+			end, if view then view.chat_of else nil, if view then view.open_chat else nil, if view then view.open_subagent else nil)
 		end
 		if b.kind == "error" then
 			return Turn.Error {

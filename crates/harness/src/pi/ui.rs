@@ -74,6 +74,7 @@ impl Dialogs {
         let message = string(frame, "message");
         let question = UserInputQuestion {
             note: None,
+            about: None,
             id: uuid::Uuid::new_v4().to_string(),
             header: self.label.into(),
             question: if message.is_empty() {

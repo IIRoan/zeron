@@ -70,10 +70,15 @@ pub fn spawn(command: &mut Command) -> std::io::Result<Child> {
         let claude_config = claude_config_of(command);
         let origin = env_of(command, zeron_proto::ORIGIN_ENV);
         #[cfg(target_os = "linux")]
-        let child = linux::spawn(command)?;
+        let child = {
+            super::groups::enter(command, origin.as_deref());
+            linux::spawn(command)?
+        };
         #[cfg(not(target_os = "linux"))]
         let child = command.spawn()?;
         if let Some(pid) = child.id() {
+            #[cfg(target_os = "linux")]
+            super::groups::remember(pid as i32);
             record(pid as i32, program, cwd, claude_config, origin);
         }
         Ok(child)

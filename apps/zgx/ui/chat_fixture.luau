@@ -228,6 +228,28 @@ do
 		end,
 	}
 	ui.command {
+		id = "own_subagents",
+		title = "The agent of s2 runs subagents of its own",
+		run = function()
+			local now = os.time()
+			local function one(id: string, title: string, state: string, more: { [string]: any }): any
+				local task: { [string]: any } = { id = id, title = title, state = state, chat = `s2--sub--{id}`, subagent = { ref = `s2--sub--{id}`, title = title, status = if state == "done" then "done" else "running" } }
+				for k, v in more do
+					task[k] = v
+				end
+				return task
+			end
+			store.messages:push { id = "own1", role = "assistant", text = "", streaming = true, model = "Opus", blocks = {
+				{ id = "g:s1", kind = "delegated", what = "subagents", live = false, tasks = {
+					one("s1", "Explore · upload callers", "done", { took = 48 }),
+					one("s2", "Write limiter tests", "working", { detail = "Editing upload.test.ts", since = now - 31 }),
+					one("s3", "Check Redis on staging", "approval", { detail = "Running redis-cli ping", since = now - 12 }),
+					one("s4", "Benchmark uploads", "stopped", { took = 9 }),
+				} },
+			} }
+		end,
+	}
+	ui.command {
 		id = "delegating",
 		title = "s2 is handing work to children",
 		run = function()
@@ -1002,6 +1024,27 @@ ui.command { id = "parallel_steps", title = "Three subagents, one failed", run =
 		{ id = "p3", kind = "agent", verb = "Ran a subagent", target = "Three", open = false, failed = true },
 	}
 end }
+local function a_command(open: boolean)
+	live_steps {
+		{ id = "cr", kind = "read", verb = "Read", target = "app.rs", open = false },
+		{ id = "cx", kind = "exec", verb = "Ran", target = "bun test", open = open },
+	}
+end
+ui.command { id = "command_waits", title = "Its command waits for approval", run = function()
+	a_command(true)
+	if opened then
+		publish(opened, { running = true, ask = { request = "rc", kind = "approval", tool = "cx", approval = { title = "Run this command?", command = "bun test" } } })
+	end
+end }
+ui.command { id = "command_runs", title = "Its command runs", run = function()
+	if opened then
+		META[opened].ask = nil
+	end
+	a_command(true)
+end }
+ui.command { id = "command_done", title = "Its command is done", run = function()
+	a_command(false)
+end }
 local THOUGHT = { id = "lt", kind = "thought", verb = "Thought process", call = "Which file holds the route, and what calls it.", prose = true, live = false }
 ui.command { id = "thought_alone", title = "It thinks first", run = function()
 	local t = table.clone(THOUGHT)
@@ -1041,6 +1084,15 @@ ui.command {
 		}
 		if opened then
 			publish(opened, { running = true, ask = { request = "r1", kind = "approval", tool = "le", approval = { title = "Make this change?", detail = "Claude wants to modify long.ts. Allow it?" } } })
+		end
+	end,
+}
+ui.command {
+	id = "ask_plan_access",
+	title = "The agent proposes a plan in a chat with full access",
+	run = function()
+		if opened then
+			publish(opened, { access = "full", ask = { request = "r1", kind = "approval", approval = { title = "Allow this?", detail = "Claude wants to start.", plan = "1. Look\n2. Change it" } } })
 		end
 	end,
 }

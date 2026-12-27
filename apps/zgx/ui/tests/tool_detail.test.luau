@@ -3,7 +3,7 @@ local function work(): any
 	app:resize(900, 1600)
 	app:frames(10)
 	expect(app:error()).to_be_nil()
-	app:click('role:button ~"read 1 file · ran 6 commands · edited 2 files · 1 failed"')
+	app:click('role:button ~"read 1 file · ran 7 commands · edited 3 files · 1 failed"')
 	app:frames(30)
 	return app
 end
@@ -179,4 +179,38 @@ test("a whole output that can't come says why, keeps the ten lines, and retries 
 	expect(wholes(app)).to_be(4)
 	expect(app:has('.tool-output-text >> ~"case 1 ok"')).to_be(true)
 	expect(app:has(".tool-output-trouble")).to_be(false)
+end)
+
+test("an edit asks its device for the change as it opens, never before, and scrolls it when it's long", function()
+	local app = work()
+	expect(app:state("test_tool_fetches") or "").never.to_contain("change:")
+	open_row(app, "Edited steps.rs")
+	expect(app:state("test_tool_fetches")).to_contain("change:c1/p10/ek-p10")
+	expect(app:has('.tool-diff >> ~"let step_10 = 10;"')).to_be(true)
+	expect(app:has('.tool-diff >> ~"let step_40 = 40;"')).to_be(false)
+	expect(app:has(".tool-stats")).to_be(false)
+	app:click('role:button "Show full diff"')
+	app:frames(20)
+	expect(app:has('.tool-diff >> ~"let step_60 = 60;"')).to_be(true)
+	local h = app:tree(".tool-diff-scroll"):match(" %-?%d+,%-?%d+ %d+x(%d+)")
+	expect(tonumber(h) <= 340).to_be(true)
+	expect(app:error()).to_be_nil()
+end)
+
+test("where the change isn't kept, an edit shows its counts as it did", function()
+	for _, why in { "unavailable", "offline", "update" } do
+		local app = work()
+		app:set_state("test_tool_change", why)
+		open_row(app, "Edited steps.rs")
+		expect(app:has('.tool-stats >> ~"src/steps.rs"')).to_be(true)
+		expect(app:has(".tool-diff")).to_be(false)
+		expect(app:error()).to_be_nil()
+	end
+end)
+
+test("an output cut before it was kept says how much there was", function()
+	local app = work()
+	app:set_state("test_tool_whole", "cut")
+	open_row(app, "Ran make everything")
+	expect(app:has('.tool-output >> ~"only the end is shown: 300 of 2,140 lines, 128 KB in all"')).to_be(true)
 end)

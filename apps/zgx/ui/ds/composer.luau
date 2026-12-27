@@ -188,28 +188,6 @@ local function read<T>(v: T | () -> T): T
 	return if type(v) == "function" then (v :: () -> T)() else v :: T
 end
 
-local function worded(t: { [string]: any }, words: { [string]: string }): any
-	local out = table.clone(t)
-	for field, key in words do
-		out[field] = locale.s(key)
-	end
-	return out
-end
-
-local function ACCESS(auto: boolean, chosen: string?): { Dropdown.Item }
-	local items = {
-		worded({ value = "supervised", icon = "access-supervised" }, { label = "ds.composer.access.supervised" }),
-		worded({ value = "edits", icon = "access-edits" }, { label = "ds.composer.access.edits" }),
-	}
-	if auto or chosen == "auto" then
-		table.insert(items, worded({ value = "auto", icon = "shield-check", disabled = not auto }, {
-			label = if auto then "ds.composer.access.auto" else "ds.composer.access.auto_unavailable",
-		}))
-	end
-	table.insert(items, worded({ value = "full", icon = "access-full" }, { label = "ds.composer.access.full" }))
-	return items
-end
-
 local function access_hint(mode: string?, auto: boolean): string
 	if mode == "auto" and not auto then
 		return locale.s("ds.composer.access.auto_unavailable_hint")
@@ -886,7 +864,7 @@ return ui.component(function(props: Props): Node
 				roll_in_panel = true,
 				items = function(): { Dropdown.Item }
 					local chosen = mode:get()
-					return ACCESS(offers_auto(), chosen)
+					return ask.access_items(offers_auto(), chosen)
 				end,
 				trailing_item = function(item: Dropdown.Item, is_lit: () -> boolean): Node
 					ui.effect(function()

@@ -129,13 +129,14 @@ local function phrase_kind(t: Tool): string
 	return if t.kind == "exec" and t.verb == "Used" then "used" else t.kind
 end
 
-local function summary(tools: { Tool }): (string, number)
+-- (`pending`: whether a step still runs or waits for an answer: it's no work done yet.)
+local function summary(tools: { Tool }, pending: (Tool) -> boolean): (string, number)
 	local counts: { [string]: number } = {}
 	local seen: { [string]: boolean } = {}
 	local failed = 0
 	for _, t in tools do
 		-- (Turned down, it did nothing: neither work done nor work that failed.)
-		if t.asked == "denied" then
+		if t.asked == "denied" or pending(t) then
 			continue
 		end
 		local kind = phrase_kind(t)
@@ -1502,7 +1503,11 @@ return ui.component(function(props: Props): Node
 		return first ~= nil and (first.kind == "cloud" or first.kind == "git")
 	end
 	local counted = ui.computed(function(): { said: string, failed: number }
-		local said, failed = summary(raw_tools:get())
+		local going = live()
+		local a = if ask then ask.ask() else nil
+		local said, failed = summary(raw_tools:get(), function(t: Tool): boolean
+			return (going and t.open == true) or (a ~= nil and a.tool ~= nil and t.id == a.tool)
+		end)
 		return { said = said, failed = failed }
 	end)
 	local function lead(): string

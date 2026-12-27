@@ -259,6 +259,7 @@ mod tests {
                         subagent_ref: None,
                         subagent_status: None,
                         subagent_tail: None,
+                        subagent_run: None,
                         preview_paths: Vec::new(),
                         exit_code: None,
                         output_truncated: false,
@@ -302,6 +303,7 @@ mod tests {
     fn answered_questions_join_the_tool_ledger() {
         let question = |id: &str, header: &str| zeron_proto::UserInputQuestion {
             note: None,
+            about: None,
             id: id.into(),
             header: header.into(),
             question: format!("{header}?"),

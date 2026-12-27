@@ -258,6 +258,7 @@ impl EngineCore {
         update_trial::refuse_mid_update(data_dir)?;
         let agent_ledger = zeron_harness::process::registry::attach(data_dir);
         zeron_harness::process::registry::sweep_in_background(data_dir);
+        zeron_harness::process::groups::start();
         let legacy_uploads_root = profile.claim_legacy_uploads_root()?;
         let device_id = load_or_create_device_id(data_dir)?;
         registry.load_prefs(data_dir);
@@ -1115,16 +1116,22 @@ impl Engine {
         let preview_device = core.device_id.clone();
         let preview_terminals = core.terminals.clone();
         let preview_sessions = core.sessions.clone();
-        let projects = Arc::new(move || zeron_preview::Scope {
-            chats: preview_chats
+        let preview_services = core.project_actions.project_terminals.clone();
+        let projects = Arc::new(move || {
+            let chats: Vec<(String, std::path::PathBuf)> = preview_chats
                 .borrow()
                 .iter()
                 .filter(|chat| chat.device_id == preview_device)
                 .filter_map(|chat| Some((chat.id.clone(), std::path::PathBuf::from(chat.cwd.clone()?))))
-                .collect(),
-            terminals: preview_terminals.chats(),
-            reserved_ports: zeron_harness::agent_ports::reserved(),
-            live: preview_sessions.active_count() > 0 || preview_terminals.any_open(),
+                .collect();
+            let mut terminals = preview_terminals.chats();
+            services_in_chats(&mut terminals, preview_services.run_terminals(), &chats);
+            zeron_preview::Scope {
+                chats,
+                terminals,
+                reserved_ports: zeron_harness::agent_ports::reserved(),
+                live: preview_sessions.active_count() > 0 || preview_terminals.any_open(),
+            }
         });
         {
             let previews = core.previews.clone();
@@ -1881,4 +1888,36 @@ mod revival_tests {
             assert!(!forgoes_revival(scope, &AuthState::SignedOut));
         }
     }
+}
+
+/// A service's web server is found as a chat's own is: by the terminal it runs
+/// in. That terminal counts as one of the chat whose folder it is in, the
+/// deepest when folders nest. Without such a chat its port isn't known.
+fn services_in_chats(
+    terminals: &mut std::collections::HashMap<String, String>,
+    services: Vec<(String, String)>,
+    chats: &[(String, PathBuf)],
+) {
+    for (terminal, cwd) in services {
+        let chat = chats
+            .iter()
+            .filter(|(_, folder)| Path::new(&cwd).starts_with(folder))
+            .max_by_key(|(id, folder)| (folder.components().count(), std::cmp::Reverse(id)));
+        if let Some((chat, _)) = chat {
+            terminals.entry(terminal).or_insert_with(|| chat.clone());
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_service_belongs_to_the_chat_whose_folder_it_runs_in() {
+    let chats = [("main", "/work"), ("tree", "/work/trees/a"), ("same", "/work/trees/a")]
+        .map(|(id, folder)| (id.to_owned(), PathBuf::from(folder)));
+    let services = [("t1", "/work/trees/a/web"), ("t2", "/work"), ("t3", "/elsewhere"), ("t4", "/work")]
+        .map(|(id, cwd)| (id.to_owned(), cwd.to_owned()));
+    let mut terminals = std::collections::HashMap::from([("t4".to_owned(), "opened".to_owned())]);
+    services_in_chats(&mut terminals, services.into(), &chats);
+    let of = |id: &str| terminals.get(id).map(String::as_str);
+    assert_eq!((of("t1"), of("t2"), of("t3"), of("t4")), (Some("same"), Some("main"), None, Some("opened")));
 }

@@ -331,6 +331,20 @@ function M.view(b: Bind, typed: State<string>): any
 		on_close = asks.on_close_question,
 		on_approve = asks.on_approve,
 		on_deny = asks.on_deny,
+		access = function(): string?
+			local s = b.session()
+			return if s then s.access else nil
+		end,
+		access_auto = function(): boolean
+			local s = b.session()
+			return s ~= nil and store.offers_auto(s.model)
+		end,
+		on_access = function(mode: string)
+			local id = b.id()
+			if id then
+				store.configure(id, { access = mode })
+			end
+		end,
 	}
 end
 

@@ -798,6 +798,7 @@ impl zeron_harness::Harness for ControlledHarness {
                     multiline: false,
                     multi_select: false,
                     note: None,
+                    about: None,
                 }])
                 .await
                 .unwrap();

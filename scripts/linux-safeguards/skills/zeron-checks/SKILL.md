@@ -6,8 +6,10 @@ description: Run project lint, typechecks, tests, and builds through Zeron's loc
 # Zeron Checks
 
 Use the project's existing validation commands through `~/.local/bin/zeron-check`.
-The runner bounds RAM, swap, and runtime and removes detached child processes
-when a job ends, times out, or its launcher is killed.
+In a Zeron chat or terminal the command becomes a job of that chat. It uses
+every core that agents and other chats leave free, and is paused, not killed,
+while memory is short. The runner bounds its runtime and removes detached child
+processes when a job ends, times out, or its launcher is killed.
 
 ## Run the existing checks
 
@@ -27,15 +29,22 @@ command, wrap the complete shell command with `bash -o pipefail -c '...'` so its
 processes share the job and failures are preserved. Environment values are
 inherited; do not echo credentials or add them to command arguments.
 
-Current defaults are **8 GiB RAM, 1 GiB swap, and 30 minutes per job**. All jobs
-share **16 GiB RAM and 2 GiB swap**, so run large checks sequentially. Existing
-explicit compiler settings are preserved; otherwise Go/TypeScript and Cargo
-default to four workers/jobs. Select a larger finite budget when the workload
-justifies it, accounting for other jobs already using the shared budget.
+The default limit is **30 minutes per job**, without time spent paused. Leave
+`--memory` and worker counts alone: Zeron shares cores and memory between chats
+as they come and go, so there is no need to run checks one after another or to
+lower `-j` for the sake of other chats. Existing explicit compiler settings are
+preserved.
+
+Outside Zeron (the runner prints `Running as unit:` instead of `Running as job:`)
+fixed limits apply: 8 GiB RAM and 1 GiB swap per job, 16 GiB RAM and 2 GiB swap
+for all jobs together, and four Go/TypeScript and Cargo workers. Select a larger
+`--memory` there when the workload justifies it.
 
 ## Interpret the result
 
 - A nonzero linter/compiler/test exit is a check failure. Preserve its diagnostics.
+- `paused while other work needs the memory` is not a failure; the job continues
+  by itself. Do not stop and restart it.
 - `oom-kill` or `timeout` in the runner's resource summary is a resource failure,
   not evidence that the code passed. Inspect peak usage and choose an appropriate
   retry budget or narrower relevant check. Do not repeatedly increase limits or

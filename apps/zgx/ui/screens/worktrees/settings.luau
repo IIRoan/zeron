@@ -184,9 +184,6 @@ return ui.component(function(props: { project: string }): Node
 						ui.t("common.open"),
 						size = "sm",
 						tone = "secondary",
-						disabled = function(): boolean
-							return route.session:get() == nil
-						end,
 						on_click = function()
 							local chat = route.session:peek()
 							route.leave_settings()

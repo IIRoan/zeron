@@ -1,5 +1,5 @@
 use serde_json::Value;
-use zeron_proto::{AgentEvent, DoneStatus, HarnessId, TodoItem, TodoStatus, ToolCall, ToolDiff};
+use zeron_proto::{AgentEvent, AskAbout, DoneStatus, HarnessId, TodoItem, TodoStatus, ToolCall, ToolDiff};
 
 use super::wire::{ContentBlock, Frame, MessageFrame, ResultFrame};
 use crate::acp::normalize::file_diff;
@@ -713,6 +713,15 @@ impl Normalizer {
                 event
             })
             .collect()
+    }
+
+    /// Whose step a permission request is about.
+    pub(super) fn ask_about(&self, request: &super::wire::ControlRequestBody) -> Option<AskAbout> {
+        let about = AskAbout {
+            tool: request.tool_use_id.clone().filter(|id| !id.is_empty()),
+            subagent: request.agent_id.as_deref().and_then(|agent| self.agent_tasks.get(agent)).cloned(),
+        };
+        (about != AskAbout::default()).then_some(about)
     }
 
     pub fn started(&self) -> bool {
@@ -2445,6 +2454,23 @@ mod tests {
             ] if matches!(first.as_ref(), AgentEvent::ToolResult { .. })
                 && matches!(second.as_ref(), AgentEvent::UserMessage { text } if text == "Keep going.")
         ));
+    }
+
+    #[test]
+    fn a_permission_request_says_whose_step_it_is() {
+        let mut norm = Normalizer::new();
+        feed_one(
+            &mut norm,
+            r#"{"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":"toolu_spawn","subagent_type":"Explore"}"#,
+        );
+        let about = |raw: &str| norm.ask_about(&serde_json::from_str(raw).unwrap());
+        let of = |tool: &str, subagent: Option<&str>| {
+            Some(AskAbout { tool: Some(tool.into()), subagent: subagent.map(Into::into) })
+        };
+        assert_eq!(about(r#"{"tool_use_id":"t1","agent_id":"a1"}"#), of("t1", Some("toolu_spawn")));
+        assert_eq!(about(r#"{"tool_use_id":"t2","agent_id":"unheard"}"#), of("t2", None));
+        assert_eq!(about(r#"{"tool_use_id":"t3"}"#), of("t3", None));
+        assert_eq!(about("{}"), None);
     }
 
     #[test]

@@ -4108,6 +4108,7 @@ fn map_questions(props: &Value) -> Vec<(String, UserInputQuestion)> {
                         key,
                         UserInputQuestion {
                             note: None,
+                            about: None,
                             id: new_message_id(),
                             header: q
                                 .get("header")

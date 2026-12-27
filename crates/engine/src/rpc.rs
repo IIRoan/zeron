@@ -2772,6 +2772,7 @@ fn forwardable(method: &str) -> bool {
             | methods::READ_ATTACHMENT_CHUNK
             | methods::READ_CHAT_IMAGE_CHUNK
             | methods::READ_TOOL_OUTPUT
+            | methods::READ_TOOL_DIFF
             | methods::UPDATE_STATUS
             | methods::APPLY_UPDATE
             | methods::WATCH_HARNESS_UPDATES
@@ -6409,7 +6410,7 @@ impl RpcService for EngineRpc {
                     .unwrap_or(crate::commands::DEFAULT_TIMEOUT);
                 let outcome = self
                     .commands
-                    .run(&cwd, &p.command, timeout)
+                    .run(&cwd, &p.command, timeout, p.chat_id.as_deref())
                     .await
                     .map_err(RpcError::Failed)?;
                 RpcReply::value(&outcome)
@@ -6615,7 +6616,7 @@ impl RpcService for EngineRpc {
                 .map_err(|e| RpcError::BadParams(e.to_string()))?;
                 RpcReply::value(&chunk)
             }
-            methods::READ_TOOL_OUTPUT => {
+            methods::READ_TOOL_OUTPUT | methods::READ_TOOL_DIFF => {
                 let p: ReadToolOutputParams = parse_params(params)?;
                 let chat_id = crate::tool_output::journal_chat(&p.chat_id);
                 let chat = self
@@ -6627,20 +6628,25 @@ impl RpcService for EngineRpc {
                     return Err(RpcError::BadParams("chat belongs to another device".into()));
                 }
                 use crate::tool_output::ToolOutputError as E;
+                let failed = |e: E| match e {
+                    E::NotACommand | E::BadOffset => RpcError::BadParams(e.to_string()),
+                    E::NotAvailable => {
+                        RpcError::Capability(capability_errors::TOOL_OUTPUT_UNAVAILABLE.into())
+                    }
+                    E::NotFinished => {
+                        RpcError::Capability(capability_errors::TOOL_OUTPUT_NOT_FINISHED.into())
+                    }
+                    E::Journal(err) => RpcError::Failed(err.to_string()),
+                };
+                if method == methods::READ_TOOL_DIFF {
+                    let diff = self.sessions.read_tool_diff(p.chat_id, p.tool_id, p.execution_key);
+                    return RpcReply::value(&diff.await.map_err(failed)?);
+                }
                 let chunk = self
                     .sessions
                     .read_tool_output(&p.chat_id, &p.tool_id, p.execution_key.as_deref(), p.offset)
                     .await
-                    .map_err(|e| match e {
-                        E::NotACommand | E::BadOffset => RpcError::BadParams(e.to_string()),
-                        E::NotAvailable => RpcError::Capability(
-                            capability_errors::TOOL_OUTPUT_UNAVAILABLE.into(),
-                        ),
-                        E::NotFinished => RpcError::Capability(
-                            capability_errors::TOOL_OUTPUT_NOT_FINISHED.into(),
-                        ),
-                        E::Journal(err) => RpcError::Failed(err.to_string()),
-                    })?;
+                    .map_err(failed)?;
                 RpcReply::value(&chunk)
             }
             methods::PUBLISH_VISUAL => {

@@ -35,9 +35,22 @@ local GLYPH_ONLY = 28
 
 -- A text that ends in an ellipsis, with 2 of air that go first: the sliver
 -- that falls to it while another part is being cut costs it no letter.
+-- With no room for a few letters none are drawn: its icon says it alone.
+local FEW = 32
 local function cut(text: { [any]: any }): Node
+	local words, room = text[1], ui.use_state(FEW)
 	text.literal, text.truncate, text.min_w = true, true, 0
-	return ui.row { min_w = 0, ui.text(text), ui.div { w = ui.raw(2, "air, not a gap"), shrink = 1e6 } }
+	return ui.row {
+		min_w = 0,
+		on_resize = function(size: { w: number, h: number })
+			room:set(size.w)
+		end,
+		opacity = function(): number
+			return if room:get() < FEW and #words() > 4 then 0 else 1
+		end,
+		ui.text(text),
+		ui.div { w = ui.raw(2, "air, not a gap"), shrink = 1e6 },
+	}
 end
 
 type Head = {
@@ -125,7 +138,8 @@ local head = ui.computed(function(): Head
 		title = if chat.title ~= "" then chat.title else locale.s("shell.sidebar.session.new_session"),
 		project = chat.project,
 		cwd = chat.cwd,
-		branch = chat.branch,
+		-- (Without a folder it is on no branch; the message box asks for one.)
+		branch = if chat.unplaced == nil then chat.branch else nil,
 		agent = chat.agent,
 		harness = chat.harness,
 		model = if live and (s :: any).model then (s :: any).model else chat.model,
@@ -445,7 +459,7 @@ return function(props: { width: () -> number }): Node
 		ui.show(function(): boolean
 			local w = props.width()
 			return w <= 0 or w >= CHECKOUT_FROM
-		end, ui.text { device_name, literal = true, truncate = true, min_w = 0, max_w = 160, text_size = "$font.size.sm" }),
+		end, cut { device_name, max_w = 160, text_size = "$font.size.sm" }),
 	})
 	local worktree_chip = shows(function(): boolean
 		return head:get().kind == "session" and checkout:get() ~= nil
@@ -477,7 +491,7 @@ return function(props: { width: () -> number }): Node
 			ui.show(function(): boolean
 				local w, at = props.width(), checkout:get()
 				return w <= 0 or w >= (if at ~= nil and at.main then MAIN_FROM else CHECKOUT_FROM)
-			end, ui.text { checkout_name, literal = true, truncate = true, min_w = 0, max_w = 160, text_size = "$font.size.sm" }),
+			end, cut { checkout_name, max_w = 160, text_size = "$font.size.sm" }),
 			ui.show(function(): boolean
 				local at = checkout:get()
 				return props.width() >= MAIN_FROM and at ~= nil and not at.main and #worktrees.chats_in(at.project.device, at.path) > 1

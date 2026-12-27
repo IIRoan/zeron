@@ -236,6 +236,12 @@ return function(zeron: any, Model: any)
 						-- A picture of the screen, taken again every few seconds.
 						label = "Windows' screen: open the live viewer",
 						relative = true,
+						-- (On the frame: a picture's own height wins over its aspect.)
+						aspect = function()
+							local s = m.screen:get()
+							return if s and s.height and s.height > 0 then math.max(s.width / s.height, 1.6) else 1.6
+						end,
+						p = 0,
 						on_hover = function(inside: boolean)
 							over:set(inside)
 						end,
@@ -248,10 +254,7 @@ return function(zeron: any, Model: any)
 								return if s then s.src else ""
 							end,
 							w_full = true,
-							aspect = function()
-								local s = m.screen:get()
-								return if s and s.height and s.height > 0 then math.max(s.width / s.height, 1.6) else 1.6
-							end,
+							h_full = true,
 							fit = "contain",
 							rounded = "$radius.lg",
 						},
