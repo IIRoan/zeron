@@ -384,6 +384,22 @@ async fn a_watch_tells_a_burst_of_changes_once_and_reads_are_not_changes() {
 }
 
 #[tokio::test]
+async fn a_watch_tells_of_changes_that_never_stop() {
+    let r = rig(Config::default());
+    let folder = tempfile::tempdir().unwrap();
+    let plan = r.plan("1.0.0", WATCHER, &["service", "files.read"]);
+    let path = folder.path().display().to_string();
+    r.ask(&plan, "watch", json!({ "folder": path, "quiet": 400 })).await.unwrap();
+    until("live", || told(&r).len() == 1).await;
+    for i in 0..60 {
+        std::fs::write(folder.path().join("out.o"), format!("{i}")).unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let during = told(&r).len() - 1;
+    assert!((1..=4).contains(&during), "told {during} times in three seconds of writing");
+}
+
+#[tokio::test]
 async fn a_watch_needs_files_read_and_a_folder() {
     let r = rig(Config::default());
     let folder = tempfile::tempdir().unwrap();
