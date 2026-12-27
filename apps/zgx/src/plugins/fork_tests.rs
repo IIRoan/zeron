@@ -14,6 +14,9 @@ use super::examples_tests::{World, Heard, shell_with_limits};
 /// they read the engine.
 #[path = "fork_project_tests.rs"]
 mod project;
+/// Windows VM's panel.
+#[path = "fork_vm_tests.rs"]
+mod vm;
 
 fn shell_with(items: Vec<Item>, world: World) -> (TestApp, Heard) {
     shell_with_limits(items, world, crate::script_limits())
@@ -259,25 +262,6 @@ assert(Model.tail("", 600) == "")
 }
 
 #[test]
-fn the_vm_model_says_its_readings_as_the_desktop_did() {
-    run_luau(
-        "vm-model",
-        &[("windows-vm/model.luau", "model.luau"), ("fork_project.luau", "fork_project.luau")],
-        r#"
-local Model = require("./model")({})
-assert(Model.duration(59) == "0 min")
-assert(Model.duration(3 * 3600 + 20 * 60) == "3 h 20 min")
-assert(Model.duration(2 * 86400 + 5 * 3600) == "2 d 5 h")
-assert(Model.level(50) == "normal" and Model.level(80) == "warning" and Model.level(95) == "critical")
-assert(Model.ran({ exitCode = 0 }) == "Finished · exit code 0")
-assert(Model.ran({ exitCode = 3 }) == "Failed · exit code 3")
-assert(Model.ran({ timedOut = true }) == "Stopped · it ran longer than two minutes")
-assert(Model.ran({}) == "Ended without an exit code")
-"#,
-    );
-}
-
-#[test]
 fn project_models_share_reads_and_reject_late_results() {
     run_luau(
         "project-reads",
@@ -301,6 +285,7 @@ local z = {
         end }
     end,
     toast = function() end,
+    devices = function() return { peek = function() return {} end } end,
 }
 local vm = require("./vm")(z)
 local sandbox = require("./sandbox")(z)
@@ -310,14 +295,10 @@ assert(services.context("s", nil, "/other").key == "d:p:/other:s")
 assert(vm.context("s").scope.cwd == "/repo" and sandbox.context("s").key == "d:p")
 local v = vm.get(vm.context("s"))
 v.refresh()
-v.capture()
-v.diagnose()
 v.disconnect()
 calls.SetProjectWindowsVm.yes({})
-calls.screenshot.yes({result = {src = "old"}})
-calls.diagnostics.yes({result = {uptime = 1}})
 calls.GetProjectWindowsVm.yes({settings = {}})
-assert(v.reply:peek().settings == nil and not v.screen:peek() and not v.health:peek())
+assert(v.reply:peek().settings == nil)
 assert(calls.GetProjectWindowsVm.count == 2)
 calls.GetProjectWindowsVm.yes({})
 v.poll()
@@ -1070,7 +1051,7 @@ type Calls = std::rc::Rc<std::cell::RefCell<Vec<(String, serde_json::Value)>>>;
 /// page (`settings`), alone in a window with the design system: the project
 /// "Atlas" on device d1, its project tools answered by `reply` (method,
 /// params → the engine's reply) and every call kept in order (a
-/// `zeron.open` among them, as "open").
+/// `zeron.open` or `zeron.compose` among them, as "open").
 fn mount(
     plugin: &str,
     view: &str,
@@ -1078,6 +1059,13 @@ fn mount(
 ) -> (TestApp, Calls) {
     let root = bundled(plugin);
     let entry = root.join("app.luau");
+    // (@ds/tokens reads the themes from the app's own folder.)
+    let themes = root.join("ds/themes");
+    std::fs::create_dir_all(&themes).unwrap();
+    for theme in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/ds/themes")).unwrap() {
+        let theme = theme.unwrap().path();
+        std::fs::copy(&theme, themes.join(theme.file_name().unwrap())).unwrap();
+    }
     std::fs::write(
         &entry,
         format!(
@@ -1091,13 +1079,19 @@ local fake = {{
 		return {{ id = id }}
 	end,
 	window = function() return {{ shown = true, active = true }} end,
+	context = function(name) return if name == "session" then {{ id = "chat-1" }} else nil end,
+	compose = function(text, to) ui.invoke("test.open", {{ compose = text, session = to.session }}) end,
 	toast = function(text) ui.invoke("test.toast", text) end,
 	open = function(to) ui.invoke("test.open", to) end,
 	devices = function() return ui.state("test.devices", {{ {{ id = "d1", name = "Workstation", here = true }} }}) end,
 }}
 -- (The app's own, @ds/tokens: without them a row has no height to click, a
 -- toolbar's button no size and a dialog no width.)
-ui.theme.tokens {{ zeron = {{ size = {{ row = 28, two = 44, bar = 36, button = 28, button_sm = 24, icon = 16, dot = 6 }}, menu = {{ row = 28 }}, icon_button = {{ sm = 24 }}, dialog = {{ sm = 400 }} }} }}
+if "{plugin}" == "windows-vm" then
+	require("@ds/tokens").setup()
+else
+	ui.theme.tokens {{ zeron = {{ size = {{ row = 28, two = 44, bar = 36, button = 28, button_sm = 24, icon = 16, dot = 6 }}, menu = {{ row = 28 }}, icon_button = {{ sm = 24 }}, dialog = {{ sm = 400 }} }} }}
+end
 local zeron = require("./fork_sdk")(fake, "{plugin}")
 local Model = require("./model")(zeron)
 local shown
@@ -1461,20 +1455,6 @@ fn the_sandbox_settings_refuse_a_relative_config_and_send_what_the_form_says() {
 }
 
 #[test]
-fn the_vm_tab_offers_to_connect_a_project_that_has_none() {
-    let (mut app, calls) = mount("windows-vm", "view", |method, _| match method {
-        "GetProjectWindowsVm" => json!({ "available": true, "settings": null, "vm": null, "result": null }),
-        _ => json!({}),
-    });
-    assert_eq!(app.error(), None);
-    assert!(app.wait_until(|a| shows(a, "Connect in settings")), "{}", app.tree());
-    assert!(shows(&mut app, "Not connected"));
-    app.click("role:button \"Connect in settings\"");
-    assert!(app.wait_until(|_| calls.borrow().iter().any(|(m, _)| m == "open")));
-    assert_eq!(calls.borrow().iter().find(|(m, _)| m == "open").unwrap().1, json!({ "settings": "project:p1" }));
-}
-
-#[test]
 fn the_vm_settings_connect_the_ports_the_form_says() {
     let (mut app, calls) = mount("windows-vm", "settings", |method, _| match method {
         "GetProjectWindowsVm" => json!({ "available": true, "settings": null, "vm": null, "result": null }),
@@ -1497,74 +1477,6 @@ fn the_vm_settings_connect_the_ports_the_form_says() {
     assert_eq!(sent["toVm"], json!([3000]));
     assert_eq!(sent["startWith"], json!(["web"]));
     assert_eq!(sent["autoPorts"], true);
-}
-
-#[test]
-fn the_vm_tab_shows_a_running_vm_and_runs_a_command_in_it() {
-    let (mut app, calls) = mount("windows-vm", "view", |method, params| match method {
-        "GetProjectWindowsVm" => json!({
-            "available": true,
-            "settings": { "root": "/work/atlas", "toVm": [3000], "fromVm": [8080], "viewer": true, "startWith": [], "autoPorts": true },
-            "vm": { "state": "running", "toVm": [3000, 5173], "fromVm": [8080], "viewer": true },
-            "result": null,
-        }),
-        "ControlProjectWindowsVm" => match params["action"].as_str().unwrap() {
-            "screenshot" => json!({ "result": { "src": "host:plugin/windows-vm/windows-vm/d1/p1", "width": 1280, "height": 800 } }),
-            "diagnostics" => json!({ "result": {
-                "os": "Windows 11 Pro", "uptimeSeconds": 3600, "loggedOnUser": "ada", "cpuLoadPercent": 12,
-                "memoryMB": { "total": 8192, "free": 4096 }, "diskGB": { "total": 64, "free": 32 }, "display": "1280x800",
-                "topProcesses": [{ "name": "explorer", "pid": 4242, "memoryMB": 120 }], "listeningPorts": ["3389"],
-                "stoppedAutomaticServices": [], "recentErrors": [],
-            } }),
-            "exec" => json!({ "result": { "exitCode": 0, "timedOut": false, "stdout": "ATLAS-VM\n", "stderr": "" } }),
-            _ => json!({}),
-        },
-        _ => json!({}),
-    });
-    assert_eq!(app.error(), None);
-    assert!(app.wait_until(|a| shows(a, "Windows 11 Pro")), "{}", app.tree());
-    assert!(shows(&mut app, "Running"));
-    assert!(shows(&mut app, "up 1 h 0 min"));
-    assert!(shows(&mut app, "ada signed in"));
-    assert!(shows(&mut app, "5173"), "the ports connected into Windows");
-    assert!(shows(&mut app, "8080"), "the ports from Windows");
-    assert!(shows(&mut app, "Health"));
-    // Its screen and health were asked for as it read running.
-    assert!(calls.borrow().iter().any(|(m, p)| m == "ControlProjectWindowsVm" && p["action"] == "screenshot"));
-    app.fill("role:textbox", "hostname");
-    app.click("role:button \"Run in PowerShell\"");
-    assert!(app.wait_until(|a| shows(a, "ATLAS-VM")), "{}", app.tree());
-    assert!(shows(&mut app, "Finished · exit code 0 · hostname"));
-    let sent = calls.borrow().iter().find(|(m, p)| m == "ControlProjectWindowsVm" && p["action"] == "exec").unwrap().1.clone();
-    assert_eq!(sent["command"], "hostname");
-}
-
-/// Its viewer opens from a button too: there may be no picture to press, as
-/// Windows starts or when its screen can't be read.
-#[test]
-fn the_vm_s_viewer_opens_without_a_picture() {
-    for state in ["starting", "running"] {
-        let (mut app, calls) = mount("windows-vm", "view", move |method, params| match method {
-            "GetProjectWindowsVm" => json!({
-                "available": true,
-                "settings": { "root": "/work/atlas", "toVm": [], "fromVm": [], "viewer": true, "startWith": [], "autoPorts": true },
-                "vm": { "state": state, "toVm": [], "fromVm": [] }, "result": null,
-            }),
-            "ControlProjectWindowsVm" if params["action"] == "screenshot" => json!({ "result": null }),
-            _ => json!({}),
-        });
-        assert!(app.wait_until(|a| a.find("role:button \"Open viewer\"").is_some()), "{state}: {}", app.tree());
-        // (Its row fits the panel at its narrowest, fit_policy's 360.)
-        app.ui.scene.borrow_mut().resize(360., 700.);
-        app.frames(30);
-        let last = app.bounds("role:button \"Shut down\"");
-        assert!(last.x + last.width <= 360., "{state}: the row runs out of the panel: {last:?}");
-        app.click("role:button \"Open viewer\"");
-        assert!(
-            app.wait_until(|_| calls.borrow().iter().any(|(m, p)| m == "ControlProjectWindowsVm" && p["action"] == "view")),
-            "{state}: {:?}", calls.borrow()
-        );
-    }
 }
 
 /// Each plugin's records, from the shell's sessions (as the bridge's).

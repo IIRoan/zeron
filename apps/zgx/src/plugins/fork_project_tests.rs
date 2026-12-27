@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use zgx_script::testing::TestApp;
@@ -9,7 +9,7 @@ use super::{Calls, mount, sandbox_on, shows};
 
 /// `time` on both clocks: timers go by the test's own (a sixtieth of a
 /// second a frame), and a view's "how old is this reply" by the wall's.
-fn run_for(app: &TestApp, time: Duration) {
+pub(super) fn run_for(app: &TestApp, time: Duration) {
     for _ in 0..(time.as_secs_f64() * 60.).ceil() as usize {
         std::thread::sleep(Duration::from_millis(17));
         app.frames(1);
@@ -23,7 +23,7 @@ fn hide(app: &TestApp, hidden: bool) {
     app.frames(5);
 }
 
-fn count(calls: &Calls, method: &str, action: Option<&str>) -> usize {
+pub(super) fn count(calls: &Calls, method: &str, action: Option<&str>) -> usize {
     calls
         .borrow()
         .iter()
@@ -51,7 +51,7 @@ fn reads_only_while_shown(plugin: &str, view: &str, method: &str, action: Option
         "GetProjectTerminals" => {
             json!({ "config": { "services": [] }, "runs": [], "startups": [] })
         }
-        "ControlProjectWindowsVm" if params["action"] == "screenshot" => {
+        "ControlProjectWindowsVm" if params["action"] == "picture" => {
             json!({ "result": { "src": "host:none", "width": 1280, "height": 800 } })
         }
         "ControlProjectWindowsVm" => json!({ "result": { "os": "Windows 11 Pro" } }),
@@ -113,7 +113,7 @@ fn a_hidden_vm_tab_takes_no_pictures() {
         "windows-vm",
         "view",
         "ControlProjectWindowsVm",
-        Some("screenshot"),
+        Some("picture"),
         7_000,
     );
 }
@@ -135,62 +135,6 @@ fn all_running_opens_the_page() {
 #[test]
 fn the_running_services_page_reads_only_while_shown() {
     reads_only_while_shown("project-services", "running", "ListActiveProjectServices", None, 3_500);
-}
-
-/// The same command again, ending the same way: its new output shows, as
-/// printed (a `{` in JSON or PowerShell isn't a template), and the reply's
-/// own VM state is used rather than read again.
-#[test]
-fn a_repeated_vm_command_shows_its_new_output_as_printed() {
-    let runs = Rc::new(Cell::new(0));
-    let (mut app, calls) = mount("windows-vm", "view", move |method, params| {
-        match (method, params["action"].as_str()) {
-            ("ControlProjectWindowsVm", Some("exec")) => {
-                runs.set(runs.get() + 1);
-                let mut reply = vm_running();
-                reply["result"] = json!({ "exitCode": 0, "timedOut": false, "stdout": format!("{{\"run\":{}}}\n", runs.get()), "stderr": "" });
-                reply
-            }
-            ("ControlProjectWindowsVm", _) => json!({ "result": {} }),
-            _ => vm_running(),
-        }
-    });
-    assert!(
-        app.wait_until(|a| a.find("role:button \"Run in PowerShell\"").is_some()),
-        "{}",
-        app.tree()
-    );
-    app.frames(30);
-    let command = "Get-Process | % { $_.Name }";
-    app.fill("role:textbox", command);
-    let reads = count(&calls, "GetProjectWindowsVm", None);
-    let started = Instant::now();
-    app.click("role:button \"Run in PowerShell\"");
-    assert!(
-        app.wait_until(|a| shows(a, "{\"run\":1}")),
-        "{}",
-        app.tree()
-    );
-    assert!(
-        shows(&mut app, &format!("Finished · exit code 0 · {command}")),
-        "{}",
-        app.tree()
-    );
-    if started.elapsed() < Duration::from_secs(4) {
-        assert_eq!(
-            count(&calls, "GetProjectWindowsVm", None),
-            reads,
-            "the reply already said how the VM is"
-        );
-    }
-    app.frames(30);
-    app.click("role:button \"Run in PowerShell\"");
-    assert!(
-        app.wait_until(|a| shows(a, "{\"run\":2}") && !shows(a, "{\"run\":1}")),
-        "{}",
-        app.tree()
-    );
-    assert_eq!(app.error(), None);
 }
 
 #[test]
