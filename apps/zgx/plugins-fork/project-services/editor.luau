@@ -251,7 +251,7 @@ return function(zeron: any, Model: any)
                             if not s.setupPrerequisite then start_after(s) else nil,
                             Toggle {beside=true,label="Restart on failure",description="Off: a crash stays stopped, so you can read why.",value=s.restartOnFailure,changed=function(v: boolean) change(s.id,"restartOnFailure",v) end}}),
                         ui.row {w_full=true,
-                            Button {if s.setupPrerequisite then "Remove database" else "Remove service",icon="trash-bin-minimalistic",tone="ghost",size="sm",color="$danger",on_click=function()
+                            Button {Icon {name="trash-bin-minimalistic",size=16},if s.setupPrerequisite then "Remove database" else "Remove service",tone="ghost",size="sm",color="$danger",on_click=function()
                                 local list=table.clone(draft:peek());for i,item in list do if item.id==s.id then table.remove(list,i);break end end;draft:set(list)
                             end}},
                     }
@@ -273,7 +273,7 @@ return function(zeron: any, Model: any)
                     end,eager=function() return error_text:get()~="" or m.asked() end},
                     ui.div {grow=1},
                     Button {"Cancel",keys="escape",tone="ghost",disabled=function() return m.saving:get() end,on_click=close},
-                    Button {"Save",keys="mod+s",busy=m.saving,disabled=function() return m.saving:get() or original:get()=="" end,on_click=save},
+                    Button {"Save",keys="cmd+s",busy=m.saving,disabled=function() return m.saving:get() or original:get()=="" end,on_click=save},
                 },
                 ui.column {w_full=true,gap="$space.3",pointer_events=function() return if m.saving:get() then "none" else "auto" end,on_key=function(e: any)
                     if e.key=="Escape" then close();return true end

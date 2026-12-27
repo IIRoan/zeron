@@ -2120,3 +2120,46 @@ assert(last("a\nb\nc", 2) == "b\nc")
 assert(last("", 40) == "" and last("\n\n", 40) == "")
 "#);
 }
+
+/// The edit sheet: an empty field is marked and nothing is sent; a save goes
+/// over what is there by then, so a service added elsewhere stays, in place.
+#[test]
+fn the_edit_sheet_marks_what_is_empty_and_loses_no_service() {
+    let later = std::rc::Rc::new(std::cell::Cell::new(false));
+    let grown = later.clone();
+    let (mut app, calls) = mount("project-services", "view", move |method, _| match method {
+        "GetProjectTerminals" => {
+            let mut services = vec![
+                json!({"id":"db","name":"postgres","command":"start-db","directory":"","restartOnFailure":false,"setupPrerequisite":{"command":"check","timeoutSeconds":20}}),
+                json!({"id":"web","name":"web","command":"dev","directory":"","restartOnFailure":false,"dependsOn":[]}),
+                json!({"id":"worker","name":"worker","command":"work","directory":"","restartOnFailure":false,"dependsOn":["db"]}),
+            ];
+            if grown.get() { services.insert(2, json!({"id":"mail","name":"mail","command":"mail","directory":"","restartOnFailure":false,"dependsOn":[]})); }
+            json!({"config":{"services":services},"runs":[],"startups":[]})
+        }
+        "ListActiveProjectServices" => json!([]),
+        _ => json!({"config":{"services":[]},"runs":[],"startups":[]}),
+    });
+    app.ui.scene.borrow_mut().resize(1000., 800.);
+    assert!(app.wait_until(|a| shows(a, "2 services") || shows(a, "3 services")), "{}", app.tree());
+    app.click("role:button \"Edit services\"");
+    assert!(app.wait_until(|a| a.find("role:tab \"Edit worker\"").is_some()), "{}", app.tree());
+    app.frames(30);
+    app.click("role:tab \"Edit worker\"");
+    app.frames(30);
+    app.fill("role:textbox \"Command\"", "");
+    app.click("role:button \"Save\"");
+    assert!(app.wait_until(|a| shows(a, "Needed")), "{}", app.tree());
+    assert!(!calls.borrow().iter().any(|(m, _)| m == "SaveProjectTerminals"));
+    app.fill("role:textbox \"Command\"", "work --fast");
+    app.frames(5);
+    assert!(!shows(&mut app, "Needed"), "{}", app.tree());
+    later.set(true);
+    app.click("role:textbox \"Command\"");
+    app.keys("ctrl+s");
+    assert!(app.wait_until(|_| calls.borrow().iter().any(|(m, _)| m == "SaveProjectTerminals")), "{}", app.tree());
+    let sent = calls.borrow().iter().find(|(m, _)| m == "SaveProjectTerminals").unwrap().1["config"]["services"].clone();
+    let said: Vec<_> = sent.as_array().unwrap().iter().map(|s| format!("{}={}", s["id"].as_str().unwrap(), s["command"].as_str().unwrap())).collect();
+    assert_eq!(said, ["db=start-db", "web=dev", "mail=mail", "worker=work --fast"]);
+    assert_eq!(app.error(), None);
+}
