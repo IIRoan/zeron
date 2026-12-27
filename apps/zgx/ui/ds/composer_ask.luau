@@ -2,6 +2,7 @@
 -- card sits in the transcript, at the step that asked; the strip is its
 -- mirror in the composer, with the same keys.
 local Button = require("@self/button")
+local Dropdown = require("@self/dropdown")
 local Icon = require("@self/icon")
 local IconButton = require("@self/icon_button").IconButton
 local FadeText = require("@self/fade_text")
@@ -57,6 +58,10 @@ export type View = {
 	on_close: () -> (),
 	on_approve: (scope: "once" | "always") -> (),
 	on_deny: () -> (),
+	-- The chat's access mode, which an approved plan is carried out in.
+	access: (() -> string?)?,
+	access_auto: (() -> boolean)?,
+	on_access: ((mode: string) -> ())?,
 	keys: (() -> boolean)?,
 	allows: (() -> boolean)?,
 }
@@ -316,6 +321,48 @@ local function actions(...: Node?): Node
 	return ui.row(row)
 end
 
+-- The access modes to pick from. Auto only where the agent has it, or it is chosen.
+function M.access_items(auto: boolean, chosen: string?): { Dropdown.Item }
+	local function item(value: string, icon: Icon.Name): Dropdown.Item
+		return { value = value, icon = icon, label = locale.s(`ds.composer.access.{value}`) }
+	end
+	local items = { item("supervised", "access-supervised"), item("edits", "access-edits") }
+	if auto or chosen == "auto" then
+		local it = item("auto", "shield-check")
+		if not auto then
+			it.disabled, it.label = true, locale.s("ds.composer.access.auto_unavailable")
+		end
+		table.insert(items, it)
+	end
+	table.insert(items, item("full", "access-full"))
+	return items
+end
+
+local AccessAfter = ui.component(function(props: { view: View }): Node
+	local view = props.view
+	local mode = ui.use_state((view.access :: () -> string?)())
+	ui.effect(function()
+		mode:set((view.access :: () -> string?)())
+	end)
+	return Dropdown {
+		value = mode,
+		items = function(): { Dropdown.Item }
+			return M.access_items(view.access_auto ~= nil and view.access_auto(), mode:get())
+		end,
+		on_choose = function(value: string)
+			if view.on_access then
+				view.on_access(value)
+			end
+		end,
+		tone = "chip",
+		search = false,
+		width = 220,
+		label = locale.t("ds.composer_ask.then_access") :: any,
+		trail = Icon { name = "alt-arrow-down", size = 12 },
+		placement = { side = "top", align = "end", offset = 6 },
+	}
+end)
+
 local PLAN_TALL, COMMAND_TALL, DIFF_TALL = 248, 200, 340
 -- A plan longer than the engine keeps (16 KB) ends there, in "…".
 local PLAN_KEPT = 16 * 1024 - 8
@@ -440,6 +487,15 @@ local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Nod
 				on_click = function()
 					view.on_approve("always")
 				end,
+			}
+			else nil,
+		if a.plan and view.access then ui.div { grow = 1 } else nil,
+		if a.plan and view.access
+			then ui.row {
+				gap = "$space.1",
+				items = "center",
+				ui.text { locale.t("ds.composer_ask.then"), text_size = "$font.size.sm", color = "$text.tertiary" },
+				AccessAfter { view = view },
 			}
 			else nil
 	))

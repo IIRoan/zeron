@@ -861,6 +861,8 @@
       "needs_you": "需要你",
       "approve": "批准",
       "approve_plan": "批准计划",
+      "then": "然后",
+      "then_access": "批准计划后的访问模式",
       "keep_planning": "继续规划",
       "always_allow": "始终允许 {scope}",
       "page": "第 {page} 页，共 {pages} 页",

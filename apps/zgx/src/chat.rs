@@ -4224,6 +4224,19 @@ impl View {
                 .ok_or("missing")?
         };
         let answers: Vec<Json> = match decision.as_str() {
+            // The chat's access mode, which the card shows, is what the plan is then carried out in.
+            "once" if asks_for_plan(&questions) => {
+                let chats = CHATS.with(Rc::clone);
+                let config = chats.chat(&id).map(|chat| chats.shown_config(&id, &chat)).unwrap_or(Json::Null);
+                let mut answers = single(&questions, "Yes");
+                // (Not known yet, it isn't said: the run keeps the one it has.)
+                if let Some(access) = config["access"].as_str()
+                    && let Some(labels) = answers.first_mut().and_then(|a| a["labels"].as_array_mut())
+                {
+                    labels.push(json!(access));
+                }
+                answers
+            }
             "once" | "always" => single(&questions, "Yes"),
             "deny" if is_approval(&questions) => single(&questions, "No"),
             "deny" => Vec::new(),

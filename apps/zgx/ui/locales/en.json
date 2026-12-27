@@ -861,6 +861,8 @@
       "needs_you": "Needs you",
       "approve": "Approve",
       "approve_plan": "Approve plan",
+      "then": "then",
+      "then_access": "Access mode once the plan is approved",
       "keep_planning": "Keep planning",
       "always_allow": "Always allow {scope}",
       "page": "{page} of {pages}",

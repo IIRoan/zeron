@@ -682,6 +682,8 @@ return {
 	["ds.composer_ask.needs_you"] = "Needs you",
 	["ds.composer_ask.approve"] = "Approve",
 	["ds.composer_ask.approve_plan"] = "Approve plan",
+	["ds.composer_ask.then"] = "then",
+	["ds.composer_ask.then_access"] = "Access mode once the plan is approved",
 	["ds.composer_ask.keep_planning"] = "Keep planning",
 	["ds.composer_ask.always_allow"] = "Always allow {scope}",
 	["ds.composer_ask.page"] = "{page} of {pages}",

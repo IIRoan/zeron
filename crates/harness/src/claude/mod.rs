@@ -377,6 +377,24 @@ fn approval_question(
     })
 }
 
+/// The access mode chosen with a plan's approval, a second word of the answer.
+fn access_after_plan(answers: &[UserInputAnswer]) -> Option<AccessMode> {
+    answers
+        .iter()
+        .flat_map(|answer| &answer.labels)
+        .find_map(|label| serde_json::from_value(Value::from(label.as_str())).ok())
+}
+
+fn with_access(config: &RunRequest, access: Option<AccessMode>) -> RunRequest {
+    let mut config = config.clone();
+    if let Some(access) = access {
+        // Only a process started with everything allowed can be told to skip asking.
+        config.auto_approve &= access.is_full_access();
+        config.access = access;
+    }
+    config
+}
+
 const APPROVAL_DENIED: &str = "The user did not allow this.";
 
 pub struct ClaudeHarness {
@@ -1572,6 +1590,8 @@ async fn run_session(session: Session) {
     } = controls;
     let request_input = Arc::new(request_input);
 
+    // The access chosen with a plan's approval, until a message brings its own.
+    let granted: Arc<std::sync::Mutex<Option<AccessMode>>> = Arc::default();
     let mut pending_steers = std::collections::VecDeque::new();
     let mut reconfigures = 0u64;
     let mut mode_switches = 0u64;
@@ -1776,7 +1796,8 @@ async fn run_session(session: Session) {
                     }
                     if let Frame::ControlRequest(req) = frame {
                         let about = norm.ask_about(&req.request);
-                        handle_control_request(req, title_only, &config, about, &request_input, &stdin.tx);
+                        let config = with_access(&config, *lock(&granted));
+                        handle_control_request(req, title_only, config, about, &granted, &request_input, &stdin.tx);
                         continue;
                     }
                     let (confirmed, taken_up) = match &frame {
@@ -1957,6 +1978,7 @@ async fn run_session(session: Session) {
                             if !stdin.line(line) { break 'main; }
                         }
                         config = *next;
+                        *lock(&granted) = None;
                     }
                     if switch_mode {
                         mode_switches += 1;
@@ -2224,8 +2246,9 @@ type RequestInputFn = Box<
 fn handle_control_request(
     req: ControlRequestFrame,
     title_only: bool,
-    config: &RunRequest,
+    config: RunRequest,
     about: Option<AskAbout>,
+    granted: &Arc<std::sync::Mutex<Option<AccessMode>>>,
     request_input: &Arc<RequestInputFn>,
     stdin_tx: &mpsc::UnboundedSender<StdinMsg>,
 ) {
@@ -2253,15 +2276,12 @@ fn handle_control_request(
     }
     if req.request.tool_name != "AskUserQuestion" {
         let body = req.request;
-        let allow = {
-            let after_plan = access_permission_mode(config);
-            let exit_plan = body.tool_name == "ExitPlanMode";
-            move |input: Value| {
-                if exit_plan {
-                    wire::exit_plan_response(input, after_plan)
-                } else {
-                    allow_response(input)
-                }
+        let exit_plan = body.tool_name == "ExitPlanMode";
+        let allow = move |input: Value, config: &RunRequest| {
+            if exit_plan {
+                wire::exit_plan_response(input, access_permission_mode(config))
+            } else {
+                allow_response(input)
             }
         };
         let question = approval_question(
@@ -2269,21 +2289,26 @@ fn handle_control_request(
             body.display_name.as_deref(),
             body.description.as_deref(),
             &body.input,
-            access(config),
+            access(&config),
             config.plan,
         );
         let Some(mut question) = question else {
-            let line = control_response_line(&req.request_id, allow(body.input));
+            let line = control_response_line(&req.request_id, allow(body.input, &config));
             let _ = stdin_tx.send(StdinMsg::Line(line));
             return;
         };
         question.about = about;
         let answers = (request_input)(vec![question.clone()]);
         let stdin_tx = stdin_tx.clone();
+        let granted = Arc::clone(granted);
         tokio::spawn(async move {
             let answers = answers.await.unwrap_or_default();
             let response = if approval::approved(&question, &answers) {
-                allow(body.input)
+                let chosen = exit_plan.then(|| access_after_plan(&answers)).flatten();
+                if chosen.is_some() {
+                    *lock(&granted) = chosen;
+                }
+                allow(body.input, &with_access(&config, chosen))
             } else {
                 deny_response(APPROVAL_DENIED)
             };
@@ -2939,7 +2964,7 @@ mod access_tests {
         let mut ask = |plan: bool, tool: &str| {
             let frame = json!({ "request_id": "r", "request": { "subtype": "can_use_tool", "tool_name": tool, "input": {} } });
             let config = request(AccessMode::FullAccess, true, plan);
-            handle_control_request(serde_json::from_value(frame).unwrap(), false, &config, None, &request_input, &tx);
+            handle_control_request(serde_json::from_value(frame).unwrap(), false, config, None, &Arc::default(), &request_input, &tx);
             rx.try_recv().is_ok()
         };
         assert!(!ask(true, "ExitPlanMode"), "it waits");
@@ -2947,6 +2972,42 @@ mod access_tests {
         assert!(ask(true, "Bash"), "only the plan waits");
         assert!(ask(false, "ExitPlanMode"), "a plan the agent made by itself goes on, as before");
         assert_eq!(lock(&asked).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_plan_s_approval_brings_the_access_it_is_carried_out_in() {
+        use AccessMode::*;
+        let asked: Arc<std::sync::Mutex<Vec<UserInputQuestion>>> = Arc::default();
+        let granted: Arc<std::sync::Mutex<Option<AccessMode>>> = Arc::default();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let seen = Arc::clone(&asked);
+        let request_input: Arc<RequestInputFn> = Arc::new(Box::new(move |questions| {
+            let (answer, answered) = tokio::sync::oneshot::channel();
+            let labels = ["Yes", "auto-accept-edits"].map(str::to_owned).to_vec();
+            let _ = answer.send(vec![UserInputAnswer { question_id: questions[0].id.clone(), labels }]);
+            lock(&seen).extend(questions);
+            answered
+        }));
+        let ask = |config: RunRequest, tool: &str| {
+            let frame = json!({ "request_id": "r", "request": { "subtype": "can_use_tool", "tool_name": tool, "input": {} } });
+            let about = Some(AskAbout { tool: Some("t".into()), subagent: None });
+            handle_control_request(serde_json::from_value(frame).unwrap(), false, config, about, &granted, &request_input, &tx);
+        };
+        let config = request(FullAccess, true, true);
+        ask(config.clone(), "ExitPlanMode");
+        let Some(StdinMsg::Line(line)) = rx.recv().await else { panic!("no answer") };
+        assert!(line.contains(r#""mode":"acceptEdits""#), "{line}");
+        assert_eq!(lock(&asked)[0].about.as_ref().unwrap().tool.as_deref(), Some("t"));
+        let after = with_access(&config, *lock(&granted));
+        assert_eq!((access(&after), after.auto_approve), (AutoAcceptEdits, false));
+        ask(after.clone(), "Edit");
+        assert_eq!(lock(&asked).len(), 1, "edits go on by themselves");
+        ask(after, "Bash");
+        assert_eq!(lock(&asked).len(), 2, "a command asks now");
+        // An older client's plain yes keeps the chat's mode; full access is never more than was launched with.
+        assert_eq!(access_after_plan(&[UserInputAnswer { question_id: "q".into(), labels: vec!["Yes".into()] }]), None);
+        let supervised = with_access(&request(Supervised, false, true), Some(FullAccess));
+        assert_eq!((access(&supervised), access_permission_mode(&supervised)), (FullAccess, "default"));
     }
 }
 

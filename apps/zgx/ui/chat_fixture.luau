@@ -1067,6 +1067,15 @@ ui.command {
 	end,
 }
 ui.command {
+	id = "ask_plan_access",
+	title = "The agent proposes a plan in a chat with full access",
+	run = function()
+		if opened then
+			publish(opened, { access = "full", ask = { request = "r1", kind = "approval", approval = { title = "Allow this?", detail = "Claude wants to start.", plan = "1. Look\n2. Change it" } } })
+		end
+	end,
+}
+ui.command {
 	id = "ask_long_plan",
 	title = "The agent proposes a plan longer than is kept",
 	run = function()
