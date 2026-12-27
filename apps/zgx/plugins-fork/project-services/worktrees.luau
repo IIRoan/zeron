@@ -208,7 +208,7 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
                 local draft = w.drafts:peek()[key]
                 if not draft then return end
                 local old = draft.settings[name]
-                if old == value or (old == nil and value == "") then return end
+                if old == value or (old == nil and (value == "" or (type(value) == "table" and next(value) == nil))) then return end
                 if type(value) == "table" and ui.json.encode(old) == ui.json.encode(value) then return end
                 local settings = table.clone(draft.settings)
                 settings[name] = value

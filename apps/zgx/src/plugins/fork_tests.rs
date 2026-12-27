@@ -923,6 +923,18 @@ fn git_says_what_went_wrong_and_when_nothing_changed() {
     assert!(app.find("role:button \"Try again\"").is_some() && app.find("#git-problem").is_none(), "{}", app.tree());
 }
 
+/// Its toolbar names the checkout, which opens the app's Worktrees tab.
+#[test]
+fn git_names_the_checkout_and_opens_the_worktrees() {
+    let mut app = working_tree("clean");
+    assert!(app.wait_until(|a| a.find("#git-checkout >> \"keen-falcon\"").is_some()), "{}", app.tree());
+    app.click("#git-checkout");
+    app.frames(5);
+    let opened = app.host.states().iter().find(|(name, _)| name.ends_with("working.opened")).map(|(_, v)| super::value_json(v));
+    assert_eq!(opened, Some(json!("worktrees")));
+    assert_eq!(app.error(), None);
+}
+
 #[test]
 fn git_walks_a_large_selection_once_not_once_a_row() {
     let mut app = working_tree("many");
