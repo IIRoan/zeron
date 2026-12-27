@@ -220,6 +220,9 @@ pub mod methods {
     pub const GET_ASYNC_DELEGATION: &str = "GetAsyncDelegation";
     pub const SET_ASYNC_DELEGATION: &str = "SetAsyncDelegation";
     pub const READ_TOOL_OUTPUT: &str = "ReadToolOutput";
+    /// `{chatId, toolId, executionKey?}`: an edit's change (`zeron_proto::ToolDiff`), from the
+    /// journal of the chat's device.
+    pub const READ_TOOL_DIFF: &str = "ReadToolDiff";
     pub const OPEN_TERMINAL: &str = "OpenTerminal";
     pub const SUBSCRIBE_TERMINAL: &str = "SubscribeTerminal";
     pub const WRITE_TERMINAL: &str = "WriteTerminal";

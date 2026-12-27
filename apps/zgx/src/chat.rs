@@ -5412,6 +5412,11 @@ pub(crate) fn built_entry(
     model: Option<&str>,
 ) -> Option<Value> {
     let settled = entry["status"].as_str() != Some("streaming");
+    ROW_DOC.with_borrow_mut(|row| {
+        if row != doc {
+            doc.clone_into(row);
+        }
+    });
     if settled {
         ROW_BUILD.set(Some(RowBuild::default()));
     } else {
@@ -5435,6 +5440,11 @@ pub(crate) fn built_entry(
         share_parts(row, &mut build.seen);
     }
     row
+}
+
+thread_local! {
+    /// The document whose rows are being built.
+    static ROW_DOC: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 struct LiveRow {
@@ -6370,6 +6380,14 @@ fn error_block(part: &Json) -> Value {
 /// side of its ask: the nearest one of the kind asked about, never one another ask is about.
 fn asking_step<'a>(parts: &[&'a Json], at: usize, taken: &[&str]) -> Option<&'a Json> {
     let ask = parts[at];
+    let about = &ask["questions"][0]["about"];
+    if let Some(step) = about["tool"].as_str().and_then(|id| parts.iter().rev().find(|p| p["id"].as_str() == Some(id))) {
+        return Some(step);
+    }
+    // A subagent's step is in its own transcript, not one of these.
+    if about["subagent"].is_string() {
+        return None;
+    }
     let open = ask["resolved"].as_bool() != Some(true);
     let questions = ask["questions"].as_array().map(Vec::as_slice).unwrap_or_default();
     let words = questions.first().and_then(|q| q["question"].as_str()).unwrap_or_default();
@@ -7186,6 +7204,10 @@ fn tool_row(part: &Json, live: bool) -> Option<Value> {
     }
     let stats = part["diffStats"].as_array();
     if let Some(stats) = stats.filter(|s| !s.is_empty()) {
+        // (Opened, it asks its device for the change by these.)
+        if matches!(kind, "edit" | "write") && !fields.iter().any(|(k, _)| *k == "chat") {
+            fields.push(("chat", ROW_DOC.with_borrow(|doc| Value::from(doc.as_str()))));
+        }
         let sum = |k: &str| stats.iter().filter_map(|s| s[k].as_f64()).sum::<f64>();
         fields.push(("added", Value::Num(sum("additions"))));
         fields.push(("removed", Value::Num(sum("deletions"))));
@@ -7480,6 +7502,18 @@ fn ask_value(part: &Json, answered: usize, step: Option<&Json>) -> Option<Value>
     ]))
 }
 
+/// The edit an ask would allow, by its call and that call's key.
+fn change_asked<'a>(ask: &'a Json, step: Option<&'a Json>) -> Option<(&'a str, Option<&'a str>)> {
+    let question = &ask["questions"][0];
+    if question["header"].as_str() != Some("Approve file change") {
+        return None;
+    }
+    let edit = |p: &&Json| matches!(p["call"]["kind"].as_str(), Some("writeFile" | "editFile" | "applyPatch"));
+    let step = step.filter(edit);
+    let tool = question["about"]["tool"].as_str().or_else(|| step?["id"].as_str())?;
+    Some((tool, step.and_then(|p| p["executionKey"].as_str())))
+}
+
 fn chat_offline(no_connection: bool, unreachable: bool) -> bool {
     no_connection && unreachable
 }
@@ -7525,7 +7559,14 @@ fn session_value(chats: &Chats, open: &Open, offline: bool) -> Value {
                 let settled = answered_asks(&parts);
                 asking_step(&parts, at, &settled.iter().map(|(id, ..)| *id).collect::<Vec<_>>())
             });
-            ask_value(ask, answered, step)
+            let shown = ask_value(ask, answered, step)?;
+            Some(match change_asked(ask, step) {
+                Some((tool, key)) => {
+                    let change = [("chat", Value::from(open.id.as_str())), ("id", Value::from(tool)), ("execution_key", key.map_or(Value::Nil, Value::from))];
+                    with_fields(shown, [("change", Value::record(change))])
+                }
+                None => shown,
+            })
         })
         .unwrap_or(Value::Nil);
     let session = chats.sessions.borrow().get(&open.id).cloned().unwrap_or(Json::Null);
@@ -8282,6 +8323,36 @@ mod tests {
         assert_eq!(page_of("http://localhost:3000/"), "localhost:3000");
         let bare = Pick { index: 1, element: "div.card".into(), url: String::new(), words: String::new() };
         assert!(matches!(annotation_chip(&bare).field("name"), Some(Value::Str(s)) if s.as_ref() == "Annotation 1"));
+    }
+
+    #[test]
+    fn an_edit_asked_about_is_named_for_its_lines() {
+        let edit = json!({ "id": "e", "kind": "tool", "resolved": false, "executionKey": "k", "call": { "kind": "editFile", "path": "/w/a.rs" } });
+        let read = json!({ "id": "r", "kind": "tool", "resolved": false, "call": { "kind": "readFile", "path": "/w/a.rs" } });
+        let ask = |header: &str, about: Json| json!({ "kind": "input", "requestId": "q", "resolved": false,
+            "questions": [{ "id": "q", "header": header, "question": "Claude wants to modify /w/a.rs. Allow it?", "options": ["Yes", "No"], "about": about }] });
+        let named = ask("Approve file change", json!({ "tool": "e" }));
+        assert_eq!(super::asking_step(&[&edit, &read, &named], 2, &[]).and_then(|p| p["id"].as_str()), Some("e"));
+        assert_eq!(super::change_asked(&named, Some(&edit)), Some(("e", Some("k"))));
+        // A subagent's edit has no row here; an older engine names no step.
+        assert_eq!(super::change_asked(&named, None), Some(("e", None)));
+        assert_eq!(super::change_asked(&ask("Approve file change", Json::Null), Some(&edit)), Some(("e", Some("k"))));
+        assert_eq!(super::change_asked(&ask("Approve file change", Json::Null), Some(&read)), None);
+        assert_eq!(super::change_asked(&ask("Approve command", json!({ "tool": "e" })), Some(&edit)), None);
+    }
+
+    #[test]
+    fn an_edit_s_row_says_whose_it_is_and_brings_no_lines() {
+        let entry = json!({ "id": "m", "role": "assistant", "status": "complete", "createdAt": 1, "parts": [
+            { "id": "e", "kind": "tool", "resolved": true, "isError": false, "executionKey": "k", "call": { "kind": "editFile", "path": "/w/a.rs" },
+              "diffStats": [{ "path": "/w/a.rs", "additions": 1, "deletions": 1 }] },
+            { "id": "r", "kind": "tool", "resolved": true, "isError": false, "call": { "kind": "readFile", "path": "/w/a.rs" } },
+        ] });
+        let row = built_entry(&entry, "chat-7", None, None).unwrap();
+        let tools = row.field("tools").unwrap().list().to_vec();
+        assert_eq!(tools[0].field("chat").map(text).as_deref(), Some("chat-7"));
+        assert_eq!(tools[0].field("execution_key").map(text).as_deref(), Some("k"));
+        assert!(tools[0].field("diff").is_none() && tools[1].field("chat").is_none());
     }
 
     #[test]

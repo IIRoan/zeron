@@ -35,7 +35,15 @@ export type Approval = {
 	-- What "always" would cover, in the agent's words. None: it isn't offered.
 	scope: string?,
 }
-export type Ask = { request: string, kind: string?, tool: string?, approval: Approval?, question: Question? }
+export type Ask = {
+	request: string,
+	kind: string?,
+	tool: string?,
+	-- The edit it would allow, for its lines.
+	change: { chat: string, id: string, execution_key: string? }?,
+	approval: Approval?,
+	question: Question?,
+}
 
 -- An open ask and what can be done about it, for a transcript's card.
 export type View = {
@@ -314,16 +322,38 @@ local PLAN_KEPT = 16 * 1024 - 8
 
 local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Node }
 	local t = if tool then tool() else nil
-	local diff = if t and type(t.diff) == "table" then t.diff else nil
+	local asked = view.ask()
+	local wanted = if asked and asked.change then table.clone(asked.change) :: any else nil
+	if wanted then
+		wanted.waiting = true
+	end
+	local fetched = ToolDetail.change_of(function(): any
+		return wanted
+	end)
+	local given = if t and type(t.diff) == "table" then t.diff else nil
+	local function diff(): any
+		return given or fetched()
+	end
+	-- Its lines say what is asked better than the sentence does; until they come, and where they don't, it stands.
+	local function changed_path(): string
+		local d = diff()
+		local path = if d and type(d.path) == "string" then d.path else ""
+		return string.match(path, "([^/\\]+[/\\][^/\\]+[/\\][^/\\]+)$") or path
+	end
 	local short = a.detail ~= nil and #a.detail <= 64
 	local out: { Node } = {
 		head(
-			if a.plan then "map-arrow-right" elseif diff then "pen" elseif a.command then "terminal" else "shield-check",
+			if a.plan then "map-arrow-right" elseif given or wanted then "pen" elseif a.command then "terminal" else "shield-check",
 			M.title(a),
 			ui.div { grow = 1 },
 			if a.detail and a.command and short
 				then ui.text { a.detail, literal = true, truncate = true, min_w = 0, shrink = 1, text_size = "$font.size.sm", color = "$text.tertiary" }
-				else nil
+				else nil,
+			ui.show(function(): boolean
+				return not a.command and changed_path() ~= ""
+			end, function(): Node
+				return ui.text { changed_path, literal = true, truncate = true, min_w = 0, shrink = 1, font = "$font.mono", text_size = "$font.size.sm", color = "$text.tertiary" }
+			end)
 		),
 	}
 	if a.plan then
@@ -338,7 +368,9 @@ local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Nod
 		end
 	else
 		if a.detail and not (a.command and short) then
-			table.insert(out, words(a.detail, "$text.secondary"))
+			table.insert(out, ui.show(function(): boolean
+				return diff() == nil
+			end, words(a.detail, "$text.secondary")))
 		end
 		if a.command then
 			table.insert(out, well(ui.scroll {
@@ -372,15 +404,17 @@ local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Nod
 				},
 			}, COMMAND_TALL))
 		end
-		if diff then
-			table.insert(out, well(ui.scroll {
+		table.insert(out, ui.show(function(): boolean
+			return diff() ~= nil
+		end, function(): Node
+			return well(ui.scroll {
 				class = "ask-diff",
 				w_full = true,
 				max_h = ui.raw(DIFF_TALL, "then it scrolls"),
 				overscroll = "contain",
-				ToolDetail.diff_view(diff, true),
-			}, DIFF_TALL))
-		end
+				ToolDetail.diff_view(diff(), true, true),
+			}, DIFF_TALL)
+		end))
 	end
 	table.insert(out, actions(
 		Button {

@@ -483,6 +483,7 @@ impl RunJournal {
                     output,
                     exit_code,
                     is_error,
+                    diff,
                     ..
                 } => {
                     if let Some(exchange) = exchanges.get_mut(&(id, key)) {
@@ -490,6 +491,7 @@ impl RunJournal {
                             output,
                             exit_code,
                             is_error,
+                            diff,
                         });
                     }
                 }
@@ -545,12 +547,14 @@ impl RunJournal {
                     output,
                     exit_code,
                     is_error,
+                    diff,
                     ..
                 } if id == tool_id && result.is_none() => {
                     result = Some(ToolResultRecord {
                         output,
                         exit_code,
                         is_error,
+                        diff,
                     });
                 }
                 AgentEvent::ToolCall { id, call } if id == tool_id => {
@@ -691,6 +695,7 @@ pub struct ToolResultRecord {
     pub output: Option<String>,
     pub exit_code: Option<i32>,
     pub is_error: bool,
+    pub diff: Option<zeron_proto::ToolDiff>,
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {

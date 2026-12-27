@@ -1100,6 +1100,20 @@ impl SessionsEngine {
         })?
     }
 
+    pub async fn read_tool_diff(
+        &self,
+        doc_id: String,
+        tool_id: String,
+        execution_key: Option<String>,
+    ) -> Result<zeron_proto::ToolDiff, crate::tool_output::ToolOutputError> {
+        let journal = self.inner.journal.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::tool_output::read_diff(&journal, &doc_id, &tool_id, execution_key.as_deref())
+        })
+        .await
+        .unwrap_or(Err(crate::tool_output::ToolOutputError::NotAvailable))
+    }
+
     pub fn run_counts(&self) -> crate::runner::RunCounts {
         let (active, waiting) = {
             let statuses = lock(&self.inner.statuses);

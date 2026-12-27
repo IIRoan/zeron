@@ -3777,6 +3777,31 @@ async fn a_commands_whole_output_is_read_from_its_hosts_journal() {
                     image_payloads: Vec::new(),
                     exit_code: None,
                 },
+                AgentEvent::ToolCall {
+                    id: "e1".into(),
+                    call: ToolCall::EditFile {
+                        path: "/w/a.rs".into(),
+                        old_string: Some("THE_OLD_TEXT".into()),
+                        new_string: Some("THE_NEW_TEXT".into()),
+                    },
+                },
+                AgentEvent::ToolResult {
+                    id: "e1".into(),
+                    is_error: false,
+                    output: None,
+                    diff: Some(zeron_proto::ToolDiff {
+                        path: "/w/a.rs".into(),
+                        old_text: Some("THE_OLD_TEXT\n".into()),
+                        new_text: "THE_NEW_TEXT\n".into(),
+                        start_line: Some(7),
+                        truncated: false,
+                        total_additions: None,
+                        total_deletions: None,
+                    }),
+                    preview_paths: Vec::new(),
+                    image_payloads: Vec::new(),
+                    exit_code: None,
+                },
                 done(DoneStatus::Completed),
             ],
             step_delay: Duration::from_millis(5),
@@ -3850,5 +3875,25 @@ async fn a_commands_whole_output_is_read_from_its_hosts_journal() {
         let error = read(chat, tool).await.expect_err(tool).to_string();
         assert!(error.contains(why), "{chat}/{tool}: {error}");
     }
+    // An edit's lines come from the journal only: the document, which other devices get, has none.
+    let change = |chat: &str, tool: &str| {
+        client.call(
+            zeron_rpc::methods::READ_TOOL_DIFF,
+            serde_json::json!({ "chatId": chat, "toolId": tool }),
+        )
+    };
+    let diff: zeron_proto::ToolDiff =
+        serde_json::from_value(change(CHAT, "e1").await.expect("the change")).unwrap();
+    assert_eq!((diff.new_text.as_str(), diff.start_line), ("THE_NEW_TEXT\n", Some(7)));
+    for (chat, tool, why) in [
+        (CHAT, "t1", "tool_output.unavailable"),
+        ("remote", "e1", "another device"),
+    ] {
+        let error = change(chat, tool).await.expect_err(tool).to_string();
+        assert!(error.contains(why), "{chat}/{tool}: {error}");
+    }
+    let document = serde_json::to_string(&entries(&core)).unwrap();
+    assert!(document.contains("\"additions\":1"), "{document}");
+    assert!(!document.contains("THE_NEW_TEXT") && !document.contains("THE_OLD_TEXT"));
     core.shutdown().await;
 }

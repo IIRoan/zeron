@@ -539,6 +539,8 @@ return {
 	["ds.tool_detail.loading_full"] = "{what, select, diff {Loading full diff…} other {Loading full output…}}",
 	["ds.tool_detail.failed_full"] = "{what, select, diff {Couldn't load full diff — tap to retry} other {Couldn't load full output — tap to retry}}",
 	["ds.tool_detail.earlier_trimmed"] = "… earlier output trimmed",
+	["ds.tool_detail.only_end"] = "… only the end is shown: {n} of {lines} lines, {size} in all",
+	["ds.tool_detail.lines_of"] = "{n} of {lines} lines",
 	["ds.tool_detail.exit_code"] = "Exit code {code}",
 	["ds.tool_detail.loading_all_lines"] = "Loading all {n} lines…",
 	["ds.tool_detail.whole_offline"] = "The device that ran this command is offline. Try again when it's back.",
