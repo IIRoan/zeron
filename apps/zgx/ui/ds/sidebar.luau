@@ -3112,7 +3112,6 @@ return ui.component(function(props: Props): Node
 			drag_preview = function()
 				return lifted(TITLE, FadeText { sec_now().name, literal = true, grow = 1, text_size = "$font.size.xs", weight = "$font.weight.medium", color = "$text.secondary" })
 			end,
-			Icon { name = "folder", size = 16 },
 			ui.show(
 				editing,
 				ui.input(EditorMenu.on({

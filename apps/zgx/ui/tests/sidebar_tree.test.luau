@@ -126,6 +126,11 @@ local SETTINGS = {
 	},
 }
 
+-- A chat's mark stands under its group's tile, whose letter is 4 further in.
+local function under(app: any, chat: string, group: string): boolean
+	return lead(app, chat) + 4 > lead(app, group)
+end
+
 test("every Organize setting, both densities: the tree's rows, levels, ⌘ order and second lines", function()
 	local app = open()
 	for _, st in SETTINGS do
@@ -141,10 +146,10 @@ test("every Organize setting, both densities: the tree's rows, levels, ⌘ order
 				local outer = if st.organize[1] == "project" then "Atlas" else "MacBook Pro"
 				local inner = if st.organize[1] == "project" then "MacBook Pro" else "Atlas"
 				expect(`{case}: inner {lead(app, inner) > lead(app, outer)}`).to_be(`{case}: inner true`)
-				expect(`{case}: rows {lead(app, "Fix the build") > lead(app, inner)}`).to_be(`{case}: rows true`)
+				expect(`{case}: rows {under(app, "Fix the build", inner)}`).to_be(`{case}: rows true`)
 			elseif #st.organize == 1 then
 				local outer = if st.organize[1] == "project" then "Atlas" else "MacBook Pro"
-				expect(`{case}: rows {lead(app, "Fix the build") > lead(app, outer)}`).to_be(`{case}: rows true`)
+				expect(`{case}: rows {under(app, "Fix the build", outer)}`).to_be(`{case}: rows true`)
 			end
 		end
 	end
