@@ -374,6 +374,37 @@ return ui.component(function(props: { head: number?, lead: number?, open: ((path
 			open(row.hit)
 		end
 	end
+	local function enter()
+		local row = current()
+		if not row then
+			step(1)
+			row = current()
+			if row and row.path then
+				step(1)
+				row = current()
+			end
+		end
+		if row then
+			act(row)
+		end
+	end
+	-- The lines listed answer earlier words: Enter waits for these words' own,
+	-- and is forgotten once they change.
+	local waiting: string? = nil
+	local function earlier(): boolean
+		return S.query:get() ~= "" and (S.query:get() ~= delayed:get() or result.loading:get())
+	end
+	ui.effect(function()
+		local ready = not earlier()
+		if waiting ~= nil and waiting ~= S.query:get() then
+			waiting = nil
+		elseif waiting ~= nil and ready then
+			waiting = nil
+			if not failure() then
+				ui.after(0, enter)
+			end
+		end
+	end)
 	local function keys(e: any): boolean?
 		local row = current()
 		if e.key == "ArrowDown" or e.key == "ArrowUp" then
@@ -385,16 +416,10 @@ return ui.component(function(props: { head: number?, lead: number?, open: ((path
 			end
 			return true
 		elseif e.key == "Enter" then
-			if not row then
-				step(1)
-				row = current()
-				if row and row.path then
-					step(1)
-					row = current()
-				end
-			end
-			if row then
-				act(row)
+			if earlier() then
+				waiting = S.query:peek()
+			else
+				enter()
 			end
 			return true
 		elseif row and (e.key == "ArrowLeft" or e.key == "ArrowRight") and at:peek() ~= "" then

@@ -1828,6 +1828,14 @@ fn replace_all_never_acts_on_an_earlier_search() {
     app.fill(field, "foo");
     assert!(app.wait_until(|a| shows(a, "3 matching lines in 1 file")), "{}", app.tree());
     app.frames(60);
+    // Enter too: it waits for what these words find, which is nothing.
+    app.fill(field, "foobar");
+    app.keys("Enter");
+    app.frames(60);
+    assert!(app.find("role:tab \"a.txt\"").is_none(), "opened an earlier search's match: {}", app.tree());
+    app.fill(field, "foo");
+    assert!(app.wait_until(|a| shows(a, "3 matching lines in 1 file")), "{}", app.tree());
+    app.frames(60);
     app.fill(field, "foo(");
     assert!(app.wait_until(|a| a.find("fork-code-search-error").is_some()), "{}", app.tree());
     app.keys("ctrl+alt+Enter");
