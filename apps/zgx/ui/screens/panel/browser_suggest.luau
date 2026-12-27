@@ -11,7 +11,7 @@ local motion = require("@ds/motion")
 local M = {}
 
 local MOST = 8
-local ROW = 28
+local ROW = 32
 local ROW_RADIUS = "$radius.md"
 
 export type Row = {

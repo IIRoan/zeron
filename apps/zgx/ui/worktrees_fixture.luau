@@ -168,6 +168,7 @@ ui.command { id = "work_together", title = "i", run = function()
 	status(2, "working", 1)
 	say()
 	note(data.where_line(data.chat("c2")) or "")
+	note(data.place_name(data.chat("c2")) or "")
 end }
 ui.command { id = "homeless", title = "l", run = function()
 	local none = data.homeless(data.chat("c1"))

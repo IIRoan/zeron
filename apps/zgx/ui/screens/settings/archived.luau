@@ -143,8 +143,8 @@ local Row = ui.component(function(props: { now: State<any> }): Node
 		local p = project_of(pid)
 		if not p then
 			return ui.row {
-				w = 28,
-				h = 28,
+				w = 20,
+				h = 20,
 				shrink = 0,
 				items = "center",
 				justify = "center",
@@ -243,8 +243,11 @@ local function group(g: Group, _i: number, now: State<any>): Node
 	local chats = ui.computed(function(): { sessions.Chat }
 		return (now:get() :: Group).chats
 	end)
-	local row_h = ui.computed(function(): number
-		return ds.Settings.truncated_row_h(28)
+	local tall = ui.computed(function(): number
+		return ds.Settings.truncated_row_h(true)
+	end)
+	local short = ui.computed(function(): number
+		return ds.Settings.truncated_row_h(false)
 	end)
 	return ds.Settings.Section {
 		title = ui.t(`settings.archived.group.{g.key}`),
@@ -254,8 +257,9 @@ local function group(g: Group, _i: number, now: State<any>): Node
 			key = function(x: sessions.Chat): string
 				return x.id
 			end,
-			height = function(_x: sessions.Chat): number
-				return row_h:get()
+			-- (Where it was is said under its title.)
+			height = function(x: sessions.Chat): number
+				return if M.where(x) == "" then short:get() else tall:get()
 			end,
 			text = function(x: sessions.Chat): string
 				return `{title_of(x)}\t{M.where(x)}`

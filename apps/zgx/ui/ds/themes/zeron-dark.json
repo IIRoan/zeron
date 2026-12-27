@@ -91,7 +91,7 @@
 		// half-steps controls need).
 		"space": { "1": 4, "2": 8, "3": 12, "4": 16, "5": 24, "6": 32, "7": 48, "8": 64 },
 		"radius": { "sm": 4, "md": 6, "lg": 6, "xl": 10 },
-		"control.height": 28,
+		"control.height": 30,
 
 		"zeron": {
 			"window": "{background}",

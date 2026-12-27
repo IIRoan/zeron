@@ -239,7 +239,7 @@ local function break_line(label: any, ...: Node): Node
 		role = "group",
 		label = label,
 		w_full = true,
-		h = "$zeron.size.row",
+		h = "$zeron.size.line",
 		gap = "$space.2",
 		items = "center",
 		text_size = "$font.size.sm",
@@ -1309,7 +1309,7 @@ local function reply(
 					hovered = hovered,
 				}
 			elseif kind == "said" then
-				return ui.row { w_full = true, h = "$zeron.size.row", px = "$space.2", items = "center", turn_line(function(): TurnLine?
+				return ui.row { w_full = true, h = "$zeron.size.line", px = "$space.2", items = "center", turn_line(function(): TurnLine?
 					return view and view.turn_state and view.turn_state(now(), false)
 				end) }
 			end

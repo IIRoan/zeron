@@ -81,7 +81,7 @@ function M.Head(props: { agent: () -> Agent?, model: () -> string? }): Node
 	return ui.row {
 		class = "turn-head",
 		w_full = true,
-		h = "$zeron.size.row",
+		h = "$zeron.size.line",
 		px = "$space.2",
 		gap = "$space.2",
 		items = "center",
@@ -254,7 +254,7 @@ end
 local function stopped_line(message: string, actions: Actions, last: (() -> boolean)?): Node
 	return ui.row {
 		w_full = true,
-		h = "$zeron.size.row",
+		h = "$zeron.size.line",
 		px = "$space.2",
 		gap = "$space.2",
 		items = "center",
@@ -424,7 +424,7 @@ M.Foot = ui.component(function(props: FootProps): Node
 		end),
 		ui.row {
 			w_full = true,
-			h = "$zeron.size.row",
+			h = "$zeron.size.line",
 			rounded = "$radius.md",
 			selectable = false,
 			role = "toolbar",
@@ -491,7 +491,7 @@ function M.Error(props: { text: () -> string, message: string, actions: Actions?
 	return ui.row {
 		class = "turn-error",
 		w_full = true,
-		min_h = "$zeron.size.row",
+		min_h = "$zeron.size.line",
 		py = "$space.1",
 		pl = "$space.2",
 		pr = "$space.1",

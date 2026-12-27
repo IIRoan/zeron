@@ -136,7 +136,7 @@ export type Props = {
 	project_menu: ((id: string) -> { ContextMenu.Entry }?)?,
 }
 
-local WIDE, PAD, SLOT = 256, 8, SessionRow.SLOT
+local WIDE, PAD, SLOT = 288, 8, SessionRow.SLOT
 -- The room a row's lead glyph takes across: 16 in the row's insets.
 local LEAD = SessionRow.LEAD
 local MIN_W, MAX_W = 240, 400
@@ -144,7 +144,7 @@ local TALL = SessionRow.TALL
 local TITLE = SessionRow.TITLE
 local OPTICAL = SessionRow.OPTICAL
 -- Between the head, the pages and each group.
-local SPACE = 8
+local SPACE = 14
 local FLY_ROW = WIDE - PAD * 2
 local UNKNOWN = "Unknown device"
 local FLY_ROOM = 400

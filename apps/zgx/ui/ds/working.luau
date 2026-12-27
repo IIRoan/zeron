@@ -44,7 +44,7 @@ return ui.component(function(props: Props): Node
 	end)
 	return ui.row {
 		w_full = true,
-		h = "$zeron.size.row",
+		h = "$zeron.size.line",
 		px = "$space.2",
 		gap = "$space.2",
 		items = "center",

@@ -25,7 +25,7 @@ export type Props = {
 }
 
 local RADIUS: { [Button.Size]: string } = { xs = "$radius.md", sm = "$radius.md", md = "$radius.md", lg = "$radius.lg" }
-local SQUARE: { [Button.Size]: number } = { xs = 24, sm = 24, md = 28, lg = 40 }
+local SQUARE: { [Button.Size]: number } = { xs = 24, sm = 24, md = 30, lg = 40 }
 local FILL: { [Button.Tone]: string } = {
 	primary = "$zeron.primary.bg",
 	secondary = "$surface.raised",

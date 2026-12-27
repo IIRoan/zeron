@@ -2,7 +2,7 @@ local M = {}
 
 export type Size = "sm" | "md" | "lg"
 
-M.H = { sm = 24, md = 28, lg = 32 } :: { [Size]: number }
+M.H = { sm = 24, md = 30, lg = 34 } :: { [Size]: number }
 M.RADIUS = { sm = "$radius.md", md = "$radius.md", lg = "$radius.md" } :: { [Size]: string }
 M.TEXT = { sm = "$font.size.sm", md = "$font.size.md", lg = "$font.size.md" } :: { [Size]: string }
 M.PAD = { sm = "$space.2", md = "$space.2", lg = "$zeron.space.snug" } :: { [Size]: string }

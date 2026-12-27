@@ -317,6 +317,13 @@ function M.where_line(chat: any?): string?
 	return if name and branch then `{name} › {branch}` else name or branch
 end
 
+-- The same in one name, for a list: the worktree's, or in the project's own
+-- folder the branch it's on.
+function M.place_name(chat: any?): string?
+	local at, branch = M.checkout_of(chat), chat and chat.branch
+	return (if at then at.name else nil) or (if branch ~= "" then branch else nil) or M.checkout_name(chat)
+end
+
 -- Whether another agent is at work in the folder this one works in now. Side
 -- chats count with the chat they're beside: they share its checkout.
 function M.shared_work(chat: any?): string?

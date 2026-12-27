@@ -78,7 +78,7 @@ export type Props = {
 local typing_paths: { () -> boolean }
 local W = 600
 local SEARCH_H, SCOPES_H, FOOT_H = 48, 36, 36
-local ROW, INSET, SLOT = 28, 4, 16
+local ROW, INSET, SLOT = 32, 4, 16
 local VIEW_MAX, NOTE_H = 484, 148
 local TOP = 104
 local BOTTOM_CLEAR, VIEW_MIN = 24, 160

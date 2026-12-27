@@ -33,10 +33,11 @@ function M.setup()
 			panel = { tint = "{zeron.inset.bg}" },
 			sidebar = { tint = "{zeron.inset.bg}", solid = "{zeron.inset.bg}" },
 			list = { gap = 2 },
-			-- Graphite's one size of each: a list row, a row with a second
-			-- line, a bar (title bar, page header, pane header and toolbar),
-			-- a button (and in a row), an icon, a status dot.
-			size = { row = 28, two = 44, bar = 36, button = 28, button_sm = 24, icon = 16, dot = 6, rail = 44 },
+			-- Graphite's one size of each: a list row, a line of the chat (its
+			-- tool rows, a reply's head and foot), a row with a second line, a
+			-- bar (title bar, page header, pane header and toolbar), a button
+			-- (and in a row), an icon, a status dot.
+			size = { row = 34, line = 28, two = 54, bar = 40, button = 30, button_sm = 24, icon = 16, dot = 6, rail = 44 },
 			-- The one size under 12: what sits in a 16 box (a key hint in a button, a count).
 			kbd = { sm = 11 },
 			sheet = "{surface.base}",
@@ -70,8 +71,8 @@ function M.setup()
 				shadow = "{shadow.lg}",
 				selected = "{zeron.selected.flat.bg}",
 				danger = "alpha({danger}, 0.14)",
-				row = 28,
-				heading = 28,
+				row = 32,
+				heading = 32,
 				glyph = { box = 18, size = 16 },
 				-- (Keys are words off the Mac: "Ctrl+Alt+Shift+C".)
 				width = if string.find(ui.shortcut_text("cmd"), "⌘", 1, true) then 248 else 288,
@@ -212,7 +213,7 @@ function M.setup()
 				guide = "alpha({text.primary}, 0.24)",
 				drop = "alpha({accent}, 0.14)",
 				checker = "alpha({text.primary}, 0.06)",
-				head = 36,
+				head = "{zeron.size.bar}",
 				stack = 48,
 				tree = 248,
 				search = 360,
@@ -302,8 +303,10 @@ function M.setup()
 			toast = { width = 360 },
 			lightbox = { inset = 40, foot = 72, island_inset = 16, blur = 24, scrim = "{backdrop}", shadow = "{zeron.dialog.stage}" },
 			settings = {
-				measure = 640,
-				row = 28,
+				measure = 680,
+				row = 36,
+				-- Between a page's title and its groups, and between groups.
+				gap = 30,
 				control = 240,
 				card = "{surface.raised}",
 				tint = "{zeron.settings.card}",

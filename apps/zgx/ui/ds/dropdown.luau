@@ -87,7 +87,7 @@ export type Props = {
 	bottom_up: boolean?,
 }
 
-local ROW = 28
+local ROW = 32
 local function row(props: Merge<ContainerProps, { tall: boolean? }>, hover: boolean?): Node
 	local p = table.clone(props)
 	local tall = p.tall == true
