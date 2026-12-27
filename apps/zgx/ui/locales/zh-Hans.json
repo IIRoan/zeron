@@ -1205,7 +1205,8 @@
       "resets": "{at} 重置",
       "failed": "智能体因错误而停止",
       "other_account": "使用其他账户",
-      "actions": "消息操作"
+      "actions": "消息操作",
+      "continue": "继续"
     },
     "tab_strip": {
       "actions": "标签页操作",
@@ -2971,7 +2972,8 @@
         "shell_next_level": "切换焦点：页面、面板或终端栏",
         "shell_previous_level": "反向切换焦点：页面、面板或终端栏",
         "shell_next_chat": "列表中的下一个对话",
-        "shell_previous_chat": "列表中的上一个对话"
+        "shell_previous_chat": "列表中的上一个对话",
+        "shell_maximise_panel": "最大化或还原面板"
       },
       "group": {
         "sessions": "会话",
@@ -3610,7 +3612,8 @@
     },
     "turn": {
       "new_side_chat": "新建侧边对话",
-      "fork_whole": "分叉整个对话"
+      "fork_whole": "分叉整个对话",
+      "continue_words": "继续"
     }
   },
   "panel": {
@@ -3639,11 +3642,13 @@
       "new_tab": "新建标签页",
       "expand": "展开面板",
       "collapse": "收起面板",
-      "owner": "此面板属于“{title}”"
+      "owner": "此面板属于“{title}”",
+      "maximise": "最大化面板",
+      "restore": "还原面板"
     },
     "empty": {
       "browser": "浏览器",
-      "files": "文件查看器",
+      "files": "文件",
       "terminal": "终端",
       "title": "打开标签页",
       "side_chat": "侧边对话",

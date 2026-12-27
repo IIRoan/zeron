@@ -17,6 +17,8 @@ export type Bind = {
 	session: () -> any,
 	messages: any,
 	switches: State<{ any }>,
+	-- Whether Enter would say yes to what is asked, and Esc no.
+	allows: (() -> boolean)?,
 	-- The chat its tabs open beside: itself, or a side chat's own parent.
 	home: () -> string?,
 	-- Its transcript's name, when it isn't the page's.
@@ -52,7 +54,7 @@ function M.review(chat: string, scope: string?)
 		plugin = plugin,
 		kind = "git-changes",
 		title = "Source control",
-		icon = "file-diff",
+		icon = "git-branch",
 		data = { session = chat, scope = scope or "turn", opened = `{scope or "turn"}:{asked}` },
 	})
 end
@@ -70,13 +72,12 @@ local function prompt_before(messages: any, message: string): any
 end
 
 function M.bind(b: Bind): any
-	local function again(message: string)
+	-- (`prompt`: the message it repeats, as it showed.)
+	local function say(text: string, prompt: any?)
 		local id = b.id()
-		local prompt = prompt_before(b.messages, message)
-		if not id or not prompt then
+		if not id then
 			return
 		end
-		local text = prompt.sent or prompt.text
 		local s = b.session()
 		local req: { [string]: any } = { session = id, text = text }
 		if s and s.running then
@@ -89,12 +90,18 @@ function M.bind(b: Bind): any
 			b.messages:push {
 				id = mid,
 				role = "user",
-				text = prompt.text,
-				attachments = prompt.attachments,
+				text = if prompt then prompt.text else text,
+				attachments = if prompt then prompt.attachments else nil,
 				waiting = "sending",
 			}
 			store.send(req :: any):after(function() end, function() end)
 		end, mid, b.name)
+	end
+	local function again(message: string)
+		local prompt = prompt_before(b.messages, message)
+		if prompt then
+			say(prompt.sent or prompt.text, prompt)
+		end
 	end
 	local ACCESS = { supervised = true, edits = true, auto = true, full = true }
 	return {
@@ -112,6 +119,9 @@ function M.bind(b: Bind): any
 			local s = b.session()
 			local ask = if s then s.ask else nil
 			if ask and ask.approval then
+				if b.allows and not b.allows() then
+					return {}
+				end
 				local plan = ask.approval.plan ~= nil
 				return {
 					{ keys = "enter", label = locale.s(if plan then "ds.composer_ask.approve" else "ds.composer.allow") },
@@ -137,6 +147,9 @@ function M.bind(b: Bind): any
 			end
 		end,
 		on_again = again,
+		on_continue = function()
+			say(locale.s("chat.turn.continue_words"))
+		end,
 		on_fork = function(message: string, last: boolean)
 			local id = b.id()
 			if id then

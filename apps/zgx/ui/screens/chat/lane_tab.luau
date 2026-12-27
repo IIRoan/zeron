@@ -415,12 +415,8 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 	ui.effect(function()
 		local harness, want, eff, acc = as_made()
 		if not want and harness then
-			for _, m in store.catalog:get().models do
-				if m.harness == harness then
-					want = m.value
-					break
-				end
-			end
+			local own = Shared.default_of(store.catalog:get().models, harness)
+			want = own and own.value
 		end
 		acc = acc or "full"
 		local was = seeded:peek()
@@ -850,6 +846,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 				add.open()
 			end
 		end,
+		has_keys = ui.state(`chat_lane_box_{chat}`, false),
 		on_send = send,
 		on_stop = function()
 			store.interrupt(chat)
@@ -1106,6 +1103,7 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 			session = chat_session,
 			chosen = ui.state(`chat_lane_chosen_{chat}`, {} :: { [string]: boolean }),
 			asked = ui.state(`chat_split_asked_{chat}`, nil :: any),
+			has_keys = ui.state(`chat_lane_box_{chat}`, false),
 		}, if split then ui.state(`chat_split_draft_{chat}`, "") else draft)
 	local whole = TurnActions.bind {
 		id = function(): string?
@@ -1116,6 +1114,7 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 		switches = ui.shared(`chat.lane.{slot}.switches`, {} :: { any }),
 		home = home_session,
 		name = `lane.{slot}`,
+		allows = if ask then ask.allows else nil,
 	}
 	-- A subagent's transcript is only read: nothing in it acts.
 	local turn = if tab.kind == "subagent" then { more = nil } else whole

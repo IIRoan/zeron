@@ -24,10 +24,7 @@ end)
 local held=ui.state("fork.terminal_held",{} :: {[string]: {any}})
 -- Whether the chat in front stands in its project's folder only until its worktree is made.
 function M.waiting(): boolean
-    local chat=route.session:get();local from=if chat then store.making:get()[chat.id] else nil
-    if not chat or not from then return false end
-    local project=route.project:get();local cwd=chat.cwd or ""
-    return cwd=="" or cwd==from or (project~=nil and cwd==project.path)
+    return store.awaits_worktree(route.session:get(),route.project:get())
 end
 function M.dock_key(): string?
     local chat=route.session:get();if not chat or M.waiting() then return nil end
@@ -83,6 +80,17 @@ end
 function M.run(title: string,run: any)
     if not route.session:peek() then return end
     open({title=title,run=run});M.set_dock(true);levels.take("dock")
+end
+-- A plugin's tab beside the shells: a service's log. One that's open comes forward.
+function M.show_plugin(tab: any)
+    local key=M.dock_key();if not key then return end
+    local data=tab.data or {};local found: string?=nil
+    for _,t in state.of(key).tabs do
+        if t.kind=="plugin" and t.plugin==tab.plugin and t.plugin_kind==tab.kind and (t.data or {}).key==data.key then found=t.id end
+    end
+    if found then state.choose(key,found)
+    else state.open(key,"plugin",{plugin=tab.plugin,plugin_kind=tab.kind,title=tab.title,icon=tab.icon,data=data}) end
+    M.set_dock(true);levels.take("dock")
 end
 -- A terminal from the panel, and back to it: the same one.
 function M.take_in(from: string,id: string)

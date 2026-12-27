@@ -50,6 +50,8 @@ local people = require("@ds/people")
 local progress = require("@ds/progress")
 local EmptyState = require("@ds/empty_state")
 local Icon = require("@ds/icon")
+local StatusGlyph = require("@ds/status_glyph")
+local control = require("@ds/control")
 local Checkbox = require("@ds/checkbox")
 local Kbd = require("@ds/kbd")
 local material = require("@ds/material")
@@ -2578,6 +2580,11 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 		-- shown whole once it's laid out. (Before the diff is here, once it
 		-- is.)
 		local function reveal(t: Thread)
+			-- (Its file left out by "Since last look": all of them show again.)
+			local only = since:peek()
+			if since_only:peek() and not (only and only[t.path]) then
+				since_only:set(false)
+			end
 			show_file(t.path)
 			want_thread = t.id
 			if diffs:peek() == nil then
@@ -2618,6 +2625,137 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			ui.after(0, function()
 				reveal(list[i])
 			end)
+		end
+
+		-- (PR Review) Under the files at the window's width: the threads on
+		-- them and what the chat's own review found, in the files' order, each
+		-- shown in the diff by a press.
+		type Listed = { id: string, path: string, line: number?, by: string, state: string, severity: string?, at: Thread }
+		local listed_threads = ui.computed(function(): { rows: { Listed }, n: number, open: number }
+			local d = detail:get()
+			local order: { [string]: number } = {}
+			for i, f in (d and d.files) or {} do
+				order[f.path] = i
+			end
+			local out = { rows = {} :: { Listed }, n = 0, open = 0 }
+			for _, t in (d and d.reviewThreads) or {} do
+				local first = t.comments and t.comments[1]
+				out.n += 1
+				out.open += if t.isResolved then 0 else 1
+				table.insert(out.rows, {
+					id = t.id,
+					path = t.path,
+					line = t.line or t.originalLine,
+					by = (first and first.author and first.author.login) or T.s("people.someone"),
+					state = if t.isResolved then "resolved" elseif t.isOutdated then "outdated" else "open",
+					at = t,
+				})
+			end
+			for _, notes in (review and review.notes and review.notes:get().lines) or {} do
+				for _, f in notes do
+					table.insert(out.rows, {
+						id = f.uid,
+						path = f.path,
+						line = f.line,
+						by = T.s("review.agent"),
+						state = "finding",
+						severity = f.severity,
+						at = { id = f.uid, path = f.path, line = f.line, diffSide = if string.sub(f.key, 1, 1) == "o" then "LEFT" else "RIGHT", comments = {} },
+					})
+				end
+			end
+			table.sort(out.rows, function(a: Listed, b: Listed): boolean
+				local x, y = order[a.path] or math.huge, order[b.path] or math.huge
+				if x ~= y then
+					return x < y
+				elseif a.line ~= b.line then
+					return (a.line or 0) < (b.line or 0)
+				end
+				return a.id < b.id
+			end)
+			return out
+		end)
+		local function thread_list(): Node
+			return ui.show(function(): boolean
+				return #listed_threads:get().rows > 0
+			end, ui.column {
+				id = "pr-review-threads",
+				role = "group",
+				label = T.s("review.threads"),
+				w_full = true,
+				shrink = 0,
+				rounded = git.RADIUS,
+				bg = "$zeron.settings.card",
+				border = git.EDGE,
+				border_color = "$zeron.settings.edge",
+				overflow = "hidden",
+				ui.row {
+					w_full = true,
+					h = "$zeron.size.bar",
+					shrink = 0,
+					px = "$space.3",
+					gap = "$space.2",
+					items = "center",
+					ui.text { T.t("review.threads"), text_size = "$font.size.sm", weight = "$font.weight.medium", color = "$text.secondary" },
+					ui.text {
+						function(): string
+							local now = listed_threads:get()
+							return if now.n > 0 then T.s("review.threads_of", { open = now.open, n = now.n }) else ""
+						end,
+						literal = true,
+						tabular = true,
+						text_size = "$font.size.sm",
+						color = "$text.tertiary",
+					},
+				},
+				ui.scroll {
+					w_full = true,
+					h = function(): number
+						return ui.raw(math.min(#listed_threads:get().rows, 8) * 28 + 8, "its rows, eight at most, and the list's padding")
+					end,
+					ui.each(ui.computed(function()
+						return listed_threads:get().rows
+					end), function(r: Listed): Node
+						local finding = r.state == "finding"
+						local place = `{string.match(r.path, "[^/]+$") or r.path}:{r.line or "?"} · {r.by}`
+						local state = if finding then T.s(`review.severity.{r.severity}`) else T.s(`review.thread_state.{r.state}`)
+						return ui.button {
+							class = "pr-review-thread-row",
+							label = `{r.path}:{r.line or "?"} · {r.by} · {state}`,
+							w_full = true,
+							h = "$zeron.size.row",
+							px = "$space.2",
+							gap = "$space.2",
+							items = "center",
+							justify = "start",
+							rounded = "$radius.md",
+							border = 0,
+							bg = "#00000000",
+							hover = { bg = "$hover" },
+							active = { bg = "$pressed" },
+							focus = control.ring,
+							on_click = function()
+								thread_at:set(0)
+								for i, t in open_threads(detail:peek()) do
+									if t.id == r.id then
+										thread_at:set(i)
+									end
+								end
+								reveal(r.at)
+							end,
+							ui.div { shrink = 0, color = if finding then "$accent" else "$text.tertiary", Icon { name = if finding then "magic-stick" else "chat-round-line", size = 14 } },
+							ui.text { place, literal = true, grow = 1, min_w = 0, truncate = true, align = "left", text_size = "$font.size.sm", color = if r.state == "open" or finding then "$text.primary" else "$text.tertiary" },
+							ui.text { state, literal = true, shrink = 0, text_size = "$font.size.sm", color = if finding and r.severity ~= "nit" then "$warning" elseif r.state == "open" then "$text.secondary" else "$text.tertiary" },
+						}
+					end, {
+						key = function(r: Listed): string
+							return `{r.id}|{r.state}|{r.line or ""}`
+						end,
+						w_full = true,
+						p = "$space.1",
+					}),
+				},
+			})
 		end
 
 		-- (PR Review) The next or previous file shown, from the one chosen.
@@ -2873,16 +3011,16 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			end, ui.row {
 				id = "pr-review-pending",
 				w_full = true,
+				min_h = "$zeron.size.two",
 				shrink = 0,
 				gap = "$space.2",
 				items = "center",
 				flex_wrap = narrow,
 				px = "$space.4",
-				py = "$space.2",
-				rounded = git.RADIUS,
-				bg = "$zeron.settings.card",
-				border = git.EDGE,
-				border_color = "$zeron.settings.edge",
+				py = "$space.1",
+				border_sides = { 1, 0, 0, 0 },
+				border_color = "$border",
+				StatusGlyph { kind = "waiting" },
 				ui.text {
 					function(): string
 						return T.s("review.pending_n", { n = #drafts() })
@@ -3043,7 +3181,6 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 						end,
 						row_class = "github-file",
 					},
-					if review then review_bar(d, true) else nil,
 				}
 			end
 			-- PR Review: the files' list (its filter, how many are viewed,
@@ -3067,6 +3204,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 						w = ui.raw(330, "the file list beside the diff, its head and count on one line"),
 						shrink = 0,
 						min_h = 0,
+						gap = "$space.3",
 						Changes.panel {
 							files = if review then listed else files,
 							filter = filter,
@@ -3078,6 +3216,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 							offset = list_offset,
 							row_class = "github-file",
 						},
+						if review then thread_list() else nil,
 					},
 					ui.column {
 						grow = 1,
@@ -3120,7 +3259,6 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 						},
 					},
 				},
-				if review then review_bar(d, false) else nil,
 				if review then keys_line() else nil,
 			}
 		end
@@ -3846,7 +3984,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			end
 			local ci = (d.ci and d.ci.state) or ""
 			if #parts > 0 then
-				icon, tone = "danger-triangle", "danger"
+				icon, tone = if #failing > 0 then "close-circle" else "danger-triangle", if #failing > 0 then "danger" else "warning"
 				title = table.concat(parts, " · ")
 				body = T.s(if d.isDraft then "next.then_ready" else "next.then_review")
 			elseif d.isDraft then
@@ -3906,9 +4044,11 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 				px = "$space.4",
 				py = "$space.3",
 				rounded = git.RADIUS,
-				bg = material.pick("$zeron.settings.tint", "$zeron.settings.card"),
+				-- (Tinted by where it stands: failing, asked of you, ready; plain
+				-- while there's only waiting.)
+				bg = if tone then `$zeron.tone.{tone}.wash` else material.pick("$zeron.settings.tint", "$zeron.settings.card"),
 				border = git.EDGE,
-				border_color = "$zeron.settings.edge",
+				border_color = if tone then `$zeron.tone.{tone}.edge` else "$zeron.settings.edge",
 				if narrow
 					then ui.column { w_full = true, gap = "$space.3", ui.row { w_full = true, gap = "$space.3", items = "center", git.glyph(icon, tone), words }, actions }
 					else ui.row { w_full = true, gap = "$space.3", items = "center", git.glyph(icon, tone), words, actions },
@@ -4268,16 +4408,18 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 		-- and scrolls in its parts; the others scroll as one.
 		local function page(d: Detail, narrow: boolean, split: boolean, fixed: boolean): Node
 			local list = checks_of(zeron, d)
-			local passed, failing, running = 0, false, false
+			local passed, n_failed, running = 0, 0, false
 			for _, c in list do
 				passed += if c.state == "passing" then 1 else 0
-				failing = failing or c.state == "failing"
+				n_failed += if c.state == "failing" then 1 else 0
 				running = running or c.state == "running"
 			end
 			local events = events_of(d)
 			local badges: { Node } = {}
-			if #list > 0 then
-				table.insert(badges, Badge.Checks { state = (if failing then "failing" elseif running then "running" else "passing") :: any, passed = passed, total = #list, size = "md" })
+			if n_failed > 0 then
+				table.insert(badges, Badge.Badge { T.s("home.checks.n_failed", { n = n_failed }), color = "$zeron.checks.failing", icon = "close-circle", size = "md", tooltip = T.s("home.checks.tip", { state = T.s("home.checks.failed"), passed = passed, total = #list }) })
+			elseif #list > 0 then
+				table.insert(badges, Badge.Checks { state = (if running then "running" else "passing") :: any, passed = passed, total = #list, size = "md" })
 			end
 			-- (Where its review stands, while there's one to give: merged or
 			-- closed, a decision still to come means nothing. A draft says so
@@ -4398,6 +4540,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 						h_full = true,
 						top,
 						ui.column { w_full = true, grow = 1, min_h = 0, px = "$space.4", pt = "$space.2", pb = "$space.2", gap = "$space.2", code(d, split) },
+						if review then review_bar(d, false) else nil,
 					}
 				end
 				return ui.column {
@@ -4418,13 +4561,19 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 				return ui.column {
 					w_full = true,
 					h_full = true,
-					px = px,
-					pt = "$space.4",
-					pb = "$space.4",
-					gap = "$space.5",
-					head,
-					tabs,
-					code(d, split),
+					ui.column {
+						w_full = true,
+						grow = 1,
+						min_h = 0,
+						px = px,
+						pt = "$space.4",
+						pb = "$space.4",
+						gap = "$space.5",
+						head,
+						tabs,
+						code(d, split),
+					},
+					if review then review_bar(d, true) else nil,
 				}
 			end
 			local content = tab_content(d, narrow)

@@ -5,6 +5,9 @@ local state = require("@app/screens/panel/state")
 local api = require("@app/screens/panel/terminal_api")
 local files_paths = require("@app/screens/files/paths")
 local TermTab = require("@app/screens/panel/terminal_tab")
+local control = require("@ds/control")
+local store = require("@app/screens/chat/store")
+local sessions = require("@account/sessions")
 
 type Tab = state.Tab
 
@@ -156,8 +159,37 @@ M.Terminal = ui.component(function(props: Props): Node
 		end
 	end
 	end
-	ui.after(0, open)
+	-- (A chat whose worktree is still being made stands in the project's own folder: its shell waits, not to open there.)
+	local whose: any = control.value(props.session)
+	local waiting = ui.computed(function(): boolean
+		local id = if type(whose) == "table" then whose.id else whose
+		local t = tab()
+		if not id or (t and t.terminal) then
+			return false
+		end
+		for _, c in sessions.now:get().chats do
+			if c.id == id then
+				for _, p in sessions.projects:get() do
+					if p.id == c.project then
+						return store.awaits_worktree(c, p)
+					end
+				end
+				return store.awaits_worktree(c, nil)
+			end
+		end
+		return false
+	end)
+	local begun = false
+	ui.effect(function()
+		if not waiting:get() and not begun then
+			begun = true
+			ui.after(0, open)
+		end
+	end)
 	local function kind(): string
+		if waiting:get() then
+			return "waiting"
+		end
 		if failed:get() then
 			return "failed"
 		end
@@ -185,6 +217,13 @@ M.Terminal = ui.component(function(props: Props): Node
 							open()
 						end,
 					},
+				}
+			elseif which == "waiting" then
+				return ds.EmptyState {
+					size = "sm",
+					fill = true,
+					title = ui.t("panel.dock.waiting") :: any,
+					body = ui.t("panel.dock.waiting_hint") :: any,
 				}
 			elseif which == "opening" then
 				return ui.column { w_full = true, grow = 1 }

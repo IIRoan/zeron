@@ -979,6 +979,7 @@ return {
 	["ds.turn.failed"] = "The agent stopped with an error",
 	["ds.turn.other_account"] = "Use another account",
 	["ds.turn.actions"] = "Message actions",
+	["ds.turn.continue"] = "Continue",
 	["ds.tab_strip.actions"] = "Tab actions",
 	["ds.tab_strip.close"] = "Close tab",
 	["ds.tab_strip.more"] = "{n} more",

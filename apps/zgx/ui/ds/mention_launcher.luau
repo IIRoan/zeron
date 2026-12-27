@@ -357,8 +357,10 @@ function M.Panel(props: Props): Node
 			return props.active:get() == i
 		end
 		local line = ui.ref()
+		local cap = ui.ref()
 		local function key_room(): number
-			local key = (ui.theme.get("zeron.menu.launcher.key") :: number?) or 18
+			-- (As wide as it's written: a sign on a Mac, "Enter" elsewhere.)
+			local key = cap.width or (ui.theme.get("zeron.menu.launcher.key") :: number?) or 18
 			local gap = (ui.theme.get("zeron.space.tight") :: number?) or 6
 			return key + gap
 		end
@@ -450,7 +452,7 @@ function M.Panel(props: Props): Node
 					right = 0,
 					items = "center",
 					pointer_events = "none",
-					ui.show(lit, Kbd { keys = "enter", tone = "quiet" }),
+					ui.div { ref = cap, shrink = 0, ui.show(lit, Kbd { keys = "enter", tone = "quiet" }) },
 				},
 			},
 		}
