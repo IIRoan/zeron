@@ -935,6 +935,23 @@ fn git_names_the_checkout_and_opens_the_worktrees() {
     assert_eq!(app.error(), None);
 }
 
+/// However narrow the panel, its bar folds: Refresh and More stay in it.
+#[test]
+fn git_keeps_refresh_and_more_in_a_narrow_panel() {
+    let mut app = working_tree("clean");
+    for width in [650., 480., 400., 360.] {
+        app.ui.scene.borrow_mut().resize(width, 800.);
+        app.frames(20);
+        let bar = app.bounds("#git-head");
+        assert!(bar.x + bar.width <= width + 0.5, "{width}: {bar:?}");
+        for button in ["Refresh", "More"] {
+            let at = app.bounds(&format!("#git-head >> role:button \"{button}\""));
+            assert!(at.width > 0. && at.x + at.width <= bar.x + bar.width + 0.5, "{width}: {button} at {at:?} in {bar:?}");
+        }
+    }
+    assert_eq!(app.error(), None);
+}
+
 #[test]
 fn git_walks_a_large_selection_once_not_once_a_row() {
     let mut app = working_tree("many");
@@ -1795,6 +1812,78 @@ fn the_frame_puts_the_panel_between_the_page_and_the_chats() {
     app.ui.scene.borrow_mut().resize(1100., 900.);
     app.frames(60);
     assert_eq!(app.bounds("#titlebar-search").width, 28., "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+/// The page header says where a chat works: its device when that isn't this
+/// one, and its branch's pull request once the host has heard of it. Short of
+/// room the title is cut last, after every chip.
+#[test]
+fn the_page_header_names_the_device_and_the_pull_request_and_cuts_the_title_last() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.ui.scene.borrow_mut().resize(1500., 900.);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    assert!(app.find("#page-device").is_none() && app.find("#page-pull-request").is_none(), "{}", app.tree());
+    let whole = app.bounds("#page-title").width;
+    let heard = json!({ "a1": { "number": 128, "title": "Build", "url": "https://github.com/o/r/pull/128", "state": "open" } });
+    app.host.shared("plugin.github.github", super::json_value(&json!({}))).set(super::json_value(&heard));
+    app.frames(30);
+    assert!(app.find("#page-pull-request >> \"128\"").is_some(), "{}", app.tree());
+    app.click("#fork-activity >> role:button \"Explorer\"");
+    app.ui.scene.borrow_mut().resize(1000., 900.);
+    app.frames(90);
+    let (title, project, header) = (app.bounds("#page-title"), app.bounds("#page-project"), app.bounds("#session-header"));
+    assert!(title.width >= whole - 0.5, "the title was cut before its chips: {title:?} of {whole}");
+    assert!(project.width >= 28. && app.bounds("#page-more").x + 28. <= header.x + header.width, "{}", app.tree());
+
+    app.ui.scene.borrow_mut().resize(1500., 900.);
+    app.click("#shell-sidebar >> role:button \"Ship the release\"");
+    app.frames(60);
+    let (device, project) = (app.bounds("#page-device"), app.bounds("#page-project"));
+    assert!(device.x < project.x, "the device comes first: {}", app.tree());
+    assert!(app.find("#page-pull-request").is_none(), "another chat's: {}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+/// A chat with side chats or subagents has its details a press away: a button
+/// in the title bar counting those at work, and the page menu's entry.
+#[test]
+fn a_chat_with_side_chats_has_its_session_details() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.ui.scene.borrow_mut().resize(1500., 900.);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    assert!(app.find("#titlebar-session-details").is_none(), "{}", app.tree());
+    let sessions = app.host.shared("sessions", super::json_value(&json!({})));
+    let mut now = super::value_json(&sessions.signal().with_untracked(Clone::clone));
+    now["children"] = json!({ "a1": [{ "id": "s1", "parent": "a1", "title": "Read the log", "device": "mac", "updated": 1, "created": 1 }] });
+    now["chats"].as_array_mut().unwrap().iter_mut().find(|c| c["id"] == "a1").unwrap()["working_side_chats"] = json!(1);
+    sessions.set(super::json_value(&now));
+    app.frames(30);
+    assert_eq!(app.text("#titlebar-session-count"), "1", "{}", app.tree());
+    app.click("#page-more");
+    app.frames(30);
+    app.click("role:menuitem \"Show session details\"");
+    app.frames(90);
+    assert!(app.find("#shell-files").is_some(), "{}", app.tree());
+    app.click("#titlebar-session-details");
+    app.frames(90);
+    assert!(app.find("role:button \"Show session details\"").is_some(), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+/// A tool that is off says what it needs, under the pointer.
+#[test]
+fn a_rail_tool_that_is_off_says_why() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.frames(30);
+    app.hover("#fork-activity >> role:button \"Explorer\"");
+    let says = |app: &mut TestApp| app.texts().iter().any(|t| t.contains("open a chat to use its checkout"));
+    assert!(app.wait_until(says), "{:?}", app.texts());
     assert_eq!(app.error(), None);
 }
 
