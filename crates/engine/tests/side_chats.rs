@@ -439,6 +439,7 @@ async fn a_fork_settles_the_running_subagent_chips_it_copies() {
         subagent_ref: Some(format!("main--sub--{id}")),
         subagent_status: Some(status),
         subagent_tail: None,
+        subagent_run: None,
         preview_paths: Vec::new(),
         exit_code: None,
         output_truncated: false,
@@ -467,6 +468,7 @@ async fn a_fork_settles_the_running_subagent_chips_it_copies() {
                     request_id: "q-1".into(),
                     questions: vec![zeron_proto::UserInputQuestion {
                         note: None,
+                        about: None,
                         id: "q1".into(),
                         header: "Pick".into(),
                         question: "Which one?".into(),

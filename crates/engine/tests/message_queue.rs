@@ -95,6 +95,7 @@ impl Harness for HeldHarness {
         let answer = self.asks.then(|| {
             (controls.request_input)(vec![UserInputQuestion {
                 note: None,
+                about: None,
                 id: "q1".into(),
                 header: "Choose".into(),
                 question: "which one?".into(),

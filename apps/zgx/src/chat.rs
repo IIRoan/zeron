@@ -4247,6 +4247,19 @@ impl View {
                 .ok_or("missing")?
         };
         let answers: Vec<Json> = match decision.as_str() {
+            // The chat's access mode, which the card shows, is what the plan is then carried out in.
+            "once" if asks_for_plan(&questions) => {
+                let chats = CHATS.with(Rc::clone);
+                let config = chats.chat(&id).map(|chat| chats.shown_config(&id, &chat)).unwrap_or(Json::Null);
+                let mut answers = single(&questions, "Yes");
+                // (Not known yet, it isn't said: the run keeps the one it has.)
+                if let Some(access) = config["access"].as_str()
+                    && let Some(labels) = answers.first_mut().and_then(|a| a["labels"].as_array_mut())
+                {
+                    labels.push(json!(access));
+                }
+                answers
+            }
             "once" | "always" => single(&questions, "Yes"),
             "deny" if is_approval(&questions) => single(&questions, "No"),
             "deny" => Vec::new(),
@@ -5435,6 +5448,11 @@ pub(crate) fn built_entry(
     model: Option<&str>,
 ) -> Option<Value> {
     let settled = entry["status"].as_str() != Some("streaming");
+    ROW_DOC.with_borrow_mut(|row| {
+        if row != doc {
+            doc.clone_into(row);
+        }
+    });
     if settled {
         ROW_BUILD.set(Some(RowBuild::default()));
     } else {
@@ -5458,6 +5476,11 @@ pub(crate) fn built_entry(
         share_parts(row, &mut build.seen);
     }
     row
+}
+
+thread_local! {
+    /// The document whose rows are being built.
+    static ROW_DOC: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 struct LiveRow {
@@ -6381,6 +6404,68 @@ fn delegated_block(parts: &mut Vec<&Json>) -> Option<Value> {
     ]))
 }
 
+/// The agent's own subagents, started one after another: the same card as chats handed out through
+/// Zeron, but where each stands is in its own part.
+fn subagents_block(spawns: &[&Json], parts: &[&Json]) -> Value {
+    let asks = |id: &str| {
+        let ask = parts.iter().find(|p| {
+            p["kind"].as_str() == Some("input")
+                && p["resolved"].as_bool() != Some(true)
+                && p["questions"][0]["about"]["subagent"].as_str() == Some(id)
+        })?;
+        Some(if is_approval(ask["questions"].as_array()?) { "approval" } else { "input" })
+    };
+    let tasks: Vec<Value> = spawns
+        .iter()
+        .map(|part| {
+            let id = part["id"].as_str().unwrap_or_default();
+            let run = &part["subagentRun"];
+            let status = part["subagentStatus"].as_str();
+            let state = match status {
+                _ if part["isError"].as_bool() == Some(true) => "failed",
+                Some("done" | "failed") if run["stopped"].as_bool() == Some(true) => "stopped",
+                Some("failed") => "failed",
+                Some("done") => "done",
+                None if part["resolved"].as_bool() == Some(true) => "done",
+                _ => asks(id).unwrap_or("working"),
+            };
+            let going = matches!(state, "working" | "approval" | "input");
+            let title = subagent_title(&part["call"]);
+            let named = part["call"]["input"]["subagent_type"].as_str().filter(|kind| !kind.is_empty() && *kind != "general-purpose");
+            let mut task = vec![
+                ("id", Value::from(id)),
+                ("title", Value::from(named.map_or(title.clone(), |kind| format!("{kind} · {title}")).as_str())),
+                ("state", Value::from(state)),
+            ];
+            if going && let Some(doing) = part["subagentTail"].as_str().filter(|t| !t.trim().is_empty()) {
+                task.push(("detail", Value::from(doing)));
+            }
+            if let Some(began) = run["startedAt"].as_f64() {
+                match run["endedAt"].as_f64() {
+                    Some(ended) => task.push(("took", Value::Num(((ended - began) / 1000.).max(0.).round()))),
+                    None if going => task.push(("since", Value::Num(began / 1000.))),
+                    None => {}
+                }
+            }
+            if let Some(doc) = part["subagentRef"].as_str().filter(|r| !r.is_empty()) {
+                task.push(("chat", Value::from(doc)));
+                task.push((
+                    "subagent",
+                    Value::record([("ref", Value::from(doc)), ("status", status.map_or(Value::Nil, Value::from)), ("title", Value::from(title.as_str()))]),
+                ));
+            }
+            Value::record(task)
+        })
+        .collect();
+    Value::record([
+        ("id", Value::from(format!("g:{}", spawns[0]["id"].as_str().unwrap_or_default()).as_str())),
+        ("kind", Value::from("delegated")),
+        ("what", Value::from("subagents")),
+        ("live", Value::Bool(false)),
+        ("tasks", Value::List(tasks.into())),
+    ])
+}
+
 fn error_block(part: &Json) -> Value {
     Value::record([
         ("id", Value::from(part["id"].as_str().unwrap_or_default())),
@@ -6393,6 +6478,14 @@ fn error_block(part: &Json) -> Value {
 /// side of its ask: the nearest one of the kind asked about, never one another ask is about.
 fn asking_step<'a>(parts: &[&'a Json], at: usize, taken: &[&str]) -> Option<&'a Json> {
     let ask = parts[at];
+    let about = &ask["questions"][0]["about"];
+    if let Some(step) = about["tool"].as_str().and_then(|id| parts.iter().rev().find(|p| p["id"].as_str() == Some(id))) {
+        return Some(step);
+    }
+    // A subagent's step is in its own transcript, not one of these.
+    if about["subagent"].is_string() {
+        return None;
+    }
     let open = ask["resolved"].as_bool() != Some(true);
     let questions = ask["questions"].as_array().map(Vec::as_slice).unwrap_or_default();
     let words = questions.first().and_then(|q| q["question"].as_str()).unwrap_or_default();
@@ -6470,6 +6563,11 @@ fn blocks_of(parts: &[&Json], streaming: bool) -> Value {
     let mut group_last = 0usize;
     let flush = |out: &mut Vec<Value>, group: &mut Vec<&Json>, group_last: usize| {
         if group.is_empty() {
+            return;
+        }
+        if is_agent(group[0]) {
+            out.push(subagents_block(group, parts));
+            group.clear();
             return;
         }
         let first = group[0]["id"].as_str().unwrap_or_default();
@@ -7209,6 +7307,10 @@ fn tool_row(part: &Json, live: bool) -> Option<Value> {
     }
     let stats = part["diffStats"].as_array();
     if let Some(stats) = stats.filter(|s| !s.is_empty()) {
+        // (Opened, it asks its device for the change by these.)
+        if matches!(kind, "edit" | "write") && !fields.iter().any(|(k, _)| *k == "chat") {
+            fields.push(("chat", ROW_DOC.with_borrow(|doc| Value::from(doc.as_str()))));
+        }
         let sum = |k: &str| stats.iter().filter_map(|s| s[k].as_f64()).sum::<f64>();
         fields.push(("added", Value::Num(sum("additions"))));
         fields.push(("removed", Value::Num(sum("deletions"))));
@@ -7503,6 +7605,18 @@ fn ask_value(part: &Json, answered: usize, step: Option<&Json>) -> Option<Value>
     ]))
 }
 
+/// The edit an ask would allow, by its call and that call's key.
+fn change_asked<'a>(ask: &'a Json, step: Option<&'a Json>) -> Option<(&'a str, Option<&'a str>)> {
+    let question = &ask["questions"][0];
+    if question["header"].as_str() != Some("Approve file change") {
+        return None;
+    }
+    let edit = |p: &&Json| matches!(p["call"]["kind"].as_str(), Some("writeFile" | "editFile" | "applyPatch"));
+    let step = step.filter(edit);
+    let tool = question["about"]["tool"].as_str().or_else(|| step?["id"].as_str())?;
+    Some((tool, step.and_then(|p| p["executionKey"].as_str())))
+}
+
 fn chat_offline(no_connection: bool, unreachable: bool) -> bool {
     no_connection && unreachable
 }
@@ -7548,7 +7662,14 @@ fn session_value(chats: &Chats, open: &Open, offline: bool) -> Value {
                 let settled = answered_asks(&parts);
                 asking_step(&parts, at, &settled.iter().map(|(id, ..)| *id).collect::<Vec<_>>())
             });
-            ask_value(ask, answered, step)
+            let shown = ask_value(ask, answered, step)?;
+            Some(match change_asked(ask, step) {
+                Some((tool, key)) => {
+                    let change = [("chat", Value::from(open.id.as_str())), ("id", Value::from(tool)), ("execution_key", key.map_or(Value::Nil, Value::from))];
+                    with_fields(shown, [("change", Value::record(change))])
+                }
+                None => shown,
+            })
         })
         .unwrap_or(Value::Nil);
     let session = chats.sessions.borrow().get(&open.id).cloned().unwrap_or(Json::Null);
@@ -8305,6 +8426,75 @@ mod tests {
         assert_eq!(page_of("http://localhost:3000/"), "localhost:3000");
         let bare = Pick { index: 1, element: "div.card".into(), url: String::new(), words: String::new() };
         assert!(matches!(annotation_chip(&bare).field("name"), Some(Value::Str(s)) if s.as_ref() == "Annotation 1"));
+    }
+
+    #[test]
+    fn an_agent_s_own_subagents_are_one_card_each_where_it_stands() {
+        let spawn = |id: &str, more: Json| {
+            let mut part = json!({ "id": id, "kind": "tool", "resolved": true, "isError": false, "subagentRef": format!("c--sub--{id}"),
+                "call": { "kind": "unknown", "name": format!("Agent: {id}"), "input": { "subagent_type": "Explore" } } });
+            for (key, value) in more.as_object().unwrap() {
+                part[key] = value.clone();
+            }
+            part
+        };
+        let parts = [
+            json!({ "id": "r", "kind": "tool", "resolved": true, "call": { "kind": "readFile", "path": "a.rs" } }),
+            spawn("going", json!({ "subagentStatus": "running", "subagentTail": "Editing a.rs", "subagentRun": { "startedAt": 5000 } })),
+            spawn("asks", json!({ "subagentStatus": "running", "subagentTail": "Running make", "subagentRun": { "startedAt": 5000 } })),
+            spawn("ended", json!({ "subagentStatus": "done", "subagentTail": "Reading a.rs", "subagentRun": { "startedAt": 5000, "endedAt": 53000 } })),
+            spawn("failed", json!({ "subagentStatus": "failed", "subagentRun": { "startedAt": 5000, "endedAt": 6000 } })),
+            spawn("stopped", json!({ "subagentStatus": "failed", "subagentRun": { "startedAt": 5000, "endedAt": 6000, "stopped": true } })),
+            spawn("refused", json!({ "subagentStatus": "running", "isError": true })),
+            // From an engine that notes no times.
+            spawn("older", json!({ "subagentStatus": "done" })),
+            json!({ "id": "in", "kind": "input", "requestId": "q", "resolved": false, "questions": [{ "id": "q", "header": "Approve command",
+                "question": "Claude wants to run `make`. Allow it?", "options": ["Yes", "No"], "about": { "tool": "x", "subagent": "asks" } }] }),
+        ];
+        let refs: Vec<&Json> = parts.iter().collect();
+        let blocks = super::blocks_of(&refs, true);
+        let kinds: Vec<_> = blocks.list().iter().filter_map(|b| b.field("kind").map(text)).collect();
+        assert_eq!(kinds, ["tools", "delegated"]);
+        let tasks = blocks.list()[1].field("tasks").unwrap().list().to_vec();
+        let states: Vec<_> = tasks.iter().filter_map(|t| t.field("state").map(text)).collect();
+        assert_eq!(states, ["working", "approval", "done", "failed", "stopped", "failed", "done"]);
+        assert_eq!(tasks[0].field("title").map(text).as_deref(), Some("Explore · going"));
+        assert_eq!(tasks[0].field("detail").map(text).as_deref(), Some("Editing a.rs"));
+        assert_eq!(tasks[0].field("since").and_then(Value::as_f64), Some(5.));
+        assert_eq!((tasks[2].field("took").and_then(Value::as_f64), tasks[2].field("detail").is_none()), (Some(48.), true));
+        assert!(tasks[6].field("took").is_none() && tasks[6].field("since").is_none());
+        // Its step is in its own transcript: no step of this reply answers for it.
+        assert!(super::asking_step(&refs, 8, &[]).is_none());
+    }
+
+    #[test]
+    fn an_edit_asked_about_is_named_for_its_lines() {
+        let edit = json!({ "id": "e", "kind": "tool", "resolved": false, "executionKey": "k", "call": { "kind": "editFile", "path": "/w/a.rs" } });
+        let read = json!({ "id": "r", "kind": "tool", "resolved": false, "call": { "kind": "readFile", "path": "/w/a.rs" } });
+        let ask = |header: &str, about: Json| json!({ "kind": "input", "requestId": "q", "resolved": false,
+            "questions": [{ "id": "q", "header": header, "question": "Claude wants to modify /w/a.rs. Allow it?", "options": ["Yes", "No"], "about": about }] });
+        let named = ask("Approve file change", json!({ "tool": "e" }));
+        assert_eq!(super::asking_step(&[&edit, &read, &named], 2, &[]).and_then(|p| p["id"].as_str()), Some("e"));
+        assert_eq!(super::change_asked(&named, Some(&edit)), Some(("e", Some("k"))));
+        // A subagent's edit has no row here; an older engine names no step.
+        assert_eq!(super::change_asked(&named, None), Some(("e", None)));
+        assert_eq!(super::change_asked(&ask("Approve file change", Json::Null), Some(&edit)), Some(("e", Some("k"))));
+        assert_eq!(super::change_asked(&ask("Approve file change", Json::Null), Some(&read)), None);
+        assert_eq!(super::change_asked(&ask("Approve command", json!({ "tool": "e" })), Some(&edit)), None);
+    }
+
+    #[test]
+    fn an_edit_s_row_says_whose_it_is_and_brings_no_lines() {
+        let entry = json!({ "id": "m", "role": "assistant", "status": "complete", "createdAt": 1, "parts": [
+            { "id": "e", "kind": "tool", "resolved": true, "isError": false, "executionKey": "k", "call": { "kind": "editFile", "path": "/w/a.rs" },
+              "diffStats": [{ "path": "/w/a.rs", "additions": 1, "deletions": 1 }] },
+            { "id": "r", "kind": "tool", "resolved": true, "isError": false, "call": { "kind": "readFile", "path": "/w/a.rs" } },
+        ] });
+        let row = built_entry(&entry, "chat-7", None, None).unwrap();
+        let tools = row.field("tools").unwrap().list().to_vec();
+        assert_eq!(tools[0].field("chat").map(text).as_deref(), Some("chat-7"));
+        assert_eq!(tools[0].field("execution_key").map(text).as_deref(), Some("k"));
+        assert!(tools[0].field("diff").is_none() && tools[1].field("chat").is_none());
     }
 
     #[test]

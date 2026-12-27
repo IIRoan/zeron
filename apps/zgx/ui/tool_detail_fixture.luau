@@ -74,7 +74,9 @@ ToolDetail.fetch_output = function(chat: string, id: string): any
 	fetches:append(`whole:{chat}/{id}\n`)
 	local how = whole:peek()
 	local value = { kind = "output", text = WHOLE, trimmed = false, exit_code = 0 }
-	if how == "hold" then
+	if how == "cut" then
+		value.trimmed = true
+	elseif how == "hold" then
 		return {
 			after = function(_self: any, ok: (any) -> (), _bad: (any) -> ())
 				table.insert(held, function()
@@ -86,6 +88,19 @@ ToolDetail.fetch_output = function(chat: string, id: string): any
 		return settled(nil, how)
 	end
 	return settled(value)
+end
+
+local change = ui.state("test_tool_change", "ok")
+ToolDetail.fetch_change = function(chat: string, id: string, execution_key: string?): any
+	fetches:append(`change:{chat}/{id}/{execution_key or ""}\n`)
+	if change:peek() ~= "ok" then
+		return settled(nil, change:peek())
+	end
+	local lines = { { kind = "hunk", text = "@@ -40,60 +40,61 @@" } }
+	for i = 1, 60 do
+		table.insert(lines, { kind = if i == 30 then "+" else " ", old = 39 + i, new = 39 + i, text = `let step_{i} = {i};` } :: any)
+	end
+	return settled({ kind = "diff", path = "src/steps.rs", lines = lines, added = 1, removed = 0, more = 0 })
 end
 
 local HUGE = {}
@@ -126,6 +141,18 @@ local TOOLS = {
 		exit_code = 0,
 		chat = "c1",
 		execution_key = "ek-p9",
+	},
+	{ id = "p10", kind = "edit", verb = "Edited", target = "steps.rs", added = 1, removed = 0, stats = { { path = "src/steps.rs", added = 1, removed = 0 } }, chat = "c1", execution_key = "ek-p10" },
+	{
+		id = "p11",
+		kind = "exec",
+		verb = "Ran",
+		target = "make everything",
+		output = "row 2140",
+		output_truncated = true,
+		output_lines = 2140,
+		output_bytes = 131072,
+		chat = "c1",
 	},
 }
 

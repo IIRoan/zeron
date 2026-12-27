@@ -2811,6 +2811,7 @@ fn user_input_questions(params: &Value) -> Vec<(String, UserInputQuestion)> {
             };
             let question = UserInputQuestion {
                 note: None,
+                about: None,
                 id: new_message_id(),
                 header: {
                     let h = field(["header", "title", "label"]);
