@@ -109,6 +109,8 @@ export type Bind = {
 	asked: State<any>,
 	say: ((tone: string, key: string) -> ())?,
 	name: (string | () -> string?)?,
+	-- Whether this chat's box has the keyboard.
+	has_keys: State<boolean>?,
 }
 
 function M.bind(b: Bind): { [string]: any }
@@ -130,11 +132,15 @@ function M.bind(b: Bind): { [string]: any }
 		local a = ask:get()
 		return if a and a.kind == "approval" then of(a, a.approval) else nil
 	end)
+	-- What is picked is one page's: the next question starts with nothing picked.
+	local function page_of(a: any): number?
+		return if a and a.question then a.question.page or 1 else nil
+	end
 	ui.effect(function()
 		local a = ask:get()
-		local now = { id = b.id(), request = if a then a.request else nil }
+		local now = { id = b.id(), request = if a then a.request else nil, page = page_of(a) }
 		local was = b.asked:peek()
-		if type(was) ~= "table" or was.id ~= now.id or was.request ~= now.request then
+		if type(was) ~= "table" or was.id ~= now.id or was.request ~= now.request or was.page ~= now.page then
 			b.asked:set(now)
 			if type(was) == "table" and was.id == now.id then
 				b.chosen:set({})
@@ -236,11 +242,14 @@ function M.bind(b: Bind): { [string]: any }
 		end,
 		on_close_question = on_ask(store.deny),
 		on_back = on_ask(function(id: string, request: string)
+			local to = (page_of(ask:peek()) or 1) - 1
 			store.question_back(id, request):after(function(picked: any)
 				local now: { [string]: boolean } = {}
 				for _, v in picked or {} do
 					now[v] = true
 				end
+				-- (Whether that page shows yet or not, these are its picks.)
+				b.asked:set { id = id, request = request, page = to }
 				b.chosen:set(now)
 			end, function() end)
 		end),
@@ -298,6 +307,12 @@ function M.view(b: Bind, typed: State<string>): any
 	return {
 		ask = function(): any
 			return asks.ask:get()
+		end,
+		keys = function(): boolean
+			return b.has_keys ~= nil and b.has_keys:get()
+		end,
+		allows = function(): boolean
+			return b.has_keys ~= nil and b.has_keys:get() and not Draft.has_text(typed)
 		end,
 		settled = function(): boolean
 			return ui.now() >= quiet_from

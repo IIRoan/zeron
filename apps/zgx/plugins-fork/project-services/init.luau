@@ -4,6 +4,7 @@ local Model = require("./model")(zeron)
 local Running = require("./running")(zeron, Model)
 local View, Setup = require("./view")(zeron, Model, Running)
 local PanelHome = require("@ds/panel_home")
+local Log = require("./log")(zeron, Model)
 
 zeron.page {id="running-services",title="Running services",icon="widget",build=function(): Node
     return ui.scroll {w_full=true,h_full=true,
@@ -87,11 +88,21 @@ zeron.place {at="slot:linux-workbench.project-settings",after=function(): Node
 end}
 
 zeron.tab("services", function(tab: any): Node
-    return View { session = tab.data and tab.data.session, project = tab.data and tab.data.project }
+    return View { session = tab.data and tab.data.session, project = tab.data and tab.data.project, panel = zeron.context("panel") }
 end)
 
+zeron.tab(Log.KIND, function(tab: any): Node
+    local data = tab.data or {}
+    return Log.Log { service = data.service, session = data.session, project = data.project }
+end)
+-- (The shell dock has it while one of its tabs is a log.)
+zeron.place { at = "slot:linux-workbench.dock", after = function(): Node
+    local session = zeron.context("session")
+    return if session then Log.Watch { session = session.id } else ui.div {}
+end }
+
 local function open(panel: any, session: string?, project: string?)
-    panel.open_tab { kind = "services", title = "Services", icon = "terminal",
+    panel.open_tab { kind = "services", title = "Services", icon = "widget",
         data = {session = session, project = project} }
 end
 
@@ -99,6 +110,6 @@ zeron.place { at = "hook:panel.empty", after = function(): Node
     local session = zeron.context("session")
     local panel = zeron.context("panel")
     if not panel or not session or not session.project then return ui.div {} end
-    return PanelHome.Choice { id = "services-open", icon = "terminal", label = "Services", key = "S", kind = "services",
+    return PanelHome.Choice { id = "services-open", icon = "widget", label = "Services", key = "S", kind = "services",
         on_click = function() open(panel, session.id, session.project) end }
 end }

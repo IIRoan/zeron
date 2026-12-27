@@ -867,6 +867,72 @@ fn review_home_says_when_github_fails_and_when_there_is_nothing_to_ask() {
 }
 
 #[test]
+fn review_home_counts_checks_and_folds_what_is_done_last() {
+    let mut app = review_app(&format!(r#"{REVIEW_HOME}
+local function ci(state, ok, bad, running)
+    return {{ state = state, contexts = {{ totalCount = ok + bad + running, checkRunCountsByState = {{
+        {{ state = "SUCCESS", count = ok - 1 }}, {{ state = "SKIPPED", count = 1 }}, {{ state = "FAILURE", count = bad }}, {{ state = "IN_PROGRESS", count = running }},
+    }} }} }}
+end
+world.authored = {{
+    world.found("acme/r1", 1, "Two fail", {{ ci = ci("FAILURE", 12, 2, 0) }}),
+    world.found("acme/r2", 2, "Still going", {{ ci = ci("PENDING", 6, 0, 3) }}),
+    world.found("acme/r2", 4, "All good", {{ ci = ci("SUCCESS", 14, 0, 0) }}),
+}}
+world.sessions.s1 = {{ title = "Shipped chat", branch = "done", cwd = "/work/r1", updated = 5 }}
+world.branches.done = world.found("acme/r1", 9, "Shipped", {{ state = "MERGED" }})
+"#), 1100.);
+    assert!(app.wait_until(|a| shows(a, "Two fail") && shows(a, "Closed and merged (1)")), "{}", app.tree());
+    let tree = app.tree();
+    for (row, said) in [("Two fail", "2 failing"), ("Still going", "6/9"), ("All good", "14/14")] {
+        let from = tree.find(&format!("text \"{row}\"")).unwrap_or_else(|| panic!("no {row}: {tree}"));
+        let of_row = tree[from..].split("button \"acme/").next().unwrap();
+        assert!(of_row.contains(&format!("text \"{said}\"")), "{row} doesn't say {said}: {of_row}");
+    }
+    // One header, its name once; what is done after everything still open.
+    assert_eq!(tree.matches("text \"Pull requests\"").count(), 1, "{tree}");
+    assert!(tree.find("Closed and merged (1)") > tree.find("Waiting for review"), "{tree}");
+    // The page has the keys as it opens: `/` goes to the field.
+    app.keys("/");
+    app.frames(10);
+    assert!(app.tree().lines().any(|l| l.contains("textbox") && l.contains("focused")), "{}", app.tree());
+}
+
+#[test]
+fn pr_review_lists_the_threads_under_the_files_and_shows_one_pressed() {
+    let mut app = review_app(r#"
+world.view = "tab"
+local lines = {}
+for i = 1, 80 do lines[i] = `queue {i}` end
+world.pr.files = { world.file("src/sync/queue.ts", 80), world.file("src/sync/socket.ts", 1) }
+world.diff = world.patch({ { path = "src/sync/queue.ts", lines = lines }, { path = "src/sync/socket.ts", lines = { "socket line" } } })
+local function thread(id, path, line, login, more)
+    local t = { id = id, path = path, line = line, originalLine = line, diffSide = "RIGHT", isResolved = false, isOutdated = false,
+        comments = { nodes = { { id = `c{id}`, author = { login = login }, body = `Said by {login}`, createdAt = world.iso(600) } } } }
+    for k, v in more or {} do t[k] = v end
+    return t
+end
+world.pr.reviewThreads = { nodes = {
+    thread("t2", "src/sync/socket.ts", 2, "maya"),
+    thread("t1", "src/sync/queue.ts", 3, "linus", { isResolved = true }),
+    thread("t3", "src/sync/queue.ts", nil, "grace", { originalLine = 40, isOutdated = true }),
+} }
+"#, 1200.);
+    app.click("role:tab \"Code\"");
+    assert!(app.wait_until(|a| shows(a, "queue 1")), "{}", app.tree());
+    app.frames(30);
+    let list = app.tree();
+    assert!(list.contains("2 of 3 open"), "{list}");
+    // In the files' order, each with where it stands.
+    let at = |words: &str| list.find(words).unwrap_or_else(|| panic!("no {words}: {list}"));
+    assert!(at("queue.ts:3 · linus · resolved") < at("queue.ts:40 · grace · outdated"), "{list}");
+    assert!(at("queue.ts:40 · grace · outdated") < at("socket.ts:2 · maya · open"), "{list}");
+    assert!(!shows(&mut app, "Said by maya"), "{}", app.tree());
+    app.click(".pr-review-thread-row ~\"socket.ts:2\"");
+    assert!(app.wait_until(|a| shows(a, "Said by maya")), "the thread wasn't shown: {}", app.tree());
+}
+
+#[test]
 fn pr_review_keeps_a_bounded_number_of_diffs() {
     let mut app = review_app(r#"
 local zeron = { s = function(k) return k end, db = {} }
@@ -1007,6 +1073,12 @@ elseif "{view}" == "services" then
 		if route == "services" then return View {{ project = "p1" }} end
 		return ui.button {{ id = "open-services", on_click = function() open:set(true) end, ui.text {{ "Open services" }} }}
 	end, {{ w_full = true, h_full = true }})
+elseif "{view}" == "log" then
+	local Log = require("./log")(zeron, Model)
+	local open = ui.state("test.log.open", true)
+	shown = ui.presence(function() return if open:get() then "log" else "" end, function(which)
+		return if which == "log" then Log.Log {{ service = "web", project = "p1" }} else ui.div {{}}
+	end, {{ w_full = true, h_full = true }})
 else
 	shown = require("./view")(zeron, Model) {{ project = "p1" }}
 end
@@ -1055,6 +1127,58 @@ fn rand_suffix() -> u64 {
 
 fn shows(app: &mut TestApp, words: &str) -> bool {
     app.texts().iter().any(|t| t.contains(words))
+}
+
+/// A service's log only watches: its bridge is asked for as one that passes
+/// nothing typed on, and closing it asks nothing of the service.
+#[test]
+fn a_services_log_watches_and_closing_it_leaves_the_service() {
+    let (mut app, calls) = mount("project-services", "log", |method, _| match method {
+        "GetProjectTerminals" => json!({
+            "config": {"services": [{"id":"web", "name":"Frontend", "command":"dev"}]},
+            "runs": [{"serviceId":"web", "status":"running", "terminal":{"id":"t1"}}],
+            "startups": []
+        }),
+        // (No terminal in a test: what it says instead stands in the log.)
+        "ProjectServiceTerminal" => json!({ "refused": "No terminals here" }),
+        _ => panic!("a log asked for {method}"),
+    });
+    assert!(app.wait_until(|a| shows(a, "Frontend · Running") && shows(a, "No terminals here")), "{}", app.tree());
+    assert!(calls.borrow().iter().any(|(m, p)| m == "ProjectServiceTerminal" && p["serviceId"] == "web" && p["watch"] == true), "{:?}", calls.borrow());
+    app.host.set_state("test.log.open", zgx_script::Value::Bool(false)).unwrap();
+    app.frames(60);
+    assert!(app.find("service-log").is_none(), "{}", app.tree());
+    assert!(calls.borrow().iter().all(|(m, _)| m == "GetProjectTerminals" || m == "ProjectServiceTerminal"));
+    assert_eq!(app.error(), None);
+}
+
+/// A log's tab in the shell dock beside its shells: named after its service,
+/// closed without a question, the shells left as they are.
+#[test]
+fn a_services_log_is_a_tab_of_the_dock() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench"), fork("project-services")], world);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Shell terminal\"");
+    app.frames(60);
+    let (name, sessions) = app.host.states().iter().find(|(name, _)| name.ends_with("panel_sessions")).map(|(n, v)| (n.clone(), super::value_json(v))).unwrap();
+    let mut sessions = sessions;
+    let dock = sessions.as_object().unwrap().keys().find(|k| k.starts_with("dock:")).unwrap().clone();
+    let tab = json!({ "id": "tab90", "kind": "plugin", "plugin": "project-services", "plugin_kind": "service-log", "title": "Frontend", "icon": "document",
+        "data": { "key": "service:web", "service": "web" } });
+    sessions[&dock]["tabs"].as_array_mut().unwrap().push(tab);
+    sessions[&dock]["active"] = json!("tab90");
+    app.host.set_state(&name, super::json_value(&sessions)).unwrap();
+    app.frames(60);
+    assert_eq!(app.error(), None);
+    assert!(app.find("#fork-terminal-toolbar >> role:tab \"Frontend\"").is_some(), "{}", app.tree());
+    assert!(app.find("#dock-plugin >> #service-log").is_some(), "{}", app.tree());
+    app.click("#dock-tab-tab90 >> role:button \"Close tab\"");
+    app.frames(60);
+    assert!(app.find("#fork-terminal-toolbar >> role:tab \"Frontend\"").is_none(), "{}", app.tree());
+    assert!(app.find("#fork-terminal-toolbar >> role:tab \"Terminal 1\"").is_some() && app.find("role:dialog").is_none(), "{}", app.tree());
+    assert_eq!(app.error(), None);
 }
 
 #[test]

@@ -134,6 +134,15 @@ local sent, sends = ui.shared("chat.sent", ""), 0
 -- ponytail: one that couldn't be made is given up on after a while; the engine's refusal isn't told apart from a slow one.
 local MAKING_MS = 120000
 M.making = ui.state("chat.making_worktree", {} :: { [string]: string })
+-- Whether chat `c` stands in its project's folder only until then.
+function M.awaits_worktree(c: any, project: any): boolean
+	local from = if c then M.making:get()[c.id] else nil
+	if not from then
+		return false
+	end
+	local cwd = c.cwd or ""
+	return cwd == "" or cwd == from or (project ~= nil and cwd == project.path)
+end
 function M.send(req: Request): any
 	sends += 1
 	sent:set(`{req.session or ""}#{sends}`)

@@ -194,6 +194,11 @@ zgx. Engine-side work needs no port: zgx runs the same engine.
   `panel.open_tab { …, badge = … }` or `zeron.badge(session, kind, badge)`
   (`fork_sdk.luau`), and a launcher row's letter works by being a
   `PanelHome.Choice`.
+  A plugin's page opened is a tab after the chats (`session_tabs.luau`'s
+  own list; `split.luau` still keeps only chats), and says what is open in
+  it with `ui.shared("plugins.page_titles")`, by `plugin/page`. PR Review
+  does, and its page draws its own header, so the Workbench's `page.luau`
+  leaves the page's out there.
 - Project settings moved out of sheets onto a page, as the desktop app had
   them: Linux Workbench overrides `@app/screens/settings/projects` (copied
   from upstream v0.3.7, `ui/screens/settings/projects.luau` at

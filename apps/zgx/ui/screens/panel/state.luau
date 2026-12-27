@@ -33,6 +33,9 @@ export type Badge = { count: number?, dot: string? }
 export type Session = { tabs: { Tab }, active: string?, visited: { string }, at: number? }
 export type Closed = { tab: Tab, at: number }
 
+-- What a plugin last said on its tab (`badge`), by `<strip>\0<plugin>\0<kind>`.
+M.badges = ui.state("panel_badges", {} :: { [string]: Badge })
+
 -- Kept across launches; `sessions` is this run's (it outlives a reload of the interface, terminals attached).
 local kept = ui.persist("panel_tabs", {} :: { [string]: any })
 local before, first_id = store.restored(kept:peek())
