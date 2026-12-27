@@ -17,6 +17,7 @@ local route = require("@app/screens/shell/route")
 local sessions = require("@account/sessions")
 local splits = require("@app/screens/shell/split")
 local view = require("@app/screens/shell/view")
+local checkouts = require("@app/screens/worktrees/data")
 
 local M = {}
 
@@ -418,7 +419,9 @@ local function card(key: string): Node
 			literal = true,
 			px = "$space.3",
 			py = "$space.2",
-			truncate = true,
+			w_full = true,
+			wrap = true,
+			lines = 2,
 			text_size = "$font.size.sm",
 			color = "$text.tertiary",
 		},

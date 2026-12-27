@@ -637,13 +637,46 @@ function M.update(p: Project, path: string)
 		complain(s("couldnt_update", { name = data.folder(path) }), why)
 	end)
 end
+-- Asked first: what is resolved by now goes with the merge.
+local aborting = ui.state("worktrees_aborting", nil :: Target?)
+local abort_open = ui.state("worktrees_abort_open", false)
 function M.abort(p: Project, path: string)
-	data.ask(p, "abort", { path = path }, function()
-		data.refresh(p.id)
-		ds.toast.show { title = s("aborted", { name = data.folder(path) }) }
-	end, function(why: string)
-		complain(s("couldnt_abort"), why)
+	ui.batch(function()
+		aborting:set(target(p, path))
+		abort_open:set(true)
 	end)
+end
+local function abort_dialog(): Node
+	local function name(): string
+		local now = aborting:get()
+		return if now then now.name else ""
+	end
+	return ds.Dialog {
+		open = abort_open,
+		icon = "danger-triangle",
+		tone = "danger",
+		title = function(): string
+			return s("abort_title", { name = name() })
+		end,
+		confirm = {
+			label = t("abort"),
+			on_click = function()
+				local now = aborting:peek()
+				if not now then
+					return
+				end
+				data.ask(now.project, "abort", { path = now.path }, function()
+					data.refresh(now.project.id)
+					ds.toast.show { title = s("aborted", { name = now.name }) }
+				end, function(why: string)
+					complain(s("couldnt_abort"), why)
+				end)
+			end,
+		},
+		text(function(): string
+			return s("abort_body", { name = name() })
+		end),
+	}
 end
 function M.ask_agent(p: Project, path: string, files: { string }, base: string)
 	local chat = newest_chat(p, path)
@@ -1044,7 +1077,7 @@ function M.menu(p: Project, path: string, chat: string?): { any }
 		local base = if row then row.base else ""
 		item("update_from", "refresh", function()
 			M.update(p, path)
-		end, { args = { base = base }, disabled = row ~= nil and row.behind == 0 })
+		end, { args = { base = base } })
 		item("merge_into", "git-merge", function()
 			M.ask_merge(p, path, chat)
 		end, { args = { base = base } })
@@ -1069,7 +1102,7 @@ end
 
 -- One of each in a window, mounted by the shell.
 function M.Dialogs(): Node
-	return ui.div { archive_dialog(), remove_dialog(), merge_dialog(), pr_dialog(), conflict_dialog() }
+	return ui.div { archive_dialog(), remove_dialog(), merge_dialog(), pr_dialog(), conflict_dialog(), abort_dialog() }
 end
 
 -- By name, for the open chat.

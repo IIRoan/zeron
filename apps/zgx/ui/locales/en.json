@@ -4724,6 +4724,8 @@
     "archived_kept": "Archived, but {name} was kept",
     "adrift": "{n, plural, one {This worktree isn't on a branch. Create one for its # commit first.} other {This worktree isn't on a branch. Create one for its # commits first.}}",
     "delete_adrift": "{n, plural, one {{names} has commits but isn't on a branch, so the worktree is kept} other {{names} have commits but aren't on a branch, so the worktrees are kept}}",
-    "delete_away": "{n, plural, one {Its worktree {names} stays on {device}.} other {Their worktrees {names} stay on {device}.}}"
+    "delete_away": "{n, plural, one {Its worktree {names} stays on {device}.} other {Their worktrees {names} stay on {device}.}}",
+    "abort_title": "Abort the merge in {name}?",
+    "abort_body": "{name} goes back to how it was before the merge. Conflicts already resolved there are lost."
   }
 }

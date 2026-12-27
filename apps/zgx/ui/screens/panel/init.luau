@@ -551,6 +551,14 @@ function M.open_plugin_tab(session: any, tab: { [string]: any })
 		M.open_dock(session)
 		return
 	end
+	-- (Source control's checkout chip: the app's own tab.)
+	if tab.plugin == "zeron-git" and tab.kind == "worktrees" then
+		local chat = if type(session) == "table" then session else (require :: any)("@app/screens/worktrees/data").chat(session)
+		if chat then
+			(require :: any)("@app/screens/worktrees/actions").show(chat)
+		end
+		return
+	end
 	local page = tab.page
 	if type(page) == "table" and page.plugin ~= tab.plugin then
 		return

@@ -122,6 +122,9 @@ test("worktrees: a merge waits for uncommitted work, and a conflict offers the a
 	expect(app:has('~"main hasn\'t changed"')).to_be(true)
 	expect(app:has('~"src/a.ts"')).to_be(true)
 	press(app, 'role:button "Abort the merge"')
+	expect(app:has('~"Conflicts already resolved there are lost."')).to_be(true)
+	expect(calls(app)).never.to_contain("abort:")
+	press(app, 'role:button "Abort the merge"')
 	expect(calls(app)).to_contain("abort:/trees/cobalt-lynx")
 end)
 

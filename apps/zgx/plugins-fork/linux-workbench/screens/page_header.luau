@@ -22,7 +22,6 @@ local worktrees = require("@app/screens/worktrees/data")
 local worktree_actions = require("@app/screens/worktrees/actions")
 local checkouts = require("@app/screens/worktrees/pane")
 local CheckoutCard = require("@app/screens/worktrees/card")
-ui.contribute("zeron-git.checkout", require("./checkout_chip") {})
 
 -- What gives way first as the page narrows: the model, then the project's
 -- name, a long branch and the agent's name; the title last.

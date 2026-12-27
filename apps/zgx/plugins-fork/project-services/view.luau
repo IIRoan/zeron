@@ -12,6 +12,7 @@ local fm = require("./fork_motion")
 local Dialog = require("@ds/dialog")
 local Notice = require("./fork_notice")
 local Banner = require("@ds/banner")
+local Icon = require("@ds/icon")
 
 return function(zeron: any, Model: any, Running: any?)
     Running = Running or require("./running")(zeron,Model)
@@ -115,8 +116,61 @@ return function(zeron: any, Model: any, Running: any?)
             return if code~="" and why~="" then `{code} · {why}` elseif why~="" then why elseif code~="" then code else m.service_label(service.id)
         end
         -- A draft in the chat's message box: read, changed and sent by the person.
+        local asking=ui.use_state("")
         local function ask(service: any)
-            zeron.compose(`The service “{service.name}” failed in {checkout_name()}: {reason(service)}\n\nIt runs \`{service.command}\`. Find out why and fix it.`,{session=p.context.session})
+            if asking:peek()~="" then return end
+            asking:set(service.id)
+            local said=`The service “{service.name}” failed in {checkout_name()}: {reason(service)}\n\nIt runs \`{service.command}\`. Find out why and fix it.`
+            local function draft(log: string)
+                asking:set("")
+                zeron.compose(if log=="" then said else `{said}\n\nThe end of its output:\n\n\`\`\`\`\n{log}\n\`\`\`\``,{session=p.context.session})
+            end
+            local function without() draft("") end
+            -- Its terminal's bridge prints what the engine kept of it, and
+            -- leaves once its own input ends: a second is time for all of it.
+            m.call("ProjectServiceTerminal",{serviceId=service.id}):after(function(value: any)
+                zeron.run("sh",{"-c",`sleep 1 | {value.command} | tail -n 200`},{timeout=10}):after(function(result: any)
+                    draft(Model.last_lines(result.stdout or "",40))
+                end,without)
+            end,without)
+        end
+        -- App services running in other checkouts: only where each keeps a
+        -- group of its own. Read as this shows and as its own services change.
+        local others=ui.use_state({} :: {any})
+        local others_open=ui.use_state(false)
+        local function read_others()
+            zeron.workbench("ListActiveProjectServices",p.context,{}):after(function(rows: any)
+                local list={}
+                for _,row in rows or {} do
+                    if not row.shared and row.checkoutPath~=p.context.scope.cwd then table.insert(list,row) end
+                end
+                table.sort(list,function(a: any,b: any): boolean
+                    if a.checkoutPath~=b.checkoutPath then return a.checkoutPath<b.checkoutPath end
+                    return a.name<b.name
+                end)
+                others:set(list)
+            end,function() end)
+        end
+        local statuses=ui.computed(function(): string
+            local out={};local snapshot=m.snapshot:get()
+            for _,run in (snapshot and snapshot.runs) or {} do table.insert(out,`{run.serviceId}={run.status}`) end
+            return table.concat(out," ")
+        end)
+        ui.effect(function() statuses:get();ui.after(0,read_others) end)
+        local function other_name(path: string): string
+            return if path==p.context.root then "Main checkout" else string.match(path,"([^/]+)/*$") or path
+        end
+        local function other_row(row: any): Node
+            local id=row.run.terminal and row.run.terminal.id
+            return ui.row {class="other-service",w_full=true,h="$zeron.size.row",px="$space.2",gap="$space.2",items="center",
+                StatusGlyph {kind=if Model.known_up(row.run) then "running" else "working"},
+                ui.text {row.name,literal=true,shrink=0,max_w=200,truncate=true,color="$text.primary",text_size="$font.size.md"},
+                FadeText {other_name(row.checkoutPath),literal=true,grow=1,text_size="$font.size.sm",color="$text.tertiary",tooltip=row.checkoutPath},
+                Button {"Stop",label=`Stop {row.name} in {other_name(row.checkoutPath)}`,tone="ghost",size="sm",disabled=id==nil,on_click=function()
+                    zeron.workbench("StopActiveProjectService",p.context,{terminalId=id}):after(read_others,function(e: any)
+                        m.began,m.quiet=os.time(),nil;m.error:set(Model.message(e));read_others()
+                    end)
+                end}}
         end
         local function service_row(service: any): Node
             local id=service.id
@@ -133,7 +187,7 @@ return function(zeron: any, Model: any, Running: any?)
                 -- (Why it failed, always in sight, with what helps.)
                 ui.show(function() return reason(service)~="" end,ui.row {class="service-reason",w_full=true,h="$zeron.size.row",pl=ui.raw(32,"under the service's name"),pr="$space.1",gap="$space.2",items="center",
                     FadeText {function() return reason(service) end,literal=true,grow=1,font="$font.mono",text_size="$font.size.sm",color="$danger"},
-                    if p.context.session then Button {"Ask the agent",tone="ghost",size="sm",on_click=function() ask(service) end} else nil,
+                    if p.context.session then Button {"Ask the agent",tone="ghost",size="sm",busy=function() return asking:get()==id end,on_click=function() ask(service) end} else nil,
                     Button {"Restart",label=`Restart {service.name}`,tone="secondary",size="sm",disabled=function() return m.busy(id) end,on_click=function() m.control("restart",id) end}}),
             }
         end
@@ -155,6 +209,7 @@ return function(zeron: any, Model: any, Running: any?)
                 local failed=0
                 for _,service in visible:get() do if reason(service)~="" then failed+=1 end end
                 local lines=#visible:get()+failed+(if #apps:get()>0 then 1 else 0)+(if #shared:get()>0 then 1 else 0)
+                    +(if #others:get()>0 then 1+(if others_open:get() then #others:get() else 0) else 0)
                 return math.min(math.max(lines,1)*28+8,math.max(120,(box.height or 600)*0.5))
             end
             return ui.scroll {id="services-list",w_full=true,shrink=0,h=height,on_key=step,border_sides={0,0,1,0},border_color="$border",
@@ -164,6 +219,14 @@ return function(zeron: any, Model: any, Running: any?)
                     fm.each(apps,function(service: any): string return service.id end,service_row),
                     ui.show(function() return #shared:get()>0 end,heading(function() return "Shared by every checkout" end,"runs in the main checkout")),
                     fm.each(shared,function(service: any): string return service.id end,service_row),
+                    ui.show(function() return #others:get()>0 end,ui.button {id="services-others",w_full=true,h="$zeron.size.row",px="$space.2",gap="$space.2",items="center",justify="start",
+                        rounded="$radius.md",border=0,bg="#00000000",hover={bg="$hover"},label="Other checkouts",expanded=function() return others_open:get() end,
+                        on_click=function() others_open:toggle();if others_open:peek() then read_others() end end,
+                        ui.text {"Other checkouts",shrink=0,text_size="$font.size.sm",weight="$font.weight.medium",color="$text.secondary"},
+                        ui.text {function() return `{#others:get()} running` end,literal=true,grow=1,min_w=0,text_size="$font.size.sm",color="$text.tertiary"},
+                        ui.presence(function() return if others_open:get() then "alt-arrow-up" else "alt-arrow-down" end,function(name: string): Node
+                            return ui.div {color="$text.tertiary",Icon {name=name :: any,size=12}} end)}),
+                    ui.show(function() return others_open:get() end,ui.each(others,other_row,{key=function(row: any): string return `{row.checkoutPath}:{row.run.serviceId}` end})),
                     fm.show(function() return #visible:get()==0 end,ui.text {"No matching services",px="$space.2",py="$space.1",wrap=true,color="$text.tertiary",text_size="$font.size.md"})}}
         end
         local function output(): Node
@@ -266,7 +329,7 @@ return function(zeron: any, Model: any, Running: any?)
                         Model.landing:set(if p.context.scope.cwd~=p.context.root then p.context.scope.cwd else "")
                         zeron.open {settings=`project:{p.context.project}`}
                     end},
-                    {label="Refresh",icon="refresh",on_select=function() m.refresh(true) end},
+                    {label="Refresh",icon="refresh",on_select=function() m.refresh(true);read_others() end},
                 } end,
                     IconButton {icon="more-horizontal",label="Service actions",size="sm",on_click=function() actions_open:set(not actions_open:peek()) end},
                 },
