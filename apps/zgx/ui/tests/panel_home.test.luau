@@ -96,7 +96,7 @@ test("the panel beside Settings handles launcher keys and panel commands", funct
 	expect(kinds(app, "a1")).to_be("browser")
 	app:command("shell.toggle_files_tab")
 	app:frames(20)
-	expect(kinds(app, "a1")).to_be("browser,files")
+	expect(kinds(app, "a1")).to_be("files,browser")
 	expect(app:has("#files-pane")).to_be(true)
 	app:command("fixture.show_files")
 	expect(app:state("fixture_show_files_handled")).to_be(true)
@@ -196,23 +196,23 @@ test("each row opens what it says: browser, file viewer, terminal, side chat, fo
 	back_home(app)
 	app:click("#panel-open-files")
 	expect(eventually(app, function(): boolean
-		return home_kinds(app) == "browser,files"
+		return home_kinds(app) == "files,browser"
 	end)).to_be(true)
 	back_home(app)
 	app:click("#panel-open-terminal")
 	expect(eventually(app, function(): boolean
-		return home_kinds(app) == "browser,files,terminal"
+		return home_kinds(app) == "files,browser,terminal"
 	end)).to_be(true)
 	back_home(app)
 	app:click("#panel-open-side-chat")
 	expect(eventually(app, function(): boolean
-		return home_kinds(app) == "browser,files,terminal,side_chat" and app:has(".side-chat-tab")
+		return home_kinds(app) == "files,browser,terminal,side_chat" and app:has(".side-chat-tab")
 	end)).to_be(true)
 	expect(calls(app)).never.to_contain("create:")
 	back_home(app)
 	app:click("#panel-open-fork")
 	expect(eventually(app, function(): boolean
-		return home_kinds(app) == "browser,files,terminal,side_chat,side_chat" and calls(app):find("fork:chat-1:", 1, true) ~= nil
+		return home_kinds(app) == "files,browser,terminal,side_chat,side_chat" and calls(app):find("fork:chat-1:", 1, true) ~= nil
 	end)).to_be(true)
 end)
 

@@ -137,7 +137,7 @@ test("a terminal tab survives a switch to another tab and back", function()
 	open_files(app)
 	app:click('#panel-strip >> role:tab "Terminal 1"')
 	expect(eventually(app, function(): boolean
-		return tab_titles(app) == "Terminal 1,Files" and not app:has("#panel-empty")
+		return tab_titles(app) == "Files,Terminal 1" and not app:has("#panel-empty")
 	end)).to_be(true)
 end)
 

@@ -22,9 +22,9 @@ for _, side in { false, true } do
 		local app = open()
 		local before = snapshot(app)
 		local destination = if side then '.side-chat-tab >> role:textbox' else '#chat-composer >> role:textbox'
-		app:drag('#panel-strip >> role:tab "notes.md"', destination)
+		app:drag('#panel-strip >> role:tab "notes.md" >> "notes.md"', destination)
 		app:frames(20)
-		app:drag('#panel-strip >> role:tab "Look into the flake"', destination)
+		app:drag('#panel-strip >> role:tab "Look into the flake" >> "Look into the flake"', destination)
 		app:frames(20)
 		local after = snapshot(app)
 		local cargo = if side then after.side else after.main
@@ -41,8 +41,8 @@ for _, side in { false, true } do
 		for i, tab in before.tabs.tabs do
 			expect(after.tabs.tabs[i].id).to_be(tab.id)
 		end
-		app:drag('#panel-strip >> role:tab "notes.md"', destination)
-		app:drag('#panel-strip >> role:tab "Look into the flake"', destination)
+		app:drag('#panel-strip >> role:tab "notes.md" >> "notes.md"', destination)
+		app:drag('#panel-strip >> role:tab "Look into the flake" >> "Look into the flake"', destination)
 		after = snapshot(app)
 		expect(#(if side then after.side else after.main)).to_be(2)
 		expect(app:error()).to_be_nil()
@@ -53,7 +53,7 @@ test("panel context: an unsent side-chat tab carries no chat reference", functio
 	local app = open()
 	app:command("context.unsent")
 	app:frames(30)
-	app:drag('#panel-strip >> role:tab "New side chat"', '#chat-composer >> role:textbox')
+	app:drag('#panel-strip >> role:tab "New side chat" >> "New side chat"', '#chat-composer >> role:textbox')
 	expect(#snapshot(app).main).to_be(0)
 	expect(app:error()).to_be_nil()
 end)
@@ -64,7 +64,7 @@ test("panel context: a file tab carries its current file after another is picked
 	app:frames(30)
 	app:command("context.pick")
 	expect(app:wait('#panel-strip >> role:tab "long.txt"', { timeout_ms = 15000 })).to_be(true)
-	app:drag('#panel-strip >> role:tab "long.txt"', '#chat-composer >> role:textbox')
+	app:drag('#panel-strip >> role:tab "long.txt" >> "long.txt"', '#chat-composer >> role:textbox')
 	local cargo = snapshot(app).main
 	expect(#cargo).to_be(1)
 	expect(cargo[1].rel).to_be("long.txt")
