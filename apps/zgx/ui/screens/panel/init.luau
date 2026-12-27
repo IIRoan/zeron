@@ -522,7 +522,7 @@ function M.open_url(session: any, url: string?, project: any?, page: any?): bool
 end
 
 -- What a plugin last said on its tab (`badge`), by the panel and the kind of tab.
-local badges = ui.state("panel_badges", {} :: { [string]: state.Badge })
+local badges = state.badges
 local function badge_now(tab: Tab, k: string?): state.Badge?
 	return if k and tab.kind == "plugin" then badges:get()[`{k}\0{tab.plugin}\0{tab.plugin_kind}`] else nil
 end
@@ -565,6 +565,11 @@ function M.open_plugin_tab(session: any, tab: { [string]: any })
 		if chat then
 			(require :: any)("@app/screens/worktrees/actions").show(chat)
 		end
+		return
+	end
+	-- (A service's log stands with the shells, where there's a dock.)
+	if tab.plugin == "project-services" and tab.kind == "service-log" and M.plugin_in_dock then
+		M.plugin_in_dock(tab)
 		return
 	end
 	local page = tab.page
@@ -1246,23 +1251,7 @@ M.Panel = ui.component(function(props: Props): Node
 			if plugin == "zeron" and tab.plugin_kind == "worktrees" then
 				return require("@app/screens/worktrees/pane").Tab(tab)
 			end
-			return ui.column {
-				grow = 1,
-				w_full = true,
-				provide = { tab = { kind = tab.plugin_kind, title = tab.title, data = tab.data } },
-				ui.column {
-					class = `plugin-tab plugin-{plugin}`,
-					grow = 1,
-					w_full = true,
-					ds.EmptyState {
-						icon = "widget",
-						size = "sm",
-						fill = true,
-						title = (tab.title or ui.t("panel.tab.plugin")) :: any,
-						body = ui.t("panel.plugin_off") :: any,
-					},
-				},
-			}
+			return require("@app/screens/panel/plugin_body")(tab)
 		end
 		if tab.kind == "browser" then
 			if Browser then

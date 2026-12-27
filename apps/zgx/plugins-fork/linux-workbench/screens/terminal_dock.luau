@@ -10,6 +10,7 @@ local Terminal = require("@app/screens/panel/terminal")
 local TabDialogs = require("@app/screens/panel/tab_dialogs")
 local TabMenu = require("@app/screens/panel/tab_menu")
 local TermTab = require("@app/screens/panel/terminal_tab")
+local SessionRow = require("@ds/session_row")
 local worktrees = require("@app/screens/worktrees/data")
 local fork_layout = require("./fork_layout")
 local fm = require("../ui/fork_motion")
@@ -95,7 +96,8 @@ return ui.component(function(_: any): Node
 		end,
 		focus = function()
 			local id = active()
-			if id then
+			local tab = if id then find(id) else nil
+			if id and tab and tab.kind ~= "plugin" then
 				state.want_keys(key(), id)
 				return
 			end
@@ -124,6 +126,39 @@ return ui.component(function(_: any): Node
 		end,
 	}))
 
+	-- A service's log: how the service goes, a failure until it's been looked at.
+	local seen = ui.use_state({} :: { [string]: boolean })
+	local function dot(tab: any): string?
+		local chat = state.key(route.session:get(), nil)
+		local badge = if chat and tab.kind == "plugin" then state.badges:get()[`{chat}\0{tab.plugin}\0{tab.plugin_kind}:{(tab.data or {}).service or ""}`] else nil
+		return if badge then badge.dot else nil
+	end
+	ui.effect(function()
+		local front = if fork_layout.terminal:get() then active() else nil
+		for _, t in tabs() do
+			local failed = t.kind == "plugin" and dot(t) == "failed"
+			local was = seen:peek()[t.id] == true
+			if failed and t.id == front and not was then
+				seen:set_key(t.id, true)
+			elseif not failed and was then
+				seen:set_key(t.id, nil)
+			end
+		end
+	end)
+	local function log_lead(tab: any): Node
+		return ui.presence(function(): string
+			local now = dot(tab)
+			return if now == "failed" and seen:get()[tab.id] then "" else now or ""
+		end, function(kind: string): Node
+			if kind == "failed" then
+				return SessionRow.state("failed")
+			elseif kind == "running" then
+				return TabStrip.Dot("running")
+			end
+			return ds.Icon { name = tab.icon or "document", size = 16 }
+		end)
+	end
+
 	local strip = TabStrip.Bar {
 		key = "dock_tab",
 		name = "dock-strip",
@@ -138,7 +173,7 @@ return ui.component(function(_: any): Node
 		end,
 		lead = function(id: string): Node
 			local tab = find(id)
-			return if tab then TermTab.lead(tab) else ui.div {}
+			return if tab and tab.kind == "plugin" then log_lead(tab) elseif tab then TermTab.lead(tab) else ui.div {}
 		end,
 		status = function(id: string): string?
 			local kind = TermTab.kind(id)
@@ -154,7 +189,7 @@ return ui.component(function(_: any): Node
 			if not tab then
 				return {}
 			end
-			local out: { any } = {
+			local shell: { any } = {
 				{ label = locale.s("panel.tab.rename"), icon = "pen", on_select = function()
 					dialogs.rename(TermTab.title(tab), function(title: string)
 						state.rename(k, id, title)
@@ -184,6 +219,8 @@ return ui.component(function(_: any): Node
 				end },
 				{ separator = true },
 			}
+			-- (A log has no shell to start again, nor a place in the panel: Services has its output there.)
+			local out = if tab.kind == "plugin" then { shell[1], shell[#shell] } else shell
 			local more = TabMenu.entries {
 				close = function()
 					close(id)
@@ -283,6 +320,20 @@ return ui.component(function(_: any): Node
 				}
 			end),
 			ds.IconButton { icon = "alt-arrow-down", label = ui.t("panel.dock.hide"), size = "sm", tone = "quiet", on_click = hide },
+			ui.presence(function(): string
+				local chat = route.session:get()
+				if not chat or not fork_layout.terminal:get() then
+					return ""
+				end
+				for _, t in tabs() do
+					if t.kind == "plugin" then
+						return chat.id
+					end
+				end
+				return ""
+			end, function(id: string): Node
+				return if id == "" then ui.div {} else ui.div { provide = { session = id }, ui.slot("linux-workbench.dock", {}) }
+			end),
 			TermTab.Watch {
 				tabs = function(): { any }
 					return if fork_layout.terminal:get() then tabs() else {}
@@ -301,6 +352,15 @@ return ui.component(function(_: any): Node
 				return ds.EmptyState { title = ui.t("panel.dock.waiting") :: any, body = ui.t("panel.dock.waiting_hint") :: any, size = "sm", fill = true }
 			elseif not k then
 				return ds.EmptyState { title = ui.t("panel.dock.empty") :: any, size = "sm", fill = true, action = { label = ui.t("panel.dock.new") :: any, on_click = add } }
+			end
+			local tab = find(id)
+			if tab and tab.kind == "plugin" then
+				-- (The chat in front reads it: the one it was opened from may be gone, its dock shared.)
+				local chat = route.session:peek()
+				local now = table.clone(tab)
+				now.data = table.clone(tab.data or {})
+				now.data.session = if chat then chat.id else now.data.session
+				return ui.column { id = "dock-plugin", w_full = true, grow = 1, min_h = 0, require("@app/screens/panel/plugin_body")(now) }
 			end
 			return Terminal.Terminal { key = k, tab = id, session = route.session, project = route.project }
 		end, fm.swap { w_full = true, grow = 1, min_h = 0 }),
