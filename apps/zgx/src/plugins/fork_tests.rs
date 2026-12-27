@@ -861,6 +861,73 @@ fn review_home_says_when_github_fails_and_when_there_is_nothing_to_ask() {
 }
 
 #[test]
+fn review_home_counts_checks_and_folds_what_is_done_last() {
+    let mut app = review_app(&format!(r#"{REVIEW_HOME}
+local function ci(state, ok, bad, running)
+    return {{ state = state, contexts = {{ totalCount = ok + bad + running, checkRunCountsByState = {{
+        {{ state = "SUCCESS", count = ok - 1 }}, {{ state = "SKIPPED", count = 1 }}, {{ state = "FAILURE", count = bad }}, {{ state = "IN_PROGRESS", count = running }},
+    }} }} }}
+end
+world.authored = {{
+    world.found("acme/r1", 1, "Two fail", {{ ci = ci("FAILURE", 12, 2, 0) }}),
+    world.found("acme/r2", 2, "Still going", {{ ci = ci("PENDING", 6, 0, 3) }}),
+    world.found("acme/r2", 4, "All good", {{ ci = ci("SUCCESS", 14, 0, 0) }}),
+}}
+world.sessions.s1 = {{ title = "Shipped chat", branch = "done", cwd = "/work/r1", updated = 5 }}
+world.branches.done = world.found("acme/r1", 9, "Shipped", {{ state = "MERGED" }})
+"#), 1100.);
+    assert!(app.wait_until(|a| shows(a, "Two fail") && shows(a, "Closed and merged (1)")), "{}", app.tree());
+    let tree = app.tree();
+    for (row, said) in [("Two fail", "2 failing"), ("Still going", "6/9"), ("All good", "14/14")] {
+        let from = tree.find(&format!("text \"{row}\"")).unwrap_or_else(|| panic!("no {row}: {tree}"));
+        let of_row = tree[from..].split("button \"acme/").next().unwrap();
+        assert!(of_row.contains(&format!("text \"{said}\"")), "{row} doesn't say {said}: {of_row}");
+    }
+    // One header, its name once; what is done after everything still open.
+    assert_eq!(tree.matches("text \"Pull requests\"").count(), 1, "{tree}");
+    assert!(tree.find("Closed and merged (1)") > tree.find("Waiting for review"), "{tree}");
+    // `/` goes to the field, and in it is a letter like any other.
+    app.click("#pr-review-bar");
+    app.keys("/");
+    app.frames(10);
+    assert!(app.tree().lines().any(|l| l.contains("textbox") && l.contains("focused")), "{}", app.tree());
+}
+
+#[test]
+fn pr_review_lists_the_threads_under_the_files_and_shows_one_pressed() {
+    let mut app = review_app(r#"
+world.view = "tab"
+local lines = {}
+for i = 1, 80 do lines[i] = `queue {i}` end
+world.pr.files = { world.file("src/sync/queue.ts", 80), world.file("src/sync/socket.ts", 1) }
+world.diff = world.patch({ { path = "src/sync/queue.ts", lines = lines }, { path = "src/sync/socket.ts", lines = { "socket line" } } })
+local function thread(id, path, line, login, more)
+    local t = { id = id, path = path, line = line, originalLine = line, diffSide = "RIGHT", isResolved = false, isOutdated = false,
+        comments = { nodes = { { id = `c{id}`, author = { login = login }, body = `Said by {login}`, createdAt = world.iso(600) } } } }
+    for k, v in more or {} do t[k] = v end
+    return t
+end
+world.pr.reviewThreads = { nodes = {
+    thread("t2", "src/sync/socket.ts", 2, "maya"),
+    thread("t1", "src/sync/queue.ts", 3, "linus", { isResolved = true }),
+    thread("t3", "src/sync/queue.ts", nil, "grace", { originalLine = 40, isOutdated = true }),
+} }
+"#, 1200.);
+    app.click("role:tab \"Code\"");
+    assert!(app.wait_until(|a| shows(a, "queue 1")), "{}", app.tree());
+    app.frames(30);
+    let list = app.tree();
+    assert!(list.contains("2 of 3 open"), "{list}");
+    // In the files' order, each with where it stands.
+    let at = |words: &str| list.find(words).unwrap_or_else(|| panic!("no {words}: {list}"));
+    assert!(at("queue.ts:3 · linus · resolved") < at("queue.ts:40 · grace · outdated"), "{list}");
+    assert!(at("queue.ts:40 · grace · outdated") < at("socket.ts:2 · maya · open"), "{list}");
+    assert!(!shows(&mut app, "Said by maya"), "{}", app.tree());
+    app.click(".pr-review-thread-row ~\"socket.ts:2\"");
+    assert!(app.wait_until(|a| shows(a, "Said by maya")), "the thread wasn't shown: {}", app.tree());
+}
+
+#[test]
 fn pr_review_keeps_a_bounded_number_of_diffs() {
     let mut app = review_app(r#"
 local zeron = { s = function(k) return k end, db = {} }

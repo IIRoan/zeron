@@ -96,6 +96,25 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		recent:set(list)
 	end
 
+	-- The page's tab in the title bar says what's open in it (session_tabs
+	-- reads it): the pull request, by number and title, else its home.
+	local tab_titles = ui.shared("plugins.page_titles", {} :: { [string]: string })
+	local function tab_title(): string
+		local url = (current:get() or {}).url
+		if type(url) ~= "string" or not auth.who() then
+			return zeron.s("page.pulls")
+		end
+		for _, r in recent:get() or {} do
+			if r.url == url and (r.title or "") ~= "" then
+				return `#{r.number} {r.title}`
+			end
+		end
+		return `#{string.match(url, "/pull/(%d+)") or ""}`
+	end
+	ui.effect(function()
+		tab_titles:set_key("pr-review/review", tab_title())
+	end)
+
 	-- A pull request full screen, from wherever.
 	function M.open(url: string, chat: string?)
 		current:set({ url = url, chat = chat })
@@ -1379,11 +1398,43 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		end
 		return if pr.reviewDecision == "approved" then "done" else "idle"
 	end
-	local CHECKS: { [string]: { key: string, ink: string } } = {
-		failed = { key = "home.checks.failed", ink = "$danger" },
-		pending = { key = "home.checks.pending", ink = "$accent" },
-		passed = { key = "home.checks.passed", ink = "$text.secondary" },
+	-- Its checks: a mark, and how many passed or failed (in a word where
+	-- GitHub's counts aren't here).
+	local CHECKS: { [string]: { key: string, ink: string, mark: () -> Node } } = {
+		failed = { key = "home.checks.failed", ink = "$danger", mark = function(): Node
+			return Icon { name = "close-thin", size = 14 }
+		end },
+		pending = { key = "home.checks.pending", ink = "$text.secondary", mark = function(): Node
+			return ui.div { w = "$zeron.size.dot", h = "$zeron.size.dot", rounded = "$radius.full", bg = "$zeron.status.working" }
+		end },
+		passed = { key = "home.checks.passed", ink = "$text.secondary", mark = function(): Node
+			return ui.div { color = "$success", Icon { name = "check", size = 14 } }
+		end },
 	}
+	local function checks_line(ci: any): Node
+		local as = CHECKS[(ci and ci.state) or ""]
+		if not as then
+			return ui.div { w = 84, shrink = 0 }
+		end
+		local word = zeron.s(as.key)
+		local said = word
+		if ci.state == "failed" and (ci.failed or 0) > 0 then
+			said = zeron.s("home.checks.n_failed", { n = ci.failed })
+		elseif ci.state ~= "failed" and (ci.total or 0) > 0 then
+			said = `{ci.passed}/{ci.total}`
+		end
+		return ui.row {
+			class = "pr-review-checks",
+			w = 84,
+			shrink = 0,
+			gap = "$space.1",
+			items = "center",
+			color = as.ink,
+			tooltip = if said ~= word and ci.total then zeron.s("home.checks.tip", { state = word, passed = ci.passed, total = ci.total }) else nil,
+			ui.row { w = 14, shrink = 0, justify = "center", as.mark() },
+			ui.text { said, literal = true, truncate = true, min_w = 0, tabular = true, text_size = "$font.size.sm" },
+		}
+	end
 	local function standing(pr: any, asked: boolean?): (string, string)
 		local state = state_of(pr)
 		if state ~= "open" then
@@ -1403,7 +1454,6 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		local live = state == "open" or state == "draft"
 		local repo = repo_of(pr.url) or pr.repository or ""
 		local login = pr.author and pr.author.login
-		local checks = if live and pr.ci then CHECKS[pr.ci.state or ""] else nil
 		local stands, ink = standing(pr, opts.asked)
 		local chat = opts.chat
 		return ui.row {
@@ -1459,7 +1509,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					ui.text { chat.title, literal = true, truncate = true, min_w = 0, text_size = "$font.size.sm" },
 				}
 				else nil,
-			ui.text { if checks then zeron.s(checks.key) else "", literal = true, w = 64, shrink = 0, truncate = true, text_size = "$font.size.sm", color = if checks then checks.ink else nil },
+			checks_line(if live then pr.ci else nil),
 			ui.text { stands, literal = true, w = 124, shrink = 0, truncate = true, text_size = "$font.size.sm", color = ink },
 			if login then ui.div { shrink = 0, tooltip = login, Avatar { seed = login, src = pr.author.avatarUrl, size = 16, label = login } } else ui.div { w = 16, shrink = 0 },
 			ui.text { ago(pr.updatedAt) or "", literal = true, w = 36, shrink = 0, align = "right", tabular = true, text_size = "$font.size.sm", color = "$text.tertiary" },
@@ -1469,7 +1519,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 	-- What a pull request's row shows, in a word: its key, so a row is built
 	-- again when what it says changes, and only that one.
 	local function row_key(pr: any): string
-		return `{pr.url}:{state_of(pr)}:{pr.title or ""}:{pr.updatedAt or ""}:{pr.reviewDecision or ""}:{pr.ci and pr.ci.state or ""}`
+		return `{pr.url}:{state_of(pr)}:{pr.title or ""}:{pr.updatedAt or ""}:{pr.reviewDecision or ""}:{pr.ci and `{pr.ci.state}/{pr.ci.passed}/{pr.ci.failed}/{pr.ci.total}` or ""}`
 	end
 
 	-- A section of the home: its name and how many, over a card of rows.
@@ -2041,15 +2091,53 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			w_full = true,
 			gap = "$space.4",
 			ui.show(function(): boolean
-				return #chats_open:get() > 0 or #chats_done:get() > 0
+				return #chats_open:get() > 0
 			end, block(zeron.s("home.chats"), function(): number
 				return #chats_open:get()
+			end, card(ui.each(chats_open, chat_group, { key = chat_key, w_full = true })))),
+			ui.column((function(): { any }
+				local out: { any } = { w_full = true, gap = "$space.4" }
+				for _, cat in { "review", "failing", "changes", "ready", "waiting", "drafts" } do
+					local function list() return groups:get()[cat] end
+					table.insert(out, ui.show(function(): boolean
+						return #list() > 0
+					end, block(zeron.s(`home.inbox.{cat}`), function(): number
+						return #list()
+					end, rows_of(list, if cat == "review" then { asked = true } else nil))))
+				end
+				return out
+			end)()),
+			ui.show(function(): boolean
+				return loading:get()
+			end, ui.column {
+				w_full = true,
+				role = "status",
+				label = zeron.s("home.loading"),
+				card(ui.column {
+					w_full = true,
+					skeleton.Row { lead = 16, title = 260, trail = 48 },
+					skeleton.Row { lead = 16, title = 200, trail = 48 },
+					skeleton.Row { lead = 16, title = 240, trail = 48 },
+				}),
+			}),
+			ui.show(unread, EmptyState {
+				icon = "pull-request",
+				title = zeron.s("home.unread"),
+				body = function(): string
+					return refresh_failed:get() or ""
+				end,
+				size = "sm",
+				action = { label = zeron.s("viewer.try_again"), on_click = refresh },
+			}),
+			ui.show(function(): boolean
+				return #groups:get().recent > 0
+			end, block(zeron.s("home.recent"), nil, rows_of(function() return groups:get().recent end))),
+			-- (Your chats' pull requests that are done, folded, after all the rest.)
+			ui.show(function(): boolean
+				return #chats_done:get() > 0
 			end, ui.column {
 				w_full = true,
 				gap = "$space.1",
-				ui.show(function(): boolean
-					return #chats_open:get() > 0
-				end, card(ui.each(chats_open, chat_group, { key = chat_key, w_full = true })), ui.text { zeron.t("home.no_open_chats"), px = "$space.2", py = "$space.1", text_size = "$font.size.sm", color = "$text.tertiary" }),
 				ui.show(function(): boolean
 					return #chats_done:get() > 0
 				end, ui.row {
@@ -2090,50 +2178,26 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 					},
 				}),
 				ui.show(function(): boolean
-					return show_done:get() == true and #chats_done:get() > 0
+					return show_done:get() == true
 				end, card(ui.each(chats_done, chat_group, { key = chat_key, w_full = true }))),
-			})),
-			ui.column((function(): { any }
-				local out: { any } = { w_full = true, gap = "$space.4" }
-				for _, cat in { "review", "failing", "changes", "ready", "waiting", "drafts" } do
-					local function list() return groups:get()[cat] end
-					table.insert(out, ui.show(function(): boolean
-						return #list() > 0
-					end, block(zeron.s(`home.inbox.{cat}`), function(): number
-						return #list()
-					end, rows_of(list, if cat == "review" then { asked = true } else nil))))
-				end
-				return out
-			end)()),
-			ui.show(function(): boolean
-				return loading:get()
-			end, ui.column {
-				w_full = true,
-				role = "status",
-				label = zeron.s("home.loading"),
-				card(ui.column {
-					w_full = true,
-					skeleton.Row { lead = 16, title = 260, trail = 48 },
-					skeleton.Row { lead = 16, title = 200, trail = 48 },
-					skeleton.Row { lead = 16, title = 240, trail = 48 },
-				}),
 			}),
-			ui.show(unread, EmptyState {
-				icon = "pull-request",
-				title = zeron.s("home.unread"),
-				body = function(): string
-					return refresh_failed:get() or ""
-				end,
-				size = "sm",
-				action = { label = zeron.s("viewer.try_again"), on_click = refresh },
-			}),
-			ui.show(function(): boolean
-				return #groups:get().recent > 0
-			end, block(zeron.s("home.recent"), nil, rows_of(function() return groups:get().recent end))),
 			ui.show(function(): boolean
 				return not loading:get() and refresh_failed:get() == nil and groups:get().empty
 			end, EmptyState { icon = "pull-request", title = zeron.s("home.empty_title"), body = zeron.s("home.empty_body"), size = "sm" }),
 		}
+
+		-- (`/` goes to the field, from anywhere on the page but a field.)
+		local field_box = ui.ref()
+		local function on_key(e: any): boolean?
+			if e.key ~= "/" or e.editing or e.cmd or e.ctrl or e.alt or e.meta then
+				return nil
+			end
+			local el = field_box:peek()
+			if el then
+				el:focus()
+			end
+			return true
+		end
 
 		local open_menu: any = nil
 		local menu_at = ui.ref()
@@ -2148,7 +2212,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			items = "center",
 			border_sides = { 0, 0, 1, 0 },
 			border_color = "$border",
-			ui.text { zeron.t("page.title"), shrink = 0, text_size = "$font.size.lg", weight = "$font.weight.semibold", color = "$text.primary" },
+			ui.text { zeron.t("page.pulls"), shrink = 0, text_size = "$font.size.lg", weight = "$font.weight.semibold", color = "$text.primary" },
 			ui.text {
 				function(): string
 					local me = auth.who()
@@ -2222,7 +2286,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			},
 		}
 
-		return ui.column { w_full = true, h_full = true, min_h = 0, bar, ui.scroll {
+		return ui.column { w_full = true, h_full = true, min_h = 0, focusable = true, focus = { border = 0 }, on_key = on_key, bar, ui.scroll {
 			w_full = true,
 			grow = 1,
 			min_h = 0,
@@ -2236,8 +2300,9 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 				ui.column {
 					w_full = true,
 					gap = "$space.2",
-					SearchField {
+					ui.div { ref = field_box, w_full = true, SearchField {
 						value = field,
+						shortcut = "/",
 						placeholder = zeron.s("home.field_placeholder"),
 						name = zeron.s("home.field"),
 						size = "md",
@@ -2245,7 +2310,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 						on_commit = function()
 							commit()
 						end,
-					},
+					} },
 					link_hint,
 				},
 				ui.show(function(): boolean
@@ -2268,7 +2333,21 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			return if type(now.url) == "string" then `pr:{now.url}:{now.chat or ""}` else "home"
 		end, function(key: string): Node
 			if key == "signed-out" then
-				return ui.column { w_full = true, h_full = true, items = "center", justify = "center", p = "$space.6", auth.Card {} }
+				return ui.column {
+					w_full = true,
+					h_full = true,
+					ui.row {
+						w_full = true,
+						h = "$zeron.size.bar",
+						shrink = 0,
+						px = "$space.4",
+						items = "center",
+						border_sides = { 0, 0, 1, 0 },
+						border_color = "$border",
+						ui.text { zeron.t("page.pulls"), text_size = "$font.size.lg", weight = "$font.weight.semibold", color = "$text.primary" },
+					},
+					ui.column { w_full = true, grow = 1, min_h = 0, items = "center", justify = "center", p = "$space.6", auth.Card {} },
+				}
 			elseif key == "home" then
 				return Home {}
 			end
