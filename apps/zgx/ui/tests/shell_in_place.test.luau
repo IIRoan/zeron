@@ -240,7 +240,7 @@ test("a section's fold goes to the host, and one folded elsewhere folds here", f
 	expect(node(app, SIDE, "button", "Answer the review")).never.to_be_nil()
 end)
 
-test("archived sessions list in settings, and come back", function()
+test("archived chats list in settings, and come back", function()
 	local app = open()
 	app:command("shell.settings")
 	app:frames(10)
@@ -448,7 +448,7 @@ test("a plugin's filter narrows the sidebar in place, says so, and Show all undo
 	expect(`atlas @{node(app, SIDE, "button", "Atlas")}`).to_be(`atlas @{atlas}`)
 	expect(node(app, SIDE, "button", "Write the docs")).to_be_nil()
 	expect(node(app, SIDE, "button", "Borealis")).to_be_nil()
-	expect(app:text("#sidebar-filter")).to_contain("Focus is showing working sessions only")
+	expect(app:text("#sidebar-filter")).to_contain("Focus is showing working chats only")
 	app:click('#sidebar-filter >> role:link "Show all"')
 	app:frames(40)
 	expect(node(app, SIDE, "button", "Write the docs")).never.to_be_nil()
@@ -650,7 +650,7 @@ test("the palette archives the session open, not one whose agent is working", fu
 	app:frames(20)
 	app:type('role:textbox "Search"', "archive")
 	app:frames(20)
-	expect(node(app, "#palette-list", "option", "Archive session")).never.to_be_nil()
+	expect(node(app, "#palette-list", "option", "Archive chat")).never.to_be_nil()
 	app:key("Enter")
 	app:frames(20)
 	expect(app:state("calls")).to_contain("archive:a2")
@@ -661,13 +661,13 @@ test("the palette archives the session open, not one whose agent is working", fu
 	app:frames(20)
 	app:type('role:textbox "Search"', "archive")
 	app:frames(20)
-	expect(node(app, "#palette-list", "option", "Archive session")).to_be_nil()
+	expect(node(app, "#palette-list", "option", "Archive chat")).to_be_nil()
 end)
 
 test("with no sessions at all, the sidebar says so; one arriving takes it away", function()
 	local app = open()
 	local function says(): boolean
-		return app:tree("#sidebar"):find("No sessions yet", 1, true) ~= nil
+		return app:tree("#sidebar"):find("No chats yet", 1, true) ~= nil
 	end
 	app:set_state("screens/shell/sidebar.luau::shell_sidebar_organize", "none")
 	app:frames(20)
@@ -847,7 +847,7 @@ test("the session details toggle is off by default: no button, no card", functio
 	local app = open()
 	app:click(`{SIDE} >> role:button "Fix the build"`)
 	app:frames(20)
-	expect(app:tree("#titlebar"):find("session details", 1, true)).to_be(nil)
+	expect(app:tree("#titlebar"):find("chat details", 1, true)).to_be(nil)
 	expect(app:has("#session-lanes")).to_be(false)
 end)
 
@@ -855,14 +855,14 @@ test("the title bar's session details toggle shows the lanes, says which way it 
 	local app = open()
 	app:set_state("chat_lanes_enabled", true)
 	app:frames(5)
-	expect(app:tree("#titlebar"):find("Show session details", 1, true)).to_be(nil)
+	expect(app:tree("#titlebar"):find("Show chat details", 1, true)).to_be(nil)
 	app:click(`{SIDE} >> role:button "Fix the build"`)
 	app:frames(20)
-	expect(app:tree("#titlebar"):find("Show session details", 1, true) ~= nil).to_be(true)
-	app:click('#titlebar >> role:button "Show session details"')
+	expect(app:tree("#titlebar"):find("Show chat details", 1, true) ~= nil).to_be(true)
+	app:click('#titlebar >> role:button "Show chat details"')
 	app:frames(20)
 	expect(app:state("chat_lanes_shown")).to_be(true)
-	expect(app:tree("#titlebar"):find("Hide session details", 1, true) ~= nil).to_be(true)
+	expect(app:tree("#titlebar"):find("Hide chat details", 1, true) ~= nil).to_be(true)
 	app:command("subagents_3")
 	app:frames(20)
 	local count = false
@@ -1012,7 +1012,7 @@ test("a chat's menu ends with Delete, and asks what it says", function()
 	local app = open()
 	app:hover(`{SIDE} >> role:button "Tidy the tests"`)
 	app:frames(20)
-	app:click(`{SIDE} >> role:button "Session actions"`)
+	app:click(`{SIDE} >> role:button "Chat actions"`)
 	app:frames(20)
 	local last = ""
 	for name in app:tree():gmatch('menuitem "([^"]+)"') do
