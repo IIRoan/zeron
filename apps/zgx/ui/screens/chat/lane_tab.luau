@@ -73,7 +73,22 @@ local function row_of(chat: string?): any
 	return nil
 end
 
+local function chat_title(id: string?): string?
+	for _, c in sessions.now:get().chats do
+		if c.id == id then
+			return c.title
+		end
+	end
+	local row = row_of(id)
+	return if row then row.title else nil
+end
+
 function M.title(tab: any): string
+	local source = lanes.forked:get()[tab.chat or ""]
+	if source then
+		local title = chat_title(source)
+		return if title then locale.s("chat.lane_tab.fork_title", { title = title }) else locale.s("chat.lane_tab.fork")
+	end
 	local row = if tab.kind == "side_chat" then row_of(tab.chat) else nil
 	if row and row.title and row.title ~= "" then
 		return row.title
@@ -84,8 +99,8 @@ function M.title(tab: any): string
 	return locale.s(if tab.kind == "subagent" then "chat.lane_tab.subagent" else "chat.lane_tab.side_chat")
 end
 
-function M.icon(_tab: any): string
-	return "side-chat"
+function M.icon(tab: any): string
+	return if lanes.forked:get()[tab.chat or ""] then "git-branch" else "side-chat"
 end
 
 local function project_of(tab: any, picked: State<string?>): any
@@ -124,11 +139,14 @@ function M.tile(tab: any, given: number?): Node
 	local size = given or 20
 	local picked = ui.state(`chat_lane_project_{tab.chat}`, nil :: string?)
 	return ui.presence(function(): string
+		if lanes.forked:get()[tab.chat or ""] then
+			return "\0fork"
+		end
 		local p = project_of(tab, picked)
 		return if p then p.id else ""
 	end, function(which: string): Node
-		if which == "" then
-			return ds.Tile { size = size, inside = ds.Icon { name = "side-chat", size = 14 } }
+		if which == "" or which == "\0fork" then
+			return ds.Tile { size = size, inside = ds.Icon { name = M.icon(tab) :: any, size = 14 } }
 		end
 		return ds.Tile {
 			size = size,
@@ -783,7 +801,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 				return true
 			end,
 		focus = if split then nil else focus,
-		placeholder = locale.s(if split then "chat.composer.placeholder" else "chat.lane_tab.placeholder"),
+		placeholder = locale.s(if split then "chat.composer.placeholder" elseif lanes.forked:peek()[chat] then "chat.lane_tab.ask_fork" else "chat.lane_tab.placeholder"),
 		running = running,
 		access = access,
 		access_auto = function(): boolean
@@ -948,6 +966,49 @@ end
 
 function M.dock_height(slot: string): State<number>
 	return ui.state(`chat_lane_dock_h_{slot}`, Dock.REST)
+end
+
+-- What this tab is, and whose.
+local function bar(tab: any, model: () -> string?): Node
+	local chat = tab.chat
+	local function is_fork(): boolean
+		return lanes.forked:get()[chat] ~= nil
+	end
+	local function whose(): string
+		local row = row_of(chat)
+		local of = lanes.forked:get()[chat] or lanes.unsent:get()[chat] or (tab.data or {}).parent or (if row then row.parent else nil)
+		local title = chat_title(of)
+		local out = {}
+		if title then
+			table.insert(out, locale.s(if tab.kind == "subagent" then "chat.lane_tab.of" elseif is_fork() then "chat.lane_tab.fork_of" else "chat.lane_tab.beside", { title = title }))
+		end
+		local m = if tab.kind == "subagent" then model() else nil
+		if m then
+			table.insert(out, m)
+		end
+		return table.concat(out, " · ")
+	end
+	local row = ui.row {
+		class = "lane-bar",
+		h = 35,
+		w_full = true,
+		shrink = 0,
+		px = "$space.3",
+		gap = "$space.2",
+		items = "center",
+		text_size = "$font.size.sm",
+		ui.show(is_fork, ds.Icon { name = "git-branch", size = 14, shrink = 0 }, ds.Icon { name = "side-chat", size = 14, shrink = 0 }),
+		ui.text {
+			function(): string
+				return locale.s(if tab.kind == "subagent" then "chat.lane_tab.subagent" elseif is_fork() then "chat.lane_tab.fork" else "chat.lane_tab.side_chat")
+			end,
+			shrink = 0,
+			weight = "$font.weight.medium",
+		},
+		ui.text { whose, grow = 1, min_w = 0, truncate = true, color = "$text.tertiary" },
+		if tab.kind == "subagent" then ds.Badge { locale.t("chat.lane_tab.read_only") :: any } else nil,
+	}
+	return ui.column { w_full = true, shrink = 0, row, ui.div { h = 1, w_full = true, bg = "$border.subtle" } }
 end
 
 M.Tab = ui.component(function(props: { tab: any }): Node
@@ -1226,6 +1287,10 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 			w_full = true,
 			min_h = 0,
 			relative = true,
+			bar(tab, function(): string?
+				local s = view.session:get()
+				return if s and s.id == chat then s.model_label else nil
+			end),
 			ui.column { w_full = true, grow = 1, min_h = 0, relative = true, transcript, find.Bar() },
 			ui.div { h = 1, w_full = true, shrink = 0, bg = "$border.subtle" },
 			ui.row {
@@ -1249,6 +1314,9 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 		grow = 1,
 		w_full = true,
 		min_h = 0,
+		if split then nil else bar(tab, function(): string?
+			return nil
+		end),
 		ui.presence(function(): string
 			return if kind:get() == "fork" then "fork" else "chat"
 		end, function(k: string): Node
