@@ -61,6 +61,20 @@ struct Groups {
 }
 
 static GROUPS: OnceLock<Option<Groups>> = OnceLock::new();
+
+/// For tests: a plain folder stands in for the service's groups.
+#[doc(hidden)]
+pub fn stand_in(root: &Path) -> bool {
+    let groups = Groups {
+        root: root.to_path_buf(),
+        cores: 1.0,
+        memory: 0,
+        limited: Vec::new(),
+        entered: Mutex::default(),
+    };
+    GROUPS.set(Some(groups)).is_ok()
+}
+
 /// The agents themselves (pid and birth time), as opposed to what they start.
 static AGENTS: Mutex<Vec<(i32, u64)>> = Mutex::new(Vec::new());
 
@@ -382,12 +396,22 @@ fn table(dir: &Path) -> Table {
 
 /// The agent's own processes: those the engine started, and the launchers and
 /// restarts between them and the real program, which keep the engine's pipe as
-/// their input. A command's input is never that pipe.
+/// their input. A command's input is never that pipe. An agent without an input
+/// goes by its output: OpenCode, which npm's launcher starts up to 1.15.0.
 fn agent_parts(
     table: &Table,
     started: &[(i32, u64)],
-    input: impl Fn(i32) -> Option<PathBuf>,
+    open: impl Fn(i32, u8) -> Option<PathBuf>,
 ) -> HashSet<i32> {
+    let pipe_of = |pid: i32| {
+        [0, 1]
+            .into_iter()
+            .filter_map(|fd| open(pid, fd))
+            .find(|path| {
+                path.to_str()
+                    .is_some_and(|path| path.starts_with("pipe:") || path.starts_with("socket:"))
+            })
+    };
     let mut parts: HashSet<i32> = started
         .iter()
         .filter(|(pid, start)| table.get(pid).is_some_and(|p| p.start == *start))
@@ -395,14 +419,11 @@ fn agent_parts(
         .collect();
     let mut last: Vec<i32> = parts.iter().copied().collect();
     while let Some(parent) = last.pop() {
-        let Some(pipe) = input(parent).filter(|path| {
-            path.to_str()
-                .is_some_and(|path| path.starts_with("pipe:") || path.starts_with("socket:"))
-        }) else {
+        let Some(pipe) = pipe_of(parent) else {
             continue;
         };
         for (pid, _) in table.iter().filter(|(_, p)| p.parent == parent) {
-            if !parts.contains(pid) && input(*pid).as_ref() == Some(&pipe) {
+            if !parts.contains(pid) && pipe_of(*pid).as_ref() == Some(&pipe) {
                 parts.insert(*pid);
                 last.push(*pid);
             }
@@ -618,8 +639,8 @@ impl Watcher {
             }
             let processes = table(&dir);
             let started = lock(&AGENTS).clone();
-            let agent = agent_parts(&processes, &started, |pid| {
-                std::fs::read_link(format!("/proc/{pid}/fd/0")).ok()
+            let agent = agent_parts(&processes, &started, |pid, fd| {
+                std::fs::read_link(format!("/proc/{pid}/fd/{fd}")).ok()
             });
             for (top, all) in commands(&processes, &agent) {
                 let key = (top, processes[&top].start);
@@ -911,14 +932,14 @@ mod tests {
         let table: Table = [(10, 1), (11, 10), (20, 11), (21, 20), (30, 11), (40, 1)]
             .map(|(pid, parent)| (pid, process(parent)))
             .into();
-        let input = |pid: i32| {
-            Some(PathBuf::from(match pid {
-                10 | 11 => "pipe:[1]",
-                30 => "socket:[2]",
+        let open = |pid: i32, fd: u8| {
+            Some(PathBuf::from(match (pid, fd) {
+                (10 | 11, 0) => "pipe:[1]",
+                (30, 0) => "socket:[2]",
                 _ => "/dev/null",
             }))
         };
-        let agent = agent_parts(&table, &[(10, 1)], input);
+        let agent = agent_parts(&table, &[(10, 1)], open);
         assert_eq!(agent, HashSet::from([10, 11]));
         let mut found = commands(&table, &agent);
         found.values_mut().for_each(|all| all.sort());
@@ -929,11 +950,32 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_without_an_input_is_known_by_its_output() {
+        // 10 npm's launcher -> 11 opencode -> 20 shell -> 21 compiler; 30 MCP server.
+        let table: Table = [(10, 1), (11, 10), (20, 11), (21, 20), (30, 11)]
+            .map(|(pid, parent)| (pid, process(parent)))
+            .into();
+        let open = |pid: i32, fd: u8| {
+            Some(PathBuf::from(match (pid, fd) {
+                (10 | 11, 1) => "pipe:[1]",
+                (20 | 21, 1) => "pipe:[2]",
+                (30, 0) => "pipe:[3]",
+                (30, 1) => "pipe:[4]",
+                _ => "/dev/null",
+            }))
+        };
+        assert_eq!(
+            agent_parts(&table, &[(10, 1)], open),
+            HashSet::from([10, 11])
+        );
+    }
+
+    #[test]
     fn a_reused_pid_and_a_terminals_commands_are_not_the_agent() {
         let table: Table = [(10, 1), (11, 10)]
             .map(|(pid, parent)| (pid, process(parent)))
             .into();
-        let tty = |_| Some(PathBuf::from("/dev/pts/3"));
+        let tty = |_: i32, _: u8| Some(PathBuf::from("/dev/pts/3"));
         assert!(agent_parts(&table, &[(10, 99)], tty).is_empty());
         assert_eq!(agent_parts(&table, &[(10, 1)], tty), HashSet::from([10]));
     }
