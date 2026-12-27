@@ -8,7 +8,7 @@ The guest never sees this machine's localhost. Ports cross only through `--to-vm
 that the guest reaches on its own localhost) and `--from-vm` (a guest port this machine reaches on its
 localhost), carried by one SSH connection.
 """
-import argparse, base64, hashlib, json, os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
+import argparse, base64, contextlib, hashlib, json, os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -187,9 +187,27 @@ def in_login_shell(body):
     return f"& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded}')))); exit $LASTEXITCODE"
 
 
+def revive_ssh():
+    """Windows' SSH server stops picking up connections for good when one is cut just as it arrives, which Windows does itself as
+    it recognises its network. QEMU's own agent in the guest starts it again (1.3 s); connections signed in already carry on.
+    False: the agent doesn't answer either, so Windows isn't up."""
+    with contextlib.suppress(OSError, ValueError, KeyError), socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(3); s.connect(str(RUN / 'qga.sock')); f = s.makefile('rw')
+        def ask(name, **arguments): f.write(json.dumps({'execute': name, 'arguments': arguments}) + '\n'); f.flush()
+        ask('guest-sync', id=os.getpid())
+        while json.loads(f.readline()).get('return') != os.getpid(): pass          # (what an earlier caller left unread)
+        ask('guest-exec', path='powershell.exe', arg=['-NoProfile', '-Command',
+            'Stop-Process -Force -Name sshd; for ($i = 0; $i -lt 30 -and -not (Get-Process sshd -ea 0); $i++) { Start-Service sshd -ea 0; Start-Sleep -Milliseconds 100 }'])      # (a stuck one can't be asked to stop; each session is a process of its own)
+        pid = json.loads(f.readline())['return']['pid']
+        for _ in range(40):
+            time.sleep(0.25); ask('guest-exec-status', pid=pid)
+            if (done := json.loads(f.readline())['return'])['exited']: return done.get('exitcode') == 0
+    return False
+
+
 def need_running():
     if not running(): die('the VM is not running (winvm up)', 3)
-    if not ssh_ready(5): die('the VM is still starting: Windows is not answering yet', 4)
+    if not ssh_ready(5) and not (revive_ssh() and ssh_ready(5)): die('the VM is still starting: Windows is not answering yet', 4)
 
 
 # ---- start / stop ---------------------------------------------------------------------------------------------------
@@ -271,10 +289,11 @@ def start_vm(extra=()):
 
 
 def wait_ssh(seconds):
-    deadline = time.time() + seconds
+    deadline = time.time() + seconds; revive = time.time() + 25
     while time.time() < deadline:
         if not running(): die('the VM stopped while starting; see ' + str(RUN / 'qemu.log'))
         if ssh_ready(1.5): return True
+        if time.time() > revive: revive_ssh(); revive = time.time() + 25
         time.sleep(0.2)
     return False
 
@@ -453,6 +472,7 @@ def tunnel_loop():
         if not running(): break
         said = [l for l in (RUN / 'tunnel.err').read_text(errors='replace').splitlines() if l.strip() and 'forwarding' not in l and 'listen' not in l]
         print(said[-1] if said else 'the tunnel connection ended', flush=True)
+        if said and re.fullmatch('Connection to .* timed out', said[-1].strip()): revive_ssh()      # connected, and never greeted
         time.sleep(1)
 
 
@@ -514,6 +534,7 @@ FEED = r'''
 $cpu = New-Object Diagnostics.PerformanceCounter 'Processor', '% Processor Time', '_Total'; [void]$cpu.NextValue()
 $free = New-Object Diagnostics.PerformanceCounter 'Memory', 'Available MBytes'
 $os = Get-CimInstance Win32_OperatingSystem; $total = [int]($os.TotalVisibleMemorySize / 1KB); $booted = $os.LastBootUpTime
+$out = [Console]::OpenStandardOutput(); $out = New-Object IO.FileStream $out.GetType().GetField('_handle', 'NonPublic,Instance').GetValue($out), 'Write', 1   # (the console's own stream says nothing when the reader is gone)
 $drive = [IO.DriveInfo]'C'; $asked = [DateTime]::MinValue
 while ($true) {
   $in = [bool](Get-Process explorer -ErrorAction SilentlyContinue); $apps = '[]'
@@ -529,7 +550,7 @@ while ($true) {
   }
   $line = '{"signedIn":' + "$in".ToLower() + ',"uptimeSeconds":' + [int]((Get-Date) - $booted).TotalSeconds + ',"cpuLoadPercent":' + [int]$cpu.NextValue() +
     ',"memoryMB":{"total":' + $total + ',"free":' + [int]$free.NextValue() + '},"diskGB":{"total":' + [int]($drive.TotalSize / 1GB) + ',"free":' + [int]($drive.AvailableFreeSpace / 1GB) + '},"apps":' + $apps + '}'
-  try { [Console]::Out.WriteLine($line); [Console]::Out.Flush() } catch { exit }
+  $line = [Text.Encoding]::UTF8.GetBytes($line + "`n"); try { $out.Write($line, 0, $line.Length); $out.Flush() } catch { exit }
   Start-Sleep 2
 }
 '''
@@ -537,13 +558,12 @@ QUIET = 12          # seconds without a word from Windows before it counts as no
 
 
 class Feed:
-    """What Windows says of itself, line by line, over a connection of its own."""
+    """What Windows says of itself, line by line, over the connection kept open for commands."""
     def __init__(self):
         body = FEED.replace('DESK\'', base64.b64encode(DESK.encode()).decode() + "'").replace('USER', config()['user'])
         body = "$ErrorActionPreference='SilentlyContinue'; [Console]::OutputEncoding=New-Object Text.UTF8Encoding $false; " + body
         self.health, self.at = None, time.monotonic()
-        self.process = subprocess.Popen(ssh_args('-n', '-o', 'ServerAliveInterval=5', '-o', 'ServerAliveCountMax=2') + [in_login_shell(body)],
-                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.process = subprocess.Popen(ssh_args('-n', *shared()) + [in_login_shell(body)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         threading.Thread(target=self.read, daemon=True).start()
 
     def read(self):
@@ -563,18 +583,21 @@ def cmd_watch(a):
         while sys.stdin.buffer.read(4096): pass
         if feed: feed.close()
         os._exit(0)
-    feed, said, step, since, answered = None, None, None, time.time(), False
+    feed, said, step, since, answered, heard, revive = None, None, None, time.time(), False, time.time(), 0
     threading.Thread(target=leave, daemon=True).start()
     while True:
         up = running()
         if not up:
             if feed: feed.close(); feed = None
-            now, state, answered = None, 'stopped', False
+            now, state, answered, heard = None, 'stopped', False, time.time()
         else:
             if feed and not feed.alive(): feed.close(); feed = None
             if not feed and ssh_ready(1.5): feed = Feed()
             health = feed.health if feed else None
-            if feed: state, now, answered = 'running', None if health is None or health['signedIn'] else 'signing in', True
+            if health or not answered: heard = time.time()
+            quiet = time.time() - heard
+            if quiet > 5 and not feed and time.time() > revive and not (RUN / 'stopping').exists(): revive_ssh(); revive = time.time() + 15
+            if feed and quiet < 20: state, now, answered = 'running', None if health is None or health['signedIn'] else 'signing in', True
             else: state, now = 'starting', 'not answering' if answered else 'starting'
         if now != step: step, since = now, time.time()
         out = described(state)
