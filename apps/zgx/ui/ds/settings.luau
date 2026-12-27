@@ -1,6 +1,7 @@
 local locale = require("@self/locale")
 local Links = require("@ds/links")
 local Icon = require("@self/icon")
+local look = require("@self/look")
 local Tile = require("@self/tile")
 local control = require("@self/control")
 local SectionTitle = require("@self/section_title")
@@ -307,14 +308,16 @@ end
 -- The height of a row that cuts its words short, for a list that asks before
 -- it is drawn: `described`, its description's line under its name.
 function M.truncated_row_h(described: boolean): number
+	-- (The chosen text size, which the theme here doesn't know.)
+	local sized = look.text_theme() or {}
 	local function n(token: string): number
-		return ui.theme.get(token) :: number
+		return sized[token] or ui.theme.get(token) :: number
 	end
-	local one = n("zeron.settings.row")
-	if not described then
-		return one
+	local words = 2 * n("zeron.space.tight") + n("font.line.md")
+	if described then
+		words += n("zeron.space.hair") + n("font.line.sm")
 	end
-	return math.max(one, 2 * n("zeron.space.tight") + n("font.line.md") + n("zeron.space.hair") + n("font.line.sm"))
+	return math.max(n("zeron.settings.row"), words)
 end
 
 export type RowProps = {

@@ -691,7 +691,7 @@ function M.Strip(props: Props?): Node
 		end,
 		right = 0,
 		top = function(): number
-			return ui.raw(ds.TitleBar.middle() - 18, "on the top bar's line")
+			return ui.raw(ds.TitleBar.middle() - (ui.theme.get("zeron.size.bar") :: number) / 2, "on the top bar's line")
 		end,
 		h = "$zeron.size.bar",
 		pl = if p.start then motion.tween(ui.computed(p.start), motion.sidebar) else nil,
