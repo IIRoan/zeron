@@ -134,20 +134,6 @@ local function check_rev(rev: any, what: string): string
 	return rev
 end
 
-local held: { [string]: boolean } = {}
-local function exclusive<T>(cwd: string, fn: () -> T): T
-	while held[cwd] do
-		zeron.sleep(0.02):await()
-	end
-	held[cwd] = true
-	local ok, value = pcall(fn)
-	held[cwd] = nil
-	if not ok then
-		error(value, 0)
-	end
-	return value
-end
-
 type Known = { dir: string, empty: string, base: string?, base_at: number?, who: string?, urls: { [string]: string }? }
 local known: { [string]: Known } = {}
 local function repo(cwd: string): Known
@@ -160,6 +146,24 @@ local function repo(cwd: string): Known
 	k = { dir = dir, empty = empty }
 	known[cwd] = k
 	return k
+end
+
+local held: { [string]: boolean } = {}
+-- One at a time per git folder: chats in different folders of one checkout
+-- share it, and its index files with it.
+local function exclusive<T>(cwd: string, fn: () -> T): T
+	local found, k = pcall(repo, cwd)
+	local key = if found then k.dir else cwd
+	while held[key] do
+		zeron.sleep(0.02):await()
+	end
+	held[key] = true
+	local ok, value = pcall(fn)
+	held[key] = nil
+	if not ok then
+		error(value, 0)
+	end
+	return value
 end
 
 local function exists(cwd: string, names: { string }): { [string]: string }
@@ -178,7 +182,8 @@ end
 
 local function snapshot(cwd: string, head: string?): string
 	local r = repo(cwd)
-	local index = r.dir .. "/zeron-git.index"
+	-- Not the built-in plugin's file: both may be on.
+	local index = r.dir .. "/zeron-git-fork.index"
 	local own = { GIT_INDEX_FILE = index }
 	local seeded = if head
 		then run(cwd, { "read-tree", "--index-output=" .. index, "-m", head })
