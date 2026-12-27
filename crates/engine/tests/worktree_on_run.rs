@@ -516,7 +516,7 @@ async fn check_worktree_setup_and_reuse(use_project_symlink: bool, test_setup: b
 
     // The UI waits for this handoff while it animates worktree preparation.
     // A failed create command must complete it too, rather than leave the
-    // composer showing a loading state after the durable Run was rejected.
+    // composer showing a loading state. The message waits in the queue.
     core.repos
         .worktree_settings()
         .save(
@@ -558,12 +558,14 @@ async fn check_worktree_setup_and_reuse(use_project_symlink: bool, test_setup: b
                 .unwrap()
                 .iter()
                 .any(|command| {
-                    command.id == failed_command && command.status == SessionCommandStatus::Rejected
+                    command.id == failed_command && command.status == SessionCommandStatus::Applied
                 })
         },
-        "failed worktree rejection",
+        "failed worktree handing its message back",
     )
     .await;
+    let queue = core.doc_host.open(failed_chat).unwrap().doc().read_queue().unwrap();
+    assert_eq!(queue.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["failed-message"]);
     let failed = core
         .project_actions
         .take_setup_handoff(&failed_command, failed_chat)
@@ -791,5 +793,295 @@ async fn a_new_worktree_is_named_before_its_setup_which_runs_once_and_never_hold
     let entries = core.doc_host.open(CHAT).unwrap().doc().read_entries().unwrap();
     let reply = serde_json::to_string(entries.last().unwrap()).unwrap();
     assert!(reply.contains("moved to another checkout") && reply.contains("isolated please"), "{reply}");
+    core.shutdown().await;
+}
+
+/// A project with one commit, its engine, and a chat whose first message makes a worktree.
+struct Lab {
+    tmp: tempfile::TempDir,
+    root: PathBuf,
+    cwds: Arc<Mutex<Vec<String>>>,
+}
+
+impl Lab {
+    fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap().join("repo");
+        std::fs::create_dir(&root).unwrap();
+        git(&root, &["init", "-b", "main"]);
+        git(&root, &["config", "user.email", "t@example.com"]);
+        git(&root, &["config", "user.name", "Test"]);
+        std::fs::write(root.join("README.md"), "hello\n").unwrap();
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-m", "init"]);
+        Self { tmp, root, cwds: Default::default() }
+    }
+
+    /// The engine over this lab's data: the same again after a stop.
+    async fn start(&self) -> EngineCore {
+        let registry = HarnessRegistry::new();
+        registry.register(Arc::new(RecordingHarness { cwds: self.cwds.clone() }));
+        let core =
+            EngineCore::assemble(&self.tmp.path().join("data"), Arc::new(registry), HarnessId::Mock, None).unwrap();
+        if core.workspace.chat(CHAT).unwrap().is_none() {
+            core.workspace.create_space("p", &core.device_id, &self.root.to_string_lossy(), None, true).unwrap();
+            self.call(&core, zeron_rpc::methods::SET_WORKTREE_LOCATION_SETTINGS, serde_json::json!({
+                "useCustomDirectory": true, "customDirectory": self.tmp.path().join("worktrees"),
+            })).await;
+            self.call(&core, zeron_rpc::methods::MUTATE, serde_json::json!({
+                "op": "createChat", "chatId": CHAT, "spaceId": "p", "worktree": true,
+            })).await;
+            core.workspace.rename_chat(CHAT, "Titled").unwrap();
+            self.settings(&core, |_| {});
+        }
+        core
+    }
+
+    async fn call(&self, core: &EngineCore, method: &str, params: serde_json::Value) -> serde_json::Value {
+        zeron_rpc::memory_client(core.rpc_service()).call(method, params).await.unwrap()
+    }
+
+    fn settings(&self, core: &EngineCore, change: impl FnOnce(&mut zeron_proto::WorktreeSettings)) {
+        let mut settings = zeron_proto::WorktreeSettings {
+            dependencies: zeron_proto::WorktreeDependencyMode::Skip,
+            ..Default::default()
+        };
+        change(&mut settings);
+        core.repos.worktree_settings().save(&self.root, None, Some(settings)).unwrap();
+    }
+
+    fn send(&self, core: &EngineCore, id: &str, spec: Option<(&str, Option<&str>)>) {
+        let mut payload = run_payload(id, &self.root.to_string_lossy(), Some("p"));
+        if let SessionCommandPayload::Run { request, .. } = &mut payload {
+            request.prompt = id.into();
+            match spec {
+                Some((name, branch)) => {
+                    let wanted = request.worktree.as_mut().unwrap();
+                    (wanted.name, wanted.branch) = (Some(name.into()), branch.map(Into::into));
+                }
+                None => request.worktree = None,
+            }
+        }
+        core.doc_host.queue_command(CHAT, payload).unwrap();
+    }
+
+    fn queued(&self, core: &EngineCore) -> Vec<String> {
+        let handle = core.doc_host.open(CHAT).unwrap();
+        handle.doc().read_queue().unwrap().into_iter().map(|row| row.id).collect()
+    }
+
+    fn sent(&self, core: &EngineCore) -> Vec<String> {
+        let handle = core.doc_host.open(CHAT).unwrap();
+        let entries = handle.doc().read_entries().unwrap();
+        entries.into_iter().filter(|e| e.role == MessageRole::User).map(|e| e.id).collect()
+    }
+
+    fn ran_in(&self) -> Vec<String> {
+        self.cwds.lock().unwrap().clone()
+    }
+
+    fn worktrees(&self) -> usize {
+        std::fs::read_dir(self.tmp.path().join("worktrees/repo")).map_or(0, Iterator::count)
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let out = Command::new("git").args(args).current_dir(&self.root).output().unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_whose_worktree_was_not_made_runs_nowhere_until_it_has_a_place() {
+    let lab = Lab::new();
+    lab.git(&["branch", "feat/tides"]);
+    let core = lab.start().await;
+    let chat = || core.workspace.chat(CHAT).unwrap().unwrap();
+    assert_eq!((chat().cwd.as_deref(), chat().unplaced()), (None, Some("")), "nothing says main checkout");
+
+    lab.send(&core, "first", Some(("quiet-harbour", Some("feat/tides"))));
+    wait_for(|| lab.queued(&core) == ["first"], "the message to come back").await;
+    let why = chat().unplaced().unwrap().to_owned();
+    assert!(why.contains("feat/tides exists already"), "{why}");
+    assert!(chat().cwd.is_none());
+
+    // The bug: the next message ran in the project's own folder.
+    lab.send(&core, "second", None);
+    wait_for(|| lab.queued(&core).len() == 2, "the second message to come back").await;
+    let sent_now = core.doc_host.send_queued_now(CHAT, "first").await;
+    assert!(sent_now.is_err_and(|e| e.to_string().contains("Choose where it works")));
+    // Nor does a side chat of it get there.
+    lab.call(&core, zeron_rpc::methods::MUTATE, serde_json::json!({
+        "op": "createChat", "chatId": "side", "spaceId": "p", "parentChatId": CHAT, "childKind": "side",
+    })).await;
+    assert!(core.workspace.chat("side").unwrap().unwrap().unplaced().is_some());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(lab.ran_in(), Vec::<String>::new());
+    assert_eq!((lab.worktrees(), lab.sent(&core).len()), (0, 0));
+    core.shutdown().await;
+    drop(core);
+
+    // A restart changes nothing of it.
+    let core = lab.start().await;
+    assert_eq!(core.workspace.chat(CHAT).unwrap().unwrap().unplaced(), Some(&*why));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(lab.ran_in(), Vec::<String>::new());
+
+    // Sent again with a free branch, it gets its worktree.
+    lab.send(&core, "third", Some(("quiet-harbour", Some("feat/tide-table"))));
+    wait_for(|| lab.ran_in().len() == 1, "the agent").await;
+    assert!(lab.ran_in()[0].ends_with("/quiet-harbour"));
+    let chat = core.workspace.chat(CHAT).unwrap().unwrap();
+    assert_eq!((chat.unplaced(), chat.branch.as_deref()), (None, Some("feat/tide-table")));
+    core.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn every_way_a_worktree_can_fail_hands_the_message_back_and_leaves_nothing_behind() {
+    use std::os::unix::fs::PermissionsExt;
+    let lab = Lab::new();
+    let core = lab.start().await;
+    let why = || core.workspace.chat(CHAT).unwrap().unwrap().unplaced().unwrap_or_default().to_owned();
+    let folder = lab.tmp.path().join("worktrees");
+    std::fs::create_dir_all(&folder).unwrap();
+    // (A folder of that name that isn't a worktree gives another name, as when it was shown.)
+    let cases: [(&str, Option<&str>, &str); 5] = [
+        ("full", None, "couldn't be made"), // (First: no folder of the project's there yet.)
+        ("invalid", Some("not a branch"), "can't be a branch name"),
+        ("base gone", None, "invalid reference"),
+        ("create", None, "exited with status 1"),
+        ("elsewhere", None, "must create a linked worktree"),
+    ];
+    for (n, (case, branch, said)) in cases.into_iter().enumerate() {
+        let id = format!("m{n}");
+        let mut payload = run_payload(&id, &lab.root.to_string_lossy(), Some("p"));
+        if let SessionCommandPayload::Run { request, .. } = &mut payload {
+            let spec = request.worktree.as_mut().unwrap();
+            spec.branch = branch.map(Into::into);
+            if case == "base gone" {
+                spec.base = "gone".into();
+            }
+        }
+        let locked = case == "full";
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(if locked { 0o500 } else { 0o700 })).unwrap();
+        lab.settings(&core, |s| {
+            s.create_command = match case {
+                "create" => "echo no space left here >&2; exit 1".into(),
+                "elsewhere" => "true".into(),
+                _ => String::new(),
+            };
+        });
+        core.doc_host.queue_command(CHAT, payload).unwrap();
+        wait_for(|| lab.queued(&core).contains(&id), case).await;
+        assert!(why().contains(said), "{case}: {}", why());
+        assert_eq!(lab.git(&["branch", "--format=%(refname:short)"]), "main", "{case}");
+        assert_eq!(lab.git(&["worktree", "list"]).lines().count(), 1, "{case}");
+    }
+    assert_eq!(lab.ran_in(), Vec::<String>::new());
+    // Given the main checkout by the person, it runs there.
+    core.workspace.set_chat_cwd(CHAT, &lab.root.to_string_lossy()).unwrap();
+    lab.send(&core, "placed", None);
+    wait_for(|| lab.ran_in() == [lab.root.to_string_lossy()], "the chosen place").await;
+    core.shutdown().await;
+}
+
+#[cfg(unix)]
+const WAITS: &str = "echo ran >> \"$projectroot/setup.runs\"; while ! test -f \"$projectroot/go\"; do sleep .02; done";
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_waiting_for_its_setup_is_sent_once_after_a_restart() {
+    let lab = Lab::new();
+    let core = lab.start().await;
+    lab.settings(&core, |s| s.setup_command = WAITS.into());
+    lab.send(&core, "first", Some(("quiet-harbour", None)));
+    let runs = || std::fs::read_to_string(lab.root.join("setup.runs")).unwrap_or_default().lines().count();
+    wait_for(|| runs() == 1, "setup").await;
+    core.shutdown().await;
+    drop(core);
+
+    // Nobody opens the chat: the engine takes it up by itself.
+    let core = lab.start().await;
+    wait_for(|| runs() == 2, "setup, again").await;
+    assert_eq!(lab.ran_in(), Vec::<String>::new());
+    // Sent again by hand meanwhile, it still goes once.
+    core.doc_host.retry_delivery(CHAT).unwrap();
+    std::fs::write(lab.root.join("go"), "").unwrap();
+    wait_for(|| complete_assistant_count(&core) == 1, "the agent after the restart").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(lab.ran_in().len(), 1);
+    assert_eq!((lab.sent(&core), lab.worktrees()), (vec!["first".to_owned()], 1));
+    core.shutdown().await;
+    drop(core);
+    let core = lab.start().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!((lab.ran_in().len(), runs()), (1, 2), "nothing left to take up");
+    core.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_ends_the_setup_and_keeps_the_worktree_and_the_message() {
+    let lab = Lab::new();
+    let core = lab.start().await;
+    lab.settings(&core, |s| s.setup_command = WAITS.into());
+    lab.send(&core, "first", Some(("quiet-harbour", None)));
+    wait_for(|| lab.root.join("setup.runs").exists(), "setup").await;
+    core.doc_host.queue_command(CHAT, SessionCommandPayload::Interrupt {}).unwrap();
+    wait_for(|| lab.queued(&core) == ["first"], "the message to come back").await;
+    let chat = core.workspace.chat(CHAT).unwrap().unwrap();
+    assert!(chat.cwd.as_deref().is_some_and(|cwd| cwd.ends_with("/quiet-harbour") && PathBuf::from(cwd).exists()));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(lab.ran_in(), Vec::<String>::new(), "it wasn't sent");
+    // Its next message prepares it after all, and runs there.
+    std::fs::write(lab.root.join("go"), "").unwrap();
+    lab.send(&core, "second", None);
+    wait_for(|| lab.ran_in().len() == 1, "the agent").await;
+    assert_eq!(lab.ran_in()[0], chat.cwd.unwrap());
+    core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_whose_worktree_is_gone_runs_nowhere_and_its_name_stays_taken() {
+    let lab = Lab::new();
+    let core = lab.start().await;
+    lab.send(&core, "first", Some(("quiet-harbour", None)));
+    wait_for(|| complete_assistant_count(&core) == 1, "first turn").await;
+    let cwd = PathBuf::from(core.workspace.chat(CHAT).unwrap().unwrap().cwd.unwrap());
+    core.repos.remove_worktree(&lab.root, &cwd, false, true).await.unwrap();
+    assert!(!cwd.exists());
+    for (id, folder) in [("second", &cwd), ("third", &lab.root)] {
+        let mut payload = run_payload(id, &folder.to_string_lossy(), Some("p"));
+        if let SessionCommandPayload::Run { request, .. } = &mut payload {
+            request.worktree = None;
+        }
+        core.doc_host.queue_command(CHAT, payload).unwrap();
+        wait_for(|| lab.queued(&core).iter().any(|row| row == id), "the message to come back").await;
+    }
+    assert_eq!(lab.ran_in().len(), 1);
+    // Its branch went too, so only the chat still holds the name.
+    let ask = async |name: &str| {
+        lab.call(&core, "ProjectWorktrees", serde_json::json!({"spaceId": "p", "op": "propose", "name": name})).await
+    };
+    assert_eq!(ask("quiet-harbour").await["taken"], true);
+    core.workspace.delete_chat(CHAT).unwrap();
+    assert_eq!(ask("quiet-harbour").await["taken"], false);
+    core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_typed_branch_is_checked_before_sending() {
+    let lab = Lab::new();
+    let core = lab.start().await;
+    lab.git(&["branch", "loose"]);
+    let ask = async |branch: &str| {
+        lab.call(&core, "ProjectWorktrees", serde_json::json!({"spaceId": "p", "op": "propose", "branch": branch})).await
+            ["branchProblem"].clone()
+    };
+    assert_eq!(ask("feat/new").await, serde_json::Value::Null);
+    assert_eq!(ask("no spaces").await["kind"], "invalid");
+    let loose = ask("loose").await;
+    assert_eq!((loose["kind"].as_str(), loose["checkout"].as_str()), (Some("exists"), None));
+    assert_eq!(ask("main").await["checkout"], &*lab.root.to_string_lossy());
     core.shutdown().await;
 }

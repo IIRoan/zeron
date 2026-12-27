@@ -50,7 +50,7 @@ pub async fn services(snapshot: serde_json::Value) -> Result<zgx_script::Value, 
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::groups::{group, services, vm};
+    use super::groups::{self, group, vm};
     use super::scan::{self, Amount, Group};
     use crate::engine;
     use serde_json::json;
@@ -70,7 +70,7 @@ mod linux {
         let project = arg.field("project").map(crate::auth::text).filter(|p| !p.is_empty());
         if let (Some(project), Some(chat)) = (project, ids.first()) {
             if let Ok(snapshot) = engine::get().call("GetProjectTerminals", json!({ "spaceId": project, "chatId": chat })).await {
-                groups.extend(services(&snapshot, matches!(arg.field("checkout_shared"), Some(Value::Bool(true)))));
+                groups.extend(groups::services(&snapshot, matches!(arg.field("checkout_shared"), Some(Value::Bool(true)))));
             }
             if let Ok(reply) = engine::get().call("GetProjectWindowsVm", json!({ "spaceId": project, "brief": true })).await
                 && !reply["settings"].is_null()
@@ -92,7 +92,7 @@ mod linux {
     }
 
     pub async fn services(snapshot: serde_json::Value) -> Result<Value, String> {
-        let groups = super::groups::runs(&snapshot);
+        let groups = groups::runs(&snapshot);
         if groups.is_empty() {
             return Ok(Value::record(Vec::<(&'static str, Value)>::new()));
         }

@@ -963,7 +963,8 @@
       "not_found_hint": "{where}中没有与“{q}”匹配的内容",
       "where_starred": "已加星标的模型",
       "where_models": "模型",
-      "add_key": "添加 {name} API 密钥"
+      "add_key": "添加 {name} API 密钥",
+      "fast_hint": "输出更快，用量更多"
     },
     "effort_slider": {
       "reasoning": "推理强度"
@@ -3459,7 +3460,11 @@
         "no_setup": "无需准备",
         "on_top": "{n, plural, other {有 # 处未提交的更改，此对话将在其基础上工作。}}",
         "shared": "{n, plural, other {有 # 个对话在此工作。同时工作的智能体可能会覆盖彼此的修改。}}",
-        "taken": "该名称已被占用，或不能用作文件夹名。"
+        "taken": "该名称已被占用，或不能用作文件夹名。",
+        "branch_invalid": "Git 不能将其用作分支名。",
+        "branch_exists": "已有同名分支。",
+        "branch_out": "已在 {name} 中检出。",
+        "branch_use": "使用 {name}"
       }
     },
     "composer": {
@@ -3493,7 +3498,9 @@
         "appshot": "应用截图",
         "image": "图片",
         "file": "文件"
-      }
+      },
+      "no_worktree": "未能创建工作树。{why} 请选择此对话的工作位置，然后重新发送。",
+      "no_place": "此对话还没有文件夹。请选择其工作位置，然后发送。"
     },
     "dictation": {
       "failed": "听写已停止",

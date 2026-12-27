@@ -71,8 +71,8 @@ impl EngineRpc {
             }
         }
         match op {
-            Op::Propose { name } => {
-                RpcReply::value(&repos.propose_worktree(&root, name.as_deref()).await.map_err(failed)?)
+            Op::Propose { name, branch } => {
+                RpcReply::value(&repos.propose_worktree(&root, name.as_deref(), branch.as_deref()).await.map_err(failed)?)
             }
             Op::List => RpcReply::value(&repos.worktree_overviews(&root).await.map_err(failed)?),
             Op::Status { path } => {

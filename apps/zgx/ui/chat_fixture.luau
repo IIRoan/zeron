@@ -502,7 +502,7 @@ stub.send = function(req: any)
 			publish(req.session, patch)
 		end
 	end
-	if req.fresh then
+	if req.fresh or req.worktree then
 		note(`run:{req.cwd or "-"}|{if req.worktree then "worktree" else "local"}|{req.branch or "-"}`)
 	end
 	if req.fresh then
@@ -705,7 +705,7 @@ stub.queue_finish = function(id: string, item: string, action: string, text: str
 		files = `:files={table.concat(names, ",")}`
 	end
 	note(`queue_finish:{id}:{item}:{action}:{text or ""}{files}`)
-	publish(id, { queue = { { id = item, text = if action == "commit" then text else "Queued words" } } })
+	publish(id, { queue = if action == "discard" then {} else { { id = item, text = if action == "commit" then text else "Queued words" } } })
 	return settled(nil)
 end
 ui.command {
@@ -1220,7 +1220,7 @@ end }
 local function seed()
 	local chats: { any } = {}
 	for id, m in META do
-		table.insert(chats, { id = id, title = m.title or id, project = m.project, device = "mac", updated = 0, created = 0, agent = m.agent })
+		table.insert(chats, { id = id, title = m.title or id, project = m.project, device = "mac", updated = 0, created = 0, agent = m.agent, cwd = m.cwd, unplaced = m.unplaced })
 	end
 	table.sort(chats, function(a, b)
 		return (a.id :: string) < (b.id :: string)
@@ -1364,6 +1364,42 @@ sessions_stub.create = function(req: any)
 	end
 	return settled(id)
 end
+-- What the engine says of worktrees: a branch `taken` is checked out in render-loop, one `loose` nowhere.
+local WORKTREES_ANSWER = ui.state("fixture_worktrees_answer", false)
+do
+	local data = require("@app/screens/worktrees/data")
+	local real = data.host.call
+	data.host.call = function(name: string, arg: any): any
+		if not WORKTREES_ANSWER:peek() then
+			return real(name, arg)
+		end
+		local p, problem = arg.params, nil :: any
+		if p.op == "propose" then
+			if p.branch == "taken" then
+				problem = { kind = "exists", checkout = "/tmp/atlas-wt/render-loop" }
+			elseif p.branch == "loose" then
+				problem = { kind = "exists" }
+			elseif p.branch and string.find(p.branch, " ") then
+				problem = { kind = "invalid" }
+			end
+			return settled({ name = p.name or "keen-falcon", prefix = "zeron/", folder = `/trees/{p.name or "keen-falcon"}`, base = "main", taken = false, branchProblem = problem })
+		end
+		return settled(if arg.method == "ProjectWorktrees" then {} else { defaults = {}, settings = {}, worktrees = {} })
+	end
+end
+ui.command {
+	id = "worktree_not_made",
+	title = "The open chat's worktree couldn't be made: its message came back",
+	run = function()
+		if opened then
+			META[opened].cwd, META[opened].unplaced = nil, "The branch loose exists already."
+			TRANSCRIPTS[opened] = {}
+			store.messages:set({})
+			seed()
+			publish(opened, { queue = { { id = "q1", text = "Queued words" } } })
+		end
+	end,
+}
 sessions_stub.archive = function(id: string)
 	note(`archive:{id}`)
 end

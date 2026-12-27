@@ -191,6 +191,9 @@ pub enum ProjectWorktreesOp {
     Propose {
         #[serde(default)]
         name: Option<String>,
+        /// A branch the person typed, to be told now if it can't be made.
+        #[serde(default)]
+        branch: Option<String>,
     },
     List,
     /// One checkout, with its changed files.
@@ -228,6 +231,18 @@ pub struct WorktreeProposal {
     pub base: String,
     /// A folder or branch already uses the name that was asked about.
     pub taken: bool,
+    /// What is wrong with the branch that was asked about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_problem: Option<WorktreeBranchProblem>,
+}
+
+/// Why a new worktree can't get the branch that was typed for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum WorktreeBranchProblem {
+    Invalid,
+    /// It is there already; `checkout` is the folder it is checked out in.
+    Exists { checkout: Option<String> },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

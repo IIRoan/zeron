@@ -779,6 +779,9 @@ enum MutateParams {
         branch: Option<String>,
         #[serde(default)]
         cwd: Option<String>,
+        /// Its first message makes its worktree; until then it has no folder.
+        #[serde(default)]
+        worktree: bool,
         #[serde(default)]
         parent_chat_id: Option<String>,
         #[serde(default, deserialize_with = "zeron_proto::lenient_child_kind")]
@@ -2094,6 +2097,7 @@ impl EngineRpc {
                 config,
                 branch,
                 cwd,
+                worktree,
                 parent_chat_id,
                 child_kind,
                 cloud: _,
@@ -2114,6 +2118,9 @@ impl EngineRpc {
                         child_kind,
                     )
                     .map_err(failed)?;
+                if worktree {
+                    self.workspace.set_chat_unplaced(&chat_id, "").map_err(failed)?;
+                }
                 if let Some(branch) = branch.as_deref().filter(|b| !b.is_empty()) {
                     self.workspace
                         .set_chat_branch(&chat_id, branch)
@@ -4673,6 +4680,7 @@ impl RpcService for EngineRpc {
                     child_kind,
                     cloud,
                     cloud_reach,
+                    worktree: _,
                 } = &p
                     && let Some(host) = Box::pin(self.cloud_chat_host(
                         chat_id,

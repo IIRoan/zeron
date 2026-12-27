@@ -23,7 +23,7 @@ export type Edits = {
 }
 
 local chips = 0
-local function chips_of(attachments: { any }?): { any }
+function M.chips_of(attachments: { any }?): { any }
 	local out = {}
 	for _, a in attachments or {} do
 		chips += 1
@@ -85,7 +85,7 @@ function M.queue_edits(e: Edits): { [string]: any }
 						e.atoms:set({})
 					end
 					if e.set_cargo then
-						e.set_cargo(chips_of(if got then got.attachments else nil))
+						e.set_cargo(M.chips_of(if got then got.attachments else nil))
 					end
 				end)
 				e.focus()

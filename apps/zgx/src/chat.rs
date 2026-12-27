@@ -3125,7 +3125,7 @@ fn merge_remote_harnesses_preserving_inconclusive(
 pub(crate) fn made(params: &Json) {
     let Some(id) = params["chatId"].as_str() else { return };
     let mut row = json!({ "id": id });
-    for wire in ["deviceId", "spaceId", "config", "cwd", "branch", "parentChatId"] {
+    for wire in ["deviceId", "spaceId", "config", "cwd", "branch", "parentChatId", "unplaced"] {
         if !params[wire].is_null() {
             row[wire] = params[wire].clone();
         }
@@ -3419,6 +3419,7 @@ impl View {
                 if let Some(open) = view.open.borrow_mut().as_mut() {
                     open.queue = item["items"].as_array().cloned().unwrap_or_default();
                 }
+                view.drop_queued_prompts();
                 view.publish_session();
             }
         });
@@ -3569,6 +3570,28 @@ impl View {
             if prompts.is_empty() {
                 pending.remove(&open.id);
             }
+        }
+    }
+
+    /// A prompt on its way that is in the queue now isn't on its way: the
+    /// chat had no folder to run it in, or a Stop came first.
+    fn drop_queued_prompts(&self) {
+        let dropped = {
+            let open = self.open.borrow();
+            let Some(open) = open.as_ref().filter(|open| !open.queue.is_empty()) else { return };
+            let queued = |id: &str| open.queue.iter().any(|q| q["id"].as_str() == Some(id));
+            let mut pending = self.pending.borrow_mut();
+            let Some(prompts) = pending.get_mut(&open.id) else { return };
+            let before = prompts.len();
+            prompts.retain(|p| p.held || !queued(&p.id));
+            let dropped = prompts.len() != before;
+            if prompts.is_empty() {
+                pending.remove(&open.id);
+            }
+            dropped
+        };
+        if dropped {
+            self.publish_messages();
         }
     }
 
@@ -4031,7 +4054,7 @@ impl View {
         if !paths.is_empty() {
             request["attachments"] = json!(paths);
         }
-        if fresh && req.field("worktree").is_some_and(Value::truthy) {
+        if req.field("worktree").is_some_and(Value::truthy) {
             request["worktree"] = json!({
                 "repoPath": cwd,
                 "base": field("branch").unwrap_or_else(|| "HEAD".into()),
