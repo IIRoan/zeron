@@ -29,7 +29,6 @@ function M.view(): Node
 			ds.Settings.Group {
 				ui.column {
 					w_full = true,
-					gap = "$space.1",
 					row("autosave", {
 						label = ui.t("settings.files.autosave.label"),
 						description = ui.t("settings.files.autosave.description"),

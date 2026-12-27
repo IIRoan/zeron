@@ -471,7 +471,11 @@ local function view(plugin: string): Node
 			end
 			return ui.t("plugins.settings.description", { name = name() }):get()
 		end,
-		ui.presence(function(): string
+		-- (Shown only with settings: an empty presence keeps its gap.)
+		ui.show(function(): boolean
+			local e = M.of(plugin)
+			return e ~= nil and #e.settings > 0
+		end, ui.presence(function(): string
 			return shape(M.of(plugin))
 		end, function(_key: string): Node
 			local e = M.of(plugin)
@@ -522,8 +526,8 @@ local function view(plugin: string): Node
 					ds.Settings.Group(rows :: any),
 				})
 			end
-			return ui.column { w_full = true, gap = "$space.5", table.unpack(out) }
-		end, { w_full = true }),
+			return ui.column { w_full = true, gap = "$zeron.settings.gap", table.unpack(out) }
+		end, { w_full = true })),
 		-- What it can do, in the words its consent asked in.
 		ui.presence(function(): string
 			local out = {}

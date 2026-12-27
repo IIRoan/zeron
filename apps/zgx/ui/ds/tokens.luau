@@ -33,10 +33,11 @@ function M.setup()
 			panel = { tint = "{zeron.inset.bg}" },
 			sidebar = { tint = "{zeron.inset.bg}", solid = "{zeron.inset.bg}" },
 			list = { gap = 2 },
-			-- Graphite's one size of each: a list row, a row with a second
-			-- line, a bar (title bar, page header, pane header and toolbar),
-			-- a button (and in a row), an icon, a status dot.
-			size = { row = 28, two = 44, bar = 36, button = 28, button_sm = 24, icon = 16, dot = 6, rail = 44 },
+			-- Graphite's one size of each: a list row, a line of the chat (its
+			-- tool rows, a reply's head and foot), a row with a second line, a
+			-- bar (title bar, page header, pane header and toolbar), a button
+			-- (and in a row), an icon, a status dot.
+			size = { row = 34, line = 28, two = 54, bar = 40, button = 30, button_sm = 24, icon = 16, dot = 6, rail = 44 },
 			-- The one size under 12: what sits in a 16 box (a key hint in a button, a count).
 			kbd = { sm = 11 },
 			sheet = "{surface.base}",
@@ -70,8 +71,8 @@ function M.setup()
 				shadow = "{shadow.lg}",
 				selected = "{zeron.selected.flat.bg}",
 				danger = "alpha({danger}, 0.14)",
-				row = 28,
-				heading = 28,
+				row = 32,
+				heading = 32,
 				glyph = { box = 18, size = 16 },
 				-- (Keys are words off the Mac: "Ctrl+Alt+Shift+C".)
 				width = if string.find(ui.shortcut_text("cmd"), "⌘", 1, true) then 248 else 288,
@@ -212,7 +213,7 @@ function M.setup()
 				guide = "alpha({text.primary}, 0.24)",
 				drop = "alpha({accent}, 0.14)",
 				checker = "alpha({text.primary}, 0.06)",
-				head = 36,
+				head = "{zeron.size.bar}",
 				stack = 48,
 				tree = 248,
 				search = 360,
@@ -252,7 +253,7 @@ function M.setup()
 			},
 			primary = { bg = "{zeron.accent.fill}", hover = "{zeron.accent.fill}", active = "{zeron.accent.fill}", text = "#ffffff" },
 			secondary = { bg = "{hover}", hover = "{pressed}", active = "{pressed}" },
-			accent = { active = "{accent.hover}", fill = "{accent}" },
+			accent = { active = "{accent.hover}", fill = "{accent}", mark = "#ffffff" },
 			destructive = { bg = "{danger}", hover = "{danger}", active = "{danger}", text = "#ffffff" },
 			focus = { ring = "{focus.ring}", width = 2, offset = 0, error = "alpha({danger}, 0.5)", halo = "alpha({accent}, 0.25)", halo_error = "alpha({danger}, 0.25)" },
 			disabled = 0.5,
@@ -269,7 +270,7 @@ function M.setup()
 				glass_hover = "{zeron.field.hover}",
 				line = 20,
 			},
-			check = { bg = "{zeron.field.bg}", edge = "{border.strong}", on = "{zeron.accent.fill}", mark = "{zeron.primary.text}" },
+			check = { bg = "{zeron.field.bg}", edge = "{border.strong}", on = "{zeron.accent.fill}", mark = "{zeron.accent.mark}" },
 			tone = {
 				neutral = { ink = "{text.secondary}", wash = "{zeron.secondary.bg}", edge = "{border}" },
 				accent = { ink = "{accent}", wash = "alpha({accent}, 0.14)", edge = "alpha({accent}, 0.3)" },
@@ -302,8 +303,10 @@ function M.setup()
 			toast = { width = 360 },
 			lightbox = { inset = 40, foot = 72, island_inset = 16, blur = 24, scrim = "{backdrop}", shadow = "{zeron.dialog.stage}" },
 			settings = {
-				measure = 640,
-				row = 28,
+				measure = 680,
+				row = 36,
+				-- Between a page's title and its groups, and between groups.
+				gap = 30,
 				control = 240,
 				card = "{surface.raised}",
 				tint = "{zeron.settings.card}",

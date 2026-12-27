@@ -1,6 +1,6 @@
 -- The one pane chrome: every tool in the panel and the dock, the app's and a
--- plugin's (`require("@ds/pane")`). Header 36 (tabs), toolbar 36, a strip for
--- what needs saying, then a body of 28 rows, or one state in its place:
+-- plugin's (`require("@ds/pane")`). Header 40 (tabs), toolbar 40, a strip for
+-- what needs saying, then a body of 34 rows, or one state in its place:
 -- empty, loading, failed, waiting for you.
 --
 --   zeron.tab("services", Pane.tab {

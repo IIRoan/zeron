@@ -9,7 +9,8 @@ local look = require("@app/screens/shell/project_look")
 local sessions = require("@account/sessions")
 local splits = require("@app/screens/shell/split")
 
-local H = 36
+-- A bar's height (`zeron.size.bar`), for the page: it sets the chat under it.
+local H = 40
 
 -- `preview`: the side in small, under the pointer as it's carried.
 local Header = ui.component(function(props: { chat: string, focused: () -> boolean, preview: () -> Node }): Node

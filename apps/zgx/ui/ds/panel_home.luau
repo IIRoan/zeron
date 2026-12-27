@@ -19,7 +19,8 @@ M.ROW_RADIUS = "$radius.lg"
 M.ICON = 18
 local PAD = "$space.2"
 local PAD_PT = 8
-M.LANE_H = 32
+-- A row, and the room under it.
+M.LANE_H = M.ROW_H + 2
 M.LANE_FIRST = 5
 local SLIDE = { duration = 260, ease = "out(3)" }
 

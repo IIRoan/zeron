@@ -19,7 +19,7 @@ local control = require("@self/control")
 local M = {}
 
 -- A row's height, one line and two; the room its lead glyph takes across.
-M.SLOT, M.TALL, M.LEAD, M.OPTICAL = 28, 44, 32, 0
+M.SLOT, M.TALL, M.LEAD, M.OPTICAL = 34, 54, 32, 0
 
 export type Session = {
 	id: string,
@@ -399,7 +399,7 @@ function M.detail(project: string?, device: string?, branch: string?, by: any, l
 	return table.concat(parts, " · ")
 end
 
-M.PULL = -6
+M.PULL = -8
 function M.second_line(
 	text: () -> string,
 	branch: () -> boolean,
@@ -408,7 +408,7 @@ function M.second_line(
 ): Node
 	local props: ContainerProps = {
 		w_full = true,
-		h = 16,
+		h = 18,
 		pr = "$space.2",
 		items = "center",
 		ui.text {
@@ -418,7 +418,6 @@ function M.second_line(
 			min_w = 0,
 			grow = 1,
 			text_size = "$font.size.xs",
-			font = "$font.mono",
 			color = "$text.tertiary",
 		},
 	}
@@ -526,7 +525,7 @@ export type SectionProps = {
 	trail_shown: (() -> boolean)?,
 }
 
-M.TITLE = 28
+M.TITLE = 32
 function M.Section(props: SectionProps): Node
 	local open = props.open
 	local foldable = open ~= nil and props.on_toggle ~= nil

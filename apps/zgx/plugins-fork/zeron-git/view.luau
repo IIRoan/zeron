@@ -274,7 +274,7 @@ return function(zeron: any, Repo: any, words: any)
 			ref = bar,
 			w_full = true,
 			min_h = "$zeron.size.bar",
-			py = ui.raw(6, "a 36 bar of 24 controls"),
+			py = "$space.2",
 			pr = "$space.1",
 			shrink = 0,
 			gap = "$space.1",

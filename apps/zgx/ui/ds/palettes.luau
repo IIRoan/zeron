@@ -143,6 +143,7 @@ function M.accent(c: string, dark: boolean): { [string]: any }
 		["accent.text"] = M.on(c),
 		["zeron.accent.active"] = M.mix(c, BLACK, 0.15),
 		["zeron.accent.fill"] = c,
+		["zeron.accent.mark"] = M.on(c),
 		["zeron.primary.bg"] = c,
 		["zeron.primary.hover"] = hover,
 		["zeron.primary.active"] = active,
@@ -222,10 +223,15 @@ function M.tokens(p: Palette): ({ [string]: any }?, { Fix })
 	local raised = p.raised
 	local menu = M.mix(card, raised, pick(0.34, 0.02))
 	-- (Graphite's roles, opaque: the frame, the sheet on it, what stands on
-	-- the sheet, what floats, and wells cut into it.)
-	local lifted = M.mix(card, p.text, pick(0.035, 0))
-	local sunk = M.mix(card, pick(BLACK, p.text), pick(0.2, 0.045))
-	local surfaces = { bg, shell, card, menu, lifted, sunk }
+	-- the sheet, what floats, and wells cut into it. In the dark they're the
+	-- shades the theme had on glass before 2.0: the page is the theme's own
+	-- background, the frame and the chat list a breath lighter.)
+	local frame = pick(M.mix(bg, p.text, 0.045), shell)
+	local sheet = pick(bg, card)
+	local lifted = pick(M.mix(bg, p.text, 0.06), card)
+	local sunk = pick(M.mix(bg, M.mix(shell, BLACK, 0.45), 0.76), M.mix(card, p.text, 0.045))
+	local box = pick(M.mix(card, raised, 0.18), card)
+	local surfaces = { bg, shell, card, menu, frame, lifted, sunk, box }
 	local code = { bg, card }
 
 	local text = ensure("text.primary", p.text, surfaces, 4.5)
@@ -233,7 +239,7 @@ function M.tokens(p: Palette): ({ [string]: any }?, { Fix })
 	local rows = table.clone(surfaces)
 	for _, s in surfaces do
 		-- (A hair over the washes' own share: they are rounded.)
-		table.insert(rows, M.mix(s, text, pick(0.106, 0.076)))
+		table.insert(rows, M.mix(s, text, pick(0.146, 0.076)))
 	end
 	local muted = ensure("text.secondary", p.muted, rows, 4.5)
 	local faint = ensure("text.tertiary", p.faint, rows, 4.5)
@@ -256,12 +262,12 @@ function M.tokens(p: Palette): ({ [string]: any }?, { Fix })
 	end
 	local danger_hover, danger_active = touched(fill.danger)
 	local out: { [string]: any } = {
-		["zeron.window"] = shell,
-		background = shell,
-		["glass.tint"] = shell,
+		["zeron.window"] = frame,
+		background = frame,
+		["glass.tint"] = frame,
 		["popover.bg"] = pick(M.mix(raised, card, 0.25), card),
 		["surface.sunken"] = sunk,
-		["surface.base"] = card,
+		["surface.base"] = sheet,
 		["surface.raised"] = lifted,
 		["surface.overlay"] = menu,
 		["text.primary"] = text,
@@ -285,19 +291,19 @@ function M.tokens(p: Palette): ({ [string]: any }?, { Fix })
 		info = fill.info,
 		["zeron.selected.bg"] = a(text, pick(0.1, 0.07)),
 		["zeron.selected.ring"] = a(text, pick(0.08, 0.2)),
-		["zeron.selected.flat.bg"] = a(text, pick(0.1, 0.07)),
-		["zeron.segmented.thumb"] = pick(a(text, 0.1), card),
+		["zeron.selected.flat.bg"] = a(text, pick(0.14, 0.07)),
+		["zeron.segmented.thumb"] = pick(a(text, 0.14), card),
 		["zeron.menu.tint"] = menu,
 		["zeron.menu.solid"] = menu,
 		["zeron.menu.selected"] = a(text, pick(0.09, 0.06)),
-		["zeron.composer.tint"] = lifted,
-		["zeron.composer.solid"] = lifted,
+		["zeron.composer.tint"] = box,
+		["zeron.composer.solid"] = box,
 		["zeron.composer.edge"] = a(text, pick(0.09, 0.12)),
 		["zeron.island.tint"] = menu,
-		["zeron.panel.tint"] = card,
+		["zeron.panel.tint"] = sheet,
 		["zeron.field.glass"] = sunk,
 		["zeron.field.glass_hover"] = sunk,
-		["zeron.sidebar.tint"] = shell,
+		["zeron.sidebar.tint"] = frame,
 		["zeron.tab.selected"] = a(text, 0.1),
 		["zeron.tab.hover"] = a(text, 0.06),
 		["zeron.settings.tint"] = lifted,
@@ -321,10 +327,10 @@ function M.tokens(p: Palette): ({ [string]: any }?, { Fix })
 		["zeron.lightbox.scrim"] = pick(a(M.mix(shell, BLACK, 0.4), 0.88), a(bg, 0.92)),
 		["zeron.diff.added"] = ink.success,
 		["zeron.diff.removed"] = ink.danger,
-		["zeron.git.modified"] = ink.info,
+		["zeron.git.modified"] = ink.warning,
 		["zeron.git.added"] = ink.success,
 		["zeron.git.untracked"] = ink.success,
-		["zeron.git.renamed"] = ink.info,
+		["zeron.git.renamed"] = ink.accent,
 		["zeron.git.deleted"] = ink.danger,
 		["zeron.git.conflict"] = ink.danger,
 		["zeron.pr.open"] = ink.success,
@@ -346,6 +352,11 @@ function M.tokens(p: Palette): ({ [string]: any }?, { Fix })
 	for k, v in M.accent(fill.accent, dark) do
 		out[k] = v
 	end
+	-- (The way on is the theme's text colour, filled, not its accent.)
+	out["zeron.primary.bg"] = text
+	out["zeron.primary.hover"] = M.mix(text, pick(WHITE, BLACK), 0.15)
+	out["zeron.primary.active"] = M.mix(text, pick(BLACK, WHITE), 0.12)
+	out["zeron.primary.text"] = bg
 	if not dark then
 		out["zeron.field.bg"] = sunk
 		out["zeron.field.hover"] = sunk
@@ -353,7 +364,8 @@ function M.tokens(p: Palette): ({ [string]: any }?, { Fix })
 	end
 	for tone, c in fill do
 		out[`zeron.tone.{tone}.ink`] = ink[tone]
-		out[`zeron.tone.{tone}.wash`] = a(c, pick(0.14, 0.1))
+		-- (What waits for you is a whole card of it: as faint as the own theme's.)
+		out[`zeron.tone.{tone}.wash`] = a(c, if tone == "warning" then 0.08 else pick(0.14, 0.1))
 		out[`zeron.tone.{tone}.edge`] = a(c, pick(0.3, 0.26))
 	end
 	for state, tone in STATUS do
@@ -376,7 +388,7 @@ function M.tokens(p: Palette): ({ [string]: any }?, { Fix })
 			out[`zeron.visual.series.{name}`] = ensure(`zeron.visual.series.{name}`, color, { bg }, 3)
 		end
 	end
-	terminal(out, p, dark, { bg, shell, card, menu }, card, text, fill.accent, ensure)
+	terminal(out, p, dark, { bg, shell, card, menu }, sheet, text, fill.accent, ensure)
 	return out, fixes
 end
 

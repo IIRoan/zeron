@@ -644,7 +644,7 @@ return ui.component(function(props: { head: number?, lead: number?, open: ((path
 		ui.row {
 			w_full = true,
 			shrink = 0,
-			h = ui.raw(props.head or 36, "the pane's band"),
+			h = if props.head then ui.raw(props.head, "the pane's band") else "$zeron.size.bar",
 			pl = ui.raw(props.lead or 8, "past the pane's tree toggle"),
 			pr = "$zeron.space.tight",
 			gap = "$zeron.space.hair",

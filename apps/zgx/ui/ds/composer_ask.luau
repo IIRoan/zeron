@@ -561,7 +561,7 @@ local function option(q: Question, i: number, o: Option, view: View): Node
 					weight = "$font.weight.medium",
 					tabular = true,
 					color = function(): string
-						return if on() then "$zeron.primary.text" else "$text.secondary"
+						return if on() then "$zeron.accent.mark" else "$text.secondary"
 					end,
 				},
 			}
@@ -581,7 +581,7 @@ local function option(q: Question, i: number, o: Option, view: View): Node
 				bg = function(): string
 					return if on() then "$zeron.accent.fill" else "#00000000"
 				end,
-				color = "$zeron.primary.text",
+				color = "$zeron.accent.mark",
 				ui.show(on, Icon { name = "check", size = 12 }),
 			}
 			else nil,

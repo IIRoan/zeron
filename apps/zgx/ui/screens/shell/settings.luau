@@ -353,7 +353,7 @@ function M.View(props: { inset: boolean?, flush: boolean?, collapsed: State<bool
 					end,
 					w_full = true,
 					px = "$space.6",
-					pt = "$space.4",
+					pt = "$space.5",
 					pb = "$space.8",
 					items = "center",
 					ui.presence(function(): string

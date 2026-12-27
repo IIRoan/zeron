@@ -457,7 +457,7 @@ function M.close_focused_tab(): boolean
 	return M.close_active_tab()
 end
 
-local BAND_H = 36
+local BAND_H = 40
 
 local read = control.value :: (v: any) -> any
 local base_name = require("@app/screens/files/paths").base_name

@@ -307,7 +307,7 @@ local function detail(p: sessions.Project, now: () -> Row): Node
 			w_full = true,
 			gap = "$space.2",
 			items = "start",
-			ui.text { t("chats"), w = 64, h = 28, pt = ui.raw(5, "on the first chat's line"), shrink = 0, text_size = "$font.size.sm", color = "$text.tertiary" },
+			ui.text { t("chats"), w = 64, h = "$zeron.size.row", pt = ui.raw(9, "on the first chat's line"), shrink = 0, text_size = "$font.size.sm", color = "$text.tertiary" },
 			ui.column {
 				grow = 1,
 				min_w = 0,
