@@ -92,6 +92,9 @@ export type Place = {
 	glyph: () -> Icon.Name?,
 	device_glyph: (() -> Icon.Name)?,
 	folded: () -> boolean,
+	-- What it's laid out in, once known: with too little the device goes first.
+	room: (() -> number?)?,
+	on_need: ((w: number) -> ())?,
 	on_measures: ((name: number, branch: number, device: number) -> ())?,
 }
 
@@ -105,6 +108,8 @@ local PLACE_CHEVRON = 14
 -- A segment's own glyph and its gap.
 local GLYPH = 16
 local LIFT = "$zeron.space.hair"
+-- The line with its button's padding, but for its words; a checkout's glyph and chevron.
+local LINE_CHROME, CHECKOUT_CHROME = 104, 34
 local LABEL_W = 56
 
 local function worded(t: { [string]: any }, words: { [string]: string }): any
@@ -762,6 +767,23 @@ function M.line(p: Place): { Child }
 	local function has_device(): boolean
 		return device_name() ~= ""
 	end
+	local need = ui.computed(function(): number
+		return LINE_CHROME
+			+ math.min(device_natural.width or 0, DEVICE_MAX)
+			+ math.min(natural.width or 0, PROJECT_MAX)
+			+ (if p.in_project() then math.min(branch_natural.width or 0, BRANCH_MAX) else 0)
+			+ (if has_checkout() then CHECKOUT_CHROME + math.min(checkout_natural.width or 0, CHECKOUT_MAX) else 0)
+	end)
+	if p.on_need then
+		local on_need = p.on_need
+		ui.effect(function()
+			on_need(math.ceil(need:get()))
+		end)
+	end
+	local function device_shown(): boolean
+		local room = if p.room then p.room() else nil
+		return unfolded() and has_device() and (not p.in_project() or room == nil or room >= need:get() - 1)
+	end
 	local function branch_min(): number
 		return math.min(BRANCH_FLOOR, math.ceil(branch_natural.width or BRANCH_FLOOR))
 	end
@@ -779,7 +801,7 @@ function M.line(p: Place): { Child }
 		end)
 	end
 	local function lead(): string
-		if unfolded() and has_device() then
+		if device_shown() then
 			return if p.device_glyph then p.device_glyph() else "monitor"
 		elseif unfolded() and p.in_project() then
 			return "" -- (Each part has its own.)
@@ -846,9 +868,7 @@ function M.line(p: Place): { Child }
 		ui.show(function(): boolean
 			return lead() ~= ""
 		end, glyph(lead, "lead")),
-		ui.show(function(): boolean
-			return unfolded() and has_device()
-		end, ui.row {
+		ui.show(device_shown, ui.row {
 			shrink = 1,
 			min_w = function(): number
 				return PLACE_CHEVRON + math.min(DEVICE_MIN, math.ceil(device_natural.width or DEVICE_MIN))
@@ -1003,6 +1023,34 @@ local function never(): boolean
 	return false
 end
 
+type Roomed = { folded: () -> boolean, room: (() -> number?)?, on_need: ((w: number) -> ())?, [any]: any }
+-- The menu's button in the room its whole line would take, or what there is of it: that says whether the
+-- device's name has a place, whatever the button shows.
+local function roomed(make: (props: any) -> Node): (props: any) -> Node
+	return function(given: Roomed): Node
+		local ref = ui.ref()
+		local need = ui.use_state(0)
+		local props = table.clone(given)
+		props.room = function(): number?
+			return if need:get() > 0 then ref.width else nil
+		end
+		props.on_need = function(w: number)
+			need:set(w)
+		end
+		return ui.row {
+			ref = ref,
+			w = function(): any
+				local w = need:get()
+				return if given.folded() or w <= 0 then "auto" else ui.raw(w, "the line's own words")
+			end,
+			min_w = 0,
+			items = "center",
+			pointer_events = "none",
+			make(props),
+		}
+	end
+end
+
 export type PickerProps = {
 	project: State<string?>?,
 	projects: any,
@@ -1018,12 +1066,24 @@ export type PickerProps = {
 	work: Work?,
 	folded: () -> boolean,
 	on_measures: ((name: number, branch: number, device: number) -> ())?,
+	room: (() -> number?)?,
+	on_need: ((w: number) -> ())?,
 }
-function M.Picker(props: PickerProps): Node
+local function picker(props: PickerProps): Node
 	local showing = ui.use_state(false)
 	local corridor = Menu.corridor()
 	local project, checkout, w = props.project, props.checkout, (props.work or {}) :: any
 	w = table.clone(w)
+	local opened: State<boolean>? = nil
+	local on_setup = w.on_setup
+	if on_setup then
+		w.on_setup = function()
+			if opened then
+				opened:set(false)
+			end
+			on_setup()
+		end
+	end
 	local function in_project(): boolean
 		return project == nil or project:get() ~= NO_PROJECT
 	end
@@ -1109,6 +1169,7 @@ function M.Picker(props: PickerProps): Node
 			else nil,
 		showing = showing,
 		trigger = function(menu: Dropdown.Menu): Node
+			opened = menu.open
 			return chip(menu, locale.t("ds.composer.branch.label"), {
 				id = "composer-place",
 				device = function(): string?
@@ -1149,14 +1210,11 @@ function M.Picker(props: PickerProps): Node
 						return (item and item.hint) or ""
 					elseif k == "worktree" then
 						local own = if w.own_branch then w.own_branch:get() else ""
-						local name = if w.name then w.name:get() else ""
-						if name == "" and w.shown_name then
-							name = w.shown_name()
-						end
-						if own == "" and name == "" then
+						-- (A branch called after its worktree would only say that name twice.)
+						if own == "" then
 							return locale.s("ds.where.from_branch", { branch = base:get() })
 						end
-						return locale.s("ds.where.made_from", { branch = if own ~= "" then own else (if w.prefix then w.prefix() else "") .. name, base = base:get() })
+						return locale.s("ds.where.made_from", { branch = own, base = base:get() })
 					end
 					return base:get()
 				end,
@@ -1168,6 +1226,8 @@ function M.Picker(props: PickerProps): Node
 					return if k == "cloud" then "cloud" elseif k == "local" or k == "plain" then nil else "worktree"
 				end,
 				folded = props.folded,
+				room = props.room,
+				on_need = props.on_need,
 				on_measures = props.on_measures,
 			})
 		end,
@@ -1176,7 +1236,7 @@ end
 
 -- A chat's own place, said again in the menu's shape. Only a Cloud chat's
 -- reach can still change.
-function M.Fixed(props: { fixed: () -> Fixed?, on_reach: ((reach: string) -> ())?, folded: () -> boolean, on_measures: any }): Node
+local function fixed_place(props: { fixed: () -> Fixed?, on_reach: ((reach: string) -> ())?, folded: () -> boolean, on_measures: any, room: any, on_need: any }): Node
 	local fixed_state = ui.computed(props.fixed)
 	local function fixed(): Fixed?
 		return fixed_state:get()
@@ -1224,10 +1284,15 @@ function M.Fixed(props: { fixed: () -> Fixed?, on_reach: ((reach: string) -> ())
 					return if f and f.cloud then "cloud" elseif f and f.worktree then "worktree" else nil
 				end,
 				folded = props.folded,
+				room = props.room,
+				on_need = props.on_need,
 				on_measures = props.on_measures,
 			})
 		end,
 	}
 end
+
+M.Picker = roomed(picker) :: (props: PickerProps) -> Node
+M.Fixed = roomed(fixed_place) :: (props: { fixed: () -> Fixed?, on_reach: ((reach: string) -> ())?, folded: () -> boolean, on_measures: any }) -> Node
 
 return M
