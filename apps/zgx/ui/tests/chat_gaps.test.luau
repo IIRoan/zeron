@@ -71,9 +71,24 @@ test("steps under way together each say so, and one that failed doesn't", functi
 	local app = chat("s1")
 	app:command("parallel_steps")
 	settle(app)
-	expect(app:has('role:button ~"Working · ran 3 subagents"')).to_be(true)
+	expect(app:has('role:button ~"Working · ran a subagent"')).to_be(true)
 	expect(app:count('"Running a subagent"')).to_be(2)
 	expect(app:has('role:button "Ran a subagent Three" >> "Ran a subagent"')).to_be(true)
+end)
+
+test("a step is counted once it's done, not while it runs or waits for an answer", function()
+	local app = chat("s1")
+	app:command("command_waits")
+	settle(app)
+	expect(app:has('role:button ~"read 1 file"')).to_be(true)
+	expect(app:has('role:button ~"ran 1 command"')).to_be(false)
+	app:command("command_runs")
+	settle(app)
+	expect(app:has('role:button ~"Working · read 1 file"')).to_be(true)
+	expect(app:has('role:button ~"ran 1 command"')).to_be(false)
+	app:command("command_done")
+	settle(app)
+	expect(app:has('role:button ~"read 1 file · ran 1 command"')).to_be(true)
 end)
 
 test("a thought that came first folds as a row once steps follow it", function()
@@ -106,6 +121,21 @@ test("Enter and Esc are named only while the box has the keys", function()
 	settle(app)
 	expect(app:has('role:img "Enter"')).to_be(false)
 	expect(app:has('.ask-card >> role:button "Allow"')).to_be(true)
+end)
+
+test("a click on an ask's button lands while the box has the keys: nothing moves under the pointer", function()
+	for name, call in { Allow = "approve:s1:r1:once", Deny = "deny:s1:r1" } do
+		for _, place in { ".ask-card", "#chat-composer" } do
+			local app = chat("s1")
+			app:command("ask_approval")
+			past(app)
+			app:click(BOX)
+			settle(app)
+			app:click(`{place} >> role:button "{name}"`)
+			settle(app)
+			expect(`{place} {app:state("calls")}`).to_contain(call)
+		end
+	end
 end)
 
 test("a turn that was stopped goes on with Continue, not with the prompt again", function()

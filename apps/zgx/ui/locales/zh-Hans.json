@@ -3371,7 +3371,14 @@
       "file_too_large": "文件太大，无法上传（最大 24 MB）。",
       "couldnt_fork": "无法分叉此对话",
       "forking": "正在分叉…",
-      "retry": "重试"
+      "retry": "重试",
+      "fork": "分叉",
+      "fork_title": "分叉 · {title}",
+      "beside": "在“{title}”旁边",
+      "fork_of": "来自“{title}” · 独立的对话",
+      "of": "属于“{title}”",
+      "read_only": "只读",
+      "ask_fork": "向分叉提问…"
     },
     "lanes": {
       "subagent": "子智能体",

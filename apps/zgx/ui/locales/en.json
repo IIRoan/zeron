@@ -3371,7 +3371,14 @@
       "file_too_large": "That file is too large to upload (24 MB max).",
       "couldnt_fork": "Couldn't fork this chat",
       "forking": "Forking…",
-      "retry": "Retry"
+      "retry": "Retry",
+      "fork": "Fork",
+      "fork_title": "Fork · {title}",
+      "beside": "beside {title}",
+      "fork_of": "of {title} · its own chat",
+      "of": "of {title}",
+      "read_only": "Read only",
+      "ask_fork": "Ask the fork…"
     },
     "lanes": {
       "subagent": "Subagent",
