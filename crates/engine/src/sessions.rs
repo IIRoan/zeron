@@ -638,6 +638,11 @@ impl SessionsEngine {
             .flatten()
             .map(|host| crate::delegation::current_turn(&host, chat_id));
         let held = delegations.waiting_on(chat_id).is_some();
+        // Before the watcher hears of the stop: it would read a held end as a finished turn.
+        // Once more after it, for a turn that ended in between.
+        if held {
+            lock(&self.inner.held_ends).remove(chat_id);
+        }
         let stopped = delegations.stop_parent(chat_id, turn.as_deref());
         if held {
             lock(&self.inner.held_ends).remove(chat_id);
@@ -3016,6 +3021,13 @@ impl Inner {
             });
         }
         seq
+    }
+
+    fn has_open_question(&self, chat_id: &str) -> bool {
+        lock(&self.runs).get(chat_id).is_some_and(|run| {
+            let turn = lock(&run.turn_state).generation;
+            lock(&run.pending_inputs).values().any(|input| input.turn_gen <= turn)
+        })
     }
 
     fn awaiting_input(&self, chat_id: &str) -> bool {
@@ -8243,7 +8255,8 @@ async fn drive_run(
             AgentEvent::InputRequested { .. } => {
                 inner.set_status(&chat_id, SessionStatus::AwaitingInput, false);
             }
-            AgentEvent::InputResolved { .. } => {
+            // Two questions can be open at once: it needs the person until the last is answered.
+            AgentEvent::InputResolved { .. } if !inner.has_open_question(&chat_id) => {
                 inner.set_status(&chat_id, SessionStatus::Working, false);
             }
             _ => {}
