@@ -479,7 +479,7 @@ local function Composer(): Node
 		end,
 		session = open,
 		chosen = shared.chosen,
-		asked = ui.state("chat_asked_by", nil :: any),
+		asked = ui.shared("chat.asked_by", nil :: any),
 		say = function(tone: string, key: string)
 			own_notice:set { tone = tone, key = key, dismissable = true }
 		end,
@@ -1228,6 +1228,7 @@ local function Composer(): Node
 				return true
 			end,
 			drop_overlay = false,
+			has_keys = shared.box_keys,
 			on_send = send,
 			on_stop = function()
 				local id = session_id:peek()
