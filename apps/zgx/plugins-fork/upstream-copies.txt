@@ -21,8 +21,7 @@ zeron-git/repo.luau                       plugins-builtin/git/repo.luau        1
 zeron-git/service.luau                    plugins-builtin/git/service.luau     1b961e6398c3ed952794c395682431f7bb188429
 zeron-git/view.luau                       plugins-builtin/git/view.luau        1b961e6398c3ed952794c395682431f7bb188429
 zeron-git/changes.luau                    plugins-builtin/git/changes.luau     1b961e6398c3ed952794c395682431f7bb188429
-zeron-git/history.luau                    plugins-builtin/git/history.luau     1b961e6398c3ed952794c395682431f7bb188429
-zeron-git/graph.luau                      plugins-builtin/git/graph.luau       1b961e6398c3ed952794c395682431f7bb188429
+zeron-git/commit.luau                     plugins-builtin/git/history.luau     1b961e6398c3ed952794c395682431f7bb188429
 zeron-git/branch_row.luau                 plugins-builtin/git/branch_row.luau  1b961e6398c3ed952794c395682431f7bb188429
 zeron-git/words.luau                      plugins-builtin/git/words.luau       1b961e6398c3ed952794c395682431f7bb188429
 zeron-git/locales/en.json                 plugins-builtin/git/locales/en.json  1b961e6398c3ed952794c395682431f7bb188429

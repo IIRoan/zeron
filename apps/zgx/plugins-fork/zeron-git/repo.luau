@@ -28,7 +28,6 @@ export type Status = {
 
 export type File = Changes.File & { old: string?, binary: boolean? }
 
-export type Commit = { sha: string, parents: { string }, author: string, email: string, at: number, refs: { string }, subject: string }
 
 export type Diff = { lines: { any }?, cut: boolean?, problem: Problem? }
 
@@ -37,7 +36,7 @@ local MAX_LINES = 2000
 
 return function(zeron: any)
 	local gitds = require("./ui/git")
-	local M = { HISTORY = false }
+	local M = {}
 
 	function M.problem(err: any): Problem
 		local text = if type(err) == "table" and err.message then tostring(err.message) else tostring(err)
@@ -116,14 +115,6 @@ return function(zeron: any)
 			listening = false,
 			answered_at = 0,
 		}
-		if M.HISTORY then
-			m.history = ui.state(`git.{id}.history`, nil :: { commits: { Commit }, more: boolean }?)
-			m.history_problem = ui.state(`git.{id}.history_problem`, nil :: Problem?)
-			m.history_head = ""
-			m.history_all = ui.state(`git.{id}.history_all`, false)
-			m.history_query = ui.state(`git.{id}.history_query`, "")
-			m.history_loading_state = ui.state(`git.{id}.history_loading`, false)
-		end
 		models[id] = m
 
 		local function where(): (string?, string?)
@@ -207,9 +198,6 @@ return function(zeron: any)
 				if force or key ~= m.seen or not m.changes:peek() then
 					m.seen = key
 					m.load_changes()
-				end
-				if m.history and m.history:peek() and (s.oid or "") .. (s.branch or "") ~= m.history_head then
-					m.load_history(false)
 				end
 				m.answered_at = ui.now()
 				settled()
@@ -366,7 +354,7 @@ return function(zeron: any)
 			return {}
 		end
 
-		-- Comparison and history controls report failures in their own places.
+		-- Comparison controls report failures in their own places.
 		function m.act(action: any, done: (() -> ())?)
 			local what = action.kind
 			local w = m.workbench
@@ -385,39 +373,6 @@ return function(zeron: any)
 				m.acting:set(nil)
 				m.act_problem:set({ what = what, problem = M.problem(err) })
 				m.refresh(true)
-			end)
-		end
-
-		local asked_for = ""
-		function m.load_history(more: boolean)
-			local all, query = m.history_all:peek(), m.history_query:peek()
-			local what = `{all}|{query}`
-			if m.history_loading_state:peek() and what == asked_for and more then
-				return
-			end
-			m.history_loading_state:set(true)
-			asked_for = what
-			local have = m.history:peek()
-			local skip = if more and have then #have.commits else 0
-			local s = m.status:peek()
-			m.history_head = if s then (s.oid or "") .. (s.branch or "") else ""
-			m.call("history", { skip = skip, limit = 200, all = all, query = if query ~= "" then query else nil }, 60):after(function(h: any)
-				if asked_for ~= what then
-					return
-				end
-				m.history_loading_state:set(false)
-				local commits = if more and have then table.clone(have.commits) else {}
-				for _, c in h.commits or {} do
-					table.insert(commits, c)
-				end
-				m.history:set({ commits = commits, more = h.more == true, query = query, all = all })
-				m.history_problem:set(nil)
-			end, function(err: any)
-				if asked_for ~= what then
-					return
-				end
-				m.history_loading_state:set(false)
-				m.history_problem:set(M.problem(err))
 			end)
 		end
 
@@ -463,17 +418,15 @@ return function(zeron: any)
 		return m
 	end
 
-	M.KINDS = { changes = "git-changes", history = "git-history", commit = "git-commit" }
+	M.KINDS = { changes = "git-changes", commit = "git-commit" }
 	function M.open_tab(panel: any, session: string, view: string, scope: string?)
-		local history = view == "history"
-		if history and not M.HISTORY then return end
 		if scope == "working" or scope == "branch" or scope == "turn" then
 			M.get(session).set_scope(scope, nil)
 		end
 		panel.open_tab {
-			kind = if history then M.KINDS.history else M.KINDS.changes,
-			title = zeron.s(if history then "tab.history" else "tab.changes"),
-			icon = if history then "git-commit" else "git-branch",
+			kind = M.KINDS.changes,
+			title = zeron.s("tab.changes"),
+			icon = "git-branch",
 			data = { session = session },
 		}
 	end

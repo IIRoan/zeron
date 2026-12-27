@@ -9,14 +9,11 @@ local View = require("./view")(zeron, Repo, words)
 zeron.tab(Repo.KINDS.changes, function(tab: any): Node
 	return View { tab = tab, view = "changes", panel = zeron.context("panel") }
 end)
-zeron.tab(Repo.KINDS.history, function(tab: any): Node
-	return View { tab = tab, view = "history", panel = zeron.context("panel") }
-end)
 zeron.tab(Repo.KINDS.commit, function(tab: any): Node
 	return View { tab = tab, view = "commit", panel = zeron.context("panel") }
 end)
 zeron.tab("git", function(tab: any): Node
-	return View { tab = tab, view = if tab.data and tab.data.view == "history" then "history" else "changes", panel = zeron.context("panel") }
+	return View { tab = tab, view = "changes", panel = zeron.context("panel") }
 end)
 
 -- The Explorer asks for a changed file as last committed (Linux Workbench's
@@ -52,7 +49,7 @@ zeron.place {
 				icon = icon :: any,
 				label = label :: any,
 				key = letter,
-				kind = if view == "history" then Repo.KINDS.history else Repo.KINDS.changes,
+				kind = Repo.KINDS.changes,
 				on_click = function()
 					Repo.open_tab(panel, session.id, view)
 				end,
@@ -63,7 +60,6 @@ zeron.place {
 			w_full = true,
 			gap = "$zeron.list.gap",
 			row("git-open-changes", "git-branch", zeron.t("empty_page.changes"), "changes", "C"),
-			if Repo.HISTORY then row("git-open-history", "git-commit", zeron.t("empty_page.history"), "history", "H") else nil,
 		}
 	end,
 }

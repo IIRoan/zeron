@@ -25,7 +25,7 @@ local WIDE = 760
 return function(zeron: any, Repo: any, words: any)
 	local ChangesView = require("./changes")(zeron, Repo, words)
 	local ForkChanges = require("./fork_changes")(zeron,Repo)
-	local HistoryView, CommitView
+	local CommitView
 
 	local taken: { [string]: boolean } = {}
 	-- The last "Review changes" each chat's tab took, whether or not that tab is still there.
@@ -211,12 +211,8 @@ return function(zeron: any, Repo: any, words: any)
 
 	local problems = Problems(zeron, words)
 	return ui.component(function(props: { tab: any, view: string, panel: any? }): Node
-		-- Restored tabs should not start a checkout watcher for a disabled view.
-		if props.view == "history" and not Repo.HISTORY then
-			return EmptyState { icon = "git-commit", title = "History is off", body = "This build leaves Git history out. Close this tab.", size = "sm", fill = true }
-		end
-		if not CommitView and (props.view == "history" or props.view == "commit") then
-			HistoryView, CommitView = require("./history")(zeron, Repo, words)
+		if not CommitView and props.view == "commit" then
+			CommitView = require("./commit")(zeron, Repo, words)
 		end
 		local data = props.tab.data or {}
 		local here = zeron.context("session")
@@ -388,9 +384,7 @@ return function(zeron: any, Repo: any, words: any)
 			end
 			local which, layout = string.match(key, "^ready:([^:]+):([^:]+)")
 			local wide = layout == "wide"
-			if which == "history" then
-				return HistoryView { model = m, wide = wide, panel = props.panel }
-			elseif which == "commit" then
+			if which == "commit" then
 				local c = data.commit
 				if type(c) ~= "table" or type(c.sha) ~= "string" then
 					return EmptyState { icon = "git-commit", title = zeron.s("history.pick_title"), body = zeron.s("history.pick_body"), size = "sm", fill = true }

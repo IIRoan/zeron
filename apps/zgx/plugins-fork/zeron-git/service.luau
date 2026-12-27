@@ -82,8 +82,6 @@ local function git(cwd: string, args: { string }, opts: any?): string
 	return r.stdout
 end
 
-local short_refs: (decorated: string) -> ({ string }, { string })
-
 local function trim(s: string): string
 	return (string.gsub(string.gsub(s, "^%s+", ""), "%s+$", ""))
 end
@@ -514,74 +512,7 @@ local function diff(args: any): any
 	return { text = text, cut = cut, oldText=source(a,args.old or args.path),newText=source(b,args.path) }
 end
 
-local SEP, END = "\x1f", "\x1e"
-
-local function history(args: any): any
-	local cwd = check_cwd(args.cwd)
-	local limit = math.clamp(tonumber(args.limit) or 200, 1, 1000)
-	local skip = math.max(0, tonumber(args.skip) or 0)
-	local head = run(cwd, { "rev-parse", "-q", "--verify", "HEAD" })
-	if head.status ~= 0 then
-		return { commits = {}, more = false }
-	end
-	local refs = { "HEAD" }
-	if args.all then
-		refs = { "HEAD", "--branches", "--remotes", "--tags" }
-	else
-		local up = run(cwd, { "rev-parse", "-q", "--abbrev-ref", "--symbolic-full-name", "@{upstream}" })
-		if up.status == 0 and trim(up.stdout) ~= "" then
-			table.insert(refs, trim(up.stdout))
-		end
-		local base = base_of(cwd)
-		if base and base ~= refs[2] then
-			table.insert(refs, base)
-		end
-	end
-	local cmd = {
-		"log",
-		"--topo-order",
-		"--decorate=full",
-		`--format=%H{SEP}%P{SEP}%an{SEP}%ae{SEP}%at{SEP}%D{SEP}%s{END}`,
-		"-n",
-		tostring(limit + 1),
-		"--skip",
-		tostring(skip),
-	}
-	local query = if type(args.query) == "string" then trim(args.query) else ""
-	if query ~= "" then
-		table.insert(cmd, "-i")
-		table.insert(cmd, "--fixed-strings")
-		table.insert(cmd, `--grep={query}`)
-	end
-	for _, r in refs do
-		table.insert(cmd, r)
-	end
-	table.insert(cmd, "--")
-	local out = git(cwd, cmd, { timeout = 60 })
-	local commits = {}
-	for rec in string.gmatch(out, "([^\x1e]+)\x1e") do
-		rec = string.gsub(rec, "^\n", "")
-		local f = string.split(rec, SEP)
-		if #f >= 7 then
-			local refs_of, remotes = short_refs(f[6])
-			table.insert(commits, {
-				sha = f[1],
-				parents = if f[2] == "" then {} else string.split(f[2], " "),
-				author = f[3],
-				email = f[4],
-				at = tonumber(f[5]) or 0,
-				refs = refs_of,
-				remotes = remotes,
-				subject = f[7],
-			})
-		end
-	end
-	local more = #commits > limit
-	if more then
-		table.remove(commits)
-	end
-	return { commits = commits, more = more, refs = refs }
-end
+local SEP = "\x1f"
 
 local function branches(args: any): any
 	local cwd = check_cwd(args.cwd)
@@ -629,32 +560,6 @@ local function branches(args: any): any
 		table.insert(out_list, b)
 	end
 	return { branches = out_list }
-end
-
-short_refs = function(decorated: string): ({ string }, { string })
-	local refs, remotes = {}, {}
-	for name in string.gmatch(decorated, "[^,]+") do
-		name = trim(name)
-		if name ~= "" then
-			local head = string.match(name, "^HEAD %-> (.+)$")
-			local full = head or name
-			local short = full
-			local remote = false
-			if string.sub(full, 1, 11) == "refs/heads/" then
-				short = string.sub(full, 12)
-			elseif string.sub(full, 1, 13) == "refs/remotes/" then
-				short = string.sub(full, 14)
-				remote = true
-			elseif string.sub(full, 1, 15) == "tag: refs/tags/" then
-				short = "tag: " .. string.sub(full, 16)
-			end
-			table.insert(refs, if head then `HEAD -> {short}` else short)
-			if remote then
-				table.insert(remotes, short)
-			end
-		end
-	end
-	return refs, remotes
 end
 
 local function commit_of(args: any): any
@@ -1209,7 +1114,6 @@ zeron.serve("head_text", function(args: any): any
 	local blob = run(cwd, { "cat-file", "blob", spec })
 	return { text = if blob.status == 0 and not string.find(blob.stdout, "\0", 1, true) then blob.stdout else nil }
 end, { safe = true })
-zeron.serve("history", history, { safe = true })
 zeron.serve("branches", branches, { safe = true })
 zeron.serve("commit_info", commit_of, { safe = true })
 zeron.serve("branch_totals", branch_totals, { safe = true })

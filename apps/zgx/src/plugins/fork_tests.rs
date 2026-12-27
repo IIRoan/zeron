@@ -98,9 +98,13 @@ fn run_fork_script(name: &str) -> TestApp {
 }
 
 #[test]
-fn disabled_git_history_preserves_commit_tabs_and_handles_restored_history() {
-    let mut app = run_fork_script("history");
-    assert!(shows(&mut app, "History is off"), "{}", app.tree());
+fn a_commit_opens_in_its_tab_with_its_files_and_parents() {
+    let mut app = run_fork_script("commit");
+    for said in ["Raise the tide", "Second line", "Ada", "main", "tides.txt"] {
+        assert!(app.wait_until(|a| shows(a, said)), "{said}: {}", app.tree());
+    }
+    app.click("role:link \"history.open_parent\"");
+    assert!(app.wait_until(|a| a.text("opened") == "fed4321"), "{}", app.tree());
 }
 
 #[test]

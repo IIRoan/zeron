@@ -151,7 +151,7 @@ return function(zeron: any,m: any,problem: any)
         if os.clock()>=(w.poll_at or 0) then w.refresh() end
     end
     -- The engine's commits (parentShas, authorName, authorEmail, authoredAt
-    -- in ISO 8601) in History's shape, which a commit's tab opens with.
+    -- in ISO 8601) in the shape a commit's tab opens with.
     local function seconds(iso: string?): number
         local y,mo,d,h,mi,s,zone=string.match(iso or "","^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)(.*)$")
         if not y then return 0 end
