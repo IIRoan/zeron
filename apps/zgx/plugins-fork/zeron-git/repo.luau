@@ -22,6 +22,8 @@ export type Status = {
 	device: string?,
 	remote: string?,
 	who: string?,
+	-- Its device tells of every change itself.
+	watched: boolean?,
 }
 
 export type File = Changes.File & { old: string?, binary: boolean? }
@@ -181,12 +183,17 @@ return function(zeron: any)
 				return
 			end
 			m.busy = true
+			local asked = ui.now()
 			local function settled()
 				m.busy = false
+				m.read_at = ui.now() + (ui.now() - asked) * 4
 				if m.again_status then
 					local again_force = m.again_force
 					m.again_status, m.again_force = false, false
 					m.refresh(again_force)
+				elseif m.again_heard then
+					m.again_heard = false
+					m.heard()
 				end
 			end
 			m.call("status", { watch = true }, 90):after(function(s: Status)
@@ -217,11 +224,24 @@ return function(zeron: any)
 			return next(m.showing) ~= nil and zeron.window(true).shown
 		end
 
+		-- A build that keeps writing files is heard all the time: reading
+		-- takes at most a fifth of it. A single change is read at once.
 		function m.heard()
-			if shown() then
-				m.refresh()
-			else
+			if not shown() then
 				m.stale = true
+				return
+			end
+			local wait = (m.read_at or 0) - ui.now()
+			if m.busy then
+				m.again_heard = true
+			elseif wait <= 0 then
+				m.refresh()
+			elseif not m.held then
+				m.held = true
+				ui.after(wait, function()
+					m.held = false
+					m.heard()
+				end)
 			end
 		end
 

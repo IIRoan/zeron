@@ -1168,6 +1168,7 @@ zeron.serve("status", function(args: any): any
 		if not ok then
 			print(`watching {cwd}: {why}`)
 		end
+		s.watched = ok
 	end
 	return s
 end, { safe = true })

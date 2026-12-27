@@ -64,4 +64,9 @@ slow.poll();assert(#calls==before+1,"the timer waits after a slow read")
 slow.refresh();assert(#calls==before+2,"an explicit refresh does not wait")
 calls[#calls].ok({repositories={}})
 wait(0.01);slow.poll();assert(#calls==before+3,"a quick read lets the next poll through")
+calls[#calls].ok({repositories={{path="",complete=true,files={}}}})
+-- A watched checkout tells of its changes itself; a nested repository's index does not.
+wait(0.01);before=#calls
+s.status:set({watched=true});slow.poll();assert(#calls==before,"no timer beside the watcher")
+slow.repositories:set({{path="",files={}},{path="nested",files={}}});slow.poll();assert(#calls==before+1,"nested repositories are still polled")
 return ui.text { id = "passed", "passed" }
