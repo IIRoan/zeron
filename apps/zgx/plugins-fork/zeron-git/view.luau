@@ -240,7 +240,7 @@ return function(zeron: any, Repo: any, words: any)
 			end
 			answered[id] = ask.n
 			reviewing = true
-			m.set_scope(ask.scope, nil)
+			m.set_scope(ask.scope, nil, ask.side)
 		end)
 		-- (A turn whose start wasn't seen has nothing to compare with: what
 		-- it changed is in the working tree.)

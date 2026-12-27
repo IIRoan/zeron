@@ -122,6 +122,12 @@ fn git_reads_what_its_watcher_hears_without_reading_all_the_time() {
 }
 
 #[test]
+fn a_turn_starts_with_a_message_and_not_with_an_answer() {
+    let mut app = run_fork_script("turns");
+    assert!(app.wait_until(|a| a.text("passed") == "passed"), "{:?}", app.error());
+}
+
+#[test]
 fn reopened_git_comparison_lists_the_new_files_and_shows_their_diff() {
     let mut app = run_fork_script("reopen");
     assert!(shows(&mut app, "branch.txt"), "{}", app.tree());

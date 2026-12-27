@@ -3,6 +3,7 @@
 
 local T = require("@ds/transcript")
 local locale = require("@ds/locale")
+local sessions = require("@account/sessions")
 local lanes = require("@app/screens/chat/lanes")
 local prefs = require("@app/screens/settings/prefs")
 local shared = require("@app/screens/chat/shared")
@@ -41,14 +42,15 @@ end
 
 local asked = 0
 -- What a turn changed ("turn"), or all that isn't committed ("working").
-function M.review(chat: string, scope: string?)
+-- (`side`: a side chat in the same checkout, whose turn it is.)
+function M.review(chat: string, scope: string?, side: string?)
 	local plugin = M.git_plugin()
 	local panel: any = boundary.load("@app/screens/panel")
 	if not plugin or not panel then
 		return
 	end
 	asked += 1
-	source:set { chat = chat, scope = scope or "turn", n = asked }
+	source:set { chat = chat, scope = scope or "turn", side = side, n = asked }
 	panel.open_plugin_tab(chat, {
 		plugin = plugin,
 		kind = "git-changes",
@@ -127,12 +129,26 @@ function M.bind(b: Bind): any
 			return if mode and ACCESS[mode] then locale.s(`ds.composer.access.{mode}`) else nil
 		end,
 		can_review = function(): boolean
-			return M.git_plugin() ~= nil and b.id() ~= nil
+			local id, home = b.id(), b.home()
+			if not id or not home or M.git_plugin() == nil then
+				return false
+			end
+			if id == home then
+				return true
+			end
+			-- (A side chat's opens in its parent's Source control, so only where both work in one checkout.)
+			local s = b.session()
+			for _, c in sessions.now:get().chats do
+				if c.id == home then
+					return s ~= nil and s.id == id and s.cwd == c.cwd and s.device == c.device
+				end
+			end
+			return false
 		end,
 		on_review = function(_message: string)
-			local id = b.home()
-			if id then
-				M.review(id)
+			local id, home = b.id(), b.home()
+			if home then
+				M.review(home, nil, if id ~= home then id else nil)
 			end
 		end,
 		on_again = again,

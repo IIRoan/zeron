@@ -89,7 +89,7 @@ local function dot(): Node
 	return ui.text { "·", literal = true, shrink = 0, color = "$text.tertiary", aria_hidden = true }
 end
 
-local function Summary(props: { message: string, changed: () -> Changed?, now: () -> Said, actions: Actions }): Node
+local function Summary(props: { message: string, changed: () -> Changed?, now: () -> Said, actions: Actions, last: () -> boolean }): Node
 	local actions = props.actions
 	-- (Narrow, beside another chat: the time goes first, then the lines, so the button stays whole.)
 	local card = ui.ref()
@@ -99,8 +99,9 @@ local function Summary(props: { message: string, changed: () -> Changed?, now: (
 	local function c(): Changed
 		return props.changed() or { files = 0 }
 	end
+	-- (Only the last turn's start is kept: an older one has nothing to show.)
 	local function reviews(): boolean
-		return actions.on_review ~= nil and (actions.can_review == nil or actions.can_review())
+		return props.last() and actions.on_review ~= nil and (actions.can_review == nil or actions.can_review())
 	end
 	local function meta(text: () -> string?): Node
 		return ui.show(function(): boolean
@@ -349,6 +350,7 @@ M.Foot = ui.component(function(props: FootProps): Node
 				end,
 				now = now,
 				actions = actions,
+				last = last,
 			}
 		end),
 		ui.row {

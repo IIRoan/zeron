@@ -138,30 +138,4 @@ zeron.place {
 	end,
 }
 
-do
-	local was: { [string]: string } = {}
-	local function new(s: any): boolean
-		local made = tonumber(s.created)
-		if not made then
-			return false
-		end
-		if made > 1e12 then
-			made /= 1000
-		end
-		return os.time() - made < 60
-	end
-	ui.effect(function()
-		local sessions = zeron.sessions()
-		for id, s in sessions do
-			local status = s.status or ""
-			local before = was[id]
-			was[id] = status
-			local started = status == "working" and before ~= "working" and (before ~= nil or new(s))
-			if started and type(s.cwd) == "string" and s.cwd ~= "" then
-				zeron.service(s.device):call("turn_start", { cwd = s.cwd, chat = id }, { timeout = 120 }):after(nil, function(err: any)
-					print(`git: turn_start for {id}: {err}`)
-				end)
-			end
-		end
-	end)
-end
+require("./turns")(zeron)

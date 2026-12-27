@@ -97,6 +97,8 @@ return function(zeron: any)
 			asked = ui.state(`git.{id}.asked`, false),
 			scope = ui.state(`git.{id}.scope`, "working"),
 			base = ui.state(`git.{id}.base`, nil :: string?),
+			-- Whose last turn "turn" is of, when it isn't this chat's: a side chat's.
+			side = ui.state(`git.{id}.side`, nil :: string?),
 			changes = ui.state(`git.{id}.changes`, nil :: any),
 			changes_problem = ui.state(`git.{id}.changes_problem`, nil :: Problem?),
 			diffs = ui.state(`git.{id}.diffs`, 0),
@@ -137,7 +139,7 @@ return function(zeron: any)
 
 		function m.load_changes()
 			-- The native checkout read already supplies the working tree.
-			local scope, base = m.scope:peek(), m.base:peek()
+			local scope, base, side = m.scope:peek(), m.base:peek(), m.side:peek()
 			if scope == "working" then return end
 			if m.loading_changes then
 				m.again = true
@@ -147,13 +149,13 @@ return function(zeron: any)
 			m.again = false
 			local function finish(c: any?, problem: Problem?)
 				m.loading_changes = false
-				if scope == m.scope:peek() and base == m.base:peek() then
+				if scope == m.scope:peek() and base == m.base:peek() and side == m.side:peek() then
 					if c then m.changes:set(c) end
 					m.changes_problem:set(problem)
 				end
 				if m.again then m.load_changes() end
 			end
-			m.call("changes", { scope = scope, base = base, chat = id }, 120):after(function(c: any)
+			m.call("changes", { scope = scope, base = base, chat = side or id }, 120):after(function(c: any)
 				finish(c, nil)
 			end, function(err: any)
 				finish(nil, M.problem(err))
@@ -294,12 +296,13 @@ return function(zeron: any)
 			end)
 		end
 
-		function m.set_scope(scope: string, base: string?)
-			if m.scope:peek() == scope and m.base:peek() == base then
+		function m.set_scope(scope: string, base: string?, side: string?)
+			if m.scope:peek() == scope and m.base:peek() == base and m.side:peek() == side then
 				return
 			end
 			m.scope:set(scope)
 			m.base:set(base)
+			m.side:set(side)
 			m.changes:set(nil)
 			m.changes_problem:set(nil)
 			m.seen = ""

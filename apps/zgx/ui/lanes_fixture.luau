@@ -263,6 +263,20 @@ end }
 ui.command { id = "side_fast", title = "It runs on Fast, in plan mode", run = function()
 	side_says({ fast = true, plan = true })
 end }
+ui.command { id = "side_out_of_usage", title = "A turn of its changed files and ran out", run = function()
+	side_says({ cwd = "/proj" })
+	local messages = lanes.view("tab1").messages
+	messages:push({ id = "ou", role = "user", text = "Fix them", copy = "Fix them" })
+	messages:push({ id = "oa", role = "assistant", text = "", changed = { files = 1, added = 2, removed = 1 }, blocks = { { id = "bad", kind = "error", text = "Claude usage limit reached, resets at 5:00 PM." } } })
+end }
+ui.command { id = "project_gone", title = "Its project is taken away", run = function()
+	local now = table.clone(sessions.now:peek()) :: any
+	now.projects = {}
+	sessions.now:set(now)
+end }
+ui.command { id = "side_elsewhere", title = "It works in a worktree of its own", run = function()
+	side_says({ cwd = "/proj/.zeron/worktrees/feature" })
+end }
 ui.command { id = "side_failed", title = "A message of its didn't go", run = function()
 	lanes.view("tab1").messages:push({ id = "lost1", role = "user", text = "Lost on the way", waiting = "failed" })
 end }
