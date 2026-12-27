@@ -341,15 +341,16 @@ local made = ui.component(function(props: Props): Node
 		h_full = true,
 		w = dock_w,
 	}
-	-- (The toggle and the tree first, as they stand left of the file: Tab
-	-- reaches them before it. Drawn over it by `z`.)
-	if not bare then
-		box[#box + 1] = toggle_button
-	end
+	-- (The tree first, as it stands left of the file: Tab reaches it before.)
 	box[#box + 1] = tree
 	-- (The tree's own tab shows no file: no viewer to keep at no width.)
 	if not props.alone then
 		box[#box + 1] = FileViewer(viewer_props)
+	end
+	-- (Last: before the file, its `z` drew it over the file's head, but the
+	-- head took its clicks, and the tree couldn't be brought back.)
+	if not bare then
+		box[#box + 1] = toggle_button
 	end
 	return ui.row(box)
 end)
