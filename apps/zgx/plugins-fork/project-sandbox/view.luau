@@ -6,6 +6,8 @@ local Button = require("@ds/button")
 local IconButton = require("@ds/icon_button").IconButton
 local Badge = require("@ds/badge").Badge
 local EmptyState = require("@ds/empty_state")
+local StatusGlyph = require("@ds/status_glyph")
+local Status = require("@ds/status")
 local Chrome = require("@ds/pane")
 local Notice = require("./fork_notice")
 local Project = require("./fork_project")
@@ -46,7 +48,7 @@ return function(zeron: any, Model: any)
 
 		local function pill(): (string, string)
 			if m.building() then
-				return "Building", "warning"
+				return "Building", "accent"
 			elseif m.reply:get() == nil then
 				return if m.error:get() == "" then "Checking" else "Unavailable", "neutral"
 			end
@@ -89,33 +91,117 @@ return function(zeron: any, Model: any)
 			}
 		end
 
+		local function part(title: string, ...: Node): Node
+			return ui.column {
+				w_full = true,
+				ui.text { title, h = "$zeron.size.row", px = "$space.2", weight = "$font.weight.medium", text_size = "$font.size.sm", line_height = 28, color = "$text.secondary" },
+				ui.column { w_full = true, px = "$space.3", py = "$space.1", rounded = "$radius.lg", border = 1, border_color = "$border", bg = "$surface.raised", ... },
+			}
+		end
 		local function on(): Node
 			return ui.column {
 				w_full = true,
-				Fact("Container", function()
-					local s = sandbox()
-					local name = if s then tostring(s.container or "") else ""
-					return if s and s.imageBuilt == false then `{name} · image not built` else name
-				end),
-				Fact("Config", function()
-					local s = sandbox()
-					return if s then tostring(s.config or "") else ""
-				end),
-				Fact("Reaches here", function()
-					local s = sandbox()
-					local ports = zeron.ports.format(s and s.hostPorts)
-					return if ports == "" then "No port of this machine" else ports
-				end),
-				Fact("Published here", function()
-					local s = sandbox()
-					local ports = zeron.ports.format(s and s.publishPorts)
-					return if ports == "" then "Every port a server opens" else ports
-				end),
-				Fact("Read-only", function()
-					local s = sandbox()
-					local files = table.concat((s and s.readOnly) or {}, ", ")
-					return if files == "" then "None" else files
-				end),
+				gap = "$space.2",
+				part(
+					"Container",
+					Fact("Name", function()
+						local s = sandbox()
+						local name = if s then tostring(s.container or "") else ""
+						return if s and s.imageBuilt == false then `{name} · image not built` else name
+					end),
+					Fact("Config", function()
+						local s = sandbox()
+						return if s then tostring(s.config or "") else ""
+					end),
+					Fact("Read-only", function()
+						local s = sandbox()
+						local files = table.concat((s and s.readOnly) or {}, ", ")
+						return if files == "" then "None" else files
+					end),
+					Fact("GitHub login", function()
+						local s = sandbox()
+						return if s and s.shareGithub then "Shared" else "Not shared"
+					end),
+					Fact("Signing", function()
+						local s = sandbox()
+						return if s and s.signCommits then "On · commits signed in the container" else "Off"
+					end)
+				),
+				part(
+					"Ports",
+					Fact("Published here", function()
+						local s = sandbox()
+						local ports = zeron.ports.format(s and s.publishPorts)
+						return if ports == "" then "Every port a server opens" else ports
+					end),
+					Fact("Reaches here", function()
+						local s = sandbox()
+						local ports = zeron.ports.format(s and s.hostPorts)
+						return if ports == "" then "No port of this machine" else ports
+					end)
+				),
+			}
+		end
+
+		-- How long it has built: the engine's start, or since this saw it.
+		local clock = ui.use_state(os.time())
+		local seen = 0
+		-- (Turning it off is waited for too, and builds nothing.)
+		local function making(): boolean
+			return m.building() and m.requesting:get() ~= "off"
+		end
+		ui.effect(function()
+			if making() then
+				seen = os.time()
+				-- Its log opens by itself. (Folded by hand after, it stays so.)
+				ui.after(0, function()
+					m.log:set(true)
+				end)
+				ui.every(1000, function()
+					clock:set(os.time())
+				end)
+			end
+		end)
+		local function strip(): Node
+			return ui.row {
+				id = "sandbox-building",
+				role = "status",
+				w_full = true,
+				h = "$zeron.size.bar",
+				shrink = 0,
+				px = "$space.4",
+				gap = "$space.2",
+				items = "center",
+				bg = "$zeron.tone.accent.wash",
+				border_sides = { 0, 0, 1, 0 },
+				border_color = "$border",
+				StatusGlyph { kind = "working" },
+				ui.text {
+					function()
+						local b = build()
+						return (string.gsub(Model.last_step(b and b.log) or "Starting…", "^▸ ", ""))
+					end,
+					literal = true,
+					min_w = 0,
+					shrink = 1,
+					truncate = true,
+					weight = "$font.weight.medium",
+					text_size = "$font.size.md",
+				},
+				ui.text {
+					function()
+						local b = build()
+						local took = Model.clock(clock:get() - ((b and b.since) or seen))
+						return if b and b.step then `step {b.step} · {took}` else took
+					end,
+					literal = true,
+					shrink = 0,
+					tabular = true,
+					color = "$text.tertiary",
+					text_size = "$font.size.sm",
+				},
+				ui.div { grow = 1 },
+				ui.text { "Keeps going if you leave", shrink = 1, min_w = 0, truncate = true, color = "$text.tertiary", text_size = "$font.size.sm" },
 			}
 		end
 
@@ -153,14 +239,9 @@ return function(zeron: any, Model: any)
 					local word, tone = string.match(key, "^(.*)|(.*)$")
 					return Badge { word or "", tone = tone :: any, dot = true }
 				end, fm.swap()),
-				-- (While it builds, where it is.)
 				Chrome.Meta {
 					function()
-						if not m.building() then
-							return if sandbox() then `One container for all of {m.context.name}` else m.context.name
-						end
-						local b = build()
-						return (string.gsub(Model.last_step(b and b.log) or "Starting…", "^▸ ", ""))
+						return if sandbox() then `One container for all of {m.context.name}` else m.context.name
 					end,
 				},
 				Chrome.Space(),
@@ -222,20 +303,23 @@ return function(zeron: any, Model: any)
 					ui.text { "Rebuild the sandbox?", weight = "$font.weight.medium", text_size = "$font.size.md", line_height = "$font.line.md" },
 					ui.text { "It stops the agents, services and terminals inside, and takes minutes.", wrap = true, color = "$text.secondary", text_size = "$font.size.sm", line_height = "$font.line.sm" },
 				},
-				ui.text { function() return `{left:get()}s` end, literal = true, tabular = true, color = "$text.tertiary", text_size = "$font.size.sm" },
 				Button { "Cancel", tone = "ghost", size = "sm", on_click = disarm },
-				Button { "Rebuild now", tone = "danger", size = "sm", on_click = function() disarm(); rebuild() end },
+				Button { function() return `Rebuild now · {left:get()}s` end, label = "Rebuild now", tone = "danger", size = "sm", on_click = function() disarm(); rebuild() end },
 			}),
+			ui.show(making, strip),
 			ui.column {
 				w_full = true,
 				grow = 1,
 				min_h = 0,
-				p = "$space.4",
-				gap = "$space.4",
+				p = "$space.3",
+				gap = "$space.2",
 			ui.presence(function()
 				local r = m.reply:get()
 				if r == nil then
 					return if m.error:get() == "" then "loading" else "failed"
+				end
+				if making() then
+					return "building"
 				end
 				return if r.sandbox then "on" elseif r.available then "off" else "unavailable"
 			end, function(kind: string): Node
@@ -243,6 +327,9 @@ return function(zeron: any, Model: any)
 					return Project.loading("Reading the project's sandbox…")
 				elseif kind == "failed" then
 					return Project.unread(m, "shield-check", "Couldn't read the sandbox")
+				elseif kind == "building" then
+					-- (The strip and the log say it all.)
+					return ui.div {}
 				end
 				return if kind == "on" then on() else off()
 			end, fm.swap { w_full = true }),
@@ -262,16 +349,27 @@ return function(zeron: any, Model: any)
 					ui.text { "Build log", grow = 1, weight = "$font.weight.medium", text_size = "$font.size.sm" },
 					ui.text {
 						function()
-							-- (The badge says it's building.)
+							local b = build()
 							if m.building() then
-								return ""
+								return "Building…"
 							end
-							return if Model.failed(build()) then "Failed" else "Finished"
+							local age = if b and b.finished then Status.since(b.finished) else nil
+							local ended = if not age then "" elseif age < 60 then " just now" else ` {Status.ago(age)} ago`
+							return (if Model.failed(b) then "Failed" else "Finished") .. ended
 						end,
 						color = function()
 							return if Model.failed(build()) and not m.building() then "$danger" else "$text.tertiary"
 						end,
 						text_size = "$font.size.sm",
+					},
+					IconButton {
+						icon = "copy",
+						label = "Copy the log",
+						size = "sm",
+						on_click = function()
+							local b = m.reply:peek()
+							ui.clipboard.write((b and b.build and b.build.log) or "")
+						end,
 					},
 					Button {
 						function()
@@ -285,7 +383,7 @@ return function(zeron: any, Model: any)
 					},
 				},
 				-- (The log opens and closes, filling what's left.)
-				fm.show(m.log, ui.scroll {
+				ui.show(m.log, ui.scroll {
 					grow = 1,
 					min_h = 0,
 					w_full = true,
@@ -303,7 +401,7 @@ return function(zeron: any, Model: any)
 						wrap = true,
 						selectable = true,
 					},
-				}, { grow = 1, min_h = 0, shrink = 1 }),
+				}),
 			},
 			},
 		}

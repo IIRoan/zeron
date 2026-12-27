@@ -2,14 +2,12 @@
 local zeron = require("./fork_sdk")(require("./zeron")("project-services"), "project-services")
 local Model = require("./model")(zeron)
 local Running = require("./running")(zeron, Model)
-local View, Setup = require("./view")(zeron, Model, Running)
+local View, Setup = require("./view")(zeron, Model)
 local PanelHome = require("@ds/panel_home")
 local Log = require("./log")(zeron, Model)
 
 zeron.page {id="running-services",title="Running services",icon="widget",build=function(): Node
-    return ui.scroll {w_full=true,h_full=true,
-        ui.column {w_full=true,p="$space.4",max_w=900,gap="$space.3",
-            Running {}}}
+    return Running {}
 end}
 
 -- Foreground chat selection owns the checkout handoff. Polling and opening

@@ -6100,15 +6100,17 @@ impl RpcService for EngineRpc {
                 let profiles = self.project_actions.project_terminals.clone();
                 let terminal = params.get("terminalId").and_then(serde_json::Value::as_str).map(str::to_owned);
                 let stop = method == methods::STOP_ACTIVE_PROJECT_SERVICE;
-                let rows = tokio::task::spawn_blocking(move || {
+                let failed = params.get("failed").and_then(serde_json::Value::as_bool).unwrap_or(false);
+                let mut rows = tokio::task::spawn_blocking(move || {
                     let root = std::path::Path::new(&space.path);
                     if stop {
                         let terminal = terminal.ok_or_else(|| crate::EngineError::Other("Choose a service run to stop".into()))?;
                         profiles.stop_active_run(&space.id, root, &terminal)?;
                     }
-                    profiles.active_runs(&space.id, root)
+                    profiles.active_runs(&space.id, root, failed)
                 }).await.map_err(|e| RpcError::Failed(e.to_string()))?
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
+                self.fill_ports(rows.iter_mut().map(|row| &mut row.run));
                 RpcReply::value(&rows)
             }
             methods::GET_PROJECT_TERMINALS
@@ -6184,7 +6186,7 @@ impl RpcService for EngineRpc {
                     }
                 }
                 let project_id = space.id.clone();
-                let snapshot = if matches!(method, methods::CONTROL_PROJECT_TERMINALS | methods::CONTROL_CHAT_SERVICE) {
+                let mut snapshot = if matches!(method, methods::CONTROL_PROJECT_TERMINALS | methods::CONTROL_CHAT_SERVICE) {
                     let snapshot = profiles
                         .control_checkout(
                             &self.terminals,
@@ -6221,6 +6223,7 @@ impl RpcService for EngineRpc {
                     .map_err(|e| RpcError::Failed(e.to_string()))?
                     .map_err(|e| RpcError::Failed(e.to_string()))?
                 };
+                self.fill_ports(snapshot.runs.iter_mut());
                 if chat_services {
                     Ok(RpcReply::Value(services::snapshot(&project_id, snapshot, p.include_service_config)))
                 } else {

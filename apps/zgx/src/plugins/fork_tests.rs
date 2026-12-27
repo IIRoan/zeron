@@ -1201,8 +1201,8 @@ fn service_rows_follow_the_checkout_after_the_creating_effect_ends() {
                 {"id":"api", "name":"Backend", "command":"serve"}
             ]},
             "runs": [
-                {"serviceId":"web", "status":"running"},
-                {"serviceId":"api", "status":"failed", "message":"Build failed"}
+                {"serviceId":"web", "status":"running", "ports":[5173]},
+                {"serviceId":"api", "status":"failed", "exitCode":3, "message":"Service exited with status 3. Check the terminal output.", "cause":"Build failed"}
             ],
             "startups": []
         }),
@@ -1213,18 +1213,26 @@ fn service_rows_follow_the_checkout_after_the_creating_effect_ends() {
             {"name":"Frontend","checkoutPath":"/trees/keen-falcon","shared":false,"run":{"serviceId":"web","status":"running","terminal":{"id":"t3"}}}
         ]),
         "StopActiveProjectService" => json!([]),
+        "ProjectServiceUsage" => json!({"web":{"cpu":2.4,"memory":184000000}}),
         _ => panic!("unexpected service request: {method}"),
     });
     app.ui.scene.borrow_mut().resize(900., 650.);
     app.click("#open-services");
-    assert!(app.wait_until(|a| shows(a, "1/2 running")), "{}", app.tree());
+    assert!(app.wait_until(|a| shows(a, "2 services · 1 running · 1 failed")), "{}", app.tree());
+    // Not all up: starting them is what's offered.
+    assert!(app.find("role:button \"Start all\"").is_some() && app.find("role:button \"Stop all\"").is_none(), "{}", app.tree());
     assert!(app.wait_until(|a| a.texts().iter().any(|t| t == "Running") && shows(a, "Failed")), "{}", app.tree());
     assert!(app.find("role:button \"Stop\"").is_some(), "{}", app.tree());
     app.click("role:tab \"Backend\"");
     // (Why it failed is under its row from the start.)
-    assert!(shows(&mut app, "Build failed"));
+    assert!(shows(&mut app, "exited 3 · Build failed"), "its own words, not the engine's: {}", app.tree());
+    // Every row's port, CPU and memory, from one request.
+    for words in ["Port", "CPU", "Memory", ":5173"] { assert!(shows(&mut app, words), "{words}: {}", app.tree()); }
+    assert!(app.wait_until(|a| shows(a, "184 MB") && shows(a, "2%")), "{}", app.tree());
+    assert!(app.find("role:button \"Actions for Backend\"").is_some());
     assert!(app.wait_until(|a| a.find("role:button \"Start\"").is_some()), "{}", app.tree());
-    assert!(calls.borrow().iter().all(|(m, _)| m == "GetProjectTerminals" || m == "ListActiveProjectServices"));
+    assert!(calls.borrow().iter().all(|(m, _)| ["GetProjectTerminals", "ListActiveProjectServices", "ProjectServiceUsage"].contains(&m.as_str())));
+    assert_eq!(calls.borrow().iter().filter(|(m, _)| m == "ProjectServiceUsage").count(), 1, "one for all, five seconds apart");
     // What runs in the other checkouts is folded under them, and stops there.
     assert!(app.wait_until(|a| shows(a, "Other checkouts") && a.texts().iter().any(|t| t == "1 running")), "{}", app.tree());
     assert!(!shows(&mut app, "keen-falcon"));
@@ -1242,6 +1250,8 @@ fn running_services_show_checkouts_and_stop_only_the_selected_run() {
             "run":{"serviceId":"api","status":"running","terminal":{"id":"api-first"}}},
         {"name":"Backend","checkoutPath":"/work/atlas/second","shared":false,
             "run":{"serviceId":"api","status":"running","terminal":{"id":"api-second"}}},
+        {"name":"Worker","checkoutPath":"/work/atlas/second","shared":false,
+            "run":{"serviceId":"worker","status":"failed","exitCode":1,"cause":"REDIS_URL not set","terminal":{"id":"worker-second"}}},
         {"name":"Postgres","checkoutPath":"/work/atlas","shared":true,
             "run":{"serviceId":"db","status":"running","readiness":"ready","terminal":{"id":"db"}}}
     ])));
@@ -1252,29 +1262,32 @@ fn running_services_show_checkouts_and_stop_only_the_selected_run() {
         }
         rows.borrow().clone()
     });
-    assert!(app.wait_until(|a| shows(a,"3 running")),"{} {:?}",app.tree(),app.error());
+    assert!(app.wait_until(|a| shows(a,"3 running in 3 checkouts")),"{} {:?}",app.tree(),app.error());
+    // One that failed is in its checkout's card with its reason, and isn't counted.
+    assert!(app.wait_until(|a| shows(a,"exited 1 · REDIS_URL not set")),"{}",app.tree());
+    assert_eq!(calls.borrow()[0].1["failed"],json!(true));
     assert!(shows(&mut app,"Shared databases"));
     assert!(shows(&mut app,"/work/atlas/first") && shows(&mut app,"/work/atlas/second"));
     app.frames(30);
-    inventory.borrow_mut()[2]["run"]["readiness"]=json!("checking");
+    inventory.borrow_mut()[3]["run"]["readiness"]=json!("checking");
     app.click("role:button \"Refresh\"");
     assert!(app.wait_until(|a| shows(a,"Checking readiness")),"a retained row must update its live readiness: {}",app.tree());
-    inventory.borrow_mut()[2]["run"]["readiness"]=json!("ready");
+    inventory.borrow_mut()[3]["run"]["readiness"]=json!("ready");
     app.click("role:button \"Refresh\"");
     assert!(app.wait_until(|a| shows(a,"Ready")),"{}",app.tree());
     app.click("role:button \"Stop Backend in first\"");
     assert!(app.wait_until(|a| shows(a,"2 running")),"{}",app.tree());
-    assert_eq!(inventory.borrow().as_array().unwrap().len(),2);
+    assert_eq!(inventory.borrow().as_array().unwrap().len(),3);
     let stops:Vec<_>=calls.borrow().iter().filter(|(m,_)| m=="StopActiveProjectService").map(|(_,p)| p.clone()).collect();
     assert_eq!(stops,vec![json!({"terminalId":"api-first"})]);
     assert!(!calls.borrow().iter().any(|(m,_)| m=="ControlProjectTerminals"),"inventory must not activate a checkout");
     app.click("role:button \"Stop all\"");
     app.frames(30);
     assert!(shows(&mut app,"Stop all running services?"));
-    assert_eq!(inventory.borrow().as_array().unwrap().len(),2,"bulk stop waits for confirmation");
+    assert_eq!(inventory.borrow().as_array().unwrap().len(),3,"bulk stop waits for confirmation");
     app.click("role:button \"Cancel\"");
     app.frames(30);
-    assert_eq!(inventory.borrow().as_array().unwrap().len(),2);
+    assert_eq!(inventory.borrow().as_array().unwrap().len(),3);
     assert_eq!(app.error(),None);
 }
 
@@ -2258,6 +2271,17 @@ assert(sent[2]==app and next[2]==app and not model.edit(next,"db","timeout","30"
 local updated = model.edit(next, "app", "name", "Server")
 assert(updated[2].name=="Server" and app.name=="Web" and updated[2].dependsOn[1]=="db")
 assert(not model.edit(updated,"gone","name","ignored"))
+-- Saved over what is there by then: another's edits, order and additions stay.
+local function s(id, name) return {id=id,name=name} end
+local before = {s("a","A"), s("b","B"), s("c","C")}
+local mine = {s("a","A2"), s("b","B"), s("new","N")}
+local now = {s("b","B2"), s("a","A"), s("c","C"), s("d","D")}
+local out = {}
+for _, x in model.merge(before, mine, now) do table.insert(out, x.id .. "=" .. x.name) end
+assert(table.concat(out, " ") == "b=B2 a=A2 d=D new=N", table.concat(out, " "))
+assert(#model.merge(before, before, {}) == 0 and #model.merge(before, {}, now) == 1)
+assert(model.reason({status="failed",exitCode=1,cause="REDIS_URL not set",message="generic"}) == "exited 1 · REDIS_URL not set")
+assert(model.reason({status="failed",message="older engine's words"}) == "older engine's words" and model.reason({status="running"}) == "")
 "#);
 }
 
@@ -2339,4 +2363,47 @@ assert(shown == "Error: no REDIS_URL\n100%\nbye", shown)
 assert(last("a\nb\nc", 2) == "b\nc")
 assert(last("", 40) == "" and last("\n\n", 40) == "")
 "#);
+}
+
+/// The edit sheet: an empty field is marked and nothing is sent; a save goes
+/// over what is there by then, so a service added elsewhere stays, in place.
+#[test]
+fn the_edit_sheet_marks_what_is_empty_and_loses_no_service() {
+    let later = std::rc::Rc::new(std::cell::Cell::new(false));
+    let grown = later.clone();
+    let (mut app, calls) = mount("project-services", "view", move |method, _| match method {
+        "GetProjectTerminals" => {
+            let mut services = vec![
+                json!({"id":"db","name":"postgres","command":"start-db","directory":"","restartOnFailure":false,"setupPrerequisite":{"command":"check","timeoutSeconds":20}}),
+                json!({"id":"web","name":"web","command":"dev","directory":"","restartOnFailure":false,"dependsOn":[]}),
+                json!({"id":"worker","name":"worker","command":"work","directory":"","restartOnFailure":false,"dependsOn":["db"]}),
+            ];
+            if grown.get() { services.insert(2, json!({"id":"mail","name":"mail","command":"mail","directory":"","restartOnFailure":false,"dependsOn":[]})); }
+            json!({"config":{"services":services},"runs":[],"startups":[]})
+        }
+        "ListActiveProjectServices" => json!([]),
+        _ => json!({"config":{"services":[]},"runs":[],"startups":[]}),
+    });
+    app.ui.scene.borrow_mut().resize(1000., 800.);
+    assert!(app.wait_until(|a| shows(a, "2 services") || shows(a, "3 services")), "{}", app.tree());
+    app.click("role:button \"Edit services\"");
+    assert!(app.wait_until(|a| a.find("role:tab \"Edit worker\"").is_some()), "{}", app.tree());
+    app.frames(30);
+    app.click("role:tab \"Edit worker\"");
+    app.frames(30);
+    app.fill("role:textbox \"Command\"", "");
+    app.click("role:button \"Save\"");
+    assert!(app.wait_until(|a| shows(a, "Needed")), "{}", app.tree());
+    assert!(!calls.borrow().iter().any(|(m, _)| m == "SaveProjectTerminals"));
+    app.fill("role:textbox \"Command\"", "work --fast");
+    app.frames(5);
+    assert!(!shows(&mut app, "Needed"), "{}", app.tree());
+    later.set(true);
+    app.click("role:textbox \"Command\"");
+    app.keys("ctrl+s");
+    assert!(app.wait_until(|_| calls.borrow().iter().any(|(m, _)| m == "SaveProjectTerminals")), "{}", app.tree());
+    let sent = calls.borrow().iter().find(|(m, _)| m == "SaveProjectTerminals").unwrap().1["config"]["services"].clone();
+    let said: Vec<_> = sent.as_array().unwrap().iter().map(|s| format!("{}={}", s["id"].as_str().unwrap(), s["command"].as_str().unwrap())).collect();
+    assert_eq!(said, ["db=start-db", "web=dev", "mail=mail", "worker=work --fast"]);
+    assert_eq!(app.error(), None);
 }
