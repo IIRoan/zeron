@@ -55,6 +55,9 @@ export type Project = {
 export type Work = {
 	-- A chat's own device and project: only its checkout is to choose.
 	stays: (() -> boolean)?,
+	-- Its worktree, when that is gone and no other place was picked yet.
+	lost: (() -> { name: string, branch: string? }?)?,
+	on_pick: (() -> ())?,
 	main: (() -> string?)?,
 	main_warning: (() -> string?)?,
 	main_branch: (() -> string?)?,
@@ -63,6 +66,8 @@ export type Work = {
 	shared: (() -> string?)?,
 	name: State<string>?,
 	name_error: (() -> string?)?,
+	-- What an empty Name falls back to.
+	shown_name: (() -> string)?,
 	reroll: (() -> ())?,
 	from_note: (() -> string?)?,
 	on_open: (() -> ())?,
@@ -75,7 +80,7 @@ export type Work = {
 	setup: (() -> string?)?,
 	on_setup: (() -> ())?,
 }
-export type Checkout = { name: string, icon: Icon.Name, state: ("working" | "failed" | "waiting")?, gone: boolean? }
+export type Checkout = { name: string, icon: Icon.Name, state: ("working" | "failed" | "waiting")?, gone: boolean?, new: boolean? }
 export type Place = {
 	id: string?,
 	device: (() -> string?)?,
@@ -83,7 +88,9 @@ export type Place = {
 	in_project: () -> boolean,
 	checkout: (() -> Checkout?)?,
 	branch: () -> string,
+	-- What stands for it all while it is folded.
 	glyph: () -> Icon.Name?,
+	device_glyph: (() -> Icon.Name)?,
 	folded: () -> boolean,
 	on_measures: ((name: number, branch: number, device: number) -> ())?,
 }
@@ -95,6 +102,8 @@ local PROJECT_MIN, PROJECT_MAX, BRANCH_MAX, BRANCH_FLOOR = 44, 140, 180, 36
 local DEVICE_MAX, DEVICE_MIN = 120, 36
 local CHECKOUT_MIN, CHECKOUT_MAX = 88, 180
 local PLACE_CHEVRON = 14
+-- A segment's own glyph and its gap.
+local GLYPH = 16
 local LIFT = "$zeron.space.hair"
 local LABEL_W = 56
 
@@ -348,8 +357,13 @@ local function new_block(corridor: Menu.Corridor, branch: State<string?>, branch
 		end)))
 	end
 	if w.name then
+		-- (Known once an engine has named one; the field may be empty then.)
 		local function named(): boolean
-			return w.name:get() ~= "" or said(w.name_error) ~= nil
+			return said(w.folder) ~= nil
+		end
+		local function shown_name(): string
+			local typed = w.name:get()
+			return if typed ~= "" or not w.shown_name then typed else w.shown_name()
 		end
 		table.insert(lines, ui.show(named, ui.column {
 			w_full = true,
@@ -359,6 +373,7 @@ local function new_block(corridor: Menu.Corridor, branch: State<string?>, branch
 				name = locale.t("ds.where.name"),
 				size = "sm",
 				grow = 1,
+				placeholder = shown_name,
 				error = function(): string?
 					return said(w.name_error)
 				end,
@@ -374,7 +389,7 @@ local function new_block(corridor: Menu.Corridor, branch: State<string?>, branch
 					grow = 1,
 					clearable = true,
 					placeholder = function(): string
-						return (if w.prefix then w.prefix() else "") .. w.name:get()
+						return (if w.prefix then w.prefix() else "") .. shown_name()
 					end,
 					error = function(): string?
 						return said(w.branch_error)
@@ -552,12 +567,21 @@ local function work_in(
 		local function choosing(): boolean
 			return (project == nil or project:get() ~= NO_PROJECT) and not M.on_cloud(device, devices)
 		end
+		local function lost(): boolean
+			return w.lost ~= nil and w.lost() ~= nil
+		end
+		local function pick(value: string)
+			kind:set(value)
+			if w.on_pick then
+				w.on_pick()
+			end
+		end
 		local function making(): boolean
-			return choosing() and not plain() and kind:get() ~= "local" and kind:get() ~= "existing"
+			return choosing() and not lost() and not plain() and kind:get() ~= "local" and kind:get() ~= "existing"
 		end
 		local function choice(value: string, icon: Icon.Name, key: string, meta: () -> string?): Node
 			local function on(): boolean
-				return kind:get() == value or (value == "worktree" and making())
+				return (kind:get() == value and not lost()) or (value == "worktree" and making())
 			end
 			return Menu.Row {
 				role = "menuitemradio",
@@ -571,11 +595,11 @@ local function work_in(
 					w.rows[value] = el
 				end,
 				on_click = function()
-					kind:set(value)
+					pick(value)
 				end,
 				on_key = function(e: any): boolean?
 					if e.key == "Enter" or e.key == " " or e.key == "Space" then
-						kind:set(value)
+						pick(value)
 						return true
 					end
 					return nil
@@ -618,9 +642,9 @@ local function work_in(
 			end, submenu(corridor, locale.t("ds.where.existing"), existing, listed, 1, locale.s("ds.where.search"), nil, function(): { Choice }
 				return { worded({ value = "", icon = "worktree" }, { label = "ds.where.existing" }) }
 			end, function()
-				kind:set("existing")
+				pick("existing")
 			end, function(): boolean
-				return kind:get() == "existing"
+				return kind:get() == "existing" and not lost()
 			end)))
 			table.insert(checkouts, ui.show(function(): boolean
 				return kind:get() == "existing" and said(w.shared) ~= nil
@@ -747,15 +771,29 @@ function M.line(p: Place): { Child }
 			local name_w, branch_w = natural.width, branch_natural.width
 			if name_w and branch_w then
 				on_measures(
-					if has_project() or not p.in_project() then name_w else 0,
-					if p.in_project() then branch_w + (if has_checkout() then (checkout_natural.width or 0) + PLACE_CHEVRON else 0) else 0,
+					if has_project() or not p.in_project() then name_w + (if has_project() then GLYPH else 0) else 0,
+					if p.in_project() then branch_w + GLYPH + (if has_checkout() then (checkout_natural.width or 0) + PLACE_CHEVRON + GLYPH else 0) else 0,
 					if has_device() then (device_natural.width or 0) + PLACE_CHEVRON else 0
 				)
 			end
 		end)
 	end
 	local function lead(): string
+		if unfolded() and has_device() then
+			return if p.device_glyph then p.device_glyph() else "monitor"
+		elseif unfolded() and p.in_project() then
+			return "" -- (Each part has its own.)
+		end
 		return if p.in_project() then p.glyph() or "folder" else "folder"
+	end
+	local function glyph(name: () -> string, id: string): Node
+		return ui.presence(name, function(kind: string): Node
+			return ui.div { class = `place-lead-{kind}`, Icon { name = kind :: Icon.Name, size = 12 } }
+		end, { shrink = 0, w = 12, h = 12, items = "center", justify = "center", id = `{ids}-{id}` })
+	end
+	local function ink(): string
+		local c = checkout()
+		return if c and c.gone then "$warning" elseif c and c.new then "$accent" else "$text.secondary"
 	end
 	return {
 		ui.text {
@@ -805,9 +843,9 @@ function M.line(p: Place): { Child }
 			pointer_events = "none",
 			aria_hidden = true,
 		},
-		ui.presence(lead, function(kind: string): Node
-			return ui.div { class = `place-lead-{kind}`, Icon { name = kind :: Icon.Name, size = 12 } }
-		end, { shrink = 0, w = 12, h = 12, items = "center", justify = "center", id = `{ids}-lead` }),
+		ui.show(function(): boolean
+			return lead() ~= ""
+		end, glyph(lead, "lead")),
 		ui.show(function(): boolean
 			return unfolded() and has_device()
 		end, ui.row {
@@ -830,17 +868,45 @@ function M.line(p: Place): { Child }
 		}),
 		ui.show(function(): boolean
 			return unfolded() and (has_project() or not p.in_project())
-		end, FadeText {
-			name,
-			roll = true,
-			id = `{ids}-project`,
-			mb = LIFT,
-			min_w = function(): number
-				return math.min(PROJECT_MIN, math.ceil(natural.width or PROJECT_MIN))
-			end :: any,
-			max_w = PROJECT_MAX,
+		end, ui.row {
 			shrink = 1,
-			fade = 16,
+			min_w = function(): number
+				return (if has_project() then GLYPH else 0) + math.min(PROJECT_MIN, math.ceil(natural.width or PROJECT_MIN))
+			end :: any,
+			gap = "$space.1",
+			items = "center",
+			ui.show(has_project, Tile {
+				size = 12,
+				label = name,
+				hue = function(): string?
+					local pr = p.project()
+					return if pr then pr.hue else nil
+				end,
+				src = function(): string?
+					local pr = p.project()
+					return if pr then pr.src else nil
+				end,
+				emoji = function(): string?
+					local pr = p.project()
+					return if pr then pr.emoji else nil
+				end,
+				project = function(): string?
+					local pr = p.project()
+					return if pr then (pr :: any).project else nil
+				end,
+			}),
+			FadeText {
+				name,
+				roll = true,
+				id = `{ids}-project`,
+				mb = LIFT,
+				min_w = function(): number
+					return math.min(PROJECT_MIN, math.ceil(natural.width or PROJECT_MIN))
+				end :: any,
+				max_w = PROJECT_MAX,
+				shrink = 1,
+				fade = 16,
+			},
 		}),
 		ui.show(function(): boolean
 			return unfolded() and p.in_project()
@@ -848,7 +914,8 @@ function M.line(p: Place): { Child }
 			shrink = 1000,
 			min_w = function(): number
 				return (if has_project() then PLACE_CHEVRON else 0)
-					+ (if has_checkout() then 2 * PLACE_CHEVRON + math.min(CHECKOUT_MIN, math.ceil(checkout_natural.width or CHECKOUT_MIN)) else 0)
+					+ GLYPH
+					+ (if has_checkout() then GLYPH + 2 * PLACE_CHEVRON + math.min(CHECKOUT_MIN, math.ceil(checkout_natural.width or CHECKOUT_MIN)) else 0)
 					+ branch_min()
 			end :: any,
 			overflow = "hidden",
@@ -858,10 +925,14 @@ function M.line(p: Place): { Child }
 			ui.show(has_checkout, ui.row {
 				shrink = 1,
 				min_w = function(): number
-					return PLACE_CHEVRON + math.min(CHECKOUT_MIN, math.ceil(checkout_natural.width or CHECKOUT_MIN))
+					return GLYPH + PLACE_CHEVRON + math.min(CHECKOUT_MIN, math.ceil(checkout_natural.width or CHECKOUT_MIN))
 				end :: any,
 				gap = "$space.1",
 				items = "center",
+				ui.div { shrink = 0, color = ink, glyph(function(): string
+					local c = checkout()
+					return if c then c.icon else "worktree"
+				end, "checkout-lead") },
 				ui.show(function(): boolean
 					local c = checkout()
 					return c ~= nil and c.state ~= nil
@@ -882,13 +953,15 @@ function M.line(p: Place): { Child }
 					max_w = CHECKOUT_MAX,
 					shrink = 1,
 					fade = 16,
-					color = function(): string?
-						local c = checkout()
-						return if c and c.gone then "$warning" else "$text.secondary"
-					end,
+					color = ink,
 				},
 				chevron(),
 			}),
+			-- (With no checkout to name, this says a worktree or a folder.)
+			glyph(function(): string
+				local kind = p.glyph()
+				return if has_checkout() or kind == "cloud" then "git-branch" else kind or "folder"
+			end, "branch-lead"),
 			FadeText {
 				p.branch,
 				roll = true,
@@ -1047,7 +1120,10 @@ function M.Picker(props: PickerProps): Node
 				in_project = in_project,
 				checkout = function(): Checkout?
 					local k = kind()
-					if k == "local" then
+					local lost = if w.lost then w.lost() else nil
+					if lost then
+						return { name = lost.name, icon = "worktree", gone = true }
+					elseif k == "local" then
 						return { name = locale.s("ds.where.main"), icon = "folder" }
 					elseif k == "existing" then
 						local item = joined()
@@ -1056,19 +1132,36 @@ function M.Picker(props: PickerProps): Node
 						return nil
 					end
 					local name = if w.name then w.name:get() else ""
-					return { name = if name ~= "" then name else locale.s("ds.where.new"), icon = "worktree" }
+					if name == "" and w.shown_name then
+						name = w.shown_name()
+					end
+					return { name = if name ~= "" then locale.s("ds.where.new_named", { name = name }) else locale.s("ds.where.new"), icon = "worktree", new = true }
 				end,
 				branch = function(): string
 					local k = kind()
-					if k == "local" and w.main_branch then
+					local lost = if w.lost then w.lost() else nil
+					if lost then
+						return lost.branch or ""
+					elseif k == "local" and w.main_branch then
 						return w.main_branch() or base:get()
 					elseif k == "existing" then
 						local item = joined()
 						return (item and item.hint) or ""
 					elseif k == "worktree" then
-						return locale.s("ds.where.from_branch", { branch = base:get() })
+						local own = if w.own_branch then w.own_branch:get() else ""
+						local name = if w.name then w.name:get() else ""
+						if name == "" and w.shown_name then
+							name = w.shown_name()
+						end
+						if own == "" and name == "" then
+							return locale.s("ds.where.from_branch", { branch = base:get() })
+						end
+						return locale.s("ds.where.made_from", { branch = if own ~= "" then own else (if w.prefix then w.prefix() else "") .. name, base = base:get() })
 					end
 					return base:get()
+				end,
+				device_glyph = function(): Icon.Name
+					return if kind() == "cloud" then "cloud" else "monitor"
 				end,
 				glyph = function(): Icon.Name?
 					local k = kind()
@@ -1121,6 +1214,10 @@ function M.Fixed(props: { fixed: () -> Fixed?, on_reach: ((reach: string) -> ())
 				branch = function(): string
 					local f = fixed()
 					return if f and f.name then f.name else locale.s("ds.composer.branch.no_ref")
+				end,
+				device_glyph = function(): Icon.Name
+					local f = fixed()
+					return if f and f.cloud then "cloud" else "monitor"
 				end,
 				glyph = function(): Icon.Name?
 					local f = fixed()

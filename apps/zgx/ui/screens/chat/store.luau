@@ -288,7 +288,10 @@ function M.escape(): boolean
 	end
 	local now = route.current:peek()
 	local s = M.session:peek()
-	if now.name ~= "session" or not s or s.id ~= now.session or not s.running or s.ask then
+	-- (A message waiting for its worktree's setup is called back the same way.)
+	local last = if M.messages:len() > 0 then M.messages:at(M.messages:len()) else nil
+	local waits = s ~= nil and last ~= nil and last.role == "user" and last.waiting == "sending" and require("@app/screens/worktrees/setup").preparing(s.id)
+	if now.name ~= "session" or not s or s.id ~= now.session or not (s.running or waits) or s.ask then
 		return false
 	end
 	M.interrupt(s.id)

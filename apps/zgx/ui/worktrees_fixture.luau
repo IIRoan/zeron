@@ -159,6 +159,30 @@ ui.command { id = "work_together", title = "i", run = function()
 	say()
 	note(data.where_line(data.chat("c2")) or "")
 end }
+ui.command { id = "homeless", title = "l", run = function()
+	local none = data.homeless(data.chat("c1"))
+	note(`homeless:{if none then `{none.name}:{none.branch}` else "none"}`)
+end }
+ui.command { id = "look", title = "m", run = function()
+	data.look(data.project("atlas") :: any, "/trees/keen-falcon")
+end }
+require("@app/screens/panel").open_plugin_tab = function(c: any, tab: any)
+	note(`tab:{c.id}:{tab.kind}`)
+end
+ui.command { id = "standing", title = "p", run = function()
+	local c = table.clone(data.chat("c1") :: any)
+	note(`standing:{data.standing(c) or "none"}`)
+	c.unplaced = "The branch loose exists already."
+	note(`unplaced:{data.standing(c) or "none"}`)
+end }
+ui.command { id = "show_no_chat", title = "o", run = function()
+	actions.show(nil, "atlas")
+end }
+ui.command { id = "menu_c1", title = "n", run = function()
+	for _, entry in actions.menu(data.project("atlas") :: any, "/trees/keen-falcon", "c1") do
+		note(`menu:{entry.label or ""}`)
+	end
+end }
 ui.command { id = "put_away", title = "j", run = function()
 	actions.archived_toast({ "c1" }, nil)
 	actions.archived_toast({ "c2" }, nil)
@@ -172,7 +196,15 @@ end }
 ui.command { id = "merge_dirty", title = "f", run = function()
 	actions.ask_merge(data.project("atlas") :: any, "/trees/keen-falcon", "c1")
 end }
+local store: any = require("@app/screens/chat/store")
+store.interrupt = function(id: string)
+	note(`interrupt:{id}`)
+end
+ui.command { id = "answered", title = "k", run = function()
+	store.messages:set({ { id = "m1", role = "user", text = "Go" }, { id = "a1", role = "assistant", text = "Done" } })
+end }
 ui.command { id = "send", title = "g", run = function()
+	store.messages:set({ { id = "m1", role = "user", text = "Go", waiting = "sending" } })
 	setup.waiting({ id = "c1", project = "atlas", device = "here", cwd = "/trees/keen-falcon" }, "m1")
 end }
 

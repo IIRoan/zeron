@@ -55,13 +55,80 @@ local function read(project: Project, path: string, done: (row: Row?) -> ())
 	end)
 end
 
+-- With no chat open there is no panel to hold the tab: a window has it then.
+local overview = ui.state("worktrees_overview", nil :: string?)
+local overview_open = ui.state("worktrees_overview_open", false)
+local function overview_dialog(): Node
+	return ds.Dialog {
+		open = overview_open,
+		size = "lg",
+		icon = "worktree",
+		title = t("tab"),
+		build = function(): Node
+			local id = overview:peek()
+			return ui.div {
+				w_full = true,
+				h = 480,
+				if id then require("@app/screens/worktrees/pane").View { project = id } else nil,
+			}
+		end,
+	}
+end
 function M.show(chat: any, project: string?)
+	if not chat then
+		local id = project or route.new_chat_project:peek()
+		if not data.project(id) then
+			for _, p in sessions.projects:peek() do
+				if p.git then
+					id = p.id
+					break
+				end
+			end
+		end
+		if data.project(id) then
+			overview:set(id)
+			overview_open:set(true)
+		else
+			ds.toast.show { title = s("no_project") }
+		end
+		return
+	end
 	local panel: any = require("@app/screens/panel")
 	panel.open_plugin_tab(chat, { plugin = "zeron", kind = "worktrees", title = s("tab"), icon = "worktree", data = { project = project or chat.project } })
 end
 
 function M.open_chat(id: string)
+	-- (From its window, which would stay over the chat.)
+	overview_open:set(false)
 	route.open_session(id)
+end
+
+-- What needs a chat in a checkout: the one asked from, the newest there, or
+-- a new one.
+local function in_checkout(p: Project, path: string, chat: string?, run: (chat: any) -> ())
+	local newest = data.chats_in(p.device, path)[1]
+	local id = chat or (newest and newest.id)
+	local function go(it: string)
+		M.open_chat(it)
+		ui.after(80, function()
+			run(data.chat(it) or { id = it, project = p.id, device = p.device, cwd = path })
+		end)
+	end
+	if id then
+		go(id)
+		return
+	end
+	local row = data.row(p.id, path)
+	sessions.create({ project = p.id, device = p.device, cwd = path, branch = row and row.branch }):after(go, function(err: any)
+		complain(s("couldnt_create"), tostring(if type(err) == "table" then err.message else err))
+	end)
+end
+-- Its uncommitted changes, where they are committed.
+function M.commit(p: Project, path: string, chat: string?)
+	in_checkout(p, path, chat, function(c: any)
+		local panel: any = require("@app/screens/panel")
+		panel.open_plugin_tab(c, { plugin = "zeron-git", kind = "git-changes", title = "Source control", icon = "git-branch" })
+	end)
 end
 
 function M.new_chat(p: Project, path: string, branch: string?)
@@ -123,8 +190,7 @@ local function remove(at: Target, forced: boolean, chats: boolean, failed: ((why
 		end
 		data.refresh(at.project.id)
 		if chats and #ids > 0 then
-			-- (The folder stays gone; the chat can make it again.)
-			M.archived_toast(ids, opened, s("archived_removed", { name = at.name }))
+			M.archived_toast(ids, opened, s("archived_removed", { name = at.name }), at)
 		else
 			ds.toast.show { title = s("removed", { name = at.name }), tone = "success" }
 		end
@@ -195,7 +261,8 @@ end
 -- on screen, which comes back there. Put away one after another (a section's
 -- Archive all), they are one toast's.
 local just_archived: { ids: { string }, opened: string?, at: number } = { ids = {}, at = 0 }
-function M.archived_toast(ids: { string }, opened: string?, title: string?)
+-- `gone`: the worktree that went with them, which Undo makes again.
+function M.archived_toast(ids: { string }, opened: string?, title: string?, gone: Target?)
 	if #ids == 0 then
 		return
 	end
@@ -216,6 +283,10 @@ function M.archived_toast(ids: { string }, opened: string?, title: string?)
 			if opened then
 				route.open_session(opened)
 			end
+			if gone then
+				-- (It says so when it can't: a merged one's branch went too.)
+				M.restore(gone.project, gone.path, if gone.row then gone.row.branch else "")
+			end
 		end },
 	}
 end
@@ -230,7 +301,7 @@ local function text(words: Message | () -> string, ink: string?): Node
 end
 
 -- What a removal takes with it, and the tick that allows it.
-local function losses(at: () -> Target?, asked: () -> boolean): Node
+local function losses(at: () -> Target?, asked: () -> boolean, open: State<boolean>): Node
 	return ui.show(function(): boolean
 		return asked() and changes_of(at()) > 0
 	end, function(): Node
@@ -252,6 +323,13 @@ local function losses(at: () -> Target?, asked: () -> boolean): Node
 					local n = changes_of(now) - #shown
 					return table.concat(shown, ", ") .. (if n > 0 then s("and_more", { n = n }) else "")
 				end,
+				action = { label = t("commit_instead"), on_click = function()
+					local now = at()
+					open:set(false)
+					if now then
+						M.commit(now.project, now.path, now.chat)
+					end
+				end },
 			},
 			ui.show(function(): boolean
 				return adrift(at()) == 0
@@ -265,15 +343,38 @@ local function losses(at: () -> Target?, asked: () -> boolean): Node
 	end)
 end
 
-local function commits(at: () -> Target?): Node
+local function commits(at: () -> Target?, open: State<boolean>): Node
+	local function finish(run: (p: Project, path: string, chat: string?) -> ()): () -> ()
+		return function()
+			local now = at()
+			open:set(false)
+			if now then
+				run(now.project, now.path, now.chat)
+			end
+		end
+	end
+	local ways = ui.show(function(): boolean
+		return adrift(at()) == 0
+	end, ui.row {
+		gap = "$space.2",
+		ds.Button { t("merge_do_ask"), size = "sm", tone = "secondary", on_click = finish(function(p, path, chat)
+			M.ask_merge(p, path, chat)
+		end) },
+		ui.show(function(): boolean
+			local now = at()
+			return now ~= nil and now.project.github ~= nil
+		end, ds.Button { t("pull_request"), size = "sm", tone = "ghost", on_click = finish(function(p, path, chat)
+			M.ask_pull_request(p, path, chat)
+		end) }),
+	})
 	return ui.show(function(): boolean
 		local now = at()
 		return adrift(now) > 0 or (now ~= nil and now.row ~= nil and now.row.ahead > 0 and now.row.branch ~= "")
-	end, text(function(): string
+	end, ui.column { w_full = true, gap = "$space.2", text(function(): string
 		local now = at()
 		local row = now and now.row
 		return if adrift(now) > 0 then s("adrift", { n = adrift(now) }) elseif row then s("not_in_base", { n = row.ahead, base = row.base, branch = row.branch }) else ""
-	end))
+	end), ways })
 end
 
 local function archive_dialog(): Node
@@ -328,8 +429,8 @@ local function archive_dialog(): Node
 				{ value = "remove", label = t("remove"), description = t("remove_hint") },
 			},
 		},
-		losses(at, removing),
-		commits(at),
+		losses(at, removing, archive_open),
+		commits(at, archive_open),
 		Checkbox {
 			value = archive_always,
 			label = function(): string
@@ -543,8 +644,8 @@ local function remove_dialog(): Node
 		end),
 		losses(at, function(): boolean
 			return true
-		end),
-		commits(at),
+		end, remove_open),
+		commits(at, remove_open),
 	}
 end
 
@@ -618,17 +719,34 @@ function M.ask_merge(p: Project, path: string, chat: string?)
 	merge_after:set("remove")
 	begin(p, path, chat, merge_open)
 end
+-- What the agent said of its work as it ended: a description to begin with.
+-- Only of the chat on screen, whose messages are here.
+function M.said_last(chat: string): string
+	local store = require("@app/screens/chat/store")
+	local open = store.session:peek()
+	if not open or open.id ~= chat then
+		return ""
+	end
+	for i = store.messages:len(), 1, -1 do
+		local m = store.messages:at(i)
+		if m.role == "assistant" then
+			local words = if type(m.copy) == "string" and m.copy ~= "" then m.copy else m.text
+			return if type(words) == "string" then string.sub(words, 1, 4000) else ""
+		end
+	end
+	return ""
+end
 function M.ask_pull_request(p: Project, path: string, chat: string?)
 	local c = if chat then chat_of(chat) else data.chats_in(p.device, path)[1]
 	pr_title:set(if c and c.title ~= "" then title_of(c) else "")
-	pr_body:set("")
+	pr_body:set(if c then M.said_last(c.id) else "")
 	pr_draft:set(false)
 	begin(p, path, chat, pr_open)
 end
-function M.update(p: Project, path: string)
+function M.update(p: Project, path: string, chat: string?)
 	data.ask(p, "update", { path = path }, function(answer: any)
 		if answer.state == "conflicts" then
-			stopped(target(p, path, nil, newest_chat(p, path)), answer)
+			stopped(target(p, path, nil, chat or newest_chat(p, path)), answer)
 			return
 		end
 		data.refresh(p.id)
@@ -678,8 +796,8 @@ local function abort_dialog(): Node
 		end),
 	}
 end
-function M.ask_agent(p: Project, path: string, files: { string }, base: string)
-	local chat = newest_chat(p, path)
+function M.ask_agent(p: Project, path: string, files: { string }, base: string, asked: string?)
+	local chat = asked or newest_chat(p, path)
 	if chat then
 		M.draft(chat, s("resolve_prompt", { base = base, files = table.concat(files, "\n- ") }))
 	end
@@ -719,15 +837,60 @@ local function steps(lines: { () -> string }): Node
 	return ui.column { w_full = true, gap = "$space.1", table.unpack(rows) }
 end
 
-local function blocked(): Node
-	return ui.show(function(): boolean
-		return problem:get() ~= "" or in_the_way(finishing:get()) ~= nil
-	end, Banner.Callout {
-		tone = "warning",
-		title = function(): string
-			return if problem:get() ~= "" then problem:get() else in_the_way(finishing:get()) or ""
-		end,
-	})
+-- The way out of what stands in the way: the changes to commit, here or in
+-- the main checkout, or the chat that is at work.
+local function way_out(): (string?, (() -> ())?)
+	local at = finishing:get()
+	local row = if at then at.row else nil
+	if not at or not row then
+		return nil, nil
+	elseif problem:get() ~= "" then
+		local main = data.row(at.project.id, at.project.path)
+		if main and main.changes > 0 then
+			return "open_main", function()
+				M.commit(at.project, at.project.path)
+			end
+		end
+	elseif row.conflicts > 0 or row.changes > 0 then
+		return "commit", function()
+			M.commit(at.project, at.path, at.chat)
+		end
+	end
+	for _, c in data.chats_in(at.project.device, at.path) do
+		if c.status == "working" or c.status == "waiting" then
+			return "open_it", function()
+				M.open_chat(c.id)
+			end
+		end
+	end
+	return nil, nil
+end
+local function blocked(open: State<boolean>): Node
+	return ui.presence(function(): string
+		if problem:get() == "" and in_the_way(finishing:get()) == nil then
+			return ""
+		end
+		return (way_out()) or "stuck"
+	end, function(key: string): Node
+		if key == "" then
+			return ui.div {}
+		end
+		return Banner.Callout {
+			tone = "warning",
+			title = function(): string
+				return if problem:get() ~= "" then problem:get() else in_the_way(finishing:get()) or ""
+			end,
+			action = if key ~= "stuck"
+				then { label = t(key), on_click = function()
+					local _, run = way_out()
+					open:set(false)
+					if run then
+						run()
+					end
+				end }
+				else nil,
+		}
+	end, { w_full = true })
 end
 
 local function merge_dialog(): Node
@@ -801,7 +964,7 @@ local function merge_dialog(): Node
 								route.new_chat()
 							end
 							data.refresh(now.project.id)
-							M.archived_toast(gone, opened, s("archived_removed", { name = now.name }))
+							M.archived_toast(gone, opened, s("archived_removed", { name = now.name }), now)
 						end, function(why: string)
 							complain(s("couldnt_remove", { name = now.name }), why)
 						end)
@@ -809,6 +972,7 @@ local function merge_dialog(): Node
 				end, function(why: string)
 					busy:set(false)
 					problem:set(why)
+					data.refresh(now.project.id)
 				end)
 			end,
 		},
@@ -834,7 +998,7 @@ local function merge_dialog(): Node
 				{ value = "keep", label = t("after_keep") },
 			},
 		},
-		blocked(),
+		blocked(merge_open),
 	}
 end
 
@@ -881,6 +1045,7 @@ local function pr_dialog(): Node
 				end, function(why: string)
 					busy:set(false)
 					problem:set(why)
+					data.refresh(now.project.id)
 				end)
 			end,
 		},
@@ -892,9 +1057,9 @@ local function pr_dialog(): Node
 				else ""
 		end),
 		TextField { value = pr_title, label = t("pr_name"), w_full = true, autofocus = true },
-		require("@ds/text_area") { value = pr_body, label = t("pr_description"), rows = 4 },
+		require("@ds/text_area") { value = pr_body, label = t("pr_description"), rows = 4, w_full = true },
 		Checkbox { value = pr_draft, label = t("pr_draft") },
-		blocked(),
+		blocked(pr_open),
 	}
 end
 
@@ -926,7 +1091,7 @@ local function conflict_dialog(): Node
 			on_click = function()
 				local c = conflict:peek()
 				if c then
-					M.ask_agent(c.at.project, c.at.path, c.files, c.base)
+					M.ask_agent(c.at.project, c.at.path, c.files, c.base, c.at.chat)
 				end
 			end,
 		},
@@ -1011,6 +1176,17 @@ function M.menu(p: Project, path: string, chat: string?): { any }
 		entry.args = nil
 		add(entry)
 	end
+	-- (Read again for the next look at it: a folder may have gone since.)
+	ui.after(0, function()
+		data.look(p, path)
+	end)
+	if row then
+		local at = if row.main then ui.t("ds.where.main"):get() else row.name
+		add { heading = if row.branch ~= "" then `{at} · {row.branch}` else at }
+		if not row.main and not row.missing and not row.error and row.branch ~= "" then
+			add { heading = s("against_base", { ahead = row.ahead, behind = row.behind, base = row.base }) }
+		end
+	end
 	local chats = data.chats_in(p.device, path)
 	if #chats > 0 and (chat == nil or #chats > 1) then
 		add { heading = s("chats_here", { n = #chats }) }
@@ -1030,17 +1206,37 @@ function M.menu(p: Project, path: string, chat: string?): { any }
 		add { separator = true }
 	end
 	if row and row.missing then
-		item("recreate", "refresh", function()
-			M.restore(p, path, row.branch)
-		end)
-		item("forget", "trash-bin-minimalistic", function()
-			M.forget(p, path)
-		end)
+		if row.branch ~= "" then
+			item("recreate", "refresh", function()
+				M.restore(p, path, row.branch)
+			end)
+		end
+		if chat then
+			add { label = s("move_to"), icon = "alt-arrow-right", submenu = move_entries(p, path, chat) }
+		end
+		if not row.removed then
+			item("forget", "trash-bin-minimalistic", function()
+				M.forget(p, path)
+			end)
+		end
 		return out
 	end
 	item("new_chat_here", "plus", function()
 		M.new_chat(p, path, row and row.branch)
 	end)
+	if chat then
+		item("side_chat_here", "side-chat", function()
+			require("@app/screens/chat/lanes").new_side_chat(chat)
+		end)
+	end
+	local panel: any = require("@app/screens/panel")
+	if panel.open_dock and (chat or #chats > 0) then
+		item("terminal_here", "terminal", function()
+			in_checkout(p, path, chat, function(c: any)
+				panel.open_dock(c)
+			end)
+		end)
+	end
 	item("copy_path", "copy", function()
 		ui.clipboard.write(path)
 		ds.toast.show { title = s("path_copied"), tone = "success" }
@@ -1056,9 +1252,10 @@ function M.menu(p: Project, path: string, chat: string?): { any }
 		add { label = s("move_to"), icon = "alt-arrow-right", disabled = if working then s("move_working") else nil, submenu = move_entries(p, path, chat) }
 	end
 	if chat then
-		item("all", "worktree", function()
+		local list = data.list(p.id)
+		item(if list and #list.rows > 0 then "all_n" else "all", "worktree", function()
 			M.show(route.session:peek(), p.id)
-		end)
+		end, { args = { n = if list then #list.rows else 0 } })
 	end
 	if main then
 		return out
@@ -1067,7 +1264,7 @@ function M.menu(p: Project, path: string, chat: string?): { any }
 	if row and row.conflicts > 0 then
 		item("ask_agent", "chat-round-line", function()
 			read(p, path, function(now: Row?)
-				M.ask_agent(p, path, if now and now.files then now.files else {}, row.base)
+				M.ask_agent(p, path, if now and now.files then now.files else {}, row.base, chat)
 			end)
 		end, { disabled = #chats == 0 })
 		item("abort", "close", function()
@@ -1076,7 +1273,7 @@ function M.menu(p: Project, path: string, chat: string?): { any }
 	else
 		local base = if row then row.base else ""
 		item("update_from", "refresh", function()
-			M.update(p, path)
+			M.update(p, path, chat)
 		end, { args = { base = base } })
 		item("merge_into", "git-merge", function()
 			M.ask_merge(p, path, chat)
@@ -1102,7 +1299,7 @@ end
 
 -- One of each in a window, mounted by the shell.
 function M.Dialogs(): Node
-	return ui.div { archive_dialog(), remove_dialog(), merge_dialog(), pr_dialog(), conflict_dialog(), abort_dialog() }
+	return ui.div { overview_dialog(), archive_dialog(), remove_dialog(), merge_dialog(), pr_dialog(), conflict_dialog(), abort_dialog() }
 end
 
 -- By name, for the open chat.
@@ -1120,10 +1317,7 @@ end
 function M.commands()
 	-- (Once: the shell can be evaluated again in the same window.)
 	pcall(ui.command, { id = "worktrees.show", title = s("command_show"), run = function()
-		local c = route.session:peek()
-		if c then
-			M.show(c)
-		end
+		M.show(route.session:peek())
 	end })
 	pcall(ui.command, { id = "worktrees.merge", title = s("command_merge"), run = for_open(M.ask_merge) })
 	pcall(ui.command, { id = "worktrees.pull_request", title = s("command_pr"), run = for_open(M.ask_pull_request) })

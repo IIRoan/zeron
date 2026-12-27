@@ -27,10 +27,29 @@ export type Card = {
 	log: string,
 	began: number,
 	ended: number?,
-	open: boolean?,
+	-- The log as it was when this run began: what an earlier one said.
+	before: string?,
 }
 
-M.cards = ui.state("worktrees_setup_cards", {} :: { [string]: Card })
+-- Kept over a restart, the newest of them: a card says what happened to its
+-- worktree for as long as its message is there to stand under.
+local KEPT = 100
+M.cards = ui.persist("worktrees_setup_cards", {} :: { [string]: Card })
+local function put(card: Card)
+	local all = table.clone(M.cards:peek())
+	all[card.chat] = card
+	local n, oldest = 0, nil :: Card?
+	for _, c in all do
+		n += 1
+		if c.chat ~= card.chat and (not oldest or c.began < oldest.began) then
+			oldest = c
+		end
+	end
+	if n > KEPT and oldest then
+		all[oldest.chat] = nil
+	end
+	M.cards:set(all)
+end
 
 local function s(key: string, args: { [string]: any }?): string
 	return ui.t(`worktrees.{key}`, args):get()
@@ -101,8 +120,14 @@ local function update(chat: string, change: (card: Card) -> ())
 	if now then
 		local next = table.clone(now)
 		change(next)
-		M.cards:set_key(chat, next)
+		put(next)
 	end
+end
+
+-- What this run said: not what one before it left in the log.
+function M.output(card: Card): string
+	local before = card.before or ""
+	return if before ~= "" and string.sub(card.log, 1, #before) == before then string.sub(card.log, #before + 1) else card.log
 end
 
 local watching: { [string]: boolean } = {}
@@ -123,20 +148,20 @@ local function watch(chat: string, message: string, p: sessions.Project, path: s
 			end
 			local phase = if state then state.phase else "notPrepared"
 			local card = M.cards:peek()[chat]
-			if phase == "preparing" and (not card or card.phase ~= "preparing") then
+			if card and (card.message ~= message or card.path ~= path) then
+				card = nil
+			end
+			if (phase == "preparing" and (not card or card.phase ~= "preparing")) or (not card and (phase == "failed" or phase == "interrupted" or phase == "ready")) then
+				-- (Not preparing: over before it was seen to begin.)
 				local steps = M.steps(snapshot, entry and entry.branch)
 				steps[1].seen = os.time()
-				M.cards:set_key(chat, { chat = chat, message = message, project = p.id, path = path, phase = phase, steps = steps, at = 1, log = "", began = os.time() })
-				card = M.cards:peek()[chat]
-			elseif not card and (phase == "failed" or phase == "interrupted") then
-				-- Over before it was seen to begin.
-				M.cards:set_key(chat, { chat = chat, message = message, project = p.id, path = path, phase = "preparing", steps = M.steps(snapshot, entry and entry.branch), at = 1, log = "", began = os.time() })
+				put({ chat = chat, message = message, project = p.id, path = path, phase = "preparing", steps = steps, at = 1, log = "", began = os.time(), before = if card then card.log else nil })
 				card = M.cards:peek()[chat]
 			end
 			if not card then
 				-- Nothing to set up, or not begun: looked for a little longer.
 				quiet += 1
-				if phase == "ready" or quiet > 40 then
+				if quiet > 40 then
 					watching[chat] = nil
 				else
 					ui.after(POLL, poll)
@@ -166,7 +191,7 @@ local function watch(chat: string, message: string, p: sessions.Project, path: s
 				ui.after(POLL, poll)
 			else
 				watching[chat] = nil
-				data.refresh(p.id)
+				data.look(p, path)
 			end
 		end, function()
 			quiet += 1
@@ -179,6 +204,29 @@ local function watch(chat: string, message: string, p: sessions.Project, path: s
 	end
 	ui.after(0, poll)
 end
+
+-- A message was sent that makes a worktree: its card begins with the chat's
+-- folder, however soon the setup is over.
+local expected: { [string]: string } = {}
+local expecting = ui.state("worktrees_setup_expecting", 0)
+function M.expect(chat: string, message: string)
+	expected[chat] = message
+	expecting:set(expecting:peek() + 1)
+end
+ui.effect(function()
+	expecting:get()
+	if next(expected) == nil then
+		return
+	end
+	for _, c in sessions.now:get().chats do
+		local at = if expected[c.id] then data.checkout_of(c) else nil
+		if at and not at.main then
+			local message = expected[c.id]
+			expected[c.id] = nil
+			watch(c.id, message, at.project, at.path)
+		end
+	end
+end)
 
 -- Asked while a message waits to be sent: whether its worktree is being set
 -- up. The words said under the message then, or nil.
@@ -203,7 +251,12 @@ function M.retry(chat: string)
 	end
 	data.call(p.device, "PrepareWorktree", { spaceId = p.id, checkoutPath = c.path }, nil, nil)
 	watching[chat] = nil
+	update(chat, function(card)
+		card.phase, card.error, card.at, card.before = "preparing", nil, 1, card.log
+		card.began, card.ended = os.time(), nil
+	end)
 	ui.after(200, function()
+		data.read_states(p)
 		watch(chat, c.message, p, c.path)
 	end)
 end
@@ -216,6 +269,17 @@ function M.skip(chat: string)
 			ds.toast.show { title = s("couldnt_skip"), body = why, tone = "danger" }
 		end)
 	end
+end
+
+function M.preparing(chat: string): boolean
+	local c = M.cards:peek()[chat]
+	return c ~= nil and c.phase == "preparing"
+end
+
+-- Gives up the setup and the send: the worktree stays, and the message goes
+-- back to the box (the engine's answer to a Stop).
+function M.cancel(chat: string)
+	require("@app/screens/chat/store").interrupt(chat)
 end
 
 local function clock(seconds: number): string
@@ -248,6 +312,24 @@ local Panel = ui.component(function(props: { chat: string }): Node
 	local function bad(): boolean
 		return phase() == "failed" or phase() == "interrupted"
 	end
+	-- Whether its message still waits for it. (After "Set up again" it was
+	-- sent long ago.)
+	local waits = ui.computed(function(): boolean
+		local c = card:get()
+		local list = require("@app/screens/chat/store").messages
+		local last = if list:len() > 0 then list:at(list:len()) else nil
+		return c ~= nil and last ~= nil and last.id == c.message and last.waiting == "sending"
+	end)
+	-- (The app was closed while it ran.)
+	ui.effect(function()
+		local c = card:peek()
+		local p = if c and c.phase == "preparing" then data.project(c.project) else nil
+		if c and p then
+			ui.after(0, function()
+				watch(chat, c.message, p, c.path)
+			end)
+		end
+	end)
 	local unfolded = ui.use_state(false)
 	local function full(): boolean
 		return phase() ~= "ready" or unfolded:get()
@@ -385,11 +467,11 @@ local Panel = ui.component(function(props: { chat: string }): Node
 				}),
 				ui.show(function(): boolean
 					local now = card:get()
-					return now ~= nil and string.find(now.log, "%S") ~= nil
+					return now ~= nil and string.find(M.output(now), "%S") ~= nil
 				end, function(): Node
 					local out = mono(function(): string
 						local now = card:get()
-						return if now then M.tail(now.log, TAIL) else ""
+						return if now then M.tail(M.output(now), TAIL) else ""
 					end, "$text.secondary")
 					out.w_full, out.wrap, out.selectable = true, true, true
 					return ui.column {
@@ -409,7 +491,10 @@ local Panel = ui.component(function(props: { chat: string }): Node
 					items = "center",
 					ui.text {
 						function(): string
-							return if bad() then s("started_anyway") elseif phase() == "preparing" then s("sent_when_done") else ""
+							if waits:get() then
+								return if phase() == "ready" then "" else s("sent_when_done")
+							end
+							return if bad() then s("started_anyway") else ""
 						end,
 						literal = true,
 						grow = 1,
@@ -432,11 +517,24 @@ local Panel = ui.component(function(props: { chat: string }): Node
 					ui.show(function(): boolean
 						return phase() == "preparing"
 					end, ds.Button {
-						ui.t("worktrees.start_now"),
+						function(): string
+							return s(if waits:get() then "start_now" else "stop_setup")
+						end,
 						size = "sm",
 						tone = "ghost",
 						on_click = function()
 							M.skip(chat)
+						end,
+					}),
+					ui.show(function(): boolean
+						return phase() == "preparing" and waits:get()
+					end, ds.Button {
+						ui.t("worktrees.cancel_setup"),
+						size = "sm",
+						tone = "ghost",
+						keys = "escape",
+						on_click = function()
+							M.cancel(chat)
 						end,
 					}),
 					ui.show(bad, ui.row {

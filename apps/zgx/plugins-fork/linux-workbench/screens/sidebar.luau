@@ -481,6 +481,15 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 		if act and c.woke and (status == nil or status == "done") then
 			status = "woke"
 		end
+		-- (Its worktree is being set up, or stands in the way.)
+		local says: string? = nil
+		if status == nil or status == "done" then
+			local standing = worktree_data.standing(c)
+			local own = if standing then worktree_data.STANDING[standing] else nil
+			if own then
+				status, says = own.status, locale.s(own.says)
+			end
+		end
 		if only and not only.statuses[NARROWED[status or ""] or status or "idle"] then
 			continue
 		end
@@ -490,6 +499,7 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			id = c.id,
 			title = c.title,
 			status = status :: any,
+			says = says,
 			time = if on_shelf == "asleep" and c.sleep_until then activity.wakes_in(c.sleep_until) else c.updated,
 			shelf = on_shelf,
 			rank = rank,
@@ -823,6 +833,14 @@ local sleep_custom_at = ui.state("shell_sleep_custom_at", nil :: number?)
 local sleep_custom_open = ui.state("shell_sleep_custom_open", false)
 local new_title = ui.state("shell_rename_title", "")
 
+local function archived_chat(id: string): sessions.Chat?
+	for _, c in sessions.archived:peek() do
+		if c.id == id then
+			return c
+		end
+	end
+	return nil
+end
 local function chat(id: string): sessions.Chat?
 	local now = sessions.now:peek()
 	for _, c in now.chats do
@@ -837,7 +855,7 @@ local function chat(id: string): sessions.Chat?
 			end
 		end
 	end
-	return nil
+	return archived_chat(id)
 end
 
 local function is_side(id: string): boolean
@@ -846,7 +864,7 @@ local function is_side(id: string): boolean
 			return false
 		end
 	end
-	return chat(id) ~= nil
+	return chat(id) ~= nil and archived_chat(id) == nil
 end
 
 local function put(ids: { string }, where: string?)
@@ -1260,6 +1278,8 @@ local function menu_of(wanted: { string }, page: { any }?): { any }?
 	end
 	local one = if #ids == 1 then chats[1] else nil
 	local side = one ~= nil and is_side(one.id)
+	-- (An archived chat has no place in the list to be moved in.)
+	local put_away = archived_chat(ids[1]) ~= nil
 	local pinned = all_in(ids, shared.places:peek().pinned)
 	local all: { any } = {
 		-- (Linux fork) A new chat beside this one, in its checkout.
@@ -1291,12 +1311,12 @@ local function menu_of(wanted: { string }, page: { any }?): { any }?
 			icon = "copy",
 			submenu = copies_menu(one),
 		},
-		not side and not activity.on:peek() and {
+		not side and not put_away and not activity.on:peek() and {
 			label = locale.s("shell.sidebar.menu.move_to"),
 			icon = "folder-with-files",
 			submenu = sections_menu(ids),
 		},
-		not side and activity.on:peek() and sleep_entry(chats),
+		not side and not put_away and activity.on:peek() and sleep_entry(chats),
 		stop_waiting_entry(chats),
 		stop_delegated_entry(chats),
 		page ~= nil and { separator = true },
@@ -1309,7 +1329,16 @@ local function menu_of(wanted: { string }, page: { any }?): { any }?
 		-- (Plugins' own go here: Delete ends the menu.)
 		{ tail = true },
 		{ separator = true },
-		{
+		put_away and {
+			label = locale.s("ds.sidebar.unarchive"),
+			icon = "inbox",
+			on_select = function()
+				for _, id in ids do
+					sessions.unarchive(id)
+				end
+			end,
+		},
+		not put_away and {
 			label = locale.s("common.archive"),
 			icon = "archive-minimalistic",
 			shortcut = if one then "cmd+shift+a" else nil,
@@ -1388,7 +1417,7 @@ local function project_menu(id: string): { any }?
 		},
 		{label="Choose image…",icon="gallery",on_select=function() require("./project_icons").choose(p) end},
 		{label="Reset icon",icon="refresh",disabled=require("./project_icons").of(p)==nil,on_select=function() require("./project_icons").reset(p) end},
-		{label=locale.s("worktrees.tab"),icon="worktree",disabled=not p.git or route.session:peek()==nil,on_select=function() worktrees.show(route.session:peek(),id) end},
+		{label=locale.s("worktrees.tab"),icon="worktree",disabled=not p.git,on_select=function() worktrees.show(route.session:peek(),id) end},
 		{label="Project settings…",icon="settings",on_select=function() require("@app/screens/settings/projects").open(id) end},
 		{
 			label = locale.s("shell.sidebar.menu.edit_project"),
