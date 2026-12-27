@@ -716,8 +716,9 @@ local function runs_now(list: { MarkdownRun }, style: { [string]: any }?, ctx: C
 		end
 		if r.c then
 			span.font = look.code_family()
-			span.bg = "$zeron.prose.code_wash"
-			span.color = accented_ink(span.color)
+			-- (Plain ink on a plain wash: the accent is for what can be opened.)
+			span.bg = "$zeron.code.wash"
+			span.color = "$text.primary"
 			span.padding = { 4, 1 }
 			span.radius = 4
 			span.text_size = inline

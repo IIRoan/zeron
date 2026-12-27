@@ -49,6 +49,8 @@ export type View = {
 	on_close: () -> (),
 	on_approve: (scope: "once" | "always") -> (),
 	on_deny: () -> (),
+	keys: (() -> boolean)?,
+	allows: (() -> boolean)?,
 }
 
 export type StripProps = {
@@ -61,14 +63,22 @@ export type StripProps = {
 	on_close: (() -> ())?,
 	on_approve: ((scope: "once" | "always") -> ())?,
 	on_deny: (() -> ())?,
+	-- Whether the box has the keys: for Enter and Esc, and for a yes from Enter.
+	keys: (() -> boolean)?,
+	allows: (() -> boolean)?,
 }
 
 function M.title(a: Approval): string
 	return if a.plan then locale.s("ds.composer_ask.plan_ready") else a.title
 end
 
+-- A key, said only while pressing it would do that.
+local function cap(keys: string, works: (() -> boolean)?, tone: any): Node
+	return if works then ui.show(works, Kbd { keys = keys, tone = tone }) else Kbd { keys = keys, tone = tone }
+end
+
 -- A key and what it does, quiet enough for a strip or a line of text.
-function M.KeyButton(props: { keys: string, label: any, on_click: () -> (), disabled: (() -> boolean)? }): Node
+function M.KeyButton(props: { keys: string, works: (() -> boolean)?, label: any, on_click: () -> (), disabled: (() -> boolean)? }): Node
 	return ui.button {
 		h = "$zeron.size.button_sm",
 		px = "$space.1",
@@ -87,7 +97,7 @@ function M.KeyButton(props: { keys: string, label: any, on_click: () -> (), disa
 		active = { bg = "$pressed", color = "$text.primary" },
 		focus = control.ring,
 		on_click = props.on_click,
-		Kbd { keys = props.keys, tone = "quiet" },
+		cap(props.keys, props.works, "quiet"),
 		ui.text { props.label },
 	}
 end
@@ -150,6 +160,7 @@ function M.Strip(props: StripProps): Node
 		})
 		table.insert(row, M.KeyButton {
 			keys = "enter",
+			works = props.keys,
 			label = locale.t(if last_page(q) then "ds.composer.submit" else "ds.composer.next"),
 			disabled = function(): boolean
 				return not props.can_answer()
@@ -159,6 +170,7 @@ function M.Strip(props: StripProps): Node
 		local back = (q.page or 1) > 1
 		table.insert(row, M.KeyButton {
 			keys = "escape",
+			works = props.keys,
 			label = locale.t(if back then "ds.composer.back" else "common.close"),
 			on_click = function()
 				local go = if back then props.on_back else props.on_close
@@ -180,6 +192,7 @@ function M.Strip(props: StripProps): Node
 		})
 		table.insert(row, M.KeyButton {
 			keys = "enter",
+			works = props.allows,
 			label = locale.t(if a.plan then "ds.composer_ask.approve" else "ds.composer.allow"),
 			on_click = function()
 				if props.on_approve then
@@ -189,6 +202,7 @@ function M.Strip(props: StripProps): Node
 		})
 		table.insert(row, M.KeyButton {
 			keys = "escape",
+			works = props.allows,
 			label = locale.t(if a.plan then "ds.composer_ask.keep_planning" else "ds.composer.deny"),
 			on_click = function()
 				if props.on_deny then
@@ -370,16 +384,18 @@ local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Nod
 	end
 	table.insert(out, actions(
 		Button {
-			locale.t(if a.plan then "ds.composer_ask.approve_plan" else "ds.composer.allow"),
-			keys = "enter",
+			ui.text { locale.t(if a.plan then "ds.composer_ask.approve_plan" else "ds.composer.allow") },
+			cap("enter", view.allows, "inherit"),
+			label = locale.t(if a.plan then "ds.composer_ask.approve_plan" else "ds.composer.allow"),
 			on_click = function()
 				view.on_approve("once")
 			end,
 		},
 		Button {
-			locale.t(if a.plan then "ds.composer_ask.keep_planning" else "ds.composer.deny"),
+			ui.text { locale.t(if a.plan then "ds.composer_ask.keep_planning" else "ds.composer.deny") },
+			cap("escape", view.allows, "inherit"),
+			label = locale.t(if a.plan then "ds.composer_ask.keep_planning" else "ds.composer.deny"),
 			tone = "secondary",
-			keys = "escape",
 			on_click = view.on_deny,
 		},
 		if a.scope then ui.div { grow = 1 } else nil,
@@ -534,10 +550,11 @@ local function question_card(q: Question, view: View): { Node }
 		hint(if q.multi then "ds.composer_ask.own_words_multi" else "ds.composer_ask.own_words"),
 		actions(
 			ui.div { grow = 1 },
-			if back then Button { locale.t("ds.composer.back"), tone = "ghost", keys = "escape", on_click = view.on_back } else nil,
+			if back then Button { ui.text { locale.t("ds.composer.back") }, cap("escape", view.keys, "inherit"), label = locale.t("ds.composer.back"), tone = "ghost", on_click = view.on_back } else nil,
 			Button {
-				locale.t(if last_page(q) then "ds.composer.submit" else "ds.composer.next"),
-				keys = "enter",
+				ui.text { locale.t(if last_page(q) then "ds.composer.submit" else "ds.composer.next") },
+				cap("enter", view.keys, "inherit"),
+				label = locale.t(if last_page(q) then "ds.composer.submit" else "ds.composer.next"),
 				disabled = function(): boolean
 					return not answerable()
 				end,

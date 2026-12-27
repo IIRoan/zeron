@@ -1201,7 +1201,8 @@
       "resets": "resets {at}",
       "failed": "The agent stopped with an error",
       "other_account": "Use another account",
-      "actions": "Message actions"
+      "actions": "Message actions",
+      "continue": "Continue"
     },
     "tab_strip": {
       "actions": "Tab actions",
@@ -3600,7 +3601,8 @@
     },
     "turn": {
       "new_side_chat": "New side chat",
-      "fork_whole": "Fork whole chat"
+      "fork_whole": "Fork whole chat",
+      "continue_words": "Continue"
     }
   },
   "panel": {

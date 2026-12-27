@@ -243,11 +243,13 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		if a == last then
 			return
 		end
-		if a and props.open_elsewhere and props.open_elsewhere(a) then
+		-- (Renamed, it is the same file: it stays here, its edits with it.)
+		local moved = a ~= nil and last ~= nil and w.moved[a] == last
+		if a and not moved and props.open_elsewhere and props.open_elsewhere(a) then
 			v.active:set(last)
 			return
 		end
-		if last and a and props.on_open_in_new_tab and v.dirty:peek() then
+		if last and a and not moved and props.on_open_in_new_tab and v.dirty:peek() then
 			v.active:set(last)
 			props.on_open_in_new_tab(a)
 			return
@@ -440,6 +442,10 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			},
 			doc = v.doc,
 			drafts = w.drafts,
+			keeps = function(): boolean
+				return not v.closed
+			end,
+			rendered = ui.state(`files_rendered:{v.id}`, true),
 			places = w.places,
 			root = w.name,
 			limit = LIMIT,
@@ -685,7 +691,7 @@ M.show_in_tab = Workspace.show_in_view
 M.show_line = Workspace.show_line
 
 function M.close_tab(id: string)
-	Workspace.release(id)
+	Workspace.close(id)
 end
 
 return M

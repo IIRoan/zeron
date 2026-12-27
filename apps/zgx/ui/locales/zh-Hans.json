@@ -1201,7 +1201,8 @@
       "resets": "{at} 重置",
       "failed": "智能体因错误而停止",
       "other_account": "使用其他账户",
-      "actions": "消息操作"
+      "actions": "消息操作",
+      "continue": "继续"
     },
     "tab_strip": {
       "actions": "标签页操作",
@@ -3600,7 +3601,8 @@
     },
     "turn": {
       "new_side_chat": "新建侧边对话",
-      "fork_whole": "分叉整个对话"
+      "fork_whole": "分叉整个对话",
+      "continue_words": "继续"
     }
   },
   "panel": {
