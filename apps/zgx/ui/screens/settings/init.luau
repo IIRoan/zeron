@@ -51,33 +51,9 @@ local function add(m: Module, icon: string, group: string)
 	}
 end
 
-add(general, "settings-minimalistic", "Personal")
-add(appearance, "tuning", "Personal")
-add(activity_page, "inbox", "Personal")
-add(notifications, "bell", "Personal")
-add(shortcuts, "keyboard", "Personal")
-add(files, "folder", "Personal")
-add(voice, "microphone", "Personal")
-add(profile, "user-rounded", "Personal")
-add(providers, "widget", "Devices")
-add(mcp_page, "remote-server", "Devices")
-add(devices, "laptop", "Devices")
-add(projects_page, "folder-with-files", "Devices")
-add(browser, "global", "Browser")
-add(browser_history, "clock-circle", "Browser")
-settings.add {
-	id = about.ID,
-	title = about.TITLE,
-	icon = "info-square",
-	group = "Zeron",
-	view = about.view,
-}
-
 -- Shown only where they apply: Appshots are macOS's, an organization's members need an account.
-local function own(id: string, module: Module, icon: string, group: string, applies: () -> boolean, terms: { any })
-	settings.extra(id, function(): { any }
-		return if applies() then { { id = module.ID, title = module.TITLE, icon = icon, group = group, view = module.view } } else {}
-	end)
+local function own(module: Module, icon: string, group: string, applies: () -> boolean, terms: { any })
+	settings.add { id = module.ID, title = module.TITLE, icon = icon, group = group, view = module.view, before = ahead(), when = applies }
 	ui.effect(function()
 		if applies() then
 			search.index(table.unpack(terms))
@@ -86,13 +62,35 @@ local function own(id: string, module: Module, icon: string, group: string, appl
 		end
 	end)
 end
-own("appshots", appshots, "gallery", "Personal", function(): boolean
+
+add(general, "settings-minimalistic", "Personal")
+add(appearance, "tuning", "Personal")
+add(activity_page, "inbox", "Personal")
+add(notifications, "bell", "Personal")
+add(shortcuts, "keyboard", "Personal")
+add(files, "folder", "Personal")
+add(voice, "microphone", "Personal")
+own(appshots, "gallery", "Personal", function(): boolean
 	local at = locale.platform()
 	return at ~= "linux" and at ~= "windows"
 end, appshots.INDEX)
-own("members", members, "users-group-rounded", "Organization", function(): boolean
+add(profile, "user-rounded", "Personal")
+add(providers, "widget", "Devices")
+add(mcp_page, "remote-server", "Devices")
+add(devices, "laptop", "Devices")
+add(projects_page, "folder-with-files", "Devices")
+add(browser, "global", "Browser")
+add(browser_history, "clock-circle", "Browser")
+own(members, "users-group-rounded", "Organization", function(): boolean
 	return auth.state:get() == "signed_in"
 end, members.INDEX)
+settings.add {
+	id = about.ID,
+	title = about.TITLE,
+	icon = "info-square",
+	group = "Zeron",
+	view = about.view,
+}
 
 settings.extra("cloud", function(): { any }
 	if not cloud.offered() then
