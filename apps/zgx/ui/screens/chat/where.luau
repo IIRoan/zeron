@@ -29,6 +29,9 @@ export type Choices = {
 	remember: boolean?,
 	-- A chat that is there already: only its checkout is still to choose.
 	stays: (() -> boolean)?,
+	-- Its folder, when that is gone: another one is picked on purpose, never
+	-- by just sending.
+	gone: (() -> { id: string, name: string, branch: string? }?)?,
 }
 
 export type Plan = {
@@ -345,11 +348,15 @@ function M.bind(c: Choices)
 	local refs = ui.state(if c.slot then `chat_where_refs.{c.slot}` else "chat_where_refs", { key = "", state = "idle", list = {} } :: Refs)
 	local project_was: string? = c.project:peek()
 	local asked: string? = nil
+	local reread = ui.state(`chat_where_reread.{c.slot or "main"}`, 0)
+	local read_at = -1
 	ui.effect(function()
 		local id = c.project:get()
 		if not c.active() then
 			return
 		end
+		local due = reread:get() ~= read_at
+		read_at = reread:peek()
 		if id ~= project_was then
 			local moved = project_was ~= nil
 			project_was = id
@@ -362,11 +369,11 @@ function M.bind(c: Choices)
 		if p and repo then
 			local key = `cloud|{repo.name}`
 			local was = refs:peek()
-			if was.key == key and (was.state == "ready" or was.state == "error" or (was.state == "loading" and asked == key)) then
+			if was.key == key and not due and (was.state == "ready" or was.state == "error" or (was.state == "loading" and asked == key)) then
 				return
 			end
 			asked = key
-			refs:set { key = key, state = "loading", list = {} }
+			refs:set { key = key, state = if was.key == key and was.state == "ready" then "ready" else "loading", list = if was.key == key then was.list else {} }
 			cloud.branches(repo.name, repo.branch):after(function(list: any)
 				if refs:peek().key == key then
 					refs:set { key = key, state = "ready", list = list or {} }
@@ -393,11 +400,12 @@ function M.bind(c: Choices)
 			return
 		end
 		local was = refs:peek()
-		if was.key == key and (was.state == "ready" or was.state == "error" or (was.state == "loading" and asked == key)) then
+		if was.key == key and not due and (was.state == "ready" or was.state == "error" or (was.state == "loading" and asked == key)) then
 			return
 		end
 		asked = key
-		refs:set { key = key, state = "loading", list = if was.key == key then was.list else {} }
+		-- (What was read stays to choose from while it is read again.)
+		refs:set { key = key, state = if was.key == key and was.state == "ready" then "ready" else "loading", list = if was.key == key then was.list else {} }
 		local here = sessions.now:peek().here
 		local ok, answer = pcall(store.refs, p.path, if p.device ~= here then p.device else nil)
 		if not ok or answer == nil then
@@ -414,15 +422,26 @@ function M.bind(c: Choices)
 			end
 		end)
 	end)
+	local guessed: string? = nil
+	local proposal = ui.state(`chat_where_proposal.{c.slot or "main"}`, nil :: { project: string, name: string, prefix: string, folder: string, base: string }?)
 	ui.effect(function()
 		local r = refs:get()
 		if not c.active() or r.state ~= "ready" or #r.list == 0 then
 			return
 		end
-		local chosen = c.branch:peek()
-		for _, ref in r.list do
-			if ref.name == chosen then
-				return
+		local chosen = c.branch:get()
+		if chosen and string.sub(chosen, 1, 5) == "chat:" then
+			return -- (On its way to being that chat's branch.)
+		end
+		-- The branch finished work goes into, once the engine has said which;
+		-- the one the project's folder is on until then.
+		local now = proposal:get()
+		local base = if now and now.project == c.project:peek() and not on_cloud() then now.base else nil
+		if chosen ~= nil and (chosen ~= guessed or base == nil or chosen == base) then
+			for _, ref in r.list do
+				if ref.name == chosen then
+					return
+				end
 			end
 		end
 		local pick = r.list[1]
@@ -431,6 +450,12 @@ function M.bind(c: Choices)
 				pick = ref
 			end
 		end
+		for _, ref in r.list do
+			if ref.name == base then
+				pick = ref
+			end
+		end
+		guessed = pick.name
 		c.branch:set(pick.name)
 	end)
 
@@ -452,6 +477,33 @@ function M.bind(c: Choices)
 			end
 		end
 		return out
+	end)
+	-- Another chat's worktree to begin from: its branch, by the chat's title.
+	local FROM_CHAT = "chat:"
+	local bases = ui.computed(function(): { any }
+		local out = table.clone(branches:get())
+		local p = project_row(c.project:get())
+		if not p or on_cloud() then
+			return out
+		end
+		local known: { [string]: boolean } = {}
+		for _, ref in refs:get().list do
+			known[ref.name] = true
+		end
+		for _, chat in sessions.now:get().chats do
+			local at = if chat.project == p.id then Worktrees.checkout_of(chat) else nil
+			if at and not at.main and chat.branch and known[chat.branch] then
+				table.insert(out, { value = FROM_CHAT .. chat.id, label = chat.title, icon = "chat-round-line", tag = at.name })
+			end
+		end
+		return out
+	end)
+	ui.effect(function()
+		local value = c.branch:get()
+		if value and string.sub(value, 1, #FROM_CHAT) == FROM_CHAT then
+			local chat = Worktrees.chat(string.sub(value, #FROM_CHAT + 1))
+			c.branch:set(if chat then chat.branch else nil)
+		end
 	end)
 	local function branches_empty(query: string): any
 		local r = refs:peek()
@@ -478,7 +530,6 @@ function M.bind(c: Choices)
 	local own_branch = ui.state(`chat_where_own_branch.{slot}`, "")
 	-- What is wrong with the branch typed, as the engine last said.
 	local branch_problem = ui.state(`chat_where_branch_problem.{slot}`, nil :: { branch: string, kind: string, checkout: string? }?)
-	local proposal = ui.state(`chat_where_proposal.{slot}`, nil :: { project: string, name: string, prefix: string, folder: string, base: string }?)
 
 	local function here(): sessions.Project?
 		local p = project_row(c.project:get())
@@ -659,7 +710,17 @@ function M.bind(c: Choices)
 		local p = here()
 		return if p then #Worktrees.chats_in(p.device, p.path) else 0
 	end
+	local picked = ui.state(`chat_where_picked.{slot}`, "")
+	local function unpicked(): { id: string, name: string, branch: string? }?
+		local lost = if c.gone then c.gone() else nil
+		return if lost and picked:get() ~= lost.id then lost else nil
+	end
 	local work = {
+		lost = unpicked,
+		on_pick = function()
+			local lost = if c.gone then c.gone() else nil
+			picked:set(if lost then lost.id else "")
+		end,
 		stays = function(): boolean
 			return c.stays ~= nil and c.stays()
 		end,
@@ -702,6 +763,10 @@ function M.bind(c: Choices)
 		name = wanted,
 		name_error = function(): string?
 			return if name_error:get() then ui.t("chat.where.checkout.taken"):get() else nil
+		end,
+		shown_name = function(): string
+			local now = proposal:get()
+			return if now then now.name else ""
 		end,
 		reroll = function()
 			propose(nil)
@@ -770,6 +835,7 @@ function M.bind(c: Choices)
 			if p then
 				Worktrees.refresh(p.id)
 				Worktrees.read_settings(p, true)
+				reread:set(reread:peek() + 1)
 			end
 		end,
 	}
@@ -787,6 +853,10 @@ function M.bind(c: Choices)
 		end
 		if on_cloud() and (id == nil or id == M.NO_PROJECT) then
 			return ui.t("chat.where.blocked.cloud_needs_project"):get()
+		end
+		local lost = unpicked()
+		if lost then
+			return ui.t("chat.composer.folder_gone", { name = lost.name }):get()
 		end
 		local wrong = if here() then branch_error() else nil
 		if wrong then
@@ -812,7 +882,8 @@ function M.bind(c: Choices)
 			end
 		end
 		if kind ~= "local" and p.git then
-			local shown = if wanted:peek() ~= "" and not name_error:peek() then wanted:peek() else nil
+			local offered = proposal:peek()
+			local shown = if name_error:peek() then nil elseif wanted:peek() ~= "" then wanted:peek() elseif offered then offered.name else nil
 			local own = string.match(own_branch:peek(), "^%s*(.-)%s*$")
 			return { project = p.id, device = p.device, branch = name, cwd = p.path, worktree = true, name = shown, own_branch = if own ~= "" then own else nil }
 		end
@@ -823,7 +894,7 @@ function M.bind(c: Choices)
 	return {
 		devices = devices,
 		projects = projects,
-		branches = branches,
+		branches = bases,
 		branches_empty = branches_empty,
 		blocked = blocked,
 		plan = plan,
@@ -833,6 +904,28 @@ function M.bind(c: Choices)
 		sent = function()
 			proposal:set(nil)
 			own_branch:set("")
+			c.branch:set(nil)
+			reread:set(reread:peek() + 1)
+		end,
+		-- Where it would work, said: the page's header says it too.
+		at = function(): { branch: string?, checkout: string? }
+			local p = here()
+			local kind = c.checkout:get()
+			if not p then
+				return { branch = c.branch:get() }
+			elseif kind == "local" then
+				local ref = main_ref()
+				return { branch = if ref then ref.name else nil, checkout = ui.t("ds.where.main"):get() }
+			elseif kind == "existing" then
+				for _, item in worktrees:get() do
+					if item.value == existing:get() then
+						return { branch = item.hint, checkout = item.label }
+					end
+				end
+			end
+			local now, own = proposal:get(), typed_branch()
+			local name = if wanted:get() ~= "" then wanted:get() elseif now then now.name else ""
+			return { branch = if own ~= "" then own elseif name ~= "" and now then now.prefix .. name else c.branch:get(), checkout = if name ~= "" then name else nil }
 		end,
 	}
 end

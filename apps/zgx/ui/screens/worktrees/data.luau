@@ -28,8 +28,10 @@ export type Row = {
 	committedAt: number?,
 	files: { string }?,
 	error: string?,
+	-- (Not in the engine's list: a chat still names it.)
+	removed: boolean?,
 }
-export type List = { rows: { Row }, loading: boolean, error: string?, at: number }
+export type List = { rows: { Row }, loading: boolean, error: string?, at: number, began: number? }
 
 -- What a fixture answers in the host's place.
 M.host = {
@@ -92,7 +94,31 @@ function M.ask(project: sessions.Project, op: string, params: { [string]: any }?
 	M.call(project.device, "ProjectWorktrees", asked, done, failed)
 end
 
+-- How setting up went, by folder: from a list, or read by itself while one
+-- is on its way.
+local states = ui.state("worktrees_states", {} :: { [string]: Setup })
+local function keep_state(path: string, state: Setup?)
+	local was = states:peek()[path]
+	if state and (not was or was.phase ~= state.phase or was.step ~= state.step or was.error ~= state.error) then
+		states:set_key(path, state)
+	end
+end
+function M.state(path: string?): Setup?
+	return if path then states:get()[path] else nil
+end
+
 local lists = ui.state("worktrees_lists", {} :: { [string]: List })
+-- When a chat's folder was first missed in its project's list.
+local missed: { [string]: number } = {}
+local again: { [string]: boolean } = {}
+local function in_list(list: List?, path: string?): Row?
+	for _, row in if list then list.rows else {} do
+		if row.path == path or (path ~= nil and string.sub(path, 1, #row.path + 1) == `{row.path}/`) then
+			return row
+		end
+	end
+	return nil
+end
 function M.list(project: string?): List?
 	return if project then lists:get()[project] else nil
 end
@@ -104,24 +130,84 @@ function M.refresh(id: string?)
 	end
 	local was = lists:peek()[p.id]
 	if was and was.loading then
+		-- (What was asked for since may not be in the answer.)
+		again[p.id] = true
 		return
 	end
-	lists:set_key(p.id, { rows = if was then was.rows else {}, loading = true, error = nil, at = if was then was.at else 0 })
+	local began = os.clock()
+	lists:set_key(p.id, { rows = if was then was.rows else {}, loading = true, error = nil, at = if was then was.at else 0, began = if was then was.began else nil })
+	local function done(next: List)
+		lists:set_key(p.id, next)
+		if again[p.id] then
+			again[p.id] = nil
+			ui.after(0, function()
+				M.refresh(p.id)
+			end)
+		end
+	end
 	M.ask(p, "list", nil, function(rows: any)
-		lists:set_key(p.id, { rows = rows or {}, loading = false, error = nil, at = os.time() })
+		ui.batch(function()
+			for _, row in rows or {} do
+				missed[row.path] = nil
+				keep_state(row.path, row.state)
+			end
+			done({ rows = rows or {}, loading = false, error = nil, at = os.time(), began = began })
+		end)
 	end, function(text: string)
-		lists:set_key(p.id, { rows = if was then was.rows else {}, loading = false, error = text, at = if was then was.at else 0 })
+		done({ rows = if was then was.rows else {}, loading = false, error = text, at = if was then was.at else 0, began = if was then was.began else nil })
 	end)
 end
 
+-- One checkout read again: after a turn there, or as its chat opens.
+function M.look(p: sessions.Project, path: string)
+	local list = lists:peek()[p.id]
+	if not list or list.at == 0 or list.loading or not in_list(list, path) then
+		M.refresh(p.id)
+		return
+	end
+	M.ask(p, "status", { path = path }, function(row: any)
+		local now = lists:peek()[p.id]
+		if type(row) ~= "table" or not row.path then
+			M.refresh(p.id)
+			return
+		elseif not now or now.loading then
+			return
+		end
+		local next = table.clone(now)
+		next.rows = table.clone(now.rows)
+		for i, old in next.rows do
+			if old.path == row.path then
+				next.rows[i] = row
+			end
+		end
+		keep_state(row.path, row.state)
+		lists:set_key(p.id, next)
+	end, function()
+		M.refresh(p.id)
+	end)
+end
+
+-- A checkout as it was last read. A worktree a chat names that is on the
+-- list no more was removed; its branch is what the chat remembers.
 function M.row(project: string?, path: string?): Row?
 	local list = M.list(project)
-	for _, row in if list then list.rows else {} do
-		if row.path == path or (path ~= nil and string.sub(path, 1, #row.path + 1) == `{row.path}/`) then
-			return row
+	local found = in_list(list, path)
+	if found or not list or not path or list.error or not missed[path] or (list.began or 0) <= missed[path] then
+		return found
+	end
+	local branch = ""
+	for _, chats in { sessions.now:get().chats, sessions.archived:get() } do
+		for _, c in chats do
+			if c.cwd == path and (c.branch or "") ~= "" then
+				branch = c.branch :: string
+			end
 		end
 	end
-	return nil
+	return {
+		path = path, name = M.folder(path), branch = branch, main = false, managed = true, missing = true, removed = true,
+		state = { phase = "notPrepared" }, base = if list.rows[1] then list.rows[1].base else "", ahead = 0, behind = 0,
+		upstreamAhead = 0, upstreamBehind = 0, changes = 0, conflicts = 0, unpushed = 0, merged = false,
+	}
 end
 
 function M.folder(path: string?): string
@@ -167,7 +253,40 @@ function M.homeless(chat: any?): Homeless?
 	elseif chat.unplaced ~= nil then
 		return { why = chat.unplaced, gone = false }
 	end
-	return nil
+	local at = M.checkout_of(chat)
+	local row = if at and not at.main then M.row(at.project.id, at.path) else nil
+	if not row or not row.missing then
+		return nil
+	end
+	return { gone = true, name = row.name, path = row.path, branch = if row.branch ~= "" then row.branch else chat.branch }
+end
+
+-- (`status`: the list's own language for it.)
+M.STANDING = {
+	setup = { status = "working", says = "worktrees.row_setup" },
+	setup_failed = { status = "failed", says = "worktrees.row_failed" },
+	conflict = { status = "approval", says = "worktrees.row_conflict" },
+	no_place = { status = "approval", says = "worktrees.row_no_place" },
+} :: { [string]: { status: string, says: string } }
+-- What its row in the chat list says of its checkout: "setup" while that is
+-- prepared, "setup_failed", "conflict", "no_place". Nil: nothing to say.
+function M.standing(chat: any): string?
+	if chat.unplaced ~= nil then
+		return if chat.unplaced ~= "" then "no_place" else nil
+	end
+	local at = M.checkout_of(chat)
+	if not at or at.main then
+		return nil
+	end
+	local row = M.row(at.project.id, at.path)
+	if row and row.missing then
+		return "no_place"
+	elseif row and row.conflicts > 0 then
+		return "conflict"
+	end
+	local state = M.state(at.path)
+	local phase = if state then state.phase else ""
+	return if phase == "preparing" then "setup" elseif phase == "failed" or phase == "interrupted" then "setup_failed" else nil
 end
 
 -- Where a chat works. Nil without a project's folder of its own (Cloud, none).
@@ -292,5 +411,95 @@ function M.change_settings(p: sessions.Project, changes: { [string]: any }, fail
 		M.read_settings(p, true)
 	end, failed)
 end
+
+-- Setup states of a project's worktrees alone: no Git call a checkout.
+local reading: { [string]: boolean } = {}
+function M.read_states(p: sessions.Project)
+	if reading[p.id] or answered:peek()[p.device] == false then
+		return
+	end
+	reading[p.id] = true
+	M.call(p.device, "GetWorktreeSettings", { spaceId = p.id }, function(snapshot: any)
+		reading[p.id] = nil
+		ui.batch(function()
+			for _, w in if type(snapshot) == "table" then snapshot.worktrees or {} else {} do
+				keep_state(w.path, w.state)
+			end
+			local list = lists:peek()[p.id]
+			if not list or list.loading then
+				return
+			end
+			-- (The list's own rows go with them.)
+			local next, changed = table.clone(list), false
+			next.rows = table.clone(list.rows)
+			for i, row in next.rows do
+				local now = states:peek()[row.path]
+				if now and now.phase ~= row.state.phase then
+					next.rows[i] = table.clone(row)
+					next.rows[i].state, changed = now, true
+				end
+			end
+			if changed then
+				lists:set_key(p.id, next)
+			end
+		end)
+	end, function()
+		reading[p.id] = nil
+	end)
+end
+
+-- Followed while a setup runs, by whoever started it; and read once for each
+-- project with a chat in a worktree, for the chat list.
+local STEP, FIRST = 2000, 1500
+local known: { [string]: boolean } = {}
+local tick = ui.state("worktrees_states_tick", 0)
+ui.effect(function()
+	tick:get()
+	local all = states:get()
+	local busy: { [string]: sessions.Project } = {}
+	local first: sessions.Project? = nil
+	local gone: { [string]: boolean } = {}
+	local lists_now = lists:get()
+	for _, chats in { sessions.now:get().chats, sessions.archived:get() } do
+		for _, c in chats do
+			local at = M.checkout_of(c)
+			if not at or at.main then
+				continue
+			end
+			local p = at.project
+			local state = all[at.path]
+			if state and state.phase == "preparing" then
+				busy[p.id] = p
+			elseif not known[p.id] and chats == sessions.now:peek().chats then
+				first = first or p
+			end
+			local list = lists_now[p.id]
+			if list and list.at > 0 and not list.loading and not list.error and not missed[at.path] and not in_list(list, at.path) then
+				missed[at.path] = os.clock()
+				gone[p.id] = true
+			end
+		end
+	end
+	for id in gone do
+		ui.after(0, function()
+			M.refresh(id)
+		end)
+	end
+	if next(busy) ~= nil then
+		ui.after(STEP, function()
+			for _, p in busy do
+				M.read_states(p)
+			end
+			tick:set(tick:peek() + 1)
+		end)
+	elseif first then
+		local p = first
+		ui.after(FIRST, function()
+			known[p.id] = true
+			M.read_states(p)
+			tick:set(tick:peek() + 1)
+		end)
+	end
+end)
 
 return M

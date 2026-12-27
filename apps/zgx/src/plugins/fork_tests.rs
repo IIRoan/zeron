@@ -2106,7 +2106,7 @@ fn a_side_gaining_focus_keeps_its_composer_and_where_it_works() {
     app.host.set_state("screens/shell/split.luau::inset_split_trees", super::json_value(&tree)).unwrap();
     app.frames(60);
     let at = |app: &mut TestApp, composer: &str| {
-        let place = app.target(&format!("{composer} >> #composer-place-lead")).map(|_| app.bounds(&format!("{composer} >> #composer-place-lead")));
+        let place = app.target(&format!("{composer} >> #composer-place-project")).map(|_| app.bounds(&format!("{composer} >> #composer-place-project")));
         (app.bounds(&format!("{composer} >> #composer-box")), place.map(|p| (p.x, p.y, p.width)).ok())
     };
     let (window, side) = ("#chat-composer-dock", |id: &str| format!("#lane-composer-split-{id}"));

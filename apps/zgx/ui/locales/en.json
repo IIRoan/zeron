@@ -1241,7 +1241,9 @@
       "new_hint": "an isolated copy",
       "renamed": "Follows the chat's title unless you type one.",
       "search": "Search worktrees…",
-      "setup": "Setup"
+      "setup": "Setup",
+      "new_named": "New worktree {name}",
+      "made_from": "{branch} from {base}"
     }
   },
   "settings": {
@@ -3496,7 +3498,10 @@
         "file": "File"
       },
       "no_worktree": "The worktree wasn't made. {why} Choose where this chat works, then send again.",
-      "no_place": "This chat has no folder yet. Choose where it works, then send."
+      "no_place": "This chat has no folder yet. Choose where it works, then send.",
+      "folder_gone": "{name} is gone from the disk. Choose another place for this chat.",
+      "folder_gone_from": "{name} is gone from the disk. Recreate it from {branch}, or choose another place.",
+      "setup_cancelled": "Setup of {name} was cancelled and your message wasn't sent. Send it to set up again."
     },
     "dictation": {
       "failed": "Dictation stopped",
@@ -4751,6 +4756,21 @@
     "delete_adrift": "{n, plural, one {{names} has commits but isn't on a branch, so the worktree is kept} other {{names} have commits but aren't on a branch, so the worktrees are kept}}",
     "delete_away": "{n, plural, one {Its worktree {names} stays on {device}.} other {Their worktrees {names} stay on {device}.}}",
     "abort_title": "Abort the merge in {name}?",
-    "abort_body": "{name} goes back to how it was before the merge. Conflicts already resolved there are lost."
+    "abort_body": "{name} goes back to how it was before the merge. Conflicts already resolved there are lost.",
+    "stop_setup": "Stop",
+    "cancel_setup": "Cancel setup",
+    "row_setup": "Setting up",
+    "row_failed": "Setup failed",
+    "row_conflict": "Conflict",
+    "row_no_place": "No folder",
+    "commit_instead": "Commit first",
+    "commit": "Commit…",
+    "open_main": "Open main checkout",
+    "open_it": "Open it",
+    "merge_do_ask": "Merge…",
+    "side_chat_here": "Side chat here",
+    "terminal_here": "Terminal here",
+    "all_n": "All worktrees ({n})",
+    "against_base": "{ahead} ahead, {behind} behind {base}"
   }
 }

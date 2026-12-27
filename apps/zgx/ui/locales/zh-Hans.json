@@ -1241,7 +1241,9 @@
       "new_hint": "隔离副本",
       "renamed": "随对话标题命名，除非你自行输入。",
       "search": "搜索工作树…",
-      "setup": "准备"
+      "setup": "准备",
+      "new_named": "新建工作树 {name}",
+      "made_from": "{branch}（基于 {base}）"
     }
   },
   "settings": {
@@ -3496,7 +3498,10 @@
         "file": "文件"
       },
       "no_worktree": "未能创建工作树。{why} 请选择此对话的工作位置，然后重新发送。",
-      "no_place": "此对话还没有文件夹。请选择其工作位置，然后发送。"
+      "no_place": "此对话还没有文件夹。请选择其工作位置，然后发送。",
+      "folder_gone": "{name} 已不在磁盘上。请为此对话选择其他位置。",
+      "folder_gone_from": "{name} 已不在磁盘上。可从 {branch} 重新创建，或选择其他位置。",
+      "setup_cancelled": "已取消 {name} 的准备，消息未发送。发送后将重新准备。"
     },
     "dictation": {
       "failed": "听写已停止",
@@ -4751,6 +4756,21 @@
     "delete_adrift": "{n, plural, other {{names} 有提交但不在任何分支上，因此会保留工作树}}",
     "delete_away": "{n, plural, other {其工作树 {names} 会保留在 {device} 上。}}",
     "abort_title": "中止 {name} 中的合并？",
-    "abort_body": "{name} 会回到合并之前的状态。已在其中解决的冲突会丢失。"
+    "abort_body": "{name} 会回到合并之前的状态。已在其中解决的冲突会丢失。",
+    "stop_setup": "停止",
+    "cancel_setup": "取消准备",
+    "row_setup": "准备中",
+    "row_failed": "准备失败",
+    "row_conflict": "有冲突",
+    "row_no_place": "无文件夹",
+    "commit_instead": "先提交",
+    "commit": "提交…",
+    "open_main": "打开主检出",
+    "open_it": "打开",
+    "merge_do_ask": "合并…",
+    "side_chat_here": "在此新建侧边对话",
+    "terminal_here": "在此打开终端",
+    "all_n": "所有工作树（{n}）",
+    "against_base": "领先 {base} {ahead} 个提交，落后 {behind} 个"
   }
 }

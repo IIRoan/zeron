@@ -481,6 +481,15 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 		if act and c.woke and (status == nil or status == "done") then
 			status = "woke"
 		end
+		-- (Its worktree is being set up, or stands in the way.)
+		local says: string? = nil
+		if status == nil or status == "done" then
+			local standing = worktree_data.standing(c)
+			local own = if standing then worktree_data.STANDING[standing] else nil
+			if own then
+				status, says = own.status, locale.s(own.says)
+			end
+		end
 		if only and not only.statuses[NARROWED[status or ""] or status or "idle"] then
 			continue
 		end
@@ -490,6 +499,7 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			id = c.id,
 			title = c.title,
 			status = status :: any,
+			says = says,
 			time = if on_shelf == "asleep" and c.sleep_until then activity.wakes_in(c.sleep_until) else c.updated,
 			shelf = on_shelf,
 			rank = rank,
