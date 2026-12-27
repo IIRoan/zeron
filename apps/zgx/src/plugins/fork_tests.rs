@@ -1724,6 +1724,8 @@ fn find_in_files_is_the_explorer_s_code_view() {
     }
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
     app.frames(30);
+    // (The mark's artwork is called something else; the app is Zeron.)
+    assert!(app.find("#fork-activity >> role:img \"Zeron\"").is_some(), "{}", app.tree());
     app.click("#fork-activity >> role:button \"Find in Files\"");
     assert!(app.wait_until(|a| a.find("fork-code-search").is_some()), "{}", app.tree());
     // (The panel slides in: settled before it's used.)
@@ -1846,6 +1848,14 @@ fn replace_all_never_acts_on_an_earlier_search() {
     app.fill(field, "foo");
     assert!(app.wait_until(|a| shows(a, "3 matching lines in 1 file")), "{}", app.tree());
     app.frames(60);
+    // Enter too: it waits for what these words find, which is nothing.
+    app.fill(field, "foobar");
+    app.keys("Enter");
+    app.frames(60);
+    assert!(app.find("role:tab \"a.txt\"").is_none(), "opened an earlier search's match: {}", app.tree());
+    app.fill(field, "foo");
+    assert!(app.wait_until(|a| shows(a, "3 matching lines in 1 file")), "{}", app.tree());
+    app.frames(60);
     app.fill(field, "foo(");
     assert!(app.wait_until(|a| a.find("fork-code-search-error").is_some()), "{}", app.tree());
     app.keys("ctrl+alt+Enter");
@@ -1904,6 +1914,15 @@ fn the_panel_widens_beside_the_tree_and_goes_back() {
         app.frames(120);
         assert!((app.bounds("#shell-files").width - own).abs() < 1., "round {round}: it added up, {own} → {}", app.bounds("#shell-files").width);
     }
+    // Back from settings it stands as it was left, not opened again: the
+    // composer slid out from over it.
+    let composer = app.bounds("#chat-composer").x;
+    assert!(app.host.run_command("shell.settings"));
+    app.frames(60);
+    assert!(app.find("shell-settings").is_some(), "{}", app.tree());
+    app.keys("Escape");
+    app.frames(2);
+    assert!((app.bounds("#chat-composer").x - composer).abs() < 1., "the composer is at {}, not {composer}", app.bounds("#chat-composer").x);
     assert_eq!(app.error(), None);
 }
 

@@ -22,9 +22,20 @@ M.taken = ui.state("shell_level", "page" :: Name)
 local levels: { [string]: Level } = {}
 local known = ui.state("shell_levels", 0)
 
+-- A level that was asked for before it was there (a dock shown again, under load half a second later), and the presses until then.
+local late: { name: Name, presses: number }? = nil
+local presses = 0
+
 function M.add(name: Name, level: Level): () -> ()
 	levels[name] = level
 	known:set(known:peek() + 1)
+	local asked = late
+	if asked and asked.name == name then
+		late = nil
+		if asked.presses == presses then
+			M.take(name)
+		end
+	end
 	return function()
 		if levels[name] == level then
 			levels[name] = nil
@@ -63,7 +74,10 @@ function M.claim(name: Name)
 		M.taken:set(name)
 	end
 end
-function M.moved()
+function M.moved(e: any)
+	if type(e) == "table" and e.x then
+		presses += 1
+	end
 	if not claimed and M.taken:peek() ~= "page" then
 		M.taken:set("page")
 	end
@@ -76,11 +90,15 @@ function M.set(name: Name)
 end
 function M.take(name: Name)
 	M.taken:set(name)
+	local then_ = presses
+	late = nil
 	-- (A level just shown has its content by the next frame.)
 	ui.after(0, function()
 		local level = levels[name]
 		if level and M.taken:peek() == name and level.shown() then
 			level.focus()
+		elseif not level and M.taken:peek() == name then
+			late = { name = name, presses = then_ }
 		end
 	end)
 end

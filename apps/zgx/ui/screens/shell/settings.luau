@@ -13,6 +13,8 @@ export type Page = {
 	view: () -> Node,
 	before: string?,
 	group: string?,
+	-- Whether it shows at all (always, if not given).
+	when: (() -> boolean)?,
 	tile: { label: string, hue: string? }?,
 }
 
@@ -41,8 +43,9 @@ local function extra_pages(): { Page }
 end
 
 function M.page(id: string): Page?
-	if pages[id] then
-		return pages[id]
+	local page = pages[id]
+	if page then
+		return if page.when and not page.when() then nil else page
 	end
 	for _, page in extra_pages() do
 		if page.id == id then
@@ -276,7 +279,7 @@ function M.View(props: { inset: boolean?, flush: boolean?, collapsed: State<bool
 						end
 					end
 					for _, id in order:get() do
-						local page = pages[id]
+						local page = M.page(id)
 						if page then
 							if page.group == EXTRAS_BEFORE then
 								add_extras()
