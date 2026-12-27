@@ -886,8 +886,7 @@ world.branches.done = world.found("acme/r1", 9, "Shipped", {{ state = "MERGED" }
     // One header, its name once; what is done after everything still open.
     assert_eq!(tree.matches("text \"Pull requests\"").count(), 1, "{tree}");
     assert!(tree.find("Closed and merged (1)") > tree.find("Waiting for review"), "{tree}");
-    // `/` goes to the field, and in it is a letter like any other.
-    app.click("#pr-review-bar");
+    // The page has the keys as it opens: `/` goes to the field.
     app.keys("/");
     app.frames(10);
     assert!(app.tree().lines().any(|l| l.contains("textbox") && l.contains("focused")), "{}", app.tree());

@@ -2186,6 +2186,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			end, EmptyState { icon = "pull-request", title = zeron.s("home.empty_title"), body = zeron.s("home.empty_body"), size = "sm" }),
 		}
 
+		local keys_kept = ui.shared("shell.keys_kept", false):peek()
 		-- (`/` goes to the field, from anywhere on the page but a field.)
 		local field_box = ui.ref()
 		local function on_key(e: any): boolean?
@@ -2286,7 +2287,18 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			},
 		}
 
-		return ui.column { w_full = true, h_full = true, min_h = 0, focusable = true, focus = { border = 0 }, on_key = on_key, bar, ui.scroll {
+		return ui.column { w_full = true, h_full = true, min_h = 0, focusable = true, focus = { border = 0 }, on_key = on_key,
+			-- (The keys are the page's as it opens: what opened it, a button
+			-- elsewhere or the viewer's Back, would hear them else. Not when
+			-- the tabs are walked with the arrows: they keep them.)
+			on_mount = function(el: any)
+				if not keys_kept then
+					ui.after(16, function()
+						el:focus()
+					end)
+				end
+			end,
+			bar, ui.scroll {
 			w_full = true,
 			grow = 1,
 			min_h = 0,
