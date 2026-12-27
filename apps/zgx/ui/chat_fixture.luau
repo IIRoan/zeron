@@ -1002,6 +1002,27 @@ ui.command { id = "parallel_steps", title = "Three subagents, one failed", run =
 		{ id = "p3", kind = "agent", verb = "Ran a subagent", target = "Three", open = false, failed = true },
 	}
 end }
+local function a_command(open: boolean)
+	live_steps {
+		{ id = "cr", kind = "read", verb = "Read", target = "app.rs", open = false },
+		{ id = "cx", kind = "exec", verb = "Ran", target = "bun test", open = open },
+	}
+end
+ui.command { id = "command_waits", title = "Its command waits for approval", run = function()
+	a_command(true)
+	if opened then
+		publish(opened, { running = true, ask = { request = "rc", kind = "approval", tool = "cx", approval = { title = "Run this command?", command = "bun test" } } })
+	end
+end }
+ui.command { id = "command_runs", title = "Its command runs", run = function()
+	if opened then
+		META[opened].ask = nil
+	end
+	a_command(true)
+end }
+ui.command { id = "command_done", title = "Its command is done", run = function()
+	a_command(false)
+end }
 local THOUGHT = { id = "lt", kind = "thought", verb = "Thought process", call = "Which file holds the route, and what calls it.", prose = true, live = false }
 ui.command { id = "thought_alone", title = "It thinks first", run = function()
 	local t = table.clone(THOUGHT)
