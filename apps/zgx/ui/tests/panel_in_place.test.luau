@@ -873,7 +873,7 @@ test("a tab dragged over another takes its place, and stays when dropped", funct
 	open_files(app)
 	pick(app, "zeta.txt")
 	expect(tab_titles(app)).to_be("long.txt,zeta.txt")
-	app:drag('#panel-strip >> role:tab "zeta.txt" >> "zeta.txt"', '#panel-strip >> role:tab "long.txt"')
+	app:drag('#panel-strip >> role:tab "zeta.txt"', '#panel-strip >> role:tab "long.txt"')
 	app:frames(20)
 	expect(tab_titles(app)).to_be("zeta.txt,long.txt")
 	expect(app:error()).to_be_nil()

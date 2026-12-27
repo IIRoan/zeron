@@ -1477,6 +1477,7 @@ fn the_vm_settings_connect_the_ports_the_form_says() {
     app.fill("role:textbox \"More ports into the VM\"", "3000");
     // Every service starts with Windows, until one is turned off.
     assert!(app.wait_until(|a| shows(a, "Start web with Windows")), "{}", app.tree());
+    app.frames(30);
     app.click("role:switch \"Start web with Windows\"");
     app.click("role:button \"Connect\"");
     assert!(app.wait_until(|_| calls.borrow().iter().any(|(m, _)| m == "SetProjectWindowsVm")));

@@ -427,7 +427,14 @@ mod tests {
                         check("text.primary", under, s);
                         for ink in ["text.secondary", "text.tertiary"] {
                             check(ink, under, s);
-                            check(ink, over(selected, under, selected.a as f32 / 255.), &format!("a selected row on {s}"));
+                            let row = over(selected, under, selected.a as f32 / 255.);
+                            if ink == "text.tertiary" && kind == "dark" {
+                                // Dimmer on purpose: brought up to 4.5 here too, it was as bright as text.secondary.
+                                let c = of(ink).contrast(row);
+                                assert!(c >= 3.0, "{}: {ink} on a selected row on {s} reads {c:.2}:1", v.name);
+                            } else {
+                                check(ink, row, &format!("a selected row on {s}"));
+                            }
                         }
                         for ink in INKS {
                             check(ink, under, s);

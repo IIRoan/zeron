@@ -4,7 +4,6 @@
 local ContextMenu = require("@self/context_menu")
 local HoverCard = require("@self/hover_card")
 local Icon = require("@self/icon")
-local IconButton = require("@self/icon_button").IconButton
 local Menu = require("@self/menu")
 local SearchField = require("@self/search_field")
 local SessionRow = require("@self/session_row")
@@ -153,14 +152,21 @@ local function dash(key: string, what: string): string
 	return `{(string.gsub(key, "_", "-"))}-{what}`
 end
 
-local function button(props: { [string]: any }): Node
-	props.size = "sm"
-	props.tone = "quiet"
-	props.w = SLOT
-	props.h = SLOT
-	props.rounded = "$radius.sm"
-	table.insert(props, Icon { name = "close", size = 12 })
-	return IconButton(props)
+-- The ×. The tab takes its click (`on_press`): a click or a pressed look of its own would keep the press, and a tab held by it wouldn't drag.
+local function cross(): Node
+	return ui.row {
+		role = "button",
+		label = locale.t("ds.tab_strip.close"),
+		w = SLOT,
+		h = SLOT,
+		items = "center",
+		justify = "center",
+		rounded = "$radius.sm",
+		color = "$text.tertiary",
+		cursor = "pointer",
+		hover = { bg = "$hover", color = "$text.primary" },
+		Icon { name = "close", size = 12 },
+	}
 end
 
 local function lead_alone(props: Props, id: string): boolean
@@ -207,13 +213,7 @@ local function face(props: Props, id: string, lit: (() -> boolean)?, closes: (()
 					bottom = 0,
 					items = "center",
 					justify = "center",
-					button {
-						label = locale.t("ds.tab_strip.close"),
-						tooltip = false,
-						on_click = function()
-							props.close(id)
-						end,
-					},
+					cross(),
 				}
 			end),
 		},
@@ -668,6 +668,7 @@ M.Bar = ui.component(function(props: Props): Node
 		local hovered = ui.use_state(false)
 		-- (An icon pressed to open its tool is no × under the same pointer: it comes as the pointer comes back.)
 		local came_open = ui.use_state(false)
+		local on_cross = false
 		local over = ui.use_state(false)
 		local ref = ui.ref()
 		refs[id] = ref
@@ -687,6 +688,9 @@ M.Bar = ui.component(function(props: Props): Node
 		end
 		local function lifted_now(): boolean
 			return held:get() == id
+		end
+		local function closing(): boolean
+			return hovered:get() and came_open:get() and closable() and not pinned() and not lead_alone(props, id) and not lifted_now()
 		end
 		local tooltip: any
 		if props.card then
@@ -751,7 +755,11 @@ M.Bar = ui.component(function(props: Props): Node
 				hovered:set(inside)
 			end,
 			on_click = function()
-				go(id)
+				if on_cross then
+					props.close(id)
+				else
+					go(id)
+				end
 			end,
 			on_double_click = if props.keep
 				then function()
@@ -777,6 +785,7 @@ M.Bar = ui.component(function(props: Props): Node
 			end),
 			on_press = function(e: any)
 				grab = e.local_x
+				on_cross = closing() and e.local_x >= PAD and e.local_x < PAD + SLOT and math.abs(e.local_y - M.H / 2) <= SLOT / 2
 			end,
 			on_drag = function(): any
 				local payload: { [string]: any } = (if props.payload then props.payload(id) else nil) or {}
@@ -862,9 +871,7 @@ M.Bar = ui.component(function(props: Props): Node
 				opacity = function(): number
 					return if lifted_now() then 0 else 1
 				end,
-				table.unpack(face(props, id, active, function(): boolean
-					return hovered:get() and came_open:get() and closable() and not pinned() and not lead_alone(props, id) and not lifted_now()
-				end)),
+				table.unpack(face(props, id, active, closing)),
 			},
 			ui.show(function(): boolean
 				return not pinned() and props.dot ~= nil and props.dot(id) ~= nil
