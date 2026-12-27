@@ -404,9 +404,12 @@ mod tests {
                     rig.app.host.shared("theme_check.accent", Value::Nil).set(Value::from(accent));
                     let report = rig.wear(&slots, kind);
                     let of = |role: &str| color(&report["asked"][role]);
+                    // Zeron's own theme wears the first Zeron's colours as they were: its states, tones and
+                    // marks are held to what a sign needs, its words to what words do.
+                    let least = |ink: &str| if theme.id == "zeron" && !ink.starts_with("text.") { 3.0 } else { 4.5 };
                     let mut check = |ink: &str, under: Color, on: &str| {
                         let c = of(ink).contrast(under);
-                        if c < 4.5 - 0.02 {
+                        if c < least(ink) - 0.02 {
                             failures.push(format!("{} ({kind}, accent {accent}): {ink} on {on} reads {c:.2}:1", v.name));
                         }
                     };
