@@ -153,10 +153,14 @@ return function(zeron: any, Model: any, Running: any?)
         end
         local statuses=ui.computed(function(): string
             local out={};local snapshot=m.snapshot:get()
+            if snapshot then table.insert(out,tostring(#snapshot.config.services)) end
             for _,run in (snapshot and snapshot.runs) or {} do table.insert(out,`{run.serviceId}={run.status}`) end
             return table.concat(out," ")
         end)
-        ui.effect(function() statuses:get();ui.after(0,read_others) end)
+        ui.effect(function()
+            statuses:get();local snapshot=m.snapshot:peek()
+            if snapshot and #snapshot.config.services>0 then ui.after(0,read_others) end
+        end)
         local function other_name(path: string): string
             return if path==p.context.root then "Main checkout" else string.match(path,"([^/]+)/*$") or path
         end
