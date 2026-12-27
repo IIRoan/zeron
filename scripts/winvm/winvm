@@ -239,6 +239,7 @@ def dbus_display_module():
 def start_vm(extra=()):
     c = config(); disk = HOME / 'img/win.qcow2'
     if not disk.exists(): die(f'no VM in {HOME} (winvm create)')
+    if (HOME / 'img/restoring').exists(): die('going back to a snapshot was cut off: do it again first (winvm snapshot restore NAME)')
     RUN.mkdir(parents=True, exist_ok=True)
     left = [pid for helper in ('passt', 'swtpm') if (pid := pid_of(helper))]
     for helper in ('passt', 'swtpm', 'commands'): stop(helper)
@@ -872,16 +873,34 @@ def cmd_view(a):
 
 
 def cmd_snapshot(a):
-    disk = str(HOME / 'img/win.qcow2')
-    if a.action == 'list' and a.json:
-        info = json.loads(subprocess.run(['qemu-img', 'info', '-U', '--output=json', disk], capture_output=True, check=True).stdout)
-        return print(json.dumps([{'name': x['name'], 'at': x['date-sec']} for x in info.get('snapshots', [])]))
-    if a.action == 'list': sys.exit(subprocess.run(['qemu-img', 'snapshot', '-l', disk]).returncode)
-    if running(): die('stop the VM first (winvm down): snapshots are taken of the disk at rest')
-    flag = {'save': '-c', 'restore': '-a', 'delete': '-d'}[a.action]
-    if a.action == 'save': subprocess.run(['qemu-img', 'snapshot', '-d', a.name, disk], capture_output=True)   # replace
-    if a.action == 'restore': (HOME / 'guest-prepared').unlink(missing_ok=True)
-    sys.exit(subprocess.run(['qemu-img', 'snapshot', flag, a.name, disk]).returncode)
+    file, cut = str(HOME / 'img/win.qcow2'), HOME / 'img/restoring'      # `restoring` is left behind by a restore that was cut off
+    if a.action == 'list' and not a.json: sys.exit(subprocess.run(['qemu-img', 'snapshot', '-l', file]).returncode)
+    if a.action != 'list' and running(): die('stop the VM first (winvm down): snapshots are taken of the disk at rest')
+    if a.name.isdigit(): die('a snapshot needs a name that is not only digits: a bare number could be taken for the id of another snapshot')
+    info = subprocess.run(['qemu-img', 'info', '-U', '--output=json', file], capture_output=True, text=True)
+    if info.returncode: die(info.stderr.strip())
+    have = json.loads(info.stdout).get('snapshots', [])
+    if a.action == 'list': return print(json.dumps([{'name': x['name'], 'at': x['date-sec']} for x in have]))
+    known = a.name in [x['name'] for x in have]
+    if a.action == 'save' and known: die(f'there is a snapshot "{a.name}" already: pick another name, or delete that one first')
+    if a.action != 'save' and not known: die(f'there is no snapshot "{a.name}"')
+    # By default qemu-img holds the reference counts of 8 GB of disk; on a fragmented disk nearly every step then drops a
+    # block, with a flush each time, and a restore takes many minutes. 64 MB holds those of 2 TB, and takes what it uses.
+    # Giving freed space back to this machine is off: qemu searches the list of all of it for each freed block (minutes
+    # again). The space stays in the file, and Windows' next writes use it.
+    disk = 'json:' + json.dumps({'driver': 'qcow2', 'refcount-cache-size': 64 << 20, 'pass-discard-snapshot': False, 'file': {'driver': 'file', 'filename': file}})
+    # Cut off halfway, a restore leaves the old or the restored content, never a mix, but may mark blocks it shares with the
+    # snapshot as its own: written to, they would change the snapshot. So that is repaired before anything else.
+    repair = lambda: subprocess.run(['qemu-img', 'check', '-q', '-r', 'all', disk], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    if cut.exists():
+        if not repair(): die('an earlier restore is still running, or was cut off and the disk could not be repaired (qemu-img check says why)')
+        cut.unlink()
+    if a.action == 'restore':
+        (HOME / 'guest-prepared').unlink(missing_ok=True)
+        with open(cut, 'w') as mark: os.fsync(mark.fileno())
+    failed = subprocess.run(['qemu-img', 'snapshot', {'save': '-c', 'restore': '-a', 'delete': '-d'}[a.action], a.name, disk]).returncode
+    if a.action == 'restore' and (not failed or repair()): cut.unlink()
+    sys.exit(failed)
 
 
 # ---- building a VM --------------------------------------------------------------------------------------------------
