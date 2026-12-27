@@ -53,8 +53,11 @@ function M.line(text: Node, ...: Node?): Node
 end
 
 function M.label(text: string | () -> string, strong: (() -> boolean)?, weight: string?, class: string?, ink: string?): Node
-	return FadeText {
+	return ui.text {
 		text,
+		literal = true,
+		truncate = true,
+		min_w = 0,
 		class = class,
 		grow = 1,
 		text_size = "$font.size.md",
@@ -400,8 +403,11 @@ function M.second_line(
 		h = 16,
 		pr = "$space.2",
 		items = "center",
-		FadeText {
+		ui.text {
 			text,
+			literal = true,
+			truncate = true,
+			min_w = 0,
 			grow = 1,
 			text_size = "$font.size.xs",
 			font = "$font.mono",
@@ -456,8 +462,10 @@ function M.header_words(name: () -> string, count: () -> string, folded: () -> b
 			min_w = 0,
 			gap = "$zeron.space.tight",
 			items = "center",
-			FadeText {
+			ui.text {
 				name,
+				literal = true,
+				truncate = true,
 				min_w = 0,
 				shrink = 1,
 				text_size = "$font.size.sm",
@@ -539,8 +547,10 @@ function M.Section(props: SectionProps): Node
 			min_w = 0,
 			gap = "$zeron.space.tight",
 			items = "center",
-			FadeText {
+			ui.text {
 				props.title,
+				literal = true,
+				truncate = true,
 				min_w = 0,
 				shrink = 1,
 				text_size = "$font.size.sm",

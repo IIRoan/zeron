@@ -3139,10 +3139,12 @@ return ui.component(function(props: Props): Node
 					min_w = 0,
 					gap = "$zeron.space.tight",
 					items = "center",
-					FadeText {
+					ui.text {
 						function(): string
 							return sec_now().name
 						end,
+						literal = true,
+						truncate = true,
 						min_w = 0,
 						shrink = 1,
 						text_size = "$font.size.sm",

@@ -24,12 +24,14 @@ local worktree_actions = require("@app/screens/worktrees/actions")
 local checkouts = require("@app/screens/worktrees/pane")
 local CheckoutCard = require("@app/screens/worktrees/card")
 
--- What gives way first as the page narrows: the model, then the project's
--- name, a long branch and the agent's name; the title last.
-local MODEL_FROM, FULL_FROM = 600, 520
--- With a checkout's name beside them, the project's and the branch's go
--- sooner: the checkout's is the last to.
-local NAMES_FROM = 860
+-- What gives way first as the page narrows: the checkout's name (the main
+-- folder's says least), the model, then the agent's name.
+local MAIN_FROM, CHECKOUT_FROM, MODEL_FROM, FULL_FROM = 860, 700, 600, 520
+-- And of what is left, who is cut first when it doesn't fit, each to an
+-- ellipsis: the checkout, the branch, the project, and only then the title.
+-- (Shares of the shortfall, far enough apart to read as an order.)
+local CUT = { checkout = 1e6, branch = 1e4, project = 1e2, title = 1 }
+local GLYPH_ONLY = 28
 
 type Head = {
 	kind: "session" | "home" | "plugin",
@@ -270,7 +272,7 @@ local function title(): Node
 		ui.div {
 			id = "page-title",
 			min_w = 0,
-			shrink = 1,
+			shrink = CUT.title,
 			role = "heading",
 			on_press = function(e: any)
 				local h = head:peek()
@@ -281,10 +283,12 @@ local function title(): Node
 					end)
 				end
 			end,
-			ds.FadeText {
+			ui.text {
 				function(): string
 					return head:get().title
 				end,
+				literal = true,
+				truncate = true,
 				min_w = 0,
 				text_size = "$font.size.lg",
 				line_height = 20,
@@ -300,10 +304,6 @@ return function(props: { width: () -> number }): Node
 		local w = props.width()
 		return w <= 0 or w >= FULL_FROM
 	end
-	local function roomy(): boolean
-		local w = props.width()
-		return w <= 0 or w >= (if head:get().kind == "session" then NAMES_FROM else FULL_FROM)
-	end
 	local project_box, more_box = ui.ref(), ui.ref()
 	local function shows(what: () -> boolean, node: () -> Node): Node
 		return ui.show(what, node)
@@ -318,6 +318,8 @@ return function(props: { width: () -> number }): Node
 		return chip {
 			id = "page-project",
 			ref = project_box,
+			shrink = CUT.project,
+			min_w = GLYPH_ONLY,
 			label = function(): string
 				local p = project:get()
 				return locale.s("shell.header.project", { name = if p then p.name else "" })
@@ -348,13 +350,14 @@ return function(props: { width: () -> number }): Node
 					return if p then p.id else nil
 				end,
 			},
-			ui.show(roomy, ui.text {
+			ui.show(full, ui.text {
 				function(): string
 					local p = project:get()
 					return if p then p.name else ""
 				end,
 				literal = true,
 				truncate = true,
+				min_w = 0,
 				max_w = 160,
 				text_size = "$font.size.sm",
 			}),
@@ -392,6 +395,8 @@ return function(props: { width: () -> number }): Node
 		return chip {
 			id = "page-worktree",
 			ref = checkout_box,
+			shrink = CUT.checkout,
+			min_w = GLYPH_ONLY,
 			label = function(): string
 				return locale.s("shell.header.checkout", { name = checkout_name() })
 			end,
@@ -411,10 +416,13 @@ return function(props: { width: () -> number }): Node
 			end, function(kind: string): Node
 				return if kind == "folder" or kind == "worktree" then ds.Icon { name = kind :: any, size = 16 } else StatusGlyph { kind = kind :: any }
 			end),
-			ui.show(full, ui.text { checkout_name, literal = true, truncate = true, max_w = 160, text_size = "$font.size.sm" }),
+			ui.show(function(): boolean
+				local w, at = props.width(), checkout:get()
+				return w <= 0 or w >= (if at ~= nil and at.main then MAIN_FROM else CHECKOUT_FROM)
+			end, ui.text { checkout_name, literal = true, truncate = true, min_w = 0, max_w = 160, text_size = "$font.size.sm" }),
 			ui.show(function(): boolean
 				local at = checkout:get()
-				return full() and at ~= nil and not at.main and #worktrees.chats_in(at.project.device, at.path) > 1
+				return props.width() >= MAIN_FROM and at ~= nil and not at.main and #worktrees.chats_in(at.project.device, at.path) > 1
 			end, ui.text {
 				function(): string
 					local at = checkout:get()
@@ -436,38 +444,37 @@ return function(props: { width: () -> number }): Node
 		end
 		local function inside(): (Node, Node)
 			return ds.Icon { name = "git-branch", size = 16 },
-				ui.show(function(): boolean
-					-- (Narrower, its glyph and the tooltip: the title comes first.)
-					local w = props.width()
-					return w <= 0 or w >= 440
-				end, ui.text {
+				ui.text {
 					name,
 					literal = true,
 					truncate = true,
+					min_w = 0,
 					max_w = function(): number
-						return if roomy() then 240 else 100
+						return if full() then 240 else 104
 					end,
 					text_size = "$font.size.sm",
 					font = "$font.mono",
-				})
+				}
 		end
 		-- (A new chat has no checkout yet: its branch is only said.)
 		return ui.presence(function(): string
 			return if head:get().kind == "session" and rail.enabled("zeron-git") then "opens" else "says"
 		end, function(kind: string): Node
 			if kind == "says" then
-				return ui.row { id = "page-branch", px = "$zeron.space.tight", gap = "$zeron.space.tight", items = "center", color = "$text.secondary", inside() }
+				return ui.row { id = "page-branch", min_w = 0, px = "$zeron.space.tight", gap = "$zeron.space.tight", items = "center", color = "$text.secondary", inside() }
 			end
 			return chip {
 				id = "page-branch",
 				label = name,
+				shrink = 1,
+				min_w = 0,
 				tooltip = locale.s("shell.header.branch_tip"),
 				on_click = function()
 					rail.run("git")
 				end,
 				inside(),
 			}
-		end, { shrink = 0 })
+		end, { shrink = CUT.branch, min_w = GLYPH_ONLY })
 	end)
 	local agent_chip = shows(function(): boolean
 		local h = head:get()
@@ -507,6 +514,7 @@ return function(props: { width: () -> number }): Node
 					return (said())
 				end,
 				literal = true,
+				shrink = 0,
 				text_size = "$font.size.sm",
 			}),
 			ui.show(function(): boolean
@@ -519,6 +527,7 @@ return function(props: { width: () -> number }): Node
 				end,
 				literal = true,
 				truncate = true,
+				shrink = 0,
 				max_w = 200,
 				text_size = "$font.size.sm",
 				color = "$text.tertiary",
