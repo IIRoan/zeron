@@ -20,6 +20,7 @@ local Prefs=require("./prefs")
 -- Deleting's question is out of their reach.
 
 local ds = require("@ds")
+local Tooltip = require("@ds/tooltip")
 local control = require("@ds/control")
 local token = require("@ds/token")
 local Menu = require("@ds/menu")
@@ -338,7 +339,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		pr = "$space.1",
 		gap = "$space.2",
 		items = "center",
-		tooltip = where,
+		tooltip = Tooltip.of(where),
 		ui.div { shrink = 0, color = "$text.tertiary", ds.Icon { name = "folder", size = 16 } },
 		ui.text { w.name, literal = true, shrink = 0, text_size = "$font.size.md", weight = "$font.weight.medium", color = "$text.primary" },
 		ds.FadeText {

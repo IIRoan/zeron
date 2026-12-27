@@ -2,6 +2,7 @@
 
 local ds = require("@ds")
 local MenuAt = require("@ds/menu_at")
+local Tooltip = require("@ds/tooltip")
 local locale = require("@ds/locale")
 local boundary = require("@app/screens/shell/boundary")
 local look = require("@app/screens/shell/project_look")
@@ -68,7 +69,7 @@ local Header = ui.component(function(props: { chat: string, focused: () -> boole
 			rounded = "$radius.sm",
 			color = "$text.tertiary",
 			hover = { bg = "$hover", color = "$text.secondary" },
-			tooltip = locale.s("shell.split.grip"),
+			tooltip = Tooltip.of(locale.s("shell.split.grip")),
 			cursor = function(): string
 				return if held:get() then "grabbing" else "grab"
 			end,
@@ -104,12 +105,14 @@ local Header = ui.component(function(props: { chat: string, focused: () -> boole
 		ui.show(function(): boolean
 			return project() ~= nil
 		end, ui.row {
-			shrink = 0,
+			-- (Down to its tile before the title loses a letter.)
+			shrink = 1e4,
+			min_w = 16,
 			gap = "$zeron.space.tight",
 			items = "center",
 			color = "$text.secondary",
 			ds.Tile { size = 16, label = name, hue = of("hue"), src = of("src"), emoji = of("emoji") },
-			ui.text { name, literal = true, max_w = 120, truncate = true, text_size = "$font.size.sm" },
+			ui.text { name, literal = true, min_w = 0, max_w = 120, truncate = true, text_size = "$font.size.sm" },
 		}),
 		ui.div { grow = 1 },
 		ui.div {

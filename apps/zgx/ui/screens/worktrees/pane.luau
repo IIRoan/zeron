@@ -2,6 +2,7 @@
 -- can be done with it. Read when it shows and after an action, by no timer.
 
 local ds = require("@ds")
+local Tooltip = require("@ds/tooltip")
 local Pane = require("@ds/pane")
 local Badge = require("@ds/badge")
 local Checkbox = require("@ds/checkbox")
@@ -536,7 +537,7 @@ local function checkout_row(p: sessions.Project, now: State<Row>, open: State<st
 							class = "worktree-services",
 							role = "img",
 							label = s(`services_{kind}_in`, { name = name() }),
-							tooltip = s(`services_{kind}_in`, { name = name() }),
+							tooltip = Tooltip.of(s(`services_{kind}_in`, { name = name() })),
 							StatusGlyph { kind = kind :: any },
 						}
 				end) },

@@ -1,6 +1,7 @@
 -- What there is to update, wherever: on the top bar, beside the panel toggle, a button that only shows when there's something, wearing the marks of what's waiting
 
 local ds = require("@ds")
+local Tooltip = require("@ds/tooltip")
 local sessions = require("@account/sessions")
 local locale = require("@ds/locale")
 local Menu = require("@ds/menu")
@@ -385,7 +386,7 @@ local function skip_button(r: any): Node?
 	return ui.button {
 		id = `update-skip-{r.id}`,
 		label = `{locale.s("shell.updates.skip")} · {name_of(r)}`,
-		tooltip = locale.s("shell.updates.skip_hint"),
+		tooltip = Tooltip.of(locale.s("shell.updates.skip_hint")),
 		h = ACTION_H,
 		px = ui.raw(4, "words, close by what's beside them"),
 		shrink = 0,

@@ -24,6 +24,7 @@
 -- `zeron.open { settings = "project:<id>" }`.)
 
 local ds = require("@ds")
+local Tooltip = require("@ds/tooltip")
 local Menu = require("@ds/menu")
 local locale = require("@ds/locale")
 local toast = require("@ds/toast")
@@ -453,7 +454,7 @@ local function project_row(_p: Row, _i: number, p: State<Row>): Node
 			shrink = 0,
 			role = "button",
 			label = ui.t("settings.projects.icon_of", { name = p:peek().name }),
-			tooltip = ui.t("settings.projects.change_icon_tip"):get(),
+			tooltip = Tooltip.of(ui.t("settings.projects.change_icon_tip"):get()),
 			focusable = true,
 			cursor = "pointer",
 			rounded = "$radius.md",

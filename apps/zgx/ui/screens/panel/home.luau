@@ -554,7 +554,7 @@ local function actions(props: Props, sid: string): Node
 			class = "panel-home-icon-choice",
 			role = "radio",
 			label = locale.t(`panel.home.editor.icon_{n}`),
-			tooltip = locale.s(`panel.home.editor.icon_{n}`),
+			tooltip = Tooltip.of(locale.s(`panel.home.editor.icon_{n}`)),
 			checked = on,
 			w = 34,
 			h = 34,

@@ -1,4 +1,5 @@
 local motion = require("@self/motion")
+local Tooltip = require("@self/tooltip")
 local control = require("@self/control")
 local Icon = require("@self/icon")
 local Mark = require("@self/mark")
@@ -1284,7 +1285,7 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 		end), function(title: string)
 			return ui.button {
 				label = locale.t("ds.command_palette.back_from", { title = title }),
-				tooltip = locale.s("ds.command_palette.back_tip"),
+				tooltip = Tooltip.of(locale.s("ds.command_palette.back_tip")),
 				tooltip_delay = 500,
 				h = 24,
 				pl = "$zeron.space.tight",
@@ -1360,7 +1361,7 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 			scopes,
 			ui.button {
 				label = locale.t(s.label),
-				tooltip = ui.shortcut_text(`cmd+{i}`),
+				tooltip = Tooltip.of(ui.shortcut_text(`cmd+{i}`)),
 				tooltip_delay = 500,
 				h = "$zeron.size.row",
 				px = "$space.2",
