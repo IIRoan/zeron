@@ -811,17 +811,26 @@ impl Chats {
         &self,
         chat_id: &str,
         before_message_id: &str,
-        from_harness: &str,
-        to_harness: &str,
+        (from_harness, from_model): (&str, Option<&str>),
+        (to_harness, to_model): (&str, Option<&str>),
     ) {
-        if from_harness.is_empty() || to_harness.is_empty() || from_harness == to_harness {
+        if from_harness.is_empty() || to_harness.is_empty() {
             return;
         }
+        // Another model of the same agent: each side is a model's id, which the divider names.
+        let (from, to) = if from_harness == to_harness {
+            match (from_model, to_model) {
+                (Some(from), Some(to)) if from != to => (from.to_owned(), to.to_owned()),
+                _ => return,
+            }
+        } else {
+            (self.harness_display_name(from_harness), self.harness_display_name(to_harness))
+        };
         let sw = PendingSwitch {
             before_message_id: before_message_id.to_owned(),
             id: format!("switch:{before_message_id}"),
-            from: single_line(&self.harness_display_name(from_harness)),
-            to: single_line(&self.harness_display_name(to_harness)),
+            from: single_line(&from),
+            to: single_line(&to),
             from_mark: switch_mark(from_harness),
             to_mark: switch_mark(to_harness),
             to_harness: to_harness.to_owned(),
@@ -3928,7 +3937,10 @@ impl View {
                             .map(str::to_owned)
                     });
                 if let Some(from_h) = from_h {
-                    chats.record_pending_switch(&id, &message_id, &from_h, &to_h);
+                    let shown = chats.shown_config(&id, &chat);
+                    let to_model = req.field("model").map(text).filter(|m| !m.is_empty());
+                    let to_model = to_model.as_deref().map(|m| m.split_once('/').map_or(m, |(_, model)| model));
+                    chats.record_pending_switch(&id, &message_id, (&from_h, shown["model"].as_str()), (&to_h, to_model));
                 }
             }
         }

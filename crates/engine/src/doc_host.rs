@@ -737,7 +737,7 @@ pub(crate) fn latest_switch(
     for entry in entries.iter().rev().map(std::borrow::Borrow::borrow) {
         for part in &entry.parts {
             match part {
-                MessagePart::Switch { to_harness, .. } => {
+                MessagePart::Switch { to_harness, .. } if part.is_provider_switch() => {
                     return Some(to_harness.as_deref().and_then(HarnessId::from_slug));
                 }
                 MessagePart::Fork { .. } => return None,
@@ -1520,14 +1520,52 @@ impl ChatDocHandle {
         created_at: i64,
         before_message_id: Option<&str>,
     ) -> Result<bool, DocError> {
-        let ((from_id, from), (to_id, to)) = (from, to);
         let entries = self.doc.read_entries_shared()?;
         if entries.is_empty() {
             return Ok(false);
         }
-        if latest_switch(&entries) == Some(Some(to_id)) {
+        if latest_switch(&entries) == Some(Some(to.0)) {
             return Ok(false);
         }
+        self.insert_switch(&entries, from, to, created_at, before_message_id)?;
+        self.doc.mark_provider_switched()?;
+        Ok(true)
+    }
+
+    /// Notes what this turn runs on, and says it in the chat when the reply before it had another model
+    /// of the same agent. `known`: the chat's model, for a chat from before turns were noted.
+    pub fn write_model_switch(
+        &self,
+        harness: HarnessId,
+        model: &str,
+        known: Option<(HarnessId, String)>,
+        created_at: i64,
+        before_message_id: Option<&str>,
+    ) -> Result<(), DocError> {
+        let before = self
+            .doc
+            .ran_model()
+            .or_else(|| known.map(|(harness, model)| (harness.as_str().to_owned(), model)));
+        self.doc.set_ran_model(harness.as_str(), model)?;
+        let Some((_, before)) = before.filter(|(h, m)| h == harness.as_str() && m != model) else {
+            return Ok(());
+        };
+        let entries = self.doc.read_entries_shared()?;
+        if entries.iter().any(|entry| entry.role == MessageRole::Assistant) {
+            self.insert_switch(&entries, (harness, &before), (harness, model), created_at, before_message_id)?;
+        }
+        Ok(())
+    }
+
+    fn insert_switch(
+        &self,
+        entries: &[impl std::borrow::Borrow<SessionMessageEntry>],
+        (from_id, from): (HarnessId, &str),
+        (to_id, to): (HarnessId, &str),
+        created_at: i64,
+        before_message_id: Option<&str>,
+    ) -> Result<(), DocError> {
+        let entries: Vec<&SessionMessageEntry> = entries.iter().map(std::borrow::Borrow::borrow).collect();
         let id = format!("switch:{created_at}");
         let before = match before_message_id {
             Some(msg_id) => entries
@@ -1555,9 +1593,7 @@ impl ChatDocHandle {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
-        })?;
-        self.doc.mark_provider_switched()?;
-        Ok(true)
+        })
     }
 
     pub fn mark_abandoned_streams(&self, note: &str) -> Result<Vec<(String, i64)>, DocError> {
@@ -6876,7 +6912,7 @@ impl DocHost {
                         Some("held until the turn ends".into()),
                     ));
                 }
-                sessions.note_provider_switch(chat_id, harness, handle, Some(message_id));
+                sessions.note_provider_switch(chat_id, harness, request.model.as_deref(), handle, Some(message_id));
                 if let Err(err) = handle.write_user_message(
                     message_id,
                     &request.prompt,

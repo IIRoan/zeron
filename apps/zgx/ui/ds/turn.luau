@@ -1,9 +1,8 @@
--- The ends of an agent's turn: whose it is over it; what it changed, what
--- can be done with it and how it broke off under it.
+-- The end of an agent's turn: what it changed, what can be done with it and
+-- how it broke off.
 local Button = require("@self/button")
 local Icon = require("@self/icon")
 local IconButton = require("@self/icon_button").IconButton
-local Mark = require("@self/mark")
 local MenuAt = require("@self/menu_at")
 local control = require("@self/control")
 local locale = require("@self/locale")
@@ -12,7 +11,7 @@ local M = {}
 
 local catalog = ui.shared("chat.catalog", { state = "looking", harnesses = {}, models = {} } :: any)
 -- A reply made before the models were listed holds its model's id.
-local function model_name(said: string?): string?
+function M.model_name(said: string?): string?
 	if said then
 		for _, m in catalog:get().models or {} do
 			if type(m.value) == "string" and string.sub(m.value, -#said - 1) == "/" .. said then
@@ -23,7 +22,6 @@ local function model_name(said: string?): string?
 	return said
 end
 
-export type Agent = { name: string, mark: Mark.Name? }
 -- Lines only when every edit said its own.
 export type Changed = { files: number, added: number?, removed: number? }
 export type Said = {
@@ -36,9 +34,6 @@ export type Said = {
 }
 -- Each is offered only where it's given.
 export type Actions = {
-	agent: (() -> Agent?)?,
-	-- Where the chat changed agents: those messages, as they are.
-	switches: State<{ any }>?,
 	hints: (() -> { { keys: string, label: string } })?,
 	-- The access mode the chat runs in, said beside the last turn's time.
 	access: (() -> string?)?,
@@ -55,69 +50,6 @@ export type Actions = {
 	more: ((message: string) -> { MenuAt.Entry })?,
 	on_account: (() -> ())?,
 }
-
--- The agent of the reply at `at`: whom the switch above it turned to, or whom the one below it
--- left. Nil: the chat never switched. (`switches` says where they are; to look for them among the
--- messages would open every folded one.)
-function M.agent_at(messages: any, switches: { any }, at: number): Agent?
-	local above, below = 0, math.huge
-	local agent: Agent? = nil
-	for _, s in switches do
-		local i = messages:index_of("id", s.id)
-		if i and i < at and i > above then
-			above = i
-			agent = { name = s.to or "", mark = s.to_mark }
-		elseif i and i > at and above == 0 and i < below then
-			below = i
-			agent = { name = s.from or "", mark = s.from_mark }
-		end
-	end
-	return agent
-end
-
--- What to call a reply's model, where the reply before it had another. (Else nil: the message box says it.)
-function M.changed_model(now: string?, before: string?): string?
-	local a, b = model_name(now), model_name(before)
-	return if a and b and a ~= b then a else nil
-end
-
--- Over a reply another model wrote than the one before it. (A move to another agent has its divider, too.)
-function M.Head(props: { agent: () -> Agent?, model: () -> string? }): Node
-	local agent = ui.computed(props.agent)
-	return ui.row {
-		class = "turn-head",
-		w_full = true,
-		h = "$zeron.size.line",
-		px = "$space.2",
-		gap = "$space.2",
-		items = "center",
-		selectable = false,
-		ui.presence(function(): string?
-			local a = agent:get()
-			return if a then a.mark or "" else nil
-		end, function(mark: string): Node
-			return ui.div {
-				w = 16,
-				h = 16,
-				items = "center",
-				justify = "center",
-				aria_hidden = true,
-				if mark ~= "" then Mark { name = mark :: any, size = 16, bare = true } else Icon { name = "bot", size = 16 },
-			}
-		end, { shrink = 0 }),
-		ui.text {
-			function(): string
-				return props.model() or ""
-			end,
-			literal = true,
-			truncate = true,
-			min_w = 0,
-			text_size = "$font.size.md",
-			weight = "$font.weight.semibold",
-			color = "$text.primary",
-		},
-	}
-end
 
 local COPIED = ui.state("transcript_copied", {} :: { [string]: boolean })
 local undo: { [string]: () -> () } = {}

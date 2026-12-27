@@ -739,7 +739,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		local catalog = store.catalog:peek()
 		local from_h = T.session_harness(catalog, session:peek())
 		local to_h = req.harness or (if type(req.model) == "string" then string.match(req.model, "^([^/]+)/") else nil)
-		local sw = if not is_unsent then T.switch_row(catalog, from_h, to_h, mid) else nil
+		local sw = if not is_unsent then T.switch_row(catalog, from_h, to_h, mid, (session:peek() or {}).model, req.model) else nil
 		local sent: any = nil
 		T.send(function()
 			local here = view.messages:index_of("id", mid) ~= nil
@@ -1191,7 +1191,6 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 		end,
 		session = chat_session,
 		messages = messages,
-		switches = ui.shared(`chat.lane.{slot}.switches`, {} :: { any }),
 		home = home_session,
 		name = `lane.{slot}`,
 		allows = if ask then ask.allows else nil,

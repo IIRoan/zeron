@@ -2394,14 +2394,16 @@ ui.command {
 
 ui.command {
 	id = "model_named_late",
-	title = "A reply from before its model was listed",
+	title = "Another model, not listed yet",
 	run = function()
+		store.messages:push { id = "switch:early1", role = "switch", text = "", from = "claude-early-1", to = "claude-later-1", from_mark = "claude", to_mark = "claude" }
 		store.messages:push { id = "early1", role = "user", text = "Which model is this?" }
 		store.messages:push { id = "early2", role = "assistant", text = "The one you picked.", model = "claude-early-1", worked = 3 }
 		ui.after(300, function()
 			local c = table.clone(store.catalog:peek()) :: any
 			c.models = table.clone(c.models)
 			table.insert(c.models, { value = "claude-code/claude-early-1", label = "Early 1", harness = "claude-code" })
+			table.insert(c.models, { value = "claude-code/claude-later-1", label = "Later 1", harness = "claude-code" })
 			store.catalog:set(c)
 		end)
 	end,

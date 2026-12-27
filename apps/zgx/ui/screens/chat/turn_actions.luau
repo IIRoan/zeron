@@ -16,7 +16,6 @@ export type Bind = {
 	id: () -> string?,
 	session: () -> any,
 	messages: any,
-	switches: State<{ any }>,
 	-- Whether Enter would say yes to what is asked, and Esc no.
 	allows: (() -> boolean)?,
 	-- The chat its tabs open beside: itself, or a side chat's own parent.
@@ -105,16 +104,6 @@ function M.bind(b: Bind): any
 	end
 	local ACCESS = { supervised = true, edits = true, auto = true, full = true }
 	return {
-		switches = b.switches,
-		agent = function(): any
-			local s = b.session()
-			local id = T.session_harness(store.catalog:get(), s)
-			if not id then
-				return nil
-			end
-			local name, mark = T.harness_side(store.catalog:get(), id)
-			return { name = name, mark = mark }
-		end,
 		hints = function(): { any }
 			local s = b.session()
 			local ask = if s then s.ask else nil

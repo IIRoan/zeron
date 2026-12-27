@@ -768,3 +768,57 @@ async fn a_switched_side_chat_counts_only_its_own_seams() {
     rig.turn(CODEX, "over to you", "u2").await;
     assert_eq!(rig.seams().len(), 2, "the side chat's own switch is marked");
 }
+
+#[tokio::test]
+async fn another_model_of_the_same_agent_is_marked_and_replays_nothing() {
+    let rig = rig(None);
+    let turn = async |model: &str, prompt: &str, id: &str| {
+        let before = rig.seen.lock().unwrap().len();
+        let request = RunRequest { model: Some(model.into()), ..run_request(CLAUDE, prompt) };
+        rig.core.sessions.dispatch("main", CLAUDE, request, Some(id.into())).await.unwrap();
+        rig.wait_idle(before + 1).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        rig.seen.lock().unwrap()[before].1.clone()
+    };
+    turn("opus", "first", "u1").await;
+    turn("opus", "second", "u2").await;
+    assert_eq!(rig.seams(), vec![], "the same model says nothing");
+
+    let switched = turn("sonnet", "third", "u3").await;
+    assert_eq!(switched.prompt, "third", "the agent has its history already");
+    assert_eq!(switched.resume.as_deref(), Some("claude-session"));
+    assert_eq!(rig.seams(), vec![("opus".to_string(), "sonnet".to_string())]);
+    let entries = rig.entries();
+    let seam = entries.iter().position(|e| e.parts.iter().any(|p| matches!(p, MessagePart::Switch { .. }))).unwrap();
+    assert_eq!(entries[seam + 1].id, "u3");
+
+    turn("sonnet", "fourth", "u4").await;
+    assert_eq!(rig.seams().len(), 1);
+
+    // A move to another agent after it is still one, with the history carried.
+    let codex = rig.turn(CODEX, "fifth", "u5").await;
+    assert!(codex.prompt.contains("first") && codex.prompt.contains("third"), "{}", codex.prompt);
+    assert_eq!(rig.seams()[1], ("Claude".to_string(), "Codex".to_string()));
+}
+
+#[tokio::test]
+async fn a_chat_from_before_models_were_noted_marks_its_first_switch() {
+    let rig = rig(None);
+    rig.turn(CLAUDE, "first", "u1").await;
+    let config = ChatConfig {
+        harness: CLAUDE,
+        model: Some("opus".into()),
+        reasoning: None,
+        unrecognized_reasoning: None,
+        unrecognized_sandbox: None,
+        model_options: Default::default(),
+        sandbox: SandboxLevel::WorkspaceWrite,
+        access: Default::default(),
+        plan: false,
+    };
+    rig.core.workspace.set_chat_config("main", &config).unwrap();
+    let request = RunRequest { model: Some("sonnet".into()), ..run_request(CLAUDE, "second") };
+    rig.core.sessions.dispatch("main", CLAUDE, request, Some("u2".into())).await.unwrap();
+    rig.wait_idle(2).await;
+    assert_eq!(rig.seams(), vec![("opus".to_string(), "sonnet".to_string())]);
+}
