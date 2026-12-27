@@ -330,11 +330,22 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 	local function open_external(path: string)
 		Workspace.open_external(w, path)
 	end
-	-- The tree stands beside the file in every tab, and a file chosen in it
-	-- opens in a tab of its own, or goes to the tab that has it: it never takes
-	-- the place of the one open here. The tab with no file stays the tree's.
+	-- In a panel a file chosen in the tree opens in a tab of its own, or goes to
+	-- the tab that has it. The tab with no file of its own is the tree, the whole
+	-- of it; a file's tab is the file, the whole of it, its tree hidden until the
+	-- toggle asks for it.
 	local open_tab = props.on_open_in_new_tab
-	local shown = tree_shown
+	local tree_tab = open_tab ~= nil and props.initial == nil
+	local shown = if open_tab then ui.state(`files_tree_shown:{v.id}`, tree_tab) else tree_shown
+	-- A match of Find in Files opens beside its list, in the tree's tab: it goes
+	-- as the tree comes back, unless it has edits not saved.
+	if tree_tab then
+		ui.effect(function()
+			if Search.mode:get() ~= "code" and v.active:peek() and not v.dirty:peek() then
+				v.active:set(nil)
+			end
+		end)
+	end
 	-- What folder this is, over its files, with what acts on all of them.
 	local function refresh()
 		Workspace.resync(w)
@@ -416,6 +427,9 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		-- Narrow with a file open, the tree over it: kept by the view, so a
 		-- pane made again shows it as it was.
 		over = ui.state(`files_tree_over:{v.id}`, false),
+		alone = function(): boolean
+			return tree_tab and v.active:get() == nil
+		end,
 		room = w.pane_room,
 		head = "line",
 		-- (A match of Find in Files opens here, beside the list it's stepped through.)
@@ -631,9 +645,8 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 				end
 			end,
 			on_crumb = function(dir: string)
+				Search.mode:set("files")
 				v.reveal:set(if dir == "" then nil else dir)
-				shown:set(true)
-				if w.pane_room:peek() < 648 then w.drawer:set(true) end
 			end,
 			on_retry = function(path: string)
 				Workspace.open(v, path)
@@ -742,6 +755,8 @@ M.Pane = Folder
 
 M.Tab = Folder
 
+-- (The panel's tab with no path is the tree's: a file saved with it isn't its.)
+M.tree_tabs = true
 M.tab_file = Workspace.view_file
 M.show_in_tab = Workspace.show_in_view
 M.show_line = Workspace.show_line

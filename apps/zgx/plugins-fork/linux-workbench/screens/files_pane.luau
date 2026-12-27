@@ -48,8 +48,8 @@ export type Props = {
 	over: State<boolean>?,
 	-- Told whether the tree shows.
 	out: State<boolean>?,
-	-- (The tree with no file beside it: it has the whole pane.)
-	alone: boolean?,
+	-- (Whether the tree has the pane to itself: no file's side, no toggle.)
+	alone: (() -> boolean)?,
 	-- Opens a search's match beside it.
 	open_at: ((path: string, at: any) -> ())?,
 	[any]: any,
@@ -93,8 +93,11 @@ local made = ui.component(function(props: Props): Node
 	local function open_doc(): any
 		return if type(doc) == "function" then doc() else doc:get()
 	end
+	local function alone(): boolean
+		return props.alone ~= nil and props.alone()
+	end
 	local function narrow(): boolean
-		if props.alone then
+		if alone() then
 			return true
 		end
 		local w = room:get()
@@ -178,7 +181,9 @@ local made = ui.component(function(props: Props): Node
 		end
 	end)
 	local function toggle()
-		if overlaying() then
+		if alone() then
+			return
+		elseif overlaying() then
 			over:set(not over:peek())
 		else
 			shown:set(not shown:peek())
@@ -190,6 +195,10 @@ local made = ui.component(function(props: Props): Node
 
 	local function tree_now(): number
 		return math.max(tree_w(), dock_w:get())
+	end
+	-- The toggle's room, at the band's start.
+	local function toggle_w(): number
+		return if alone() then 0 else lead_w
 	end
 	local function tree_props(): FileTree.Props
 		local tp: FileTree.Props = table.clone(props.tree)
@@ -204,9 +213,9 @@ local made = ui.component(function(props: Props): Node
 		if bare then
 			tp.search = false
 		end
-		tp.lead = lead_w
+		tp.lead = toggle_w
 		tp.head_cut = function(): number
-			return pad + square - (dock_w:get() - tree_now())
+			return toggle_w() - (dock_w:get() - tree_now())
 		end
 		tp.w = tree_now :: any
 		tp.h_full = true
@@ -235,7 +244,7 @@ local made = ui.component(function(props: Props): Node
 				return Search.mode:get()
 			end, function(mode: string): Node
 				-- (Files and Code take each other's place with a fade.)
-				return if mode == "code" then require("./code_search")({ head = if bare then nil else head_h, lead = if bare then nil else lead_w, open = props.open_at }) else FileTree(tree_props())
+				return if mode == "code" then require("./code_search")({ head = if bare then nil else head_h, lead = if bare then nil else toggle_w, open = props.open_at }) else FileTree(tree_props())
 			end, require("../ui/fork_motion").swap { w_full = true, h_full = true }),
 			-- Its edge, from under the band (the band's hairline runs across
 			-- both heads).
@@ -286,6 +295,14 @@ local made = ui.component(function(props: Props): Node
 
 	local viewer_props: FileViewer.Props = table.clone(props.viewer)
 	viewer_props.head = props.head
+	-- (A crumb's folder is shown in the tree: brought out for it.)
+	viewer_props.on_crumb = function(folder: string)
+		if props.viewer.on_crumb then
+			props.viewer.on_crumb(folder)
+		end
+		local state = if overlaying() then over else shown
+		state:set(true)
+	end
 	viewer_props.lead = function(): number
 		return math.max(0, lead_w - dock_w:get())
 	end
@@ -345,14 +362,13 @@ local made = ui.component(function(props: Props): Node
 	}
 	-- (The tree first, as it stands left of the file: Tab reaches it before.)
 	box[#box + 1] = tree
-	-- (The tree's own tab shows no file: no viewer to keep at no width.)
-	if not props.alone then
-		box[#box + 1] = FileViewer(viewer_props)
-	end
+	box[#box + 1] = FileViewer(viewer_props)
 	-- (Last: before the file, its `z` drew it over the file's head, but the
 	-- head took its clicks, and the tree couldn't be brought back.)
 	if not bare then
-		box[#box + 1] = toggle_button
+		box[#box + 1] = ui.show(function(): boolean
+			return not alone()
+		end, toggle_button)
 	end
 	return ui.row(box)
 end)

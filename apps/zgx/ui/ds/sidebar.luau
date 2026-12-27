@@ -190,7 +190,6 @@ local function words_inset(): number
 end
 
 local corner = SessionRow.corner_button
-local Kbd = require("@self/kbd")
 
 local GO = 90
 local COME, COME_AFTER = 180, 140
@@ -1092,7 +1091,7 @@ return ui.component(function(props: Props): Node
 	local function session_glyph(s: Session, strong: () -> boolean, row: (() -> Session)?): Node
 		return SessionRow.lead(row or now_of(s), strong, function(): boolean
 			return details.harness:get()
-		end)
+		end, railed)
 	end
 
 	local function lead_at(): number
@@ -1646,14 +1645,6 @@ return ui.component(function(props: Props): Node
 		return false
 	end
 
-	local ICONS: { [string]: Icon.Name } = {
-		["ds.sidebar.pinned"] = "pin",
-		["ds.sidebar.done"] = "check",
-		["ds.sidebar.activity"] = "inbox",
-		["ds.sidebar.asleep"] = "moon",
-		["ds.sidebar.archived"] = "archive-minimalistic",
-		["ds.sidebar.sessions"] = "list",
-	}
 	local function section(key: string, open: State<boolean>?, count: (() -> number)?): Node
 		local foldable = open ~= nil
 		return ui.div(folds({
@@ -1662,7 +1653,6 @@ return ui.component(function(props: Props): Node
 			relative = true,
 			SessionRow.Section {
 				title = locale.t(key),
-				icon = ICONS[key],
 				open = if foldable then function(): boolean
 					return (open :: State<boolean>):get()
 				end else nil,
@@ -2012,7 +2002,6 @@ return ui.component(function(props: Props): Node
 			}
 			else ui.row {
 				w_full = true,
-				mb = "$space.2",
 				gap = "$space.1",
 				items = "center",
 				ui.button {
@@ -2022,13 +2011,11 @@ return ui.component(function(props: Props): Node
 					min_w = 0,
 					h = SLOT,
 					pl = "$space.2",
-					pr = "$space.1",
+					pr = "$space.2",
 					gap = "$space.2",
 					items = "center",
 					justify = "start",
 					rounded = "$radius.md",
-					border = 1,
-					border_color = "$border.strong",
 					bg = "#00000000",
 					color = "$text.primary",
 					hover = { bg = "$hover" },
@@ -2036,7 +2023,7 @@ return ui.component(function(props: Props): Node
 					on_click = new_chat,
 					Icon { name = "plus", size = 16 },
 					ui.text { locale.t("ds.sidebar.new_chat"), grow = 1, min_w = 0, truncate = true, text_size = "$font.size.md" },
-					Kbd { keys = "cmd+n" },
+					hint(ui.shortcut_text("cmd+n")),
 				},
 				view_menu(),
 			},

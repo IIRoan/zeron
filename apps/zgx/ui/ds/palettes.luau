@@ -242,7 +242,9 @@ function M.tokens(p: Palette): ({ [string]: any }?, { Fix })
 		table.insert(rows, M.mix(s, text, pick(0.146, 0.076)))
 	end
 	local muted = ensure("text.secondary", p.muted, rows, 4.5)
-	local faint = ensure("text.tertiary", p.faint, rows, 4.5)
+	-- (In the dark on the surfaces only: brought up for a selected row too, it
+	-- came out as bright as `text.secondary`, and nothing stood back.)
+	local faint = ensure("text.tertiary", p.faint, pick(surfaces, rows), 4.5)
 	local ansi = p.ansi or {}
 	local fill = {
 		accent = ensure("accent", p.accent, { bg }, 3),

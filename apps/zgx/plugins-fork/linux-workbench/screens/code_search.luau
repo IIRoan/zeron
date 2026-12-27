@@ -99,7 +99,7 @@ end
 
 -- (`head`, `lead`: the pane's band, its height and the room its tree
 -- toggle keeps at its start, so the field stands where the tree's filter does.)
-return ui.component(function(props: { head: number?, lead: number?, open: ((path: string, at: any) -> ())? }): Node
+return ui.component(function(props: { head: number?, lead: (() -> number)?, open: ((path: string, at: any) -> ())? }): Node
 	local delayed = ui.debounced(S.query, 180)
 	local again = ui.use_state(0)
 	local collapsed = ui.use_state({} :: { [string]: boolean })
@@ -645,7 +645,9 @@ return ui.component(function(props: { head: number?, lead: number?, open: ((path
 			w_full = true,
 			shrink = 0,
 			h = if props.head then ui.raw(props.head, "the pane's band") else "$zeron.size.bar",
-			pl = ui.raw(props.lead or 8, "past the pane's tree toggle"),
+			pl = function(): any
+				return ui.raw(math.max(8, if props.lead then props.lead() else 0), "past the pane's tree toggle")
+			end,
 			pr = "$zeron.space.tight",
 			gap = "$zeron.space.hair",
 			items = "center",

@@ -372,7 +372,7 @@ pub fn legibility(palette: &Palette, scheme: &str) -> Vec<Fix> {
     let text = fix("text.primary", &said, &surfaces, 4.5);
     let rows = washed(&text, if dark { 0.146 } else { 0.076 });
     fix("text.secondary", &hex(palette.muted), &rows, 4.5);
-    fix("text.tertiary", &hex(palette.faint), &rows, 4.5);
+    fix("text.tertiary", &hex(palette.faint), if dark { &surfaces } else { &rows }, 4.5);
     let ansi = palette.ansi;
     let info = ansi.map(|a| a[if dark { 12 } else { 4 }]).unwrap_or(palette.accent);
     for (tone, c) in [("accent", palette.accent), ("danger", palette.danger), ("warning", palette.warning), ("success", palette.success), ("info", info)] {

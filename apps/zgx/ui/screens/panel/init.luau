@@ -463,11 +463,20 @@ local read = control.value :: (v: any) -> any
 local base_name = require("@app/screens/files/paths").base_name
 local SessionRow = require("@ds/session_row")
 
+-- The file a Files tab shows, or will once it's built. (Where the tab with no
+-- path is the tree's, a file saved with it isn't its: `Files.tree_tabs`.)
+local function kept_file(t: Tab): string?
+	return if t.path or not Files.tree_tabs then t.file or t.path else nil
+end
+
+local function file_of(t: Tab): string?
+	return (Files.tab_file(t.id)) or kept_file(t)
+end
+
 function M.tab_with_file(key: string, path: string, except: string?): string?
 	for _, t in state.of(key).tabs do
 		if t.kind == "files" and t.id ~= except then
-			local shown = Files.tab_file(t.id)
-			if (shown or t.file or t.path) == path then
+			if file_of(t) == path then
 				return t.id
 			end
 		end
@@ -668,7 +677,7 @@ local function title_of(tab: Tab): (string, boolean)
 	end
 	if tab.kind == "files" then
 		local path, dirty = Files.tab_file(tab.id)
-		path = path or tab.file or tab.path
+		path = path or kept_file(tab)
 		return if path then base_name(path) else ui.t("panel.tab.files"):get(), dirty
 	end
 	return TermTab.title(tab), false
@@ -913,7 +922,7 @@ M.Panel = ui.component(function(props: Props): Node
 			end)
 		end
 		return ui.presence(function(): string
-			local path = Files.tab_file(id) or tab.file or tab.path
+			local path = file_of(tab)
 			return if path then base_name(path) else ""
 		end, function(name: string): Node
 			return if name == "" then Icon { name = "folder-with-files", size = 16 } else FileIcon { name = name, size = 16 }
@@ -1034,7 +1043,7 @@ M.Panel = ui.component(function(props: Props): Node
 			local tab = find(id)
 			local payload: any = {}
 			if tab and tab.kind == "files" then
-				local path = Files.tab_file(id) or tab.file or tab.path
+				local path = file_of(tab)
 				if path then
 					local target = FilePaths.target_of(project, session)
 					payload.paths = { path }
@@ -1061,7 +1070,7 @@ M.Panel = ui.component(function(props: Props): Node
 				provide = {
 					panel = id,
 					file = ui.computed(function(): string?
-						return token.file(Files.tab_file(id) or tab.file or tab.path)
+						return token.file(file_of(tab))
 					end),
 				},
 			}
@@ -1286,7 +1295,7 @@ M.Panel = ui.component(function(props: Props): Node
 				project = project,
 				session = session,
 				view = tab.id,
-				initial = tab.file or tab.path,
+				initial = kept_file(tab),
 				escape_hint = ui.t("panel.escape_hint"):get(),
 				open_elsewhere = function(path: string): boolean
 					local h = held(k)

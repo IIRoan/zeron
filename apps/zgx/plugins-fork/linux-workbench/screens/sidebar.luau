@@ -41,7 +41,7 @@ export type Props = {
 }
 
 local shared = {
-	compact = Prefs.persist("shell_sidebar_compact", false),
+	compact = Prefs.persist("shell_sidebar_compact", true),
 	-- (One list, "Sessions", as Zeron's; by project is a view option.)
 	-- How it groups, as levels in order (`{ "project", "device" }`: by
 	-- project, then device; none, one list). Kept as one choice before
@@ -86,16 +86,6 @@ local grouped_once=Prefs.persist("fork.project_grouping_initialized",false)
 if not grouped_once:peek() then
     shared.organize:set({"project"});grouped_once:set(true)
 end
--- 2.0's list says where each chat is, on a second line, and is wider for it.
--- A list kept from before gets that once (the profile holds the old defaults
--- as if they were chosen); what's picked after it stays.
-local roomy_once=Prefs.persist("fork.roomy_list_initialized",false)
-if not roomy_once:peek() then
-    shared.compact:set(false)
-    if shared.width:peek()==256 then shared.width:set(288) end
-    roomy_once:set(true)
-end
-
 -- The same, field by field.
 local function same(a: any, b: any): boolean
 	if type(a) ~= "table" or type(b) ~= "table" then
@@ -1686,6 +1676,9 @@ M.Sidebar = ui.component(function(props: Props): Node
 		pages = ui.shared("plugins.pages", {} :: { any }),
 		on_page = function(page: any)
 			route.plugin_page(page.plugin, page.id)
+		end,
+		on_search = function()
+			view.palette:set(true)
 		end,
 		on_user = M.account.on_user,
         user_menu=function() return {

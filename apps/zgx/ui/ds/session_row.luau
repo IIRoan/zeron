@@ -56,15 +56,14 @@ function M.line(text: Node, ...: Node?): Node
 end
 
 function M.label(text: string | () -> string, strong: (() -> boolean)?, weight: string?, class: string?, ink: string?): Node
-	return ui.text {
+	return FadeText {
 		text,
-		literal = true,
-		truncate = true,
-		min_w = 0,
 		class = class,
 		grow = 1,
 		text_size = "$font.size.md",
-		weight = weight or "$font.weight.regular",
+		weight = function(): any
+			return weight or (if strong and strong() then "$font.weight.medium" else "$font.weight.regular")
+		end,
 		color = function()
 			return if strong == nil or strong() then "$text.primary" else ink or "$text.secondary"
 		end,
@@ -141,11 +140,12 @@ function M.when(s: Session): string
 	return t or ""
 end
 
--- What a row leads with: its state's glyph; idle, its agent's mark (with
--- `mark` on), else nothing.
-function M.lead(cur: () -> Session, strong: () -> boolean, mark: () -> boolean): Node
+-- What a row leads with: its agent's mark (with `mark` on), else nothing. Its
+-- state is at the row's right (`standing`), or here where that has no room
+-- (`alone`).
+function M.lead(cur: () -> Session, strong: () -> boolean, mark: () -> boolean, alone: (() -> boolean)?): Node
 	return ui.presence(function(): string
-		return cur().status or (if mark() then "mark" else "")
+		return (if alone and alone() then cur().status else nil) or (if mark() then "mark" else "")
 	end, function(kind: string): Node
 		if kind == "" then
 			return ui.div { w = 16, h = 16 }
@@ -156,10 +156,15 @@ function M.lead(cur: () -> Session, strong: () -> boolean, mark: () -> boolean):
 	end)
 end
 
--- At a row's right: when it last moved, or in words what holds it up.
+-- At a row's right: when it last moved, its state's glyph, or in words what
+-- holds it up.
 local SAYS: { [string]: string } = { input = "ds.sidebar.needs_you", approval = "ds.sidebar.needs_you", plan = "ds.status.plan", limited = "ds.status.limited" }
 function M.standing(cur: () -> Session): Node
-	return ui.text {
+	local function glyph(): string
+		local s = cur()
+		return if s.status and not s.says and not SAYS[s.status] then s.status else ""
+	end
+	local words = ui.text {
 		function(): string
 			local s = cur()
 			local key = SAYS[s.status or ""]
@@ -177,6 +182,20 @@ function M.standing(cur: () -> Session): Node
 			local kind = cur().status
 			return if SAYS[kind or ""] and kind ~= "limited" then "$zeron.status.approval" else "$text.tertiary"
 		end,
+	}
+	return ui.row {
+		shrink = 0,
+		items = "center",
+		ui.show(function(): boolean
+			return glyph() == ""
+		end, words),
+		ui.show(function(): boolean
+			return glyph() ~= ""
+		end, function(): Node
+			return ui.presence(glyph, function(kind: string): Node
+				return if kind == "" then ui.div {} else M.state(kind :: status.Kind)
+			end)
+		end),
 	}
 end
 
@@ -525,7 +544,7 @@ export type SectionProps = {
 	trail_shown: (() -> boolean)?,
 }
 
-M.TITLE = 32
+M.TITLE = 28
 function M.Section(props: SectionProps): Node
 	local open = props.open
 	local foldable = open ~= nil and props.on_toggle ~= nil
@@ -560,8 +579,8 @@ function M.Section(props: SectionProps): Node
 				truncate = true,
 				min_w = 0,
 				shrink = 1,
-				text_size = "$font.size.sm",
-				weight = "$font.weight.semibold",
+				text_size = "$font.size.xs",
+				weight = "$font.weight.medium",
 			},
 			if foldable
 				then chevron(function(): boolean
@@ -571,7 +590,7 @@ function M.Section(props: SectionProps): Node
 		},
 		if foldable and props.count
 			then ui.show(function(): boolean
-				return not trailing()
+				return not (open :: () -> boolean)() and not trailing()
 			end, ui.row {
 				shrink = 0,
 				pr = if trail then "$space.1" else nil,
