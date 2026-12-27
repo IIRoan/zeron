@@ -1196,8 +1196,8 @@
       "stopped": "Stopped"
     },
     "turn": {
-      "files": "{n, plural, one {1 file} other {# files}}",
-      "changed": "{n, plural, one {1 file changed} other {# files changed}}, {added} added, {removed} removed",
+      "files": "{n, plural, one {1 file edited} other {# files edited}}",
+      "changed": "{n, plural, one {1 file edited} other {# files edited}}, {added} added, {removed} removed",
       "review": "Review changes",
       "stopped": "Interrupted",
       "again": "Retry",

@@ -1196,8 +1196,8 @@
       "stopped": "已停止"
     },
     "turn": {
-      "files": "{n, plural, other {# 个文件}}",
-      "changed": "{n, plural, other {更改了 # 个文件}}，新增 {added} 行，删除 {removed} 行",
+      "files": "{n, plural, other {编辑了 # 个文件}}",
+      "changed": "{n, plural, other {编辑了 # 个文件}}，新增 {added} 行，删除 {removed} 行",
       "review": "查看更改",
       "stopped": "已中断",
       "again": "重试",
