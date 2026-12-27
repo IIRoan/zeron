@@ -1153,6 +1153,8 @@ M.Panel = ui.component(function(props: Props): Node
 				id = "panel-owner",
 				h = "$zeron.size.button_sm",
 				min_w = 0,
+				-- (It gives way before the tabs do.)
+				shrink = 1000,
 				max_w = 180,
 				px = "$space.2",
 				items = "center",

@@ -14,6 +14,8 @@ export type Props = {
 }
 
 local H, KNOB = 24, 18
+-- The least between two levels' names.
+local NAME_GAP = 8
 
 return ui.component(function(props: Props): Node
 	local given = props.levels
@@ -327,9 +329,42 @@ return ui.component(function(props: Props): Node
 	if not props.title then
 		return groove
 	end
+	-- Every level by name, or its ends alone where the names have no room side by side: the stop under
+	-- the pointer is named above then.
+	local names = ui.ref()
+	local function fits(): boolean
+		return (names.width or 0) + (count() - 1) * NAME_GAP <= (track.width or 0)
+	end
+	local shown_names = ui.computed(function(): { Level }
+		local all = levels()
+		return if #all <= 2 or fits() then all else { all[1], all[#all] }
+	end)
+	local function named(): number
+		local over = hover:get()
+		return if over >= 0 and not pressed:get() and not fits() then nearest(over) else index()
+	end
 	return ui.column {
 		w_full = true,
+		relative = true,
 		gap = "$space.2",
+		ui.text {
+			function(): string
+				local out = {}
+				for _, l in levels() do
+					table.insert(out, l.label)
+				end
+				return table.concat(out)
+			end,
+			literal = true,
+			ref = names,
+			absolute = true,
+			left = 0,
+			top = 0,
+			opacity = 0,
+			pointer_events = "none",
+			aria_hidden = true,
+			text_size = "$font.size.xs",
+		},
 		ui.row {
 			w_full = true,
 			px = "$space.2",
@@ -338,18 +373,19 @@ return ui.component(function(props: Props): Node
 			ui.text { props.title, grow = 1, min_w = 0, text_size = "$font.size.sm", color = "$text.tertiary" },
 			RollText {
 				function(): string
-					local l = levels()[index()]
+					local l = levels()[named()]
 					return if l then l.label else ""
 				end,
 				text_size = "$font.size.sm",
 				weight = "$font.weight.medium",
-				color = "$text.primary",
+				color = function(): string
+					return if named() == index() then "$text.primary" else "$text.tertiary"
+				end,
 			},
 			props.accessory,
 		},
 		groove,
-		-- Every level by name, under its own stop.
-		ui.each(ui.computed(levels), function(l: Level): Node
+		ui.each(shown_names, function(l: Level): Node
 			return ui.text {
 				l.label,
 				literal = true,
@@ -378,7 +414,7 @@ return ui.component(function(props: Props): Node
 			direction = "row",
 			w_full = true,
 			justify = "between",
-			gap = "$space.1",
+			gap = ui.raw(NAME_GAP, "as the fit counts it"),
 		}),
 	}
 end)

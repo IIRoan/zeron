@@ -15,6 +15,9 @@ local worktrees = require("@app/screens/worktrees/data")
 local fork_layout = require("./fork_layout")
 local fm = require("../ui/fork_motion")
 
+-- (A dock narrower than this has its tabs and buttons alone.)
+local NAMED_FROM = 400
+
 return ui.component(function(_: any): Node
 	local dialogs = TabDialogs.new()
 	local root = ui.ref()
@@ -300,7 +303,9 @@ return ui.component(function(_: any): Node
 			border_sides = { 0, 0, 1, 0 },
 			border_color = "$border",
 			strip,
-			ui.text { checkout, literal = true, shrink = 1, min_w = 0, max_w = 200, truncate = true, px = "$space.2", text_size = "$font.size.sm", color = "$text.tertiary", tooltip = ds.Tooltip {
+			ui.text { checkout, literal = true, hidden = function(): boolean
+				return (root.width or 0) < NAMED_FROM
+			end, shrink = 1000, min_w = 0, max_w = 200, truncate = true, px = "$space.2", text_size = "$font.size.sm", color = "$text.tertiary", tooltip = ds.Tooltip {
 				function(): string
 					local chat = route.session:get()
 					return if chat then chat.cwd or "" else ""

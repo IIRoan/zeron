@@ -20,6 +20,8 @@ local SLOT, PAD, GAP, OVERLAP = 16, 10, model.GAP, 4
 local PIN_RULE, MORE_W, MENU_W = 9, 92, 340
 -- The hairline between the tools' tabs and the rest, with its margins.
 local TOOL_RULE = 13
+-- The least of a tab that stands alone, the rest in "2 more".
+local ALONE = 88
 
 function M.Wash(lit: () -> boolean): Node
 	local on = ui.computed(function(): number
@@ -456,7 +458,9 @@ M.Bar = ui.component(function(props: Props): Node
 				if is_pinned(id) then
 					return pinned_w(id)
 				elseif id == active then
-					local w = measured(id)
+					-- (Its own words', not what it's narrowed to while it stands alone.)
+					local own = natural(id)
+					local w = if own > 0 then own else measured(id)
 					return if w > 0 then math.min(w, model.MOST) else model.MOST
 				end
 				local w = if lead_alone(props, id) then measured(id) else natural(id)
@@ -470,6 +474,17 @@ M.Bar = ui.component(function(props: Props): Node
 		was_shown = shown
 		return { shown = shown, hidden = hidden }
 	end)
+
+	-- What it can't do without: the tab in front at its least, the rest in "2 more", and what stands at its
+	-- end. What shares the row gives way to it, not under it.
+	local function least_w(): number
+		local now = fitted:get()
+		local active = props.active()
+		local n = #now.shown + #now.hidden
+		return (if active and not is_pinned(active) then math.min(natural(active), ALONE) elseif active then pinned_w(active) else 0)
+			+ (if n > 1 then MORE_W + GAP else 0)
+			+ tail_w
+	end
 
 	local order = ui.computed(function(): { string }
 		local list = fitted:get().shown
@@ -918,13 +933,14 @@ M.Bar = ui.component(function(props: Props): Node
 			label = locale.t("ds.tab_strip.actions"),
 			ring = "$radius.md",
 			shrink = function(): number
-				return if active() or pinned() or lead_alone(props, id) then 0 else 1
+				local alone = active() and #fitted:get().shown == 1
+				return if (active() and not alone) or pinned() or lead_alone(props, id) then 0 else 1
 			end,
 			w = function(): any
 				return if pinned() then ui.raw(pinned_w(id), "its lead alone") else "auto"
 			end,
 			min_w = function(): number
-				return if pinned() or lead_alone(props, id) then 0 else math.min(natural(id), model.LEAST)
+				return if pinned() or lead_alone(props, id) then 0 else math.min(natural(id), if active() and #fitted:get().shown == 1 then ALONE else model.LEAST)
 			end,
 			max_w = model.MOST,
 			mr = function(): any
@@ -1008,7 +1024,9 @@ M.Bar = ui.component(function(props: Props): Node
 		label = props.label,
 		relative = true,
 		grow = 1,
-		min_w = 0,
+		min_w = function(): any
+			return ui.raw(least_w(), "its least tabs")
+		end,
 		h_full = true,
 		items = "center",
 		window_drag = true,
