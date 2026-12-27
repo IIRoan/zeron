@@ -5,8 +5,6 @@ end
 local function open(app: any)
 	app:click('role:button "Model"')
 	settle(app)
-	app:click(".folded")
-	settle(app)
 end
 
 local function box(app: any, row: string, text: string): { x: number, y: number, w: number, h: number }?
@@ -163,12 +161,11 @@ test("the keys pick a namesake by its provider", function()
 		settle(app)
 	end
 	expect(app:has('role:option "GPT-5.5 OpenCode" >> "OpenCode"')).to_be(true)
-	app:click(".folded")
-	settle(app)
 	app:key("ArrowDown")
 	app:key("Enter")
 	settle(app)
-	expect(app:state("test_picker_model")).to_be("pi/openai-codex/gpt-5.5-mini")
+	-- (The search still stands: the next one is the next it finds.)
+	expect(app:state("test_picker_model")).to_be("pi/opencode/big-pickle")
 	expect(app:error()).to_be(nil)
 end)
 

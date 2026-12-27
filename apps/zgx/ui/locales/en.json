@@ -943,7 +943,7 @@
       "unstar": "Unstar",
       "fast_mode": "Fast mode",
       "default": "Default",
-      "reasoning": "REASONING",
+      "reasoning": "Reasoning",
       "account": "Account",
       "account_of": "{name} account",
       "no_account": "None",
@@ -959,7 +959,8 @@
       "not_found_hint": "Nothing in {where} matches “{q}”",
       "where_starred": "starred models",
       "where_models": "models",
-      "add_key": "Add {name} API key"
+      "add_key": "Add {name} API key",
+      "fast_hint": "faster output, more usage"
     },
     "effort_slider": {
       "reasoning": "Reasoning"
