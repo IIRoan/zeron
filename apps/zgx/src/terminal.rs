@@ -216,21 +216,27 @@ pub(crate) fn command(arg: Value, device: Option<String>) -> Result<Value, Strin
     if id.is_empty() {
         return Err("no terminal".into());
     }
+    let line = runnable(attach_line(&exe, port, &data, id, device, arg.field("watch").is_some_and(Value::truthy)));
+    note_issued(&line);
+    Ok(Value::from(line.as_str()))
+}
+
+/// (Linux fork) `id` is the one the app was given; the bridge attaches to
+/// the shell running in its place now, if its own bridge opened another.
+fn attach_line(exe: &std::path::Path, port: u16, data: &std::path::Path, id: String, device: Option<String>, watch: bool) -> String {
     let mut line = format!(
         "{} terminal-bridge --port {port} --data {} --terminal {}",
         quote(&exe.to_string_lossy()),
         quote(&data.to_string_lossy()),
-        quote(&id),
+        quote(&current(id)),
     );
     if let Some(device) = device {
         line.push_str(&format!(" --device {}", quote(&device)));
     }
-    if arg.field("watch").is_some_and(Value::truthy) {
+    if watch {
         line.push_str(" --watch on");
     }
-    let line = runnable(line);
-    note_issued(&line);
-    Ok(Value::from(line.as_str()))
+    line
 }
 
 #[cfg(all(windows, feature = "beta"))]
@@ -1122,6 +1128,23 @@ mod tests {
         assert_eq!(current(first.clone()), first);
         // Nothing outside the claims' folder is read for an odd id.
         assert_eq!(current("../etc/passwd".into()), "../etc/passwd");
+    }
+
+    /// (Linux fork) A kept tab knows the id it claimed; after a relaunch it
+    /// attaches to the shell opened in that one's place, not the ended one.
+    #[test]
+    fn a_kept_tab_attaches_to_the_shell_opened_in_its_place() {
+        use super::{attach_line, forget_moved, leave_moved};
+        use std::path::Path;
+        let first = format!("test-{}-kept", std::process::id());
+        let line = |watch| attach_line(Path::new("/zeron"), 1, Path::new("/d"), first.clone(), Some("dev".into()), watch);
+        assert!(line(false).contains(&format!("--terminal {}", quote(&first))));
+        leave_moved(&first, "now-1");
+        let moved = line(false);
+        let watched = line(true);
+        forget_moved(&first);
+        assert!(moved.ends_with(&format!("--terminal {} --device {}", quote("now-1"), quote("dev"))), "{moved}");
+        assert_eq!(watched, format!("{moved} --watch on"));
     }
 
     #[test]
