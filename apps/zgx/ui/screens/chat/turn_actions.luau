@@ -51,7 +51,7 @@ function M.review(chat: string)
 		plugin = plugin,
 		kind = "git-changes",
 		title = "Source control",
-		icon = "file-diff",
+		icon = "git-branch",
 		data = { session = chat, scope = "turn", opened = `turn:{asked}` },
 	})
 end

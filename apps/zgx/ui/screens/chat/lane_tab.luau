@@ -415,12 +415,8 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 	ui.effect(function()
 		local harness, want, eff, acc = as_made()
 		if not want and harness then
-			for _, m in store.catalog:get().models do
-				if m.harness == harness then
-					want = m.value
-					break
-				end
-			end
+			local own = Shared.default_of(store.catalog:get().models, harness)
+			want = own and own.value
 		end
 		acc = acc or "full"
 		local was = seeded:peek()

@@ -53,20 +53,7 @@ local plugin_default_seen = ui.persist("chat_new_defaults_plugin", 0)
 local FIELDS = { "model", "effort", "fast", "options", "access", "plan" }
 local WHERE = { "checkout", "device", "project", "branch" }
 local DRAFTED: { [string]: boolean } = { model = true, effort = true, fast = true, options = true }
-local function default_of(models: { any }, harness: string?): any
-	local first = nil
-	for _, m in models do
-		local h = harness or m.harness
-		harness = h
-		if m.harness == h then
-			if m.default then
-				return m
-			end
-			first = first or m
-		end
-	end
-	return first
-end
+local default_of = shared.default_of
 local function equal(a: any, b: any): boolean
 	if type(a) == "table" or type(b) == "table" then
 		local x: { [string]: any } = if type(a) == "table" then a else {}
