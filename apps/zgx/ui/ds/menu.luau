@@ -463,6 +463,23 @@ function M.corridor(): Corridor
 		end
 	end
 
+	-- Closes it with nothing opening in its place. Closing gives the focus back
+	-- to its row, so what was pressed meanwhile (a field beside it) takes it
+	-- again; one inside it can't any more.
+	local function leave(item: CorridorItem)
+		local had = ui.focus_snapshot()
+		item.close()
+		if had then
+			ui.after(0, function()
+				had:restore()
+			end)
+		end
+		if active == item then
+			active = nil
+			origin = nil
+		end
+	end
+
 	local function schedule_close()
 		if cancel_close or cancel_grace then
 			return
@@ -475,11 +492,7 @@ function M.corridor(): Corridor
 			cancel_close = nil
 			local now = live_active()
 			if now and over_trigger ~= now and over_panel ~= now and not cancel_grace then
-				now.close()
-				if active == now then
-					active = nil
-					origin = nil
-				end
+				leave(now)
 			end
 		end)
 	end
@@ -506,11 +519,7 @@ function M.corridor(): Corridor
 				if over_trigger then
 					activate(over_trigger)
 				else
-					now.close()
-					if active == now then
-						active = nil
-						origin = nil
-					end
+					leave(now)
 				end
 			end
 		end)

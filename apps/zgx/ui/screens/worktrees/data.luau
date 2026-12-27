@@ -123,6 +123,9 @@ function M.list(project: string?): List?
 	return if project then lists:get()[project] else nil
 end
 
+-- Projects asked about again while their list was being read: what it was read
+-- for may have happened after git looked, so it is read once more.
+local again: { [string]: boolean } = {}
 function M.refresh(id: string?)
 	local p = if id then M.project(id) else nil
 	if not p or not p.git then

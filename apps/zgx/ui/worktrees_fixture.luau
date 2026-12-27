@@ -60,6 +60,8 @@ local defaults = ui.state("defaults", {} :: { [string]: any })
 local snapshot = ui.state("snapshot", { worktrees = {}, databases = {}, settings = {} } :: any)
 local merge_answer = ui.state("merge_answer", { state = "merged", base = "main", pushed = false, commits = 2 } :: any)
 local refuses = ui.state("refuses", "")
+-- How long the engine takes to list the checkouts.
+local list_ms = ui.state("list_ms", 0)
 
 data.host.call = function(name: string, arg: any): any
 	local p, method = arg.params, arg.method
@@ -84,7 +86,7 @@ data.host.call = function(name: string, arg: any): any
 		answer = table.clone(snapshot:peek())
 		answer.defaults = defaults:peek()
 	elseif what == "GetWorktreeSetupLog" then
-		answer = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n"
+		answer = "one\ntwo\nthree\nfour\nfive\n\27[1;36msix\27[0m\n\27]0;title\7\27[32mseven\27[39m 10%\r\27[2K\27[32mseven\27[39m 100%\r\n"
 	elseif what == "GetProjectTerminals" then
 		-- (A database is the project's: it says nothing of a checkout.)
 		local runs: { any } = { { serviceId = "db", status = "failed" } }
@@ -97,10 +99,18 @@ data.host.call = function(name: string, arg: any): any
 		answer = { config = { services = { { id = "web" }, { id = "worker" }, { id = "db", setupPrerequisite = {} } } }, runs = runs }
 	elseif what == "merge" then
 		answer = merge_answer:peek()
+	elseif what == "DeleteWorktree" then
+		local left = {}
+		for _, r in rows:peek() do
+			if r.path ~= p.worktreePath then
+				table.insert(left, r)
+			end
+		end
+		rows:set(left)
 	end
 	return {
 		after = function(_: any, ok: (any) -> (), bad: (any) -> ())
-			ui.after(0, function()
+			ui.after(if what == "list" then list_ms:peek() else 0, function()
 				if err then
 					bad({ message = err })
 				else
