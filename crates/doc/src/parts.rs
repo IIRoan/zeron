@@ -199,6 +199,17 @@ pub enum SubagentStatus {
     Failed,
 }
 
+/// When a subagent began and ended (ms), and whether it was stopped, which its status calls done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubagentRun {
+    pub started_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum MessagePart {
@@ -246,8 +257,11 @@ pub enum MessagePart {
         subagent_ref: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         subagent_status: Option<SubagentStatus>,
+        /// What it is doing now, in a few words. Stale once it has ended.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         subagent_tail: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subagent_run: Option<SubagentRun>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         preview_paths: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -464,6 +478,7 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
                     subagent_ref: None,
                     subagent_status: None,
                     subagent_tail: None,
+                    subagent_run: None,
                     preview_paths: Vec::new(),
                     exit_code: None,
                     output_truncated: false,
@@ -690,6 +705,69 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
         | AgentEvent::AvailableCommands { .. }
         | AgentEvent::UserMessage { .. } => {}
     }
+}
+
+/// What an event of a subagent says of its run, noted on the call that started it: when it began
+/// and ended, and what it does now. The folding above has no clock, and may be a replay.
+pub fn note_subagent(parts: &mut [MessagePart], event: &AgentEvent, now: i64) {
+    let AgentEvent::Subagent { parent_tool_use_id, event } = event else { return };
+    for part in parts.iter_mut().rev() {
+        if let MessagePart::Tool { id, call, subagent_run, subagent_tail, .. } = part
+            && id == parent_tool_use_id
+            && call.is_subagent_spawn()
+        {
+            let (run, doing) = subagent_step(*subagent_run, event, now);
+            *subagent_run = Some(run);
+            if doing.is_some() {
+                *subagent_tail = doing;
+            }
+            return;
+        }
+    }
+}
+
+pub(crate) fn subagent_step(run: Option<SubagentRun>, event: &AgentEvent, now: i64) -> (SubagentRun, Option<String>) {
+    let begun = SubagentRun { started_at: now, ended_at: None, stopped: false };
+    match event {
+        AgentEvent::Done { status, .. } => {
+            let run = run.unwrap_or(begun);
+            let ended = SubagentRun {
+                ended_at: Some(now),
+                stopped: *status == zeron_proto::DoneStatus::Interrupted,
+                ..run
+            };
+            (if run.ended_at.is_some() { run } else { ended }, None)
+        }
+        // Spoken to again, it runs again.
+        AgentEvent::UserMessage { .. } | AgentEvent::Steered { .. } => {
+            (run.filter(|run| run.ended_at.is_none()).unwrap_or(begun), None)
+        }
+        AgentEvent::ToolCall { call, .. } => (run.unwrap_or(begun), subagent_doing(call)),
+        _ => (run.unwrap_or(begun), None),
+    }
+}
+
+const SUBAGENT_DOING_MAX_BYTES: usize = 120;
+
+/// A call in a few words: what it is done to, never what is written.
+fn subagent_doing(call: &ToolCall) -> Option<String> {
+    let base = |path: &str| path.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or(path).to_owned();
+    let (verb, target) = match sanitize_tool_call(call) {
+        ToolCall::Exec { command } => ("Running", command),
+        ToolCall::ReadFile { path } => ("Reading", base(&path)),
+        ToolCall::WriteFile { path, .. } => ("Writing", base(&path)),
+        ToolCall::EditFile { path, .. } => ("Editing", base(&path)),
+        ToolCall::ApplyPatch { path } => ("Editing", base(&path.unwrap_or_default())),
+        ToolCall::Search { pattern, .. } => ("Searching", pattern),
+        ToolCall::Glob { pattern } => ("Listing", pattern),
+        ToolCall::WebFetch { url, .. } => ("Fetching", url),
+        ToolCall::WebSearch { query } => ("Searching", query),
+        ToolCall::Todo { .. } => return None,
+        ToolCall::Mcp { server, tool, .. } => ("Using", format!("{server}.{tool}")),
+        ToolCall::Unknown { name, .. } => ("Using", name),
+    };
+    let target = target.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
+    Some(cap_utf8_bytes(format!("{verb} {target}").trim_end(), SUBAGENT_DOING_MAX_BYTES))
 }
 
 pub fn apply_sidecar_refs(chat_id: &str, parts: &mut [MessagePart]) {
@@ -1569,6 +1647,7 @@ mod tests {
                 subagent_ref: None,
                 subagent_status: None,
                 subagent_tail: None,
+                subagent_run: None,
                 preview_paths: Vec::new(),
                 exit_code: None,
                 output_truncated: false,
@@ -2019,6 +2098,33 @@ mod tests {
         assert!(tail.text.ends_with("row 5000"));
         let whole = command_output_end("make", &kept, usize::MAX, usize::MAX).unwrap();
         assert!(whole.truncated && whole.text.starts_with("row ") && !whole.text.contains("Zeron kept"));
+    }
+
+    #[test]
+    fn a_subagent_s_call_notes_its_time_and_what_it_does_but_nothing_it_writes() {
+        use zeron_proto::DoneStatus;
+        let sub = |event| AgentEvent::Subagent { parent_tool_use_id: "s".into(), event: Box::new(event) };
+        let step = |call| sub(AgentEvent::ToolCall { id: "t".into(), call });
+        let done = |status| sub(AgentEvent::Done { status, result: None, error: None, session_id: None });
+        let spawn = AgentEvent::ToolCall { id: "s".into(), call: ToolCall::Unknown { name: "Agent: look".into(), input: None } };
+        let mut parts = Vec::new();
+        fold_event_into_parts(&mut parts, &spawn);
+        let mut at = |event: &AgentEvent, now| {
+            fold_event_into_parts(&mut parts, event);
+            note_subagent(&mut parts, event, now);
+            let MessagePart::Tool { subagent_run, subagent_tail, .. } = &parts[0] else { panic!() };
+            (subagent_run.unwrap(), subagent_tail.clone())
+        };
+        let run = |started_at, ended_at, stopped| SubagentRun { started_at, ended_at, stopped };
+        assert_eq!(at(&sub(AgentEvent::UserMessage { text: "go".into() }), 10), (run(10, None, false), None));
+        let edit = step(ToolCall::EditFile { path: "/w/src/a.rs".into(), old_string: Some("SECRET_OLD".into()), new_string: Some("SECRET_NEW".into()) });
+        assert_eq!(at(&edit, 20), (run(10, None, false), Some("Editing a.rs".into())));
+        let (_, doing) = at(&step(ToolCall::Exec { command: format!("\n  make {}\nrm x", "é".repeat(200)) }), 30);
+        let doing = doing.unwrap();
+        assert!(doing.starts_with("Running make é") && doing.len() <= SUBAGENT_DOING_MAX_BYTES && !doing.contains('\n'));
+        assert_eq!(at(&done(DoneStatus::Interrupted), 40).0, run(10, Some(40), true));
+        assert_eq!(at(&done(DoneStatus::Completed), 50).0, run(10, Some(40), true), "it ended once");
+        assert_eq!(at(&sub(AgentEvent::Steered { assistant_message_id: None, next_assistant_message_id: None }), 60).0, run(60, None, false));
     }
 
     #[test]

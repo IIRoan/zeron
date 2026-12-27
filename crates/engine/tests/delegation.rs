@@ -91,6 +91,7 @@ async fn play(
             prefill: None,
             multiline: false,
             note: None,
+            about: None,
         };
         let answers = (controls.request_input)(vec![question]).await.unwrap_or_default();
         reply = format!(

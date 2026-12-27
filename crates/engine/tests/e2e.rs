@@ -1280,6 +1280,7 @@ fn spawn_chip(id: &str, status: SubagentStatus) -> MessagePart {
         subagent_ref: Some(format!("{CHAT}--sub--{id}")),
         subagent_status: Some(status),
         subagent_tail: None,
+        subagent_run: None,
         preview_paths: Vec::new(),
         exit_code: None,
         output_truncated: false,
@@ -1553,6 +1554,7 @@ impl Harness for EchoAnswerHarness {
         tokio::spawn(async move {
             let answers = (controls.request_input)(vec![zeron_proto::UserInputQuestion {
                 note: None,
+                about: None,
                 id: "q1".into(),
                 header: "Pick".into(),
                 question: "Which one?".into(),
@@ -1684,6 +1686,7 @@ async fn closing_a_dead_runs_question_records_it_without_a_new_turn() {
                 request_id: "req-dead".into(),
                 questions: vec![zeron_proto::UserInputQuestion {
                     note: None,
+                    about: None,
                     id: "q1".into(),
                     header: "Pick".into(),
                     question: "Which one?".into(),
@@ -1854,6 +1857,7 @@ async fn wrong_id_respond_is_rejected_and_correct_answer_still_resumes() {
             tokio::spawn(async move {
                 let answers = (controls.request_input)(vec![zeron_proto::UserInputQuestion {
                     note: None,
+                    about: None,
                     id: "q1".into(),
                     header: "Pick".into(),
                     question: "Which one?".into(),
@@ -2035,6 +2039,7 @@ async fn interrupt_unblocks_a_run_awaiting_input() {
                 tokio::spawn(async move {
                     let _ = (controls.request_input)(vec![zeron_proto::UserInputQuestion {
                         note: None,
+                        about: None,
                         id: "q1".into(),
                         header: "Pick".into(),
                         question: "Which one?".into(),
@@ -2173,6 +2178,7 @@ async fn harness_emitted_input_twin_is_dropped_and_answer_resumes() {
             tokio::spawn(async move {
                 let question = zeron_proto::UserInputQuestion {
                     note: None,
+                    about: None,
                     id: "q1".into(),
                     header: "Pick".into(),
                     question: "Which one?".into(),

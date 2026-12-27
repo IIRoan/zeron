@@ -21,7 +21,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
 use zeron_proto::{
-    AccessMode, AgentEvent, DoneStatus, HarnessId, McpServer, Model, ReasoningLevel, RunRequest,
+    AccessMode, AgentEvent, AskAbout, DoneStatus, HarnessId, McpServer, Model, ReasoningLevel, RunRequest,
     SlashCommand, SteeringMode, UserInputAnswer, UserInputQuestion,
 };
 
@@ -1775,7 +1775,8 @@ async fn run_session(session: Session) {
                         }
                     }
                     if let Frame::ControlRequest(req) = frame {
-                        handle_control_request(req, title_only, &config, &request_input, &stdin.tx);
+                        let about = norm.ask_about(&req.request);
+                        handle_control_request(req, title_only, &config, about, &request_input, &stdin.tx);
                         continue;
                     }
                     let (confirmed, taken_up) = match &frame {
@@ -2224,6 +2225,7 @@ fn handle_control_request(
     req: ControlRequestFrame,
     title_only: bool,
     config: &RunRequest,
+    about: Option<AskAbout>,
     request_input: &Arc<RequestInputFn>,
     stdin_tx: &mpsc::UnboundedSender<StdinMsg>,
 ) {
@@ -2270,11 +2272,12 @@ fn handle_control_request(
             access(config),
             config.plan,
         );
-        let Some(question) = question else {
+        let Some(mut question) = question else {
             let line = control_response_line(&req.request_id, allow(body.input));
             let _ = stdin_tx.send(StdinMsg::Line(line));
             return;
         };
+        question.about = about;
         let answers = (request_input)(vec![question.clone()]);
         let stdin_tx = stdin_tx.clone();
         tokio::spawn(async move {
@@ -2294,7 +2297,10 @@ fn handle_control_request(
     tokio::spawn(async move {
         let request_id = req.request_id;
         let input = req.request.input;
-        let questions = parse_questions(&input);
+        let mut questions = parse_questions(&input);
+        for question in &mut questions {
+            question.about = about.clone();
+        }
         let answers = (request_input)(questions.clone()).await.unwrap_or_default();
         let response = if answers.is_empty() {
             serde_json::json!({ "behavior": "deny", "message": QUESTIONS_DISMISSED })
@@ -2318,6 +2324,7 @@ fn parse_questions(input: &Value) -> Vec<UserInputQuestion> {
                 |keys: [&str; 2]| keys.iter().find_map(|k| q.get(*k).and_then(Value::as_str));
             UserInputQuestion {
                 note: None,
+                about: None,
                 id: uuid::Uuid::new_v4().to_string(),
                 header: field(["header", "title"]).unwrap_or("Question").into(),
                 question: field(["question", "prompt"]).unwrap_or("").into(),
@@ -2932,7 +2939,7 @@ mod access_tests {
         let mut ask = |plan: bool, tool: &str| {
             let frame = json!({ "request_id": "r", "request": { "subtype": "can_use_tool", "tool_name": tool, "input": {} } });
             let config = request(AccessMode::FullAccess, true, plan);
-            handle_control_request(serde_json::from_value(frame).unwrap(), false, &config, &request_input, &tx);
+            handle_control_request(serde_json::from_value(frame).unwrap(), false, &config, None, &request_input, &tx);
             rx.try_recv().is_ok()
         };
         assert!(!ask(true, "ExitPlanMode"), "it waits");

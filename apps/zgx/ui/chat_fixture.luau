@@ -228,6 +228,28 @@ do
 		end,
 	}
 	ui.command {
+		id = "own_subagents",
+		title = "The agent of s2 runs subagents of its own",
+		run = function()
+			local now = os.time()
+			local function one(id: string, title: string, state: string, more: { [string]: any }): any
+				local task: { [string]: any } = { id = id, title = title, state = state, chat = `s2--sub--{id}`, subagent = { ref = `s2--sub--{id}`, title = title, status = if state == "done" then "done" else "running" } }
+				for k, v in more do
+					task[k] = v
+				end
+				return task
+			end
+			store.messages:push { id = "own1", role = "assistant", text = "", streaming = true, model = "Opus", blocks = {
+				{ id = "g:s1", kind = "delegated", what = "subagents", live = false, tasks = {
+					one("s1", "Explore · upload callers", "done", { took = 48 }),
+					one("s2", "Write limiter tests", "working", { detail = "Editing upload.test.ts", since = now - 31 }),
+					one("s3", "Check Redis on staging", "approval", { detail = "Running redis-cli ping", since = now - 12 }),
+					one("s4", "Benchmark uploads", "stopped", { took = 9 }),
+				} },
+			} }
+		end,
+	}
+	ui.command {
 		id = "delegating",
 		title = "s2 is handing work to children",
 		run = function()

@@ -5843,6 +5843,7 @@ fn render_parts_with_policy(
                 subagent_ref,
                 subagent_status,
                 subagent_tail,
+                subagent_run,
                 preview_paths,
                 exit_code,
                 output_truncated,
@@ -5877,6 +5878,7 @@ fn render_parts_with_policy(
                     subagent_ref: subagent_ref.clone(),
                     subagent_status: *subagent_status,
                     subagent_tail: subagent_tail.clone(),
+                    subagent_run: *subagent_run,
                     preview_paths: if suppress {
                         Vec::new()
                     } else {
@@ -7397,10 +7399,13 @@ async fn drive_run(
                     }
                 }
                 zeron_doc::fold_event_into_parts(&mut folded, &event);
+                zeron_doc::note_subagent(&mut folded, &event, now_ms());
                 if !dirty {
                     dirty = true;
                     flush_at = next_commit(last_flush);
                 }
+            } else {
+                let _ = doc_ref.note_subagent(&event, now_ms());
             }
             if activity_only {
                 if !chip_streaming {
@@ -8660,6 +8665,10 @@ async fn drive_run(
 
     for parent_id in live_subagents.drain() {
         let _ = doc_ref.update_subagent_chip(&parent_id, None, Some("failed"), None);
+        // It ended with the run, not by an error of its own.
+        let stopped = AgentEvent::Done { status: DoneStatus::Interrupted, result: None, error: None, session_id: None };
+        let ended = AgentEvent::Subagent { parent_tool_use_id: parent_id, event: Box::new(stopped) };
+        let _ = doc_ref.note_subagent(&ended, now_ms());
     }
     // Revoke the run's CLI grant (and every derived child grant) BEFORE
     // draining final dispatches and revealing any withheld parent/subagent
@@ -11647,6 +11656,7 @@ mod tests {
                 subagent_ref: None,
                 subagent_status: None,
                 subagent_tail: None,
+                subagent_run: None,
                 preview_paths: Vec::new(),
                 exit_code: None,
                 output_truncated: false,
@@ -11721,6 +11731,7 @@ mod tests {
                 subagent_ref: None,
                 subagent_status: None,
                 subagent_tail: None,
+                subagent_run: None,
                 preview_paths: Vec::new(),
                 exit_code: None,
                 output_truncated: false,
@@ -11875,6 +11886,7 @@ mod tests {
                 subagent_ref: None,
                 subagent_status: None,
                 subagent_tail: None,
+                subagent_run: None,
                 preview_paths: Vec::new(),
                 exit_code: Some(0),
                 output_truncated: false,
@@ -12215,6 +12227,7 @@ mod tests {
                 subagent_ref: None,
                 subagent_status: None,
                 subagent_tail: None,
+                subagent_run: None,
                 preview_paths: Vec::new(),
                 exit_code: None,
                 output_truncated: false,

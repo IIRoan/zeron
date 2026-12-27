@@ -6368,6 +6368,68 @@ fn delegated_block(parts: &mut Vec<&Json>) -> Option<Value> {
     ]))
 }
 
+/// The agent's own subagents, started one after another: the same card as chats handed out through
+/// Zeron, but where each stands is in its own part.
+fn subagents_block(spawns: &[&Json], parts: &[&Json]) -> Value {
+    let asks = |id: &str| {
+        let ask = parts.iter().find(|p| {
+            p["kind"].as_str() == Some("input")
+                && p["resolved"].as_bool() != Some(true)
+                && p["questions"][0]["about"]["subagent"].as_str() == Some(id)
+        })?;
+        Some(if is_approval(ask["questions"].as_array()?) { "approval" } else { "input" })
+    };
+    let tasks: Vec<Value> = spawns
+        .iter()
+        .map(|part| {
+            let id = part["id"].as_str().unwrap_or_default();
+            let run = &part["subagentRun"];
+            let status = part["subagentStatus"].as_str();
+            let state = match status {
+                _ if part["isError"].as_bool() == Some(true) => "failed",
+                Some("done" | "failed") if run["stopped"].as_bool() == Some(true) => "stopped",
+                Some("failed") => "failed",
+                Some("done") => "done",
+                None if part["resolved"].as_bool() == Some(true) => "done",
+                _ => asks(id).unwrap_or("working"),
+            };
+            let going = matches!(state, "working" | "approval" | "input");
+            let title = subagent_title(&part["call"]);
+            let named = part["call"]["input"]["subagent_type"].as_str().filter(|kind| !kind.is_empty() && *kind != "general-purpose");
+            let mut task = vec![
+                ("id", Value::from(id)),
+                ("title", Value::from(named.map_or(title.clone(), |kind| format!("{kind} · {title}")).as_str())),
+                ("state", Value::from(state)),
+            ];
+            if going && let Some(doing) = part["subagentTail"].as_str().filter(|t| !t.trim().is_empty()) {
+                task.push(("detail", Value::from(doing)));
+            }
+            if let Some(began) = run["startedAt"].as_f64() {
+                match run["endedAt"].as_f64() {
+                    Some(ended) => task.push(("took", Value::Num(((ended - began) / 1000.).max(0.).round()))),
+                    None if going => task.push(("since", Value::Num(began / 1000.))),
+                    None => {}
+                }
+            }
+            if let Some(doc) = part["subagentRef"].as_str().filter(|r| !r.is_empty()) {
+                task.push(("chat", Value::from(doc)));
+                task.push((
+                    "subagent",
+                    Value::record([("ref", Value::from(doc)), ("status", status.map_or(Value::Nil, Value::from)), ("title", Value::from(title.as_str()))]),
+                ));
+            }
+            Value::record(task)
+        })
+        .collect();
+    Value::record([
+        ("id", Value::from(format!("g:{}", spawns[0]["id"].as_str().unwrap_or_default()).as_str())),
+        ("kind", Value::from("delegated")),
+        ("what", Value::from("subagents")),
+        ("live", Value::Bool(false)),
+        ("tasks", Value::List(tasks.into())),
+    ])
+}
+
 fn error_block(part: &Json) -> Value {
     Value::record([
         ("id", Value::from(part["id"].as_str().unwrap_or_default())),
@@ -6465,6 +6527,11 @@ fn blocks_of(parts: &[&Json], streaming: bool) -> Value {
     let mut group_last = 0usize;
     let flush = |out: &mut Vec<Value>, group: &mut Vec<&Json>, group_last: usize| {
         if group.is_empty() {
+            return;
+        }
+        if is_agent(group[0]) {
+            out.push(subagents_block(group, parts));
+            group.clear();
             return;
         }
         let first = group[0]["id"].as_str().unwrap_or_default();
@@ -8323,6 +8390,45 @@ mod tests {
         assert_eq!(page_of("http://localhost:3000/"), "localhost:3000");
         let bare = Pick { index: 1, element: "div.card".into(), url: String::new(), words: String::new() };
         assert!(matches!(annotation_chip(&bare).field("name"), Some(Value::Str(s)) if s.as_ref() == "Annotation 1"));
+    }
+
+    #[test]
+    fn an_agent_s_own_subagents_are_one_card_each_where_it_stands() {
+        let spawn = |id: &str, more: Json| {
+            let mut part = json!({ "id": id, "kind": "tool", "resolved": true, "isError": false, "subagentRef": format!("c--sub--{id}"),
+                "call": { "kind": "unknown", "name": format!("Agent: {id}"), "input": { "subagent_type": "Explore" } } });
+            for (key, value) in more.as_object().unwrap() {
+                part[key] = value.clone();
+            }
+            part
+        };
+        let parts = [
+            json!({ "id": "r", "kind": "tool", "resolved": true, "call": { "kind": "readFile", "path": "a.rs" } }),
+            spawn("going", json!({ "subagentStatus": "running", "subagentTail": "Editing a.rs", "subagentRun": { "startedAt": 5000 } })),
+            spawn("asks", json!({ "subagentStatus": "running", "subagentTail": "Running make", "subagentRun": { "startedAt": 5000 } })),
+            spawn("ended", json!({ "subagentStatus": "done", "subagentTail": "Reading a.rs", "subagentRun": { "startedAt": 5000, "endedAt": 53000 } })),
+            spawn("failed", json!({ "subagentStatus": "failed", "subagentRun": { "startedAt": 5000, "endedAt": 6000 } })),
+            spawn("stopped", json!({ "subagentStatus": "failed", "subagentRun": { "startedAt": 5000, "endedAt": 6000, "stopped": true } })),
+            spawn("refused", json!({ "subagentStatus": "running", "isError": true })),
+            // From an engine that notes no times.
+            spawn("older", json!({ "subagentStatus": "done" })),
+            json!({ "id": "in", "kind": "input", "requestId": "q", "resolved": false, "questions": [{ "id": "q", "header": "Approve command",
+                "question": "Claude wants to run `make`. Allow it?", "options": ["Yes", "No"], "about": { "tool": "x", "subagent": "asks" } }] }),
+        ];
+        let refs: Vec<&Json> = parts.iter().collect();
+        let blocks = super::blocks_of(&refs, true);
+        let kinds: Vec<_> = blocks.list().iter().filter_map(|b| b.field("kind").map(text)).collect();
+        assert_eq!(kinds, ["tools", "delegated"]);
+        let tasks = blocks.list()[1].field("tasks").unwrap().list().to_vec();
+        let states: Vec<_> = tasks.iter().filter_map(|t| t.field("state").map(text)).collect();
+        assert_eq!(states, ["working", "approval", "done", "failed", "stopped", "failed", "done"]);
+        assert_eq!(tasks[0].field("title").map(text).as_deref(), Some("Explore · going"));
+        assert_eq!(tasks[0].field("detail").map(text).as_deref(), Some("Editing a.rs"));
+        assert_eq!(tasks[0].field("since").and_then(Value::as_f64), Some(5.));
+        assert_eq!((tasks[2].field("took").and_then(Value::as_f64), tasks[2].field("detail").is_none()), (Some(48.), true));
+        assert!(tasks[6].field("took").is_none() && tasks[6].field("since").is_none());
+        // Its step is in its own transcript: no step of this reply answers for it.
+        assert!(super::asking_step(&refs, 8, &[]).is_none());
     }
 
     #[test]

@@ -1034,6 +1034,19 @@ pub struct UserInputQuestion {
     pub multiline: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<AskAbout>,
+}
+
+/// The step an ask is about, where the agent says.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskAbout {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    /// The call that started the subagent whose step it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent: Option<String>,
 }
 
 pub fn is_approval(questions: &[UserInputQuestion]) -> bool {
