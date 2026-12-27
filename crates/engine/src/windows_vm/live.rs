@@ -113,8 +113,12 @@ async fn follow() {
     latest().send_replace(None);
     if let Some(asked) = asked.as_mut() {
         asked.running = false;
-        let failed = !spoke || began.elapsed() < Duration::from_secs(2);
-        asked.not_before = failed.then(|| Instant::now() + Duration::from_secs(60));
+        let wait = match spoke {
+            false => 60,
+            true if began.elapsed() < Duration::from_secs(2) => 3,
+            true => 0,
+        };
+        asked.not_before = Some(Instant::now() + Duration::from_secs(wait));
     }
 }
 
@@ -166,7 +170,7 @@ pub fn jpeg(picture: image::DynamicImage, wide: u32) -> Result<Vec<u8>, EngineEr
         picture
     };
     let mut out = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82)
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 75)
         .encode_image(&picture.to_rgb8())
         .map_err(|e| EngineError::Other(e.to_string()))?;
     Ok(out)
