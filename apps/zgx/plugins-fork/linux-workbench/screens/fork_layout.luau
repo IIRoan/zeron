@@ -5,9 +5,12 @@ local route=require("@app/screens/shell/route")
 local state=require("@app/screens/panel/state")
 local levels=require("@app/screens/shell/levels")
 local target_of=require("@app/screens/files/paths").target_of
+local store=require("@app/screens/chat/store")
+local splits=require("@app/screens/shell/split")
 local M={RAIL=44,height=Prefs.persist("fork.terminal_height",280),open=ui.state("fork.terminal_open",0),full=ui.state("fork.terminal_full",false)}
 -- Which chats show the dock. Its tabs are their checkout's: chats on one share them.
 local docks=Prefs.persist("fork.terminal_docks",{} :: {[string]: boolean})
+splits.sweeps.docks=splits.clear(docks)
 -- (Before 2.0 it was one switch for every chat: on, the chat in front starts with it.)
 local was_on=Prefs.persist("fork.terminal_dock",false)
 ui.effect(function()
@@ -17,20 +20,60 @@ end)
 M.terminal=ui.computed(function(): boolean
     local chat=route.session:get();return chat~=nil and docks:get()[chat.id]==true
 end)
-function M.dock_key(): string?
-    local chat=route.session:get();if not chat then return nil end
-    local target=target_of(route.project,chat)
-    return if target and target.root then `dock:{target.device or ""}:{target.root}` else `dock:{chat.id}`
+-- What was asked of the dock while its chat's worktree was being made, opened there once it is.
+local held=ui.state("fork.terminal_held",{} :: {[string]: {any}})
+-- Whether the chat in front stands in its project's folder only until its worktree is made.
+function M.waiting(): boolean
+    local chat=route.session:get();local from=if chat then store.making:get()[chat.id] else nil
+    if not chat or not from then return false end
+    local project=route.project:get();local cwd=chat.cwd or ""
+    return cwd=="" or cwd==from or (project~=nil and cwd==project.path)
 end
+function M.dock_key(): string?
+    local chat=route.session:get();if not chat or M.waiting() then return nil end
+    -- (Without a folder of its own yet, its own dock, not the project's.)
+    if not chat.cwd or chat.cwd=="" then return `dock:{chat.id}` end
+    local target=target_of(route.project,chat)
+    return if target then `dock:{target.device or ""}:{target.root}` else `dock:{chat.id}`
+end
+local function open(extra: any?)
+    local key=M.dock_key();local chat=route.session:peek()
+    if key then state.open(key,"terminal",extra)
+    elseif chat then
+        local list=table.clone(held:peek()[chat.id] or {})
+        if extra or #list==0 then table.insert(list,extra or {});held:set_key(chat.id,list) end
+    end
+end
+M.open_shell=open
+ui.effect(function()
+    local chat,key=route.session:get(),M.dock_key()
+    if not chat or not key then return end
+    local own=`dock:{chat.id}`
+    ui.after(0,function()
+        if key~=own then for _,t in table.clone(state.of(own).tabs) do state.transfer(own,t.id,key) end end
+        local list=held:peek()[chat.id]
+        if list then
+            held:set_key(chat.id,nil)
+            for _,extra in list do state.open(key,"terminal",if next(extra) then extra else nil) end
+        end
+    end)
+end)
 function M.set_dock(on: boolean)
     local chat=route.session:peek()
-    if chat then docks:set_key(chat.id,if on then true else nil) end
+    if not chat then return end
+    docks:set_key(chat.id,if on then true else nil)
+    -- (Hidden while it waits: no shell after all. An action asked for still runs.)
+    local list=held:peek()[chat.id]
+    if list and not on then
+        local runs={};for _,extra in list do if next(extra) then table.insert(runs,extra) end end
+        held:set_key(chat.id,if #runs>0 then runs else nil)
+    end
 end
 -- Opening the dock is an explicit request for a shell. Merely visiting
 -- another chat whose dock is open must not start one there.
 function M.show_dock()
-    local key=M.dock_key();if not key then return end
-    if #state.of(key).tabs==0 then state.open(key,"terminal") end
+    if not route.session:peek() then return end
+    local key=M.dock_key();if not key or #state.of(key).tabs==0 then open() end
     M.set_dock(true);levels.take("dock")
 end
 function M.toggle_terminal()
@@ -38,8 +81,8 @@ function M.toggle_terminal()
 end
 -- A project's action, as a tab of its own.
 function M.run(title: string,run: any)
-    local key=M.dock_key();if not key then return end
-    state.open(key,"terminal",{title=title,run=run});M.set_dock(true);levels.take("dock")
+    if not route.session:peek() then return end
+    open({title=title,run=run});M.set_dock(true);levels.take("dock")
 end
 -- A terminal from the panel, and back to it: the same one.
 function M.take_in(from: string,id: string)

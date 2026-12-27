@@ -43,8 +43,6 @@ local enabled = ui.state("browser_agents_enabled", {} :: { [string]: boolean })
 local shown = ui.state("browser_agents_shown", {} :: { [string]: number })
 -- Requests handed to the page already (kept over a reload: none runs twice).
 local taken = ui.state("browser_agents_taken", {} :: { [string]: boolean })
--- The last tab an agent opened (its id `agent<n>`, as the panel's are `tab<n>`).
-local opened = ui.state("browser_agents_opened", 0)
 local requests = ui.shared("browser_agents.requests", {})
 
 function M.enabled(id: string): boolean
@@ -204,13 +202,9 @@ local function run(r: any)
 			return
 		end
 		-- Beside the chat's others, not in front: the person's tab stays theirs.
-		local s = state.sessions:peek()[key]
-		local n = opened:peek() + 1
-		opened:set(n)
-		local id = `agent{n}`
-		local tabs = table.clone(s.tabs)
-		table.insert(tabs, { id = id, kind = "browser", url = c.url })
-		state.sessions:set_key(key, { tabs = tabs, active = s.active, visited = s.visited })
+		-- (Its id is never one a tab kept from an earlier run has: agents may use this tab alone.)
+		local id = state.new_id()
+		state.add_behind(key, { id = id, kind = "browser", url = c.url })
 		enabled:set_key(id, true)
 		acting(id, "navigate")
 		reply(r.id, { tab = id, loading = true })

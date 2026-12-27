@@ -289,11 +289,6 @@
         "light": "Light",
         "dark": "Dark"
       },
-      "window": "Window",
-      "frosted": "Frosted",
-      "opaque": "Opaque",
-      "frosted_hint": "The desktop shows through, softly.",
-      "opaque_hint": "Solid surfaces throughout.",
       "accent": "Accent"
     },
     "look": {
@@ -3672,7 +3667,8 @@
       "offline": "Zeron can't reach this session's device right now.",
       "update": "Update Zeron to use terminals here.",
       "failed": "The terminal didn't open",
-      "label": "Terminal"
+      "label": "Terminal",
+      "retry": "Try again"
     },
     "browser": {
       "command": {
@@ -3854,7 +3850,9 @@
       "maximise": "Maximise terminals",
       "restore": "Restore terminals",
       "empty": "No terminal open",
-      "resize": "Resize the dock"
+      "resize": "Resize the dock",
+      "waiting": "Setting up the worktree",
+      "waiting_hint": "A terminal opens in it as soon as it's ready."
     }
   },
   "files": {

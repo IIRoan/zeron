@@ -11,7 +11,7 @@ local M = {}
 
 -- A command past this long is a server: a still dot, not the pulse.
 local LONG_MS = 60000
-local EVERY_MS = 2500
+local EVERY_MS, SETTLE_MS = 2500, 300
 
 type Status = { busy: boolean, since: number?, long: boolean?, ended: string?, command: string? }
 local statuses = ui.state("terminal_tab_status", {} :: { [string]: Status })
@@ -135,13 +135,23 @@ M.Watch = ui.component(function(props: { tabs: () -> { any }, front: () -> strin
 			end
 		end
 	end
+	-- (A title that changed says something started or ended there: that one is asked about, once it holds still.)
+	local titles: { [string]: string } = {}
+	local changes: { [string]: number } = {}
 	ui.effect(function()
 		for _, t in props.tabs() do
-			if t.kind == "terminal" then
-				osc_title(t.id)
+			local title = if t.kind == "terminal" and t.terminal then osc_title(t.id) or "" else nil
+			if title and titles[t.id] ~= title then
+				titles[t.id] = title
+				local n = (changes[t.id] or 0) + 1
+				changes[t.id] = n
+				ui.after(SETTLE_MS, function()
+					if changes[t.id] == n then
+						M.check(t)
+					end
+				end)
 			end
 		end
-		ui.after(0, each)
 	end)
 	ui.every(EVERY_MS, each)
 	ui.effect(function()

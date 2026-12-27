@@ -1,7 +1,6 @@
 local state = require("./state")
 local auth = require("@account/auth")
 local api = require("@account/api")
-local material = require("@ds/material")
 local palettes = require("@ds/palettes")
 
 local M = {}
@@ -236,8 +235,6 @@ function M.appearance(mode: state.Appearance)
 	state.appearance:set(mode)
 	M.apply_scheme(mode)
 end
-
-M.frosted = material.frosted
 
 function M.finish()
 	if state.path:peek() == "signed_in" and #state.NEWS > 0 then

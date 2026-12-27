@@ -1215,6 +1215,20 @@ ui.command {
 	end,
 }
 ui.command {
+	id = "archive_a1",
+	title = "Archive a chat",
+	run = function()
+		stub.archive("a1")
+	end,
+}
+ui.command {
+	id = "unarchive_a1",
+	title = "Bring the archived chat back",
+	run = function()
+		stub.unarchive("a1")
+	end,
+}
+ui.command {
 	id = "partner_chats",
 	title = "Five more chats",
 	run = function()

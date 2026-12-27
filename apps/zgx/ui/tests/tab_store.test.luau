@@ -78,3 +78,29 @@ test("a closed terminal's tab opens again with a new one", function()
 	expect(again.title).to_be("dev")
 	expect(again.run.action).to_be("dev")
 end)
+
+test("a tab's id is its own in the whole window, one an agent opened before too", function()
+	local back, free = store.restored({
+		["chat:a"] = { tabs = { { id = "agent1", kind = "browser", url = "https://a.test" }, { id = "tab3", kind = "files" } }, active = "agent1", visited = { "tab3", "agent1" } },
+		["chat:b"] = { tabs = { { id = "agent1", kind = "browser", url = "https://b.test" }, { id = "tab3", kind = "files" } }, active = "tab3", visited = {} },
+	} :: any)
+	local seen = {}
+	for _, key in { "chat:a", "chat:b" } do
+		for _, t in back[key].tabs do
+			expect(seen[t.id]).to_be_nil()
+			expect(string.match(t.id, "^tab%d+$")).never.to_be_nil()
+			expect((tonumber(string.sub(t.id, 4)) or free) < free).to_be(true)
+			seen[t.id] = true
+		end
+	end
+	expect(back["chat:a"].active).to_be(back["chat:a"].tabs[1].id)
+	expect(back["chat:a"].visited[2]).to_be(back["chat:a"].tabs[1].id)
+	expect(back["chat:b"].active).to_be(back["chat:b"].tabs[2].id)
+end)
+
+test("a Files tab keeps the file it shows beside the one it was opened on", function()
+	local saved = store.saved({ ["chat:a"] = { tabs = { { id = "tab1", kind = "files", path = "a.md", file = "b.md" } }, active = "tab1", visited = {}, at = 1 } } :: any)
+	local tab = (store.restored(saved))["chat:a"].tabs[1]
+	expect(tab.path).to_be("a.md")
+	expect(tab.file).to_be("b.md")
+end)
