@@ -294,7 +294,9 @@ struct DocHostInner {
     handles: Mutex<HashMap<String, Arc<ChatDocHandle>>>,
     document_loads: AtomicU64,
     focus_clock: AtomicU64,
-    opening: Mutex<()>,
+    /// Held while a chat is read from disk or saved on its way out of memory.
+    /// Split by chat, so a large one doesn't hold up the others.
+    opening: [Mutex<()>; 32],
     seeding: Mutex<HashSet<String>>,
     seed_waiting: Mutex<HashSet<String>>,
     drain_waiting: Mutex<HashSet<String>>,
@@ -1709,7 +1711,7 @@ impl DocHost {
                 handles: Mutex::new(HashMap::new()),
                 document_loads: AtomicU64::new(0),
                 focus_clock: AtomicU64::new(0),
-                opening: Mutex::new(()),
+                opening: Default::default(),
                 seeding: Mutex::new(HashSet::new()),
                 seed_waiting: Mutex::new(HashSet::new()),
                 drain_waiting: Mutex::new(HashSet::new()),
@@ -2278,7 +2280,7 @@ impl DocHost {
                 }
             }
         }
-        let opening = lock(&self.inner.opening);
+        let opening = self.opening(chat_id);
         if let Some(handle) = lock(&self.inner.handles).get(chat_id) {
             handle.touch();
             return Ok(handle.clone());
@@ -4128,8 +4130,14 @@ impl DocHost {
         });
     }
 
+    fn opening(&self, chat_id: &str) -> MutexGuard<'_, ()> {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut hasher = std::hash::DefaultHasher::new();
+        chat_id.hash(&mut hasher);
+        lock(&self.inner.opening[hasher.finish() as usize % self.inner.opening.len()])
+    }
+
     fn evict_over_budget(&self) -> bool {
-        let _opening = lock(&self.inner.opening);
         let mut by_age: Vec<(i64, String)> = {
             let handles = lock(&self.inner.handles);
             handles
@@ -4152,6 +4160,7 @@ impl DocHost {
             if count <= WARM_DOC_CAP && estimate <= zeron_doc::DOC_LRU_BYTE_BUDGET {
                 return false;
             }
+            let _opening = self.opening(&chat_id);
             let evicted = {
                 let mut handles = lock(&self.inner.handles);
                 match handles.get(&chat_id) {
