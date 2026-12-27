@@ -2142,11 +2142,13 @@ fn a_side_gaining_focus_keeps_its_composer_and_where_it_works() {
         app.host.shared(&format!("chat.{pane}session"), zgx_script::Value::Nil).set(super::json_value(&json!({ "id": id, "state": "ready", "harness": "claude-code", "project": "atlas", "device": "mac" })));
     };
     shows(&app, "", "a1");
-    shows(&app, "lane.split-a3.", "a3");
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
     app.frames(30);
     let tree = json!([{ "kind": "row", "children": [{ "kind": "leaf", "id": "a1" }, { "kind": "leaf", "id": "a3" }] }]);
     app.host.set_state("screens/shell/split.luau::inset_split_trees", super::json_value(&tree)).unwrap();
+    app.frames(30);
+    // (As the engine answers: once the side is open.)
+    shows(&app, "lane.split-a3.", "a3");
     app.frames(60);
     let at = |app: &mut TestApp, composer: &str| {
         let place = app.target(&format!("{composer} >> #composer-place-project[1]")).map(|_| app.bounds(&format!("{composer} >> #composer-place-project[1]")));
@@ -2154,6 +2156,7 @@ fn a_side_gaining_focus_keeps_its_composer_and_where_it_works() {
     };
     let (window, side) = ("#chat-composer-dock", |id: &str| format!("#lane-composer-split-{id}"));
     let (a1_on, a3_off) = (at(&mut app, window), at(&mut app, &side("a3")));
+    assert!(a3_off.1.is_some(), "a3, not focused, doesn't say where it works: {}", app.tree());
     app.click("#split-head-a3");
     shows(&app, "", "a3");
     shows(&app, "lane.split-a1.", "a1");
