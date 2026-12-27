@@ -1931,6 +1931,10 @@ local function Transcript(props: Props): Node
 	local resized_at = -math.huge
 	local function find_reading()
 		reading = nil
+		-- (Not before the place it was left at is back: a resize would hold it to a line it only passed.)
+		if waiting or returning then
+			return
+		end
 		local el = list:peek()
 		if not el or not el.y or not el.height or el.height <= 0 then
 			return
