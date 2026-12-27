@@ -495,12 +495,12 @@ return function(zeron: any, Model: any)
 				m.control("exec", text)
 			end
 		end
-		-- What the person just ran opens as it ends: its answer is what they wait for.
-		local waiting: { command: string, at: number }? = nil
+		-- What the person just ran opens as it ends: its answer is what they wait for. So does what they fetched: it says where it is.
+		local waiting: { kind: string, at: number }? = nil
 		ui.effect(function()
 			local doing = m.busy:get()
-			if doing == "exec" then
-				waiting = waiting or { command = "", at = os.time() }
+			if doing == "exec" or doing == "get" then
+				waiting = waiting or { kind = doing, at = os.time() }
 			end
 			local w = waiting
 			if not w then
@@ -510,7 +510,7 @@ return function(zeron: any, Model: any)
 				if e.at and e.at < w.at - 1 and not e.now then
 					break
 				end
-				if e.who == "you" and e.kind == "exec" and (e.exit ~= nil or e.failed) and doing == "" then
+				if e.who == "you" and e.kind == w.kind and not e.running and doing == "" then
 					waiting = nil
 					if (e.output or "") ~= "" then
 						local all = table.clone(opened:peek())
@@ -523,7 +523,7 @@ return function(zeron: any, Model: any)
 			end
 		end)
 
-		local picked, going_back = ui.use_state(""), ui.use_state(false)
+		local picked, going_back, deleting = ui.use_state(""), ui.use_state(false), ui.use_state(false)
 		local function snapshots(): Node
 			local name = ui.use_state("")
 			local function save()
@@ -564,7 +564,8 @@ return function(zeron: any, Model: any)
 							tone = "quiet",
 							disabled = busy,
 							on_click = function()
-								m.snapshot("delete", s.name)
+								picked:set(s.name)
+								deleting:set(true)
 							end,
 						},
 					}
@@ -581,6 +582,11 @@ return function(zeron: any, Model: any)
 					on_commit = save,
 					trailing = Button { "Save", tone = "secondary", size = "sm", disabled = busy, on_click = save },
 				},
+				ui.show(function(): boolean
+					return m.busy:get() == "snapshot"
+				end, function(): Node
+					return Project.loading(Model.BUSY.snapshot)
+				end),
 			}
 		end
 
@@ -732,6 +738,20 @@ return function(zeron: any, Model: any)
 						on_click = function()
 							asks.snapshots:set(false)
 							m.snapshot("restore", picked:peek())
+						end,
+					},
+				},
+				Dialog {
+					open = deleting,
+					title = function(): string
+						return `Delete {picked:get()}?`
+					end,
+					body = "Windows stays as it is, but can't go back to that snapshot any more.",
+					tone = "danger",
+					confirm = {
+						label = "Delete",
+						on_click = function()
+							m.snapshot("delete", picked:peek())
 						end,
 					},
 				},

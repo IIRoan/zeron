@@ -19,6 +19,13 @@ local TIME_W, TIME_GAP, MARK = 60, 8, 16
 
 local M = {}
 
+-- What didn't happen, after "couldn't": the words, with the name of what it was about where it's worth saying.
+local FAILED: { [string]: string } = {
+	start = "start Windows", stop = "shut Windows down", force_stop = "force Windows off", restart = "restart Windows", view = "open the desktop",
+	send = "send % to Windows", get = "get % from Windows", picture = "take a picture", input = "use the mouse or keyboard", clipboard = "change clipboard sharing",
+	snapshot = "save the snapshot %", snapshot_restore = "go back to %", snapshot_delete = "delete the snapshot %", media = "attach %",
+}
+
 -- What a step says: words, then what was run or named (as typed), then more words. `you` starts a sentence of the person's own.
 function M.words(e: any): (string, string?, string?)
 	local you = e.who == "you"
@@ -40,6 +47,9 @@ function M.words(e: any): (string, string?, string?)
 		elseif kind == "restart" then
 			return "Windows restarted"
 		end
+	elseif e.failed and FAILED[kind] then
+		local before, after = string.match(FAILED[kind], "^(.-)%%(.*)$")
+		return `{who} couldn't {if before then before .. (e.command or "it") .. after else FAILED[kind]}`
 	elseif kind == "using" then
 		return `{who} is using Windows`
 	elseif kind == "did" then
@@ -234,6 +244,10 @@ function M.view(zeron: any, m: any, open: any, busy: () -> boolean, clock: any, 
 
 	function line(e: any, inside: boolean): Node
 		local said, code, more = M.words(e)
+		-- (Going back to a snapshot can take minutes: it isn't done yet.)
+		if e.running then
+			more = "running…"
+		end
 		local folds = opens(e)
 		local function is_open(): boolean
 			return open:get()[e.id] == true

@@ -149,6 +149,7 @@ return function(zeron: any)
 		local read_at, snaps_at = 0, 0
 		local services_said = ""
 		local cut_since: number? = nil
+		local ending: number? = nil
 
 		for _, d in zeron.devices():peek() or {} do
 			if d.id == context.scope.device and d.here == false then
@@ -562,7 +563,9 @@ return function(zeron: any)
 			seen = now
 			local v = (m.reply:peek() or {}).vm or {}
 			cut_since = if (v.tunnelError or "") == "" then nil else cut_since or now
-			if v.state == "running" or v.state == "starting" then
+			-- (Off, it shows the last picture: the desktop, not Windows' own "Shutting down". One that takes long shows why.)
+			ending = if m.state() == "stopping" then ending or now else nil
+			if (v.state == "running" or v.state == "starting") and not (ending and now - ending < 20) then
 				capture()
 			end
 			if not reading and now - read_at >= 5 then
