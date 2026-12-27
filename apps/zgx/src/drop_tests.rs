@@ -225,7 +225,7 @@ fn the_sidebars_headers_keep_their_height_through_a_toggle() {
             if side < 16. {
                 continue;
             }
-            for head in ["Pinned", "Projects"] {
+            for head in ["Pinned", "Atlas"] {
                 let target = zgx_script::driver::parse(&format!("#shell-sidebar >> \"{head}\"")).unwrap();
                 app.ui.prepare_frame();
                 let found = zgx_script::driver::find_all(&app.ui, &app.handle, &target).unwrap_or_default();
@@ -313,10 +313,9 @@ fn the_sidebars_view_options_never_pass_under_the_title_bars_controls() {
     let mut app = mount();
     app.frames(30);
     let fwd = app.bounds("#titlebar >> role:button \"Forward\"");
-    let controls_end = fwd.x + fwd.width;
+    let controls_foot = fwd.y + fwd.height;
     let target = zgx_script::driver::parse("role:button \"Sidebar view options\"").unwrap();
     let mut faults = Vec::new();
-    let mut open_x: Option<f32> = None;
     for what in ["closing", "opening", "closing again", "opening again"] {
         assert!(app.host.run_command("shell.toggle_sidebar"));
         for f in 1..=20 {
@@ -325,19 +324,12 @@ fn the_sidebars_view_options_never_pass_under_the_title_bars_controls() {
             let found = zgx_script::driver::find_all(&app.ui, &app.handle, &target).unwrap_or_default();
             let Some(&id) = found.first() else { continue };
             let scene = app.ui.scene.borrow();
-            if !scene.layout_visible(id) {
-                continue;
-            }
-            let x = scene.transformed_bounds(id).x;
-            let x0 = *open_x.get_or_insert(x);
-            if (x - x0).abs() > 5.5 {
-                faults.push(format!("{what}, frame {f}: the ⋯ moved, {x0} → {x}"));
-            }
+            // (At the list's head, beside New chat: under the bar's line.)
             if let Some(shows) = scene.visible_bounds(id)
                 && shows.width > 0.
-                && shows.x < controls_end
+                && shows.y < controls_foot
             {
-                faults.push(format!("{what}, frame {f}: the ⋯ shows at {:.0}..{:.0}, under the controls (to {controls_end})", shows.x, shows.x + shows.width));
+                faults.push(format!("{what}, frame {f}: the view options at {:.0}, over the controls' foot ({controls_foot})", shows.y));
             }
         }
         app.frames(30);
@@ -357,7 +349,7 @@ fn the_panels_strip_never_passes_under_the_title_bars_toggle() {
     let bar = app.bounds("#titlebar >> role:button \"Panel\"");
     let (toggle, foot) = (bar.x, bar.y + bar.height);
     let beside = ["#session-tabs >> role:tab", "#panel-expand"];
-    let under = ["#panel-strip >> role:tab", "#panel-strip >> role:button \"New Tab\""];
+    let under = ["#panel-strip >> role:tab", "#panel-strip >> role:button \"New tab\""];
     let mut faults = Vec::new();
     let mut watch = |app: &mut TestApp, what: &str| {
         for f in 1..=20 {

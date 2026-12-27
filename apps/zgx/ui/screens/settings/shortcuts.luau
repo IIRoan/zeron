@@ -31,7 +31,9 @@ local function group_of(group: string): string
 end
 local function title_message(k: Key): string | Message
 	local n = string.match(k.id, "^shell%.session_(%d+)$")
-	if n then
+	if n == "9" then
+		return ui.t("shell.keys.title.last_tab")
+	elseif n then
 		return ui.t("shell.keys.title.session_n", { i = n })
 	end
 	local key = `shell.keys.title.{(string.gsub(k.id, "%.", "_"))}`
@@ -40,6 +42,7 @@ end
 local GROUP_KEYS: { [string]: string } = {
 	Sessions = "shell.keys.group.sessions",
 	Panels = "shell.keys.group.panels",
+	Tabs = "shell.keys.group.tabs",
 	Go = "shell.keys.group.go",
 	App = "shell.keys.group.app",
 }
@@ -48,7 +51,7 @@ local function group_message(group: string?): (string | Message)?
 	return if key then ui.t(key) else group
 end
 
-local ORDER = { "Sessions", "Panels", "Go", "App" }
+local ORDER = { "Sessions", "Panels", "Tabs", "Go", "App" }
 
 local function grouped(): { { name: string, keys: { Key } } }
 	local by: { [string]: { Key } } = {}
@@ -246,9 +249,20 @@ function M.view(): Node
 			if recording:get() then
 				return ui.t("settings.shortcuts.recording"):get()
 			end
-			return notice:get() or ui.t("settings.shortcuts.description"):get()
+			return ui.t("settings.shortcuts.description"):get()
 		end :: any,
 		trail = restore(),
+		ui.show(function(): boolean
+			return notice:get() ~= nil
+		end, ds.Banner {
+			tone = "danger",
+			title = function(): string
+				return notice:get() or ""
+			end,
+			on_dismiss = function()
+				notice:set(nil)
+			end,
+		}),
 		table.unpack(sections),
 	}
 end

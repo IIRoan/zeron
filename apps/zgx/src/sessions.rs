@@ -586,7 +586,9 @@ fn delete_action(host: &ScriptHost, a: Rc<Sessions>) {
     let s = a.clone();
     host.async_action("sessions.delete", move |id| {
         let a = a.clone();
-        let params = json!({ "op": "deleteChat", "chatId": text(&id) });
+        // (An id, or `{ id, worktree }`: what becomes of its worktree.)
+        let part = |key: &str| id.field(key).map(text).filter(|v| !v.is_empty());
+        let params = json!({ "op": "deleteChat", "chatId": part("id").unwrap_or_else(|| text(&id)), "worktree": part("worktree") });
         { let allowed = crate::plugins::preview::refuse("sessions.delete"); async move {
             allowed?;
             a.mutate(params).await.map_err(String::from)
@@ -1317,7 +1319,10 @@ impl Sessions {
         let field = |key: &str| args.field(key).map(text).filter(|s| !s.is_empty());
         let source = field("source").ok_or("Start a conversation before creating a side chat.")?;
         let id = field("id").filter(|id| plain_id(id)).unwrap_or_else(new_id);
-        let params = fork_params(&self.chats.borrow(), &id, &source, field("parent").as_deref());
+        let mut params = fork_params(&self.chats.borrow(), &id, &source, field("parent").as_deref());
+        if let Some(through) = field("through") {
+            params["throughMessageId"] = Json::from(through);
+        }
         engine::get().call("ForkSideChat", params).await?;
         Ok(Value::from(id.as_str()))
     }

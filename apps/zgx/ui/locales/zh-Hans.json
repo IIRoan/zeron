@@ -127,30 +127,8 @@
     "working": {
       "label": "运行中",
       "sending": "正在发送…",
-      "word": "{word}…",
-      "words": {
-        "zeroning": "归零",
-        "thinking": "思考",
-        "pondering": "琢磨",
-        "scheming": "筹划",
-        "brewing": "酝酿",
-        "weaving": "编织",
-        "tinkering": "捣鼓",
-        "musing": "沉思",
-        "composing": "构思",
-        "sifting": "筛拣",
-        "untangling": "解结",
-        "distilling": "提炼",
-        "sketching": "勾勒",
-        "plotting": "谋划",
-        "riffing": "即兴发挥",
-        "combobulating": "奇思妙想",
-        "percolating": "灵感冒泡",
-        "marinating": "慢慢入味",
-        "noodling": "胡思妙想",
-        "puzzling": "破解谜题",
-        "conjuring": "施展魔法"
-      }
+      "waiting": "等待你回应",
+      "stop": "停止"
     },
     "badge": {
       "remove": "移除 {name}",
@@ -290,7 +268,8 @@
         "before": "输入",
         "after": "以确认。",
         "name": "输入 {word} 以确认"
-      }
+      },
+      "close": "关闭对话框"
     },
     "settings": {
       "nav": {
@@ -310,11 +289,6 @@
         "light": "浅色",
         "dark": "深色"
       },
-      "window": "窗口",
-      "frosted": "毛玻璃",
-      "opaque": "不透明",
-      "frosted_hint": "柔和地透出桌面。",
-      "opaque_hint": "所有表面均不透明。",
       "accent": "强调色"
     },
     "look": {
@@ -504,7 +478,9 @@
       "activity": "动态",
       "done": "已完成",
       "working": "进行中",
-      "asleep": "已休眠"
+      "asleep": "已休眠",
+      "needs_you": "需要你处理",
+      "archive_working": "请先停止：其代理仍在运行"
     },
     "git": {
       "pull_request": "拉取请求",
@@ -670,7 +646,12 @@
         "capacity": "容量 {n} tokens",
         "waiting": "正在等待上下文用量",
         "unreported": "此智能体尚未报告上下文用量"
-      }
+      },
+      "deny_and_send": "拒绝并发送",
+      "queue_hint": "加入队列，本轮结束后发送",
+      "after_answer": "回答后可继续附加和听写",
+      "editing_queued": "正在编辑队列中的第 {n} 条消息",
+      "save_queued": "保存"
     },
     "markdown": {
       "fit_content": "适合内容",
@@ -725,14 +706,15 @@
         "web": "{n, plural, =1 {搜索了网页} other {搜索了 # 次网页}}",
         "todo": "{n, plural, =1 {更新了计划} other {更新了 # 次计划}}",
         "agent": "{n, plural, other {运行了 # 个子智能体}}",
-        "workflow": "{n, plural, other {运行了 # 个工作流}}"
+        "workflow": "{n, plural, other {运行了 # 个工作流}}",
+        "used": "{n, plural, other {使用了 # 个工具}}"
       },
       "failed": "{n} 个失败",
       "show_fewer_lines": "显示更少行",
       "show_all_lines": "显示全部 {n} 行",
       "open_subagent": "打开子智能体 {title}",
       "subagent": "子智能体",
-      "worked_for": "运行了 {secs} 秒 · {summary}",
+      "worked_for": "工作了 {time}",
       "review": {
         "reviewing": "审查中…",
         "approved": "已自动批准",
@@ -743,13 +725,44 @@
         "denied_hint": "智能体的审查拦截了此操作，它没有执行。",
         "timed-out_hint": "智能体的审查未能及时做出判断，此操作没有执行。",
         "risk": "风险：{risk}"
-      }
+      },
+      "working": "工作中",
+      "worked": "已完成",
+      "thinking": "思考中",
+      "thought": "思考过程",
+      "thought_for": "思考了 {time}",
+      "not_run": "未运行",
+      "exit": "退出码 {code}",
+      "in_place": "在 {place} 中",
+      "read_files": "{n, plural, other {读取了 # 个文件}}",
+      "going": {
+        "exec": "正在运行",
+        "used": "正在使用",
+        "read": "正在读取",
+        "edit": "正在编辑",
+        "write": "正在写入",
+        "search": "正在搜索",
+        "glob": "正在列出",
+        "web": "正在获取",
+        "web_search": "正在搜索网页",
+        "todo": "正在更新计划",
+        "agent": "正在运行子智能体"
+      },
+      "asked": {
+        "allowed": "已允许",
+        "approved": "已批准",
+        "denied": "已拒绝",
+        "answered": "已回答",
+        "skipped": "已跳过"
+      },
+      "proposed_plan": "提出了计划",
+      "asked_you": "向你提问"
     },
     "transcript": {
       "copy_message": "拷贝消息",
       "switched": "已从 {from} 切换到 {to}",
       "message_from": "消息来自",
-      "not_delivered": "未送达——重新发送",
+      "not_delivered": "未送达",
       "reply": "回复",
       "you": "你",
       "agent": "智能体",
@@ -781,7 +794,10 @@
         "asks": "有问题",
         "failed": "失败",
         "untitled": "子代理"
-      }
+      },
+      "send_again": "重新发送",
+      "forked_here": "在此处分叉",
+      "forked_from": "在此处从“{title}”分叉"
     },
     "user_message": {
       "open_named": "打开 {name}",
@@ -834,7 +850,20 @@
       "approval": "批准",
       "close": "关闭而不回答",
       "close_esc": "关闭而不回答 · Esc",
-      "multi": "选择一个或多个选项。"
+      "multi": "选择一个或多个选项。",
+      "plan_ready": "计划已就绪",
+      "needs_you": "需要你",
+      "approve": "批准",
+      "approve_plan": "批准计划",
+      "keep_planning": "继续规划",
+      "always_allow": "始终允许 {scope}",
+      "page": "第 {page} 页，共 {pages} 页",
+      "picked": "已选 {n} 项",
+      "instead": "或者输入你想让它做什么。发送会拒绝此操作并转达你的话。",
+      "instead_plan": "或者输入要修改的内容。发送会继续规划并转达你的话。",
+      "own_words": "或者在输入框中写下你自己的回答。",
+      "own_words_multi": "选择一项或多项，或在输入框中写下你自己的回答。",
+      "plan_cut": "计划超出 Zeron 保留的长度，此处未显示结尾。批准前请先查看其余部分。"
     },
     "composer_cargo": {
       "remove": "移除 {name}",
@@ -875,9 +904,9 @@
       "stop_named": "停止 {name}",
       "stop": "停止",
       "all_done": "全部完成",
-      "dismiss_todos": "关闭待办事项列表",
+      "dismiss_todos": "关闭计划",
       "dismiss": "关闭",
-      "todo": "待办事项",
+      "todo": "计划",
       "nothing_running": "没有运行中的项目",
       "more_running": "另外 {n} 项",
       "stop_all": "全部停止",
@@ -1030,12 +1059,13 @@
       "rename": "重命名",
       "rename_title": "重命名 API 密钥",
       "rename_hint": "留空则使用默认名称。",
-      "key_name_optional": "名称（可选）"
+      "key_name_optional": "名称（可选）",
+      "credit": "额度"
     },
     "command_palette": {
       "scope": {
         "all": "全部",
-        "sessions": "会话",
+        "sessions": "对话",
         "commands": "命令",
         "files": "文件",
         "settings": "设置"
@@ -1047,17 +1077,16 @@
       "back_from": "从{title}返回",
       "back_tip": "返回  ⌫",
       "search": "搜索",
-      "placeholder": "搜索会话、命令和设置…",
+      "placeholder": "搜索对话、文件和命令…",
       "next_scope": "下一个范围",
       "show_all_n": "显示全部 {n} 个{what}",
       "archived": "已归档",
       "empty": {
         "nothing_yet": "这里还没有内容",
-        "nothing_in_scope": "此范围内没有内容",
-        "elsewhere": "其他位置有 {n} 项。按 Delete 搜索全部内容。",
-        "no_matches": "无匹配项",
-        "nothing_in_page": "{title}中没有与“{q}”匹配的内容。按 Delete 返回。",
-        "nothing_matches": "没有与“{q}”匹配的内容。试试标题、项目、分支或设备。"
+        "elsewhere": "其他范围内有 {n} 项。按 Delete 搜索全部内容。",
+        "nothing_in_page": "{title}中没有与“{q}”匹配的内容",
+        "nothing_matches": "没有与“{q}”匹配的内容",
+        "try": "试试标题、项目、分支或设备。"
       },
       "verb": {
         "open": "打开",
@@ -1069,7 +1098,7 @@
       "clear": "清除",
       "back": "返回",
       "close": "关闭",
-      "navigate": "导航",
+      "navigate": "移动",
       "label": "命令面板"
     },
     "visual": {
@@ -1160,6 +1189,53 @@
       "done": "已完成",
       "failed": "失败",
       "stopped": "已停止"
+    },
+    "turn": {
+      "files": "{n, plural, other {# 个文件}}",
+      "changed": "{n, plural, other {更改了 # 个文件}}，新增 {added} 行，删除 {removed} 行",
+      "review": "查看更改",
+      "stopped": "已中断",
+      "again": "重试",
+      "fork": "从这里分叉",
+      "limit": "已达到用量上限",
+      "resets": "{at} 重置",
+      "failed": "智能体因错误而停止",
+      "other_account": "使用其他账户",
+      "actions": "消息操作"
+    },
+    "tab_strip": {
+      "actions": "标签页操作",
+      "close": "关闭标签页",
+      "more": "另外 {n} 个",
+      "more_label": "所有标签页",
+      "filter": "筛选标签页",
+      "none": "没有匹配的标签页",
+      "hidden": "未显示",
+      "shown": "已显示",
+      "closed": "最近关闭",
+      "dot": {
+        "unsaved": "未保存的更改",
+        "failed": "失败",
+        "running": "运行中",
+        "waiting": "需要你处理"
+      }
+    },
+    "where": {
+      "another_name": "换一个名称",
+      "edit": "编辑",
+      "edit_setup": "编辑准备步骤",
+      "existing": "现有工作树",
+      "folder": "文件夹",
+      "from": "起点",
+      "from_branch": "基于 {branch}",
+      "main": "主检出",
+      "name": "名称",
+      "needs_git": "工作树需要 Git。对话将在项目文件夹中进行。",
+      "new": "新建工作树",
+      "new_hint": "隔离副本",
+      "renamed": "随对话标题命名，除非你自行输入。",
+      "search": "搜索工作树…",
+      "setup": "准备"
     }
   },
   "settings": {
@@ -1991,8 +2067,8 @@
       "back": "返回对话",
       "heading": "设置",
       "group": {
-        "personal": "个人",
-        "devices": "设备",
+        "personal": "你",
+        "devices": "智能体与设备",
         "organization": "组织",
         "workspace": "工作区",
         "cloud": "Cloud",
@@ -2837,7 +2913,9 @@
       "hide_details": "隐藏会话详情",
       "show_details": "显示会话详情",
       "panel": "面板",
-      "panel_tooltip": "面板  {key}"
+      "panel_tooltip": "面板  {key}",
+      "search": "搜索或运行命令",
+      "list": "对话列表"
     },
     "page": {
       "plugin": "插件",
@@ -2859,28 +2937,42 @@
         "panel_new_browser_tab": "新建浏览器标签页",
         "panel_focus_address": "打开位置",
         "panel_reload_page": "重新载入页面",
-        "shell_next_session": "下一个会话",
-        "shell_previous_session": "上一个会话",
-        "session_n": "会话 {i}",
+        "shell_next_session": "下一个标签页",
+        "shell_previous_session": "上一个标签页",
+        "session_n": "标签页 {i}",
         "shell_palette": "搜索",
         "shell_check_updates": "检查更新…",
         "shell_settings": "设置",
         "shell_find": "查找",
-        "shell_close": "关闭",
+        "shell_close": "关闭标签页",
         "shell_reload": "重新启动 Zeron",
         "shell_reload_interface": "重新加载界面",
         "shell_dictate": "按住听写",
-        "shell_focus_composer": "聚焦输入框"
+        "shell_focus_composer": "聚焦输入框",
+        "shell_find_in_files": "在文件中查找",
+        "shell_source_control": "源代码管理",
+        "shell_services": "项目服务",
+        "last_tab": "最后一个标签页",
+        "shell_new_tab": "新建标签页",
+        "shell_reopen_tab": "重新打开已关闭的标签页",
+        "shell_split_right": "向右拆分",
+        "shell_next_side": "下一个拆分窗格",
+        "shell_previous_side": "上一个拆分窗格",
+        "shell_next_level": "切换焦点：页面、面板或终端栏",
+        "shell_previous_level": "反向切换焦点：页面、面板或终端栏",
+        "shell_next_chat": "列表中的下一个对话",
+        "shell_previous_chat": "列表中的上一个对话"
       },
       "group": {
         "sessions": "会话",
         "panels": "面板",
         "go": "前往",
-        "app": "应用"
+        "app": "应用",
+        "tabs": "标签页"
       }
     },
     "palette": {
-      "sessions": "会话",
+      "sessions": "对话",
       "open": "打开",
       "unarchive": "取消归档",
       "new_chat_in": "在以下位置新建对话…",
@@ -2912,13 +3004,14 @@
       "settings_page": "设置：{title}",
       "go_to": "前往",
       "frosted_glass": "磨砂玻璃",
-      "search": "搜索会话、命令和文件…",
+      "search": "搜索对话、文件和命令…",
       "app": "应用",
       "reload_zeron": "重新启动 Zeron",
       "reload_interface": "重新加载界面",
       "commands": "命令",
       "run": "运行",
-      "default_interface": "使用 Zeron v3"
+      "default_interface": "使用 Zeron v3",
+      "open_files": "打开的文件"
     },
     "add_project": {
       "something_went_wrong": "出错了",
@@ -3043,6 +3136,63 @@
       "waiting_on_chat": "另一个对话",
       "stop_delegated": "停止子代理",
       "stop_delegated_failed": "无法停止子代理"
+    },
+    "chat_notice": {
+      "done": "{title}已完成",
+      "request": "{title}需要你处理",
+      "attention": "{title}失败了"
+    },
+    "rail": {
+      "label": "工具",
+      "explorer": "资源管理器",
+      "find": "在文件中查找",
+      "source_control": "源代码管理",
+      "review": "PR 审查",
+      "browser": "浏览器",
+      "services": "项目服务",
+      "sandbox": "沙盒",
+      "vm": "Windows 虚拟机",
+      "terminal": "Shell 终端",
+      "needs": {
+        "checkout": "打开一个对话以使用其检出目录",
+        "search": "打开一个对话以搜索其检出目录",
+        "browse": "打开一个对话以在旁边浏览",
+        "sandbox": "打开一个对话以查看其项目的沙盒",
+        "vm": "打开一个对话以查看其项目的 Windows 虚拟机"
+      }
+    },
+    "header": {
+      "project": "项目：{name}",
+      "worktree": "工作树",
+      "worktree_tip": "在自己的工作树中运行：{path}",
+      "branch_tip": "在此分支上打开源代码管理",
+      "model_tip": "选择模型",
+      "more": "对话操作",
+      "page_more": "页面操作",
+      "checkout": "检出 {name}",
+      "fork": "分叉对话"
+    },
+    "tabs": {
+      "label": "打开的对话",
+      "keep": "保持打开",
+      "pin": "固定标签页",
+      "unpin": "取消固定标签页",
+      "split_right": "向右拆分",
+      "show_in_list": "在对话列表中显示",
+      "new_chat": "新建对话",
+      "split": "{n} 个并排对话",
+      "pick": "选择要放在右侧的对话…"
+    },
+    "split": {
+      "grip": "拖动可移动此窗格，拖到标签栏可使其成为独立标签页",
+      "more": "对话操作",
+      "close": "关闭此窗格",
+      "drop": {
+        "left": "向左拆分 · {title}",
+        "right": "向右拆分 · {title}",
+        "top": "向上拆分 · {title}",
+        "bottom": "向下拆分 · {title}"
+      }
     }
   },
   "onboarding": {
@@ -3180,7 +3330,14 @@
     "home": {
       "title": "添加项目以开始使用",
       "body": "项目是你的一台设备上的文件夹。",
-      "action": "添加项目"
+      "action": "添加项目",
+      "greeting": "我们来做点什么？",
+      "hint": {
+        "search": "搜索与命令",
+        "mention": "提及文件或对话",
+        "commands": "命令与技能",
+        "newline": "换行"
+      }
     },
     "link_notice": {
       "offline_intent": "离线中——恢复连接后将发送消息。",
@@ -3205,7 +3362,9 @@
       "need_conversation": "开始对话后才能创建侧边对话。",
       "new_side_chat": "新建侧边对话",
       "side_chat": "侧边对话",
-      "couldnt_create": "无法创建侧边对话。"
+      "couldnt_create": "无法创建侧边对话。",
+      "fork": "分叉",
+      "read_only": "子代理不接收消息，请在主对话中书写。"
     },
     "zeron_commands": {
       "model": "Zeron：选择智能体、模型和推理强度",
@@ -3274,6 +3433,16 @@
       "blocked": {
         "project_gone": "该项目已不存在。请选择其他项目或不选择项目。",
         "cloud_needs_project": "Cloud 对话需要在项目中运行。请选择 Cloud 可以打开的项目。"
+      },
+      "checkout": {
+        "changed": "{n} 处更改",
+        "chats": "{n, plural, other {# 个对话}}",
+        "clean": "无更改",
+        "left_behind": "{n, plural, other {不包含 {name} 中 # 处未提交的更改。}}",
+        "no_setup": "无需准备",
+        "on_top": "{n, plural, other {有 # 处未提交的更改，此对话将在其基础上工作。}}",
+        "shared": "{n, plural, other {有 # 个对话在此工作。同时工作的智能体可能会覆盖彼此的修改。}}",
+        "taken": "该名称已被占用，或不能用作文件夹名。"
       }
     },
     "composer": {
@@ -3427,6 +3596,10 @@
       "other": "其他",
       "failed": "无法回复该子代理",
       "stop_failed": "无法停止该子代理"
+    },
+    "turn": {
+      "new_side_chat": "新建侧边对话",
+      "fork_whole": "分叉整个对话"
     }
   },
   "panel": {
@@ -3441,13 +3614,21 @@
       "close_others": "关闭其他标签页",
       "close_left": "关闭左侧标签页",
       "close_right": "关闭右侧标签页",
-      "unsaved": "未保存的更改"
+      "unsaved": "未保存的更改",
+      "reopen": "重新打开已关闭的标签页",
+      "rename": "重命名标签页",
+      "name": "名称",
+      "to_dock": "移到终端栏",
+      "to_panel": "移到面板",
+      "restart": "重新启动",
+      "rename_save": "重命名"
     },
     "strip": {
       "label": "面板标签页",
       "new_tab": "新建标签页",
       "expand": "展开面板",
-      "collapse": "收起面板"
+      "collapse": "收起面板",
+      "owner": "此面板属于“{title}”"
     },
     "empty": {
       "browser": "浏览器",
@@ -3472,22 +3653,23 @@
         "body": "修复后再次保存文件，即可在此恢复原状。"
       }
     },
-    "escape_hint": "按 Escape 前往文件所在的标签页",
+    "escape_hint": "按 Esc 返回对话",
     "nothing": {
       "title": "没有打开的项目",
       "body": "打开会话以使用其面板。"
     },
     "close_question": {
-      "title": "关闭此标签页？",
-      "running": "“{title}”中仍有内容在运行。关闭标签页会结束运行。",
-      "unsaved": "“{title}”有未保存的更改。关闭标签页会舍弃这些更改。"
+      "title": "关闭“{title}”？",
+      "running": "其中仍有内容在运行。关闭标签页会结束运行。",
+      "unsaved": "其中有未保存的更改。关闭标签页会舍弃这些更改。"
     },
     "terminal": {
       "no_session": "此标签页没有可供运行的会话。",
       "offline": "Zeron 暂时无法连接到此会话的设备。",
       "update": "更新 Zeron 以在此使用终端。",
       "failed": "终端未能打开",
-      "label": "终端"
+      "label": "终端",
+      "retry": "重试"
     },
     "browser": {
       "command": {
@@ -3574,7 +3756,29 @@
         "dismiss": "关闭 {name}",
         "saving": "正在保存…"
       },
-      "dismiss_error": "关闭"
+      "dismiss_error": "关闭",
+      "agent": {
+        "allow": "允许此对话的智能体使用此标签页",
+        "name": "智能体",
+        "using": "{name} 正在使用此页面",
+        "ago": "{n} 秒前",
+        "take_over": "接管",
+        "take_over_tip": "关闭此标签页的智能体控制。本轮会继续。",
+        "stop": "停止",
+        "stop_tip": "停止智能体的本轮",
+        "did": {
+          "read": "正在阅读页面",
+          "navigate": "打开了页面",
+          "reload": "重新加载了页面",
+          "click": "点击了",
+          "type": "输入了文字",
+          "key": "按了一个键",
+          "select": "选择了选项",
+          "scroll": "滚动了页面",
+          "screenshot": "截取了屏幕",
+          "evaluate": "运行了脚本"
+        }
+      }
     },
     "browser_api": {
       "empty": "输入网站或 localhost 地址。",
@@ -3637,7 +3841,19 @@
       "port_copy": "复制网址",
       "port_copied": "网址已复制",
       "port_closed": "已关闭",
-      "previews_unavailable": "本地预览暂时不可用"
+      "previews_unavailable": "本地预览暂时不可用",
+      "open_now": "已打开"
+    },
+    "dock": {
+      "label": "终端",
+      "new": "新建终端",
+      "hide": "隐藏终端",
+      "maximise": "最大化终端",
+      "restore": "还原终端",
+      "empty": "没有打开的终端",
+      "resize": "调整终端栏大小",
+      "waiting": "正在创建工作树",
+      "waiting_hint": "准备好后会在其中打开终端。"
     }
   },
   "files": {
@@ -3685,6 +3901,61 @@
       "not_deleted": "无法删除 {name}",
       "not_revealed": "无法在{platform, select, linux {文件管理器} windows {资源管理器} other {访达}}中显示 {name}",
       "not_opened": "无法打开 {name}"
+    },
+    "root": {
+      "actions": "文件夹操作",
+      "find": "在文件中查找",
+      "refresh": "刷新文件",
+      "copy_path": "复制目录路径",
+      "find_in_folder": "在文件夹中查找…"
+    },
+    "search": {
+      "mode": "文件或搜索",
+      "files": "文件",
+      "title": "搜索",
+      "query": "搜索代码",
+      "match_case": "区分大小写",
+      "whole_word": "全字匹配",
+      "regex": "使用正则表达式",
+      "filters": "搜索筛选",
+      "collapse": "折叠所有结果",
+      "expand": "展开所有结果",
+      "refresh": "刷新搜索",
+      "copy": "复制结果",
+      "clear": "清除搜索",
+      "folder": "文件夹",
+      "folder_hint": "整个项目",
+      "include": "包含",
+      "exclude": "排除",
+      "ignored": "包含被忽略的文件",
+      "searching": "正在搜索…",
+      "indexing": "正在为项目建立索引…",
+      "found": "{files, plural, other {# 个文件}}中有 {n, plural, other {# 行匹配}}",
+      "limited": "结果到此为止。",
+      "limited_body": "缩小搜索范围以查看其余结果。",
+      "closed": "打开对话以搜索",
+      "closed_body": "在文件中查找会搜索当前对话的检出目录。",
+      "idle": "搜索此项目的代码",
+      "idle_body": "输入文字，或开启 .* 使用模式。",
+      "none": "没有“{q}”的结果",
+      "none_in": "已搜索 {where}。",
+      "none_ignored": "被忽略的文件不在搜索范围内。",
+      "replace": {
+        "toggle": "替换",
+        "with": "替换为",
+        "keep_case": "保留大小写",
+        "all": "全部替换",
+        "delete_all": "全部删除",
+        "this": "替换此处",
+        "file": "在文件中替换",
+        "skip": "跳过",
+        "undo": "撤销",
+        "done": "已在 {files, plural, other {# 个文件}}中替换 {n} 处",
+        "skipped": "未改动（有未保存的编辑、已变化，或匹配未完整显示）：{files}",
+        "none": "没有替换任何内容",
+        "undone": "已撤销替换",
+        "not_undone": "已有改动，未撤销：{files}"
+      }
     }
   },
   "engine": {
@@ -4069,7 +4340,8 @@
         "off": "让新建对话显示 {name} 绘制的内容。关闭后恢复“外观”中的墙纸。",
         "instead_of": "当前墙纸来自 {other}。开启后改用 {name}。",
         "terms": "墙纸 背景 新建对话 效果 wallpaper background new chat effect"
-      }
+      },
+      "can": "它能做什么"
     },
     "init": {
       "waiting": "{name}正在等待你的授权",
@@ -4262,5 +4534,198 @@
       "imported_toast": "{count, plural, one {已导入主题} other {已导入 # 个主题}}",
       "imported_body": "它在“你的”中。"
     }
+  },
+  "worktrees": {
+    "abort": "中止合并",
+    "aborted": "已中止 {name} 中的合并",
+    "after_keep": "全部保留",
+    "after_remove": "归档其对话并移除工作树",
+    "after_remove_hint": "分支也会删除，因为所有提交均已合并。",
+    "afterwards": "之后",
+    "against": "{branch}：领先 {base} {ahead} 个提交，落后 {behind} 个",
+    "agent_working": "有智能体正在此工作树中工作。请等待其完成或将其停止。",
+    "all": "所有工作树",
+    "always": "{project} 不再询问",
+    "and_more": "{n, plural, other { 等另外 # 个}}",
+    "archive_and_keep": "归档",
+    "archive_and_remove": "归档并移除",
+    "archive_title": "归档“{title}”？",
+    "archived_removed": "已归档，并移除 {name}",
+    "ask_agent": "询问智能体",
+    "branch": "分支",
+    "chats": "对话",
+    "chats_here": "{n, plural, other {# 个对话}}",
+    "clean_body": "这些工作树没有打开的对话。已勾选的移除后不会丢失任何内容，分支保留。",
+    "clean_dirty": "{n, plural, other {有 # 处未提交的更改，此处不提供移除。}}",
+    "clean_do": "{n, plural, other {移除 # 个工作树}}",
+    "clean_frees": "可释放 {size}",
+    "clean_idle": "没有未提交的更改",
+    "clean_kept": "{n, plural, other {保留了 # 个工作树}}",
+    "clean_merged": "已合并到 {base}",
+    "clean_missing": "文件夹已不存在，仅移出列表。",
+    "clean_title": "清理工作树",
+    "clean_unpushed": "{n, plural, other {# 个提交仅存在于 {branch}，该分支会保留}}",
+    "clean_up": "清理（{n}）",
+    "command_merge": "合并此工作树…",
+    "command_pr": "从此工作树创建拉取请求…",
+    "command_remove": "移除此工作树…",
+    "command_show": "工作树",
+    "commit_first": "{n, plural, other {{name} 有 # 处未提交的更改。请先提交或暂存。}}",
+    "conflict_body": "合并停在 {name} 中，{base} 未改变。请在那里解决这些文件并提交，或交给智能体处理。",
+    "conflict_later": "稍后",
+    "conflict_title": "{n, plural, other {# 个文件有冲突}}",
+    "copy_path": "复制路径",
+    "couldnt_abort": "无法中止合并",
+    "couldnt_create": "无法创建对话",
+    "couldnt_create_worktree": "无法创建工作树",
+    "couldnt_forget": "无法移出列表",
+    "couldnt_move": "无法移动对话",
+    "couldnt_recreate": "无法重新创建 {name}",
+    "couldnt_remove": "无法移除 {name}",
+    "couldnt_save": "无法保存设置",
+    "couldnt_skip": "无法停止准备",
+    "couldnt_update": "无法更新 {name}",
+    "count": "{n, plural, other {{project} · # 个检出}}",
+    "creating": "正在创建工作树…",
+    "delete_discard": "{n, plural, other {放弃 # 处更改并移除工作树}}",
+    "delete_keeps": "{n, plural, other {{names} 有 # 处未提交的更改，因此保留工作树}}",
+    "delete_removes": "{n, plural, other {工作树 {names} 将一并移除，分支保留。}}",
+    "discard": "{n, plural, other {放弃 # 处未提交的更改}}",
+    "edit_setup": "编辑准备步骤…",
+    "folder": "文件夹",
+    "forget": "移出列表",
+    "full_log": "完整日志",
+    "head_changes": "±",
+    "head_checkout": "检出 · 分支",
+    "head_size": "大小",
+    "head_sync": "同步",
+    "head_used": "使用",
+    "in_conflict": "请先解决此工作树中的冲突。",
+    "keep": "保留工作树",
+    "keep_hint": "会运行清理命令。文件和分支保留，对话可在此恢复。",
+    "last_chat": "这是工作树 {name} 中最后一个打开的对话。无论如何，在此运行的服务都会停止。",
+    "log_title": "准备日志",
+    "losing": "{n, plural, other {# 处未提交的更改将随文件夹一起删除}}",
+    "merge_do": "合并",
+    "merge_into": "合并到 {base}…",
+    "merge_push": "随后推送 {base}",
+    "merge_step_forward": "将 {base} 前移到该提交，不产生额外的合并提交。",
+    "merge_step_update": "将 {name} 与 {base} 同步。如有冲突，会停在工作树中。",
+    "merge_title": "将 {name} 合并到 {base}？",
+    "merged": "{name} 已合并到 {base}",
+    "merged_pushed": "{name} 已合并到 {base} 并推送",
+    "more_of": "{name} 的更多操作",
+    "move_new": "基于此分支的新工作树",
+    "move_note": "未提交的更改会留在此处",
+    "move_to": "将此对话移至…",
+    "move_working": "请等待智能体完成",
+    "moved": "此对话现在在 {name} 中工作",
+    "moved_hint": "从下一条消息开始生效。文件保持原位。",
+    "needs_worktree": "请先打开在工作树中工作的对话",
+    "new": "新建工作树",
+    "new_chat_here": "在此新建对话",
+    "no_git": "工作树需要 Git",
+    "no_git_body": "此项目的文件夹不是 Git 仓库。",
+    "no_open_chats": "没有打开的对话",
+    "no_project": "未打开项目",
+    "not_in_base": "{n, plural, other {# 个提交尚未进入 {base}，将保留在 {branch} 上。}}",
+    "not_pushed": "未推送：{why}",
+    "not_pushed_yet": "未推送",
+    "not_sent_yet": "正在等待 {name}，尚未发送。",
+    "nothing_new": "这里没有 {base} 尚未包含的内容。",
+    "now": "刚刚",
+    "open": "打开",
+    "outdated": "此设备上的引擎需要更新版本的 Zeron。",
+    "path_copied": "已复制路径",
+    "pr_body": "{n, plural, other {推送 {branch}，并请求将其 # 个提交合并到 {repo} 的 {base}。}}",
+    "pr_description": "描述",
+    "pr_do": "推送并创建",
+    "pr_draft": "以草稿形式创建",
+    "pr_name": "标题",
+    "pr_opened": "拉取请求已创建",
+    "pr_title": "创建拉取请求",
+    "prepare": "重新准备",
+    "pull_request": "拉取请求…",
+    "recreate": "重新创建",
+    "recreated": "{name} 已恢复",
+    "recreating": "正在重新创建 {name}…",
+    "refresh": "刷新",
+    "remove": "移除工作树",
+    "remove_body": "其服务将停止，清理命令会运行，{path} 将被删除。分支保留。",
+    "remove_chats": "{n, plural, other {其 # 个对话将被归档。}}",
+    "remove_do": "移除工作树",
+    "remove_entry": "移除工作树…",
+    "remove_hint": "会运行清理命令并删除文件夹。分支及其提交保留。",
+    "remove_title": "移除工作树 {name}？",
+    "removed": "已移除 {name}",
+    "resolve_prompt": "将 {base} 合并到此分支时在以下文件中出现冲突：\n- {files}\n\n请在保留双方意图的前提下解决冲突，运行测试，并提交合并。",
+    "retry": "重新准备",
+    "sent_when_done": "完成后将发送你的消息。",
+    "set_archive": "归档工作树的最后一个对话时",
+    "set_ask": "询问",
+    "set_folder": "新工作树的文件夹",
+    "set_folder_env": "由 ZERON_WORKTREES_DIR 设置",
+    "set_now": "现有工作树",
+    "set_now_count": "{n, plural, other {# 个工作树}}{idle, plural, =0 {} other {，# 个没有打开的对话}}",
+    "set_prefix": "分支前缀",
+    "set_rename": "根据对话标题重命名分支",
+    "set_starts": "新对话开始于",
+    "settings": "工作树设置…",
+    "setup": "准备",
+    "setup_failed": "{name} 准备失败",
+    "setup_interrupted": "已中断",
+    "setup_notPrepared": "未准备",
+    "setup_preparing": "准备中…",
+    "setup_ready": "就绪",
+    "setup_title_failed": "{name} 准备失败",
+    "setup_title_interrupted": "{name} 的准备已停止",
+    "setup_title_notPrepared": "{name} 尚未准备",
+    "setup_title_preparing": "正在准备 {name}",
+    "setup_title_ready": "{name} 已就绪",
+    "start_now": "立即启动智能体",
+    "started_anyway": "智能体已在未完成准备的情况下启动。",
+    "step_copy": "复制依赖",
+    "step_created": "已创建工作树",
+    "step_databases": "共享数据库",
+    "step_env": "环境文件",
+    "step_install": "安装依赖",
+    "step_link": "链接依赖",
+    "step_script": "准备命令",
+    "tab": "工作树",
+    "tag_conflict": "{n, plural, other {# 个文件有冲突}}",
+    "tag_failed": "准备失败",
+    "tag_merged": "已合并",
+    "tag_missing": "文件夹缺失",
+    "tag_setup": "准备中",
+    "tag_unread": "无法读取",
+    "tag_unused": "{n} 天未使用",
+    "unread": "无法读取此工作树。请关闭后重试。",
+    "unread_list": "无法读取工作树",
+    "untitled": "新对话",
+    "update_from": "从 {base} 更新",
+    "updated": "{name} 已与 {base} 同步",
+    "what_happens": "如何处理工作树",
+    "shared_work": "另一个智能体正在 {name} 中工作。它们可能会覆盖彼此的更改。",
+    "archived_one": "已归档“{title}”",
+    "archived_some": "已归档 {n} 个对话",
+    "undo_archive": "撤销",
+    "services": "服务",
+    "services_running": "运行中",
+    "services_failed": "有一个失败",
+    "services_running_in": "{name} 中的服务正在运行",
+    "services_failed_in": "{name} 中有服务失败",
+    "last_used": "上次使用",
+    "other_projects": "其他项目",
+    "in_use": "{n} 个检出在使用中",
+    "known": "{n} 个检出",
+    "no_changes": "没有未提交的更改",
+    "some_changes": "{n} 处未提交的更改",
+    "changes": "更改",
+    "archived_kept": "已归档，但保留了 {name}",
+    "adrift": "{n, plural, other {此工作树不在任何分支上。请先为其中的 # 个提交创建分支。}}",
+    "delete_adrift": "{n, plural, other {{names} 有提交但不在任何分支上，因此会保留工作树}}",
+    "delete_away": "{n, plural, other {其工作树 {names} 会保留在 {device} 上。}}",
+    "abort_title": "中止 {name} 中的合并？",
+    "abort_body": "{name} 会回到合并之前的状态。已在其中解决的冲突会丢失。"
   }
 }

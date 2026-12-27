@@ -2,15 +2,14 @@ local Button = require("@self/button")
 local Icon = require("@self/icon")
 local control = require("@self/control")
 local FadeText = require("@self/fade_text")
-local Tile = require("@self/tile")
 local Dropdown = require("@self/dropdown")
 local ModelPicker = require("@self/model_picker")
 local Switch = require("@self/switch")
+local Where = require("@self/where")
 local Menu = require("@self/menu")
 local IconButton = require("@self/icon_button").IconButton
 local status = require("@self/status")
 local markdown = require("@self/markdown_edit")
-local material = require("@self/material")
 local DropOverlay = require("@self/drop_overlay")
 local cargo = require("@self/composer_cargo")
 local Lightbox = require("@self/lightbox")
@@ -28,23 +27,10 @@ local ComposerMotion = require("@self/composer_motion")
 local EditorMenu = require("@self/editor_menu")
 local ComposerAtoms = require("@self/composer_atoms")
 
-type ViewGeometry = {
-	height: number, header_height: number, tray_inset: number,
-	text: { left: number, right: number, top: number, height: number },
-	controls: Layout.Controls,
-}
-
 export type Usage = context_usage.Usage
 
-export type Device = {
-	value: string,
-	label: string,
-	cloud: boolean?,
-	you: boolean?,
-	offline: boolean?,
-	description: string?,
-	disabled: boolean?,
-}
+export type Device = Where.Device
+export type Project = Where.Project
 export type Notice = {
 	tone: ("neutral" | "info" | "success" | "warning" | "danger")?,
 	text: string,
@@ -52,19 +38,11 @@ export type Notice = {
 	action: string?,
 	dismissable: boolean?,
 	quiet: boolean?,
+	-- Waits with the alerts over the box, not in it.
+	deck: boolean?,
 }
 export type Answer = { values: { string }, text: string }
-export type Fixed = {
-	device: string?,
-	name: string?,
-	worktree: boolean,
-	project: string?,
-	hue: string?,
-	src: string?,
-	emoji: string?,
-	cloud: boolean?,
-	reach: string?,
-}
+export type Fixed = Where.Fixed
 export type Sizes = { rest: number, target: number, presented: number, active: boolean, ready: boolean, settling: boolean, context: number }
 export type Props = {
 	on_sizes: ((sizes: Sizes) -> ())?,
@@ -104,7 +82,10 @@ export type Props = {
 	on_reach: ((reach: string) -> ())?,
 	reach: State<string?>?,
 	reach_default: (() -> string?)?,
-	on_send: ((text: string) -> ())?,
+	work: Where.Work?,
+	-- Said elsewhere already (the page's header): no line under the box.
+	place_said: (() -> boolean)?,
+	on_send: ((text: string) -> ...boolean?)?,
 	on_stop: (() -> ())?,
 	on_escape: (() -> boolean)?,
 	on_attach: (() -> ())?,
@@ -144,8 +125,6 @@ export type Props = {
 	alerts: State<{ dock.Alert }>?,
 	on_alert_action: ((id: string) -> ())?,
 	on_dismiss_alert: ((id: string) -> ())?,
-	aside: (() -> number?)?,
-	on_pill_width: ((w: number?) -> ())?,
 
 	question: State<ask.Question?>?,
 	chosen: State<{ [string]: boolean }>?,
@@ -156,6 +135,7 @@ export type Props = {
 	approval: State<ask.Approval?>?,
 	on_approve: ((scope: "once" | "always") -> ())?,
 	on_deny: (() -> ())?,
+	on_instead: ((text: string) -> ...boolean?)?,
 	can_always: (boolean | () -> boolean)?,
 
 	notice: State<Notice?>?,
@@ -182,18 +162,22 @@ export type Props = {
 
 local BRANCH_MIN = 156
 local BRANCH_KEEP, PLACE_CHROME = 72, 50
-local PROJECT_MIN, PROJECT_MAX, BRANCH_MAX, BRANCH_FLOOR = 44, 140, 180, 36
-local DEVICE_MAX, DEVICE_KEEP, DEVICE_MIN = 120, 72, 36
+local PROJECT_MIN, PROJECT_MAX, BRANCH_FLOOR = 44, 140, 36
+local DEVICE_KEEP, DEVICE_MIN = 72, 36
 local PLACE_CHEVRON = 14
-local CHIP_H, CHIP_RADIUS = 24, "$radius.lg"
-local LIFT = "$zeron.space.hair"
-type Folded = { level: number, access_at: { [string]: number }, where_icon: number?, model_at: { [string]: number }? }
-local FOOTER_SIDES, FOOTER_GAP = 20, 4
+local CHIP_H, CHIP_RADIUS = 24, "$radius.md"
+type Folded = { level: number, access_at: { [string]: number }, model_at: { [string]: number }? }
+local BAR_GAP = 4
+local FOCUS_RING = 3
+local FOOT_SIDES = 8
+local CONTROL = 28
 local function head_gap(): number
 	local v = ui.theme.get("zeron.composer.chip.below")
-	return if type(v) == "number" then v else 12
+	return if type(v) == "number" then v else 8
 end
 local NARROW = 480
+local NAME_ROLLS = 500
+local ENTER_SETTLES = require("@self/composer_ask").ENTER_SETTLES
 local VOICE_LIMIT, VOICE_WARN = 60, 10
 
 local function read<T>(v: T | () -> T): T
@@ -210,418 +194,45 @@ end
 
 local function ACCESS(auto: boolean, chosen: string?): { Dropdown.Item }
 	local items = {
-		worded({ value = "supervised", icon = "access-supervised" }, {
-			label = "ds.composer.access.supervised",
-			description = "ds.composer.access.supervised_hint",
-		}),
-		worded({ value = "edits", icon = "access-edits" }, {
-			label = "ds.composer.access.edits",
-			description = "ds.composer.access.edits_hint",
-		}),
+		worded({ value = "supervised", icon = "access-supervised" }, { label = "ds.composer.access.supervised" }),
+		worded({ value = "edits", icon = "access-edits" }, { label = "ds.composer.access.edits" }),
 	}
 	if auto or chosen == "auto" then
 		table.insert(items, worded({ value = "auto", icon = "shield-check", disabled = not auto }, {
 			label = if auto then "ds.composer.access.auto" else "ds.composer.access.auto_unavailable",
-			description = if auto then "ds.composer.access.auto_hint" else "ds.composer.access.auto_unavailable_hint",
 		}))
 	end
-	table.insert(items, worded({ value = "full", icon = "access-full" }, {
-		label = "ds.composer.access.full",
-		description = "ds.composer.access.full_hint",
-	}))
+	table.insert(items, worded({ value = "full", icon = "access-full" }, { label = "ds.composer.access.full" }))
 	return items
 end
 
-local function plan_row(plan: State<boolean>): Node
+local function access_hint(mode: string?, auto: boolean): string
+	if mode == "auto" and not auto then
+		return locale.s("ds.composer.access.auto_unavailable_hint")
+	end
+	return if mode == "supervised" or mode == "edits" or mode == "auto" or mode == "full"
+		then locale.s(`ds.composer.access.{mode}_hint`)
+		else ""
+end
+
+local function plan_row(plan: State<boolean>, over: State<string?>): Node
 	local row: ContainerProps = {
 		on_click = function()
 			plan:toggle()
 		end,
+		on_hover = function(inside: boolean)
+			if inside then
+				over:set("plan")
+			elseif over:peek() == "plan" then
+				over:set(nil)
+			end
+		end,
 		Menu.glyph("map-arrow-right"),
-		ui.column {
-			grow = 1,
-			min_w = 0,
-			gap = "$zeron.space.hair",
-			ui.text {
-				locale.t("ds.composer.plan.mode"),
-				text_size = "$font.size.md",
-				line_height = "$font.line.md",
-				weight = "$font.weight.medium",
-				color = "$text.primary",
-			},
-			ui.text {
-				locale.t("ds.composer.plan.hint"),
-				text_size = "$font.size.sm",
-				line_height = "$font.line.sm",
-				color = "$text.tertiary",
-				wrap = true,
-			},
-		},
-		ui.div { self = "center", Switch { value = plan, label = locale.t("ds.composer.plan.mode") :: any } },
+		FadeText { locale.t("ds.composer.plan.mode"), text_size = "$font.size.md", color = "$text.primary", grow = 1 },
+		Switch { value = plan, label = locale.t("ds.composer.plan.mode") :: any },
 	}
-	Menu.look(row, true)
-	return ui.row(row)
-end
-
-type Choice = Dropdown.Item
-
-local function CHECKOUTS(): { Choice }
-	return {
-	worded({ value = "local", icon = "folder" }, {
-		label = "ds.composer.checkout.local",
-		description = "ds.composer.checkout.local_hint",
-	}),
-	worded({ value = "worktree", icon = "worktree" }, {
-		label = "ds.composer.checkout.worktree",
-		description = "ds.composer.checkout.worktree_hint",
-	}),
-	}
-end
-
-local function REACHES(): { Choice }
-	return {
-	worded({ value = "devices", icon = "monitor" }, {
-		label = "ds.composer.reach.devices",
-		description = "ds.composer.reach.devices_hint",
-	}),
-	worded({ value = "isolated", icon = "shield-check" }, {
-		label = "ds.composer.reach.isolated",
-		description = "ds.composer.reach.isolated_hint",
-	}),
-	}
-end
-
-local function menu_row(props: ContainerProps): Node
-	local row = table.clone(props)
 	Menu.look(row)
 	return ui.row(row)
-end
-
-local glyph = Menu.glyph
-
-local function list_of(given: any): any
-	if type(given) == "function" then
-		local call: () -> any = given
-		return call()
-	elseif type(given) == "userdata" then
-		local state: State<any> = given
-		return state:get()
-	end
-	return given or {}
-end
-
-local function choice_mark(current: () -> Choice, ink: string?): Node
-	return ui.presence(function(): string
-		local c = current()
-		return if c.hue or c.src or c.emoji then "tile" else "icon"
-	end, function(kind: string): Node
-		if kind == "tile" then
-			return Tile {
-				label = function(): string?
-					return current().label
-				end,
-				hue = function(): string?
-					return current().hue
-				end,
-				src = function(): string?
-					return current().src
-				end,
-				emoji = function(): string?
-					return current().emoji
-				end,
-				project = function(): string?
-					return (current() :: any).project
-				end,
-				size = 18,
-			}
-		end
-		return glyph(function(): Icon.Name
-			return current().icon or "monitor"
-		end, ink)
-	end)
-end
-
-local function fixed_row(label: Message, current: () -> Choice): Node
-	return ui.menu_item(Menu.look {
-		label = label,
-		disabled = true,
-		cursor = "default",
-		hover = {},
-		active = {},
-		choice_mark(current, "$text.disabled"),
-		FadeText {
-			function()
-				return current().label
-			end,
-			text_size = "$font.size.md",
-			color = "$text.disabled",
-			grow = 1,
-		},
-	})
-end
-
-local function submenu(
-	corridor: Menu.Corridor,
-	label: Message,
-	value: State<string?>,
-	choices: { Choice } | () -> { Choice },
-	fallback: number | () -> number,
-	search: string?,
-	actions: { Dropdown.Action }?,
-	unlisted: ({ Choice } | () -> { Choice })?,
-	on_choose: ((v: string) -> ())?
-): Node
-	local current_state = ui.computed(function(): Choice
-		local v = value:get()
-		local listed = list_of(choices) :: { Choice }
-		for _, c in listed do
-			if c.value == v then
-				return c
-			end
-		end
-		if unlisted then
-			for _, c in list_of(unlisted) :: { Choice } do
-				if c.value == v then
-					return c
-				end
-			end
-		end
-		local at: number = if type(fallback) == "function" then fallback() else fallback
-		return listed[at] or listed[1] or { value = "", label = "" }
-	end)
-	local function current(): Choice
-		return current_state:get()
-	end
-	return Dropdown {
-		corridor = corridor,
-		on_choose = on_choose,
-		value = value,
-		items = choices,
-		actions = actions,
-		label = label :: any,
-		search = search or false,
-		width = 260,
-		submenu = true,
-		placement = { side = "right", align = "start", offset = 7 },
-		trigger = function(menu: Dropdown.Menu): Node
-			return ui.menu_item(Menu.look {
-				label = label,
-				bg = function()
-					return if menu.open:get() then "$hover" else "#00000000"
-				end,
-				on_mount = menu.on_mount,
-				on_click = menu.on_click,
-				on_hover = menu.on_hover,
-				on_pointer_move = menu.on_pointer_move,
-				choice_mark(current),
-				FadeText {
-					function()
-						return current().label
-					end,
-					text_size = "$font.size.md",
-					color = "$text.primary",
-					grow = 1,
-				},
-				ui.show(function()
-					return current().warn == true
-				end, ui.div {
-					self = "center",
-					shrink = 0,
-					color = "$warning",
-					Icon { name = "wifi-off", size = 12 },
-				}),
-				Menu.chevron(),
-			})
-		end,
-	}
-end
-
-export type Project = {
-	value: string,
-	label: string,
-	hue: string?,
-	src: string?,
-	emoji: string?,
-	warn: boolean?,
-	disabled: boolean?,
-	description: string?,
-	plain: boolean?,
-}
-local NO_PROJECT = "none"
-
-local function on_cloud(device: State<string?>?, devices: any): boolean
-	if not device or not devices then
-		return false
-	end
-	local chosen = device:get()
-	for _, d in list_of(devices) :: { Device } do
-		if d.value == chosen then
-			return d.cloud == true
-		end
-	end
-	return false
-end
-
-local function work_in(
-	corridor: Menu.Corridor,
-	project: State<string?>?,
-	projects: ({ Project } | State<{ Project }> | () -> { Project })?,
-	on_new_project: (() -> ())?,
-	checkout: State<string?>?,
-	device: State<string?>?,
-	devices: ({ Device } | State<{ Device }> | () -> { Device })?,
-	reach: State<string?>?,
-	reach_default: (() -> string?)?
-): Node
-	local rows: { Node } = {
-		Menu.Heading { locale.t("ds.composer.work_in") },
-	}
-	if device and devices then
-		local choices_state = ui.computed(function(): { Choice }
-			local out: { Choice } = {}
-			for _, d in list_of(devices) :: { Device } do
-				local icon: Icon.Name = if d.cloud then "cloud" else "monitor"
-				table.insert(out, {
-					value = d.value,
-					label = d.label,
-					icon = icon,
-					tag = if d.you then locale.s("ds.composer.device.you") else nil,
-					warn = d.offline,
-					description = d.description,
-					disabled = d.disabled,
-				})
-			end
-			return out
-		end)
-		local function choices(): { Choice }
-			return choices_state:get()
-		end
-		table.insert(
-			rows,
-			ui.show(function(): boolean
-				return #(list_of(devices) :: { Device }) > 0
-			end, submenu(corridor, locale.t("ds.composer.device.label"), device, choices, 1, locale.s("ds.composer.device.search")))
-		)
-	end
-	if project and projects then
-		local choices_state = ui.computed(function(): { Choice }
-			local out: { Choice } = {}
-			for _, p in list_of(projects) :: { Project } do
-				local icon: Icon.Name? = if p.hue or p.src or p.emoji then nil else "folder"
-				table.insert(out, {
-					value = p.value,
-					label = p.label,
-					hue = p.hue,
-					src = p.src,
-					emoji = p.emoji,
-					icon = icon,
-					warn = p.warn,
-					disabled = p.disabled,
-					description = p.description,
-				})
-			end
-			return out
-		end)
-		local function choices(): { Choice }
-			return choices_state:get()
-		end
-		local p = project
-		table.insert(
-			rows,
-			submenu(corridor, locale.t("ds.composer.project.label"), project, choices, 1, locale.s("ds.composer.project.search"), {
-				worded({
-					icon = "close",
-					on_click = function()
-						p:set(NO_PROJECT)
-					end,
-					shown = function(): boolean
-						return not on_cloud(device, devices)
-					end,
-				}, { label = "ds.composer.project.none_action" }),
-				worded({ icon = "plus", on_click = on_new_project }, { label = "ds.composer.project.new" }),
-			}, function(): { Choice }
-				return { worded({ value = NO_PROJECT, icon = "folder" }, { label = "ds.composer.project.none" }) }
-			end)
-		)
-	end
-	if checkout then
-		local function plain(): boolean
-			if not project or not projects then
-				return false
-			end
-			local v = project:get()
-			for _, pr in list_of(projects) :: { Project } do
-				if pr.value == v then
-					return pr.plain == true
-				end
-			end
-			return false
-		end
-		table.insert(
-			rows,
-			ui.show(function(): boolean
-				return (project == nil or project:get() ~= NO_PROJECT) and not plain() and not on_cloud(device, devices)
-			end, submenu(corridor, locale.t("ds.composer.checkout.label"), checkout, CHECKOUTS, 2))
-		)
-	end
-	if reach and reach_default then
-		table.insert(
-			rows,
-			ui.show(function(): boolean
-				return on_cloud(device, devices) and reach_default() ~= nil
-			end, submenu(corridor, locale.t("ds.composer.reach.label"), reach, REACHES, function(): number
-				return if reach_default() == "isolated" then 2 else 1
-			end))
-		)
-	end
-	return ui.column { w_full = true, gap = "$zeron.list.gap", table.unpack(rows) }
-end
-
-local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_reach: ((reach: string) -> ())?): Node
-	local f_state = ui.computed(function(): Fixed
-		return fixed() or { worktree = false }
-	end)
-	local function f(): Fixed
-		return f_state:get()
-	end
-	local rows: { Node } = {
-		Menu.Heading { locale.t("ds.composer.work_in") },
-		ui.show(function(): boolean
-			return f().device ~= nil
-		end, fixed_row(locale.t("ds.composer.device.label"), function(): Choice
-			local it = f()
-			return { value = it.device or "", label = it.device or "", icon = if it.cloud then "cloud" else "monitor" }
-		end)),
-		fixed_row(locale.t("ds.composer.project.label"), function(): Choice
-			local it = f()
-			if it.project then
-				return { value = it.project, label = it.project, hue = it.hue, src = it.src, emoji = it.emoji }
-			end
-			return worded({ value = NO_PROJECT, icon = "folder" }, { label = "ds.composer.project.none" })
-		end),
-		ui.show(function(): boolean
-			local it = f()
-			return it.project ~= nil and not it.cloud
-		end, fixed_row(locale.t("ds.composer.checkout.label"), function(): Choice
-			return CHECKOUTS()[if f().worktree then 2 else 1]
-		end)),
-	}
-	if on_reach then
-		local reach = ui.use_state(nil :: string?)
-		ui.effect(function()
-			local now = f().reach
-			if reach:peek() ~= now then
-				reach:set(now)
-			end
-		end)
-		table.insert(
-			rows,
-			ui.show(function(): boolean
-				return f().cloud == true and f().reach ~= nil
-			end, submenu(corridor, locale.t("ds.composer.reach.label"), reach, REACHES, 1, nil, nil, nil, on_reach))
-		)
-	end
-	return ui.column { w_full = true, gap = "$zeron.list.gap", table.unpack(rows) }
 end
 
 local function ring(used: number | () -> number, usage: (() -> Usage?)?, side: () -> string): Node
@@ -636,173 +247,34 @@ local function ring(used: number | () -> number, usage: (() -> Usage?)?, side: (
 			id = "composer-context",
 			h = CHIP_H,
 			px = "$zeron.space.tight",
+			gap = "$space.1",
 			items = "center",
 			rounded = CHIP_RADIUS,
 			hover = { bg = "$hover" },
 			focusable = usage ~= nil,
+			focus = control.ring,
 			label = locale.t("ds.composer.context_used"),
 			tooltip = if usage then context_usage.Card { usage = usage } else nil,
 			tooltip_placement = if at then { side = at, align = "end", offset = 8 } else nil,
 			tooltip_delay = 150,
-			context_usage.Ring { fraction = fraction },
+			context_usage.Ring { fraction = fraction, size = 16 },
+			ui.text {
+				function(): string
+					return locale.s("ds.composer.context.percent", { n = math.floor(fraction() * 100 + 0.5) })
+				end,
+				tabular = true,
+				text_size = "$font.size.sm",
+				color = function(): string
+					local f = fraction()
+					return if f >= 0.75 then context_usage.ink(f) else "$text.tertiary"
+				end,
+			},
 		}
 	end
 	if not usage then
 		return build(nil)
 	end
 	return ui.presence(side, build)
-end
-
-type Place = {
-	device: (() -> string?)?,
-	project: () -> Project?,
-	in_project: () -> boolean,
-	branch: () -> string,
-	glyph: () -> Icon.Name?,
-	folded: () -> boolean,
-	on_measures: ((name: number, branch: number, device: number) -> ())?,
-}
-local function place_line(p: Place): { Child }
-	local function has_project(): boolean
-		return p.project() ~= nil
-	end
-	local function name(): string
-		local pr = p.project()
-		return if pr then pr.label else locale.s("ds.composer.project.none")
-	end
-	local function unfolded(): boolean
-		return not p.folded()
-	end
-	local natural, branch_natural, device_natural = ui.ref(), ui.ref(), ui.ref()
-	local function device_name(): string
-		return if p.device then p.device() or "" else ""
-	end
-	local function has_device(): boolean
-		return device_name() ~= ""
-	end
-	local function branch_min(): number
-		return math.min(BRANCH_FLOOR, math.ceil(branch_natural.width or BRANCH_FLOOR))
-	end
-	if p.on_measures then
-		local on_measures = p.on_measures
-		ui.effect(function()
-			local name_w, branch_w = natural.width, branch_natural.width
-			if name_w and branch_w then
-				on_measures(
-					if has_project() or not p.in_project() then name_w else 0,
-					if p.in_project() then branch_w else 0,
-					if has_device() then (device_natural.width or 0) + PLACE_CHEVRON else 0
-				)
-			end
-		end)
-	end
-	local function lead(): string
-		return if p.in_project() then p.glyph() or "folder" else "folder"
-	end
-	return {
-		ui.text {
-			name,
-			literal = true,
-			ref = natural,
-			absolute = true,
-			left = 0,
-			top = 0,
-			opacity = 0,
-			pointer_events = "none",
-			aria_hidden = true,
-		},
-		ui.text {
-			p.branch,
-			literal = true,
-			ref = branch_natural,
-			absolute = true,
-			left = 0,
-			top = 0,
-			opacity = 0,
-			pointer_events = "none",
-			aria_hidden = true,
-		},
-		ui.text {
-			device_name,
-			literal = true,
-			ref = device_natural,
-			absolute = true,
-			left = 0,
-			top = 0,
-			opacity = 0,
-			pointer_events = "none",
-			aria_hidden = true,
-		},
-		ui.presence(lead, function(kind: string): Node
-			return ui.div { class = `place-lead-{kind}`, Icon { name = kind :: Icon.Name, size = 12 } }
-		end, { shrink = 0, w = 12, h = 12, items = "center", justify = "center", id = "composer-place-lead" }),
-		ui.show(function(): boolean
-			return unfolded() and has_device()
-		end, ui.row {
-			shrink = 1,
-			min_w = function(): number
-				return PLACE_CHEVRON + math.min(DEVICE_MIN, math.ceil(device_natural.width or DEVICE_MIN))
-			end :: any,
-			gap = "$space.1",
-			items = "center",
-			FadeText {
-				device_name,
-				roll = true,
-				id = "composer-place-device",
-				mb = LIFT,
-				max_w = DEVICE_MAX,
-				shrink = 1,
-				fade = 16,
-			},
-			ui.div {
-				shrink = 0,
-				color = "$text.disabled",
-				aria_hidden = true,
-				Icon { name = "alt-arrow-right-bold", size = 10 },
-			},
-		}),
-		ui.show(function(): boolean
-			return unfolded() and (has_project() or not p.in_project())
-		end, FadeText {
-			name,
-			roll = true,
-			id = "composer-place-project",
-			mb = LIFT,
-			min_w = function(): number
-				return math.min(PROJECT_MIN, math.ceil(natural.width or PROJECT_MIN))
-			end :: any,
-			max_w = PROJECT_MAX,
-			shrink = 1,
-			fade = 16,
-		}),
-		ui.show(function(): boolean
-			return unfolded() and p.in_project()
-		end, ui.row {
-			shrink = 1000,
-			min_w = function(): number
-				return (if has_project() then 14 else 0) + branch_min()
-			end :: any,
-			overflow = "hidden",
-			gap = "$space.1",
-			items = "center",
-			ui.show(has_project, ui.div {
-				shrink = 0,
-				color = "$text.disabled",
-				aria_hidden = true,
-				Icon { name = "alt-arrow-right-bold", size = 10 },
-			}),
-			FadeText {
-				p.branch,
-				roll = true,
-				id = "composer-place-branch",
-				mb = LIFT,
-				min_w = branch_min :: any,
-				max_w = BRANCH_MAX,
-				shrink = 1,
-				fade = 16,
-			},
-		}),
-	}
 end
 
 local VOICE = ui.shader([[
@@ -827,7 +299,7 @@ fn fill(input: FillInput) -> vec4<f32> {
 local lightboxes = 0
 
 return ui.component(function(props: Props): Node
-	local TRAY_GAP, TRAY_TUCK = "zeron.space.tight", 40
+	local TRAY_GAP, TRAY_TUCK = "zeron.space.tight", 24
 	local function tray_gap(): number
 		local _ = ui.theme.current:get()
 		return (ui.theme.get(TRAY_GAP) :: number?) or 6
@@ -865,12 +337,12 @@ return ui.component(function(props: Props): Node
 		end,
 	}
 	local head_h_seen = kept("head_h", 0)
-	local trailing_seen = kept("trailing_w", 0)
 	local footer_w = kept("footer_w", 0)
+	local bar_w = kept("bar_w", 0)
 	local right_w = kept("right_w", 0)
+	local controls_w = kept("controls_w", 0)
 	local model_w = kept("model_w", 0)
 	local access_w = kept("access_w", 0)
-	local where_w = kept("where_w", 0)
 	local name_w = kept("name_w", 0)
 	local branch_w = kept("branch_w", 0)
 	local device_w = kept("device_w", 0)
@@ -959,13 +431,53 @@ return ui.component(function(props: Props): Node
 		end
 		value:set("")
 	end
+	local function editing_at(): number?
+		if props.queue then
+			for i, q in props.queue:get() do
+				if q.editing then
+					return i
+				end
+			end
+		end
+		return nil
+	end
+	-- What is asked, by its request: a page turned isn't another ask.
+	local asked = ui.computed(function(): string?
+		local a: any = question() or approval()
+		return if a then a.request or "" else nil
+	end)
+	-- A key already on its way when the ask came was meant for something else: a message to queue,
+	-- a run to stop. It isn't an answer.
+	local fresh_until = 0
+	ui.effect(function()
+		fresh_until = if asked:get() then ui.now() + ENTER_SETTLES else 0
+	end)
+	local function just_asked(): boolean
+		return ui.now() < fresh_until
+	end
 	local function send()
 		if spoken and spoken.before_send() then
 			return
 		end
 		local text = value:peek()
-		if asking() then
+		-- A queued message being edited is saved, whatever is asked meanwhile. (Saving puts the
+		-- draft it stood in for back.)
+		local at = editing_at()
+		if at and props.queue and props.on_queue_save then
+			props.on_queue_save(props.queue:peek()[at].id)
+			return
+		elseif asking() and just_asked() then
+			return
+		end
+		if question() then
 			answer()
+			return
+		elseif approval() then
+			-- Words said over an approval turn it down and go to the agent
+			-- instead: they're never the approval itself.
+			if string.find(text, "%S") and props.on_instead and props.on_instead(text) ~= true then
+				value:set("")
+			end
 			return
 		end
 		if not string.find(text, "%S") and not has_cargo() then
@@ -974,16 +486,43 @@ return ui.component(function(props: Props): Node
 		if access_blocked() then
 			return
 		end
-		if props.on_send then
-			props.on_send(text)
+		-- (True: the draft was dealt with there.)
+		if not props.on_send or props.on_send(text) ~= true then
+			value:set("")
 		end
-		value:set("")
 	end
 	if spoken then
 		spoken.send = send
 	end
 	local function stopping(): boolean
 		return running ~= nil and running:get() and not has_text() and not has_cargo() and not asking() and not dictating()
+	end
+
+	-- An approval taken by Enter: only from an empty draft, and not by an
+	-- Enter already on its way when it was asked, or that ends some typing.
+	local quiet_from = 0
+	local function busy_typing()
+		quiet_from = ui.now() + ENTER_SETTLES
+	end
+	ui.effect(function()
+		local _ = approval(), value:get()
+		busy_typing()
+	end)
+	local function approve_by_key(): boolean
+		if has_text() or has_cargo() or editing_at() or not props.on_approve or just_asked() or ui.now() < quiet_from then
+			return false
+		end
+		props.on_approve("once")
+		return true
+	end
+
+	local focused = ui.use_state(false)
+	local function note(): Notice?
+		local n = if props.notice then props.notice:get() else nil
+		return if n and not n.deck then n else nil
+	end
+	local function headed(): boolean
+		return asking() or has_cargo() or note() ~= nil or editing_at() ~= nil
 	end
 
 	local m = mentions.use {
@@ -1031,32 +570,23 @@ return ui.component(function(props: Props): Node
 		return (if w > 0 then w else 1000) < NARROW
 	end
 
-	local previous_text_expanded = ui.use_state(read(props.expanded) == true)
 	local function layout_input(): Layout.Input
 		local _ = ui.theme.current:get()
 		return {
 			width = pill_w:get(),
 			sample = metrics.sample:get(),
-			trailing_width = trailing_seen:get(),
-			control_corner = control.nest("$zeron.composer.radius", Layout.BORDER),
 			header_height = head_h_seen:get(),
 			header_gap = head_gap(),
-			expanded = read(props.expanded) == true,
-			cargo = has_cargo(),
-			asking = asking(),
-			dictating = dictating(),
-			multiline = Draft.multiline(value),
+			open = read(props.expanded) == true,
+			headed = headed(),
 		}
 	end
-	local target_geometry = ui.use_state(Layout.calculate(layout_input(), previous_text_expanded:peek()))
+	local target_geometry = ui.use_state(Layout.calculate(layout_input()))
 	ui.effect(function()
-		local next = Layout.calculate(layout_input(), previous_text_expanded:peek())
-		ui.batch(function()
-			previous_text_expanded:set(next.next_text_expanded)
-			if not Layout.same_target(target_geometry:peek(), next) then
-				target_geometry:set(next)
-			end
-		end)
+		local next = Layout.calculate(layout_input())
+		if not Layout.same_target(target_geometry:peek(), next) then
+			target_geometry:set(next)
+		end
 	end)
 	ui.effect(function()
 		local w = pill.width
@@ -1074,52 +604,26 @@ return ui.component(function(props: Props): Node
 	local transition = ComposerMotion.use(target_geometry, props.snap, settlement)
 	local frame_geometry = transition.frame
 	local editor_height = ui.computed(function(): number
-		return ComposerMotion.editor_height(
-			frame_geometry:get(),
-			transition.destination:get(),
-			metrics.pending:get(),
-			pill_w:peek()
-		)
+		return ComposerMotion.editor_height(frame_geometry:get(), transition.destination:get(), metrics.pending:get())
 	end)
-	local editor_width = ui.computed(function(): Length
-		local g = frame_geometry:get()
-		local dest = transition.destination:get()
-		local live = if math.abs(g.text.left - dest.text.left) > 0.01
-			or math.abs(g.text.right - dest.text.right) > 0.01
-			then pill_w:get()
-			else nil
-		return ComposerMotion.editor_width(g, dest, live) or "100%"
-	end)
-	local view_geometry = ui.computed(function(): ViewGeometry
-		local g = frame_geometry:get()
-		local clip_h = ComposerMotion.clip_height(g, transition.destination:get())
-		return { height = g.height, header_height = g.header_height,
-			text = { left = g.text.left, right = g.text.right, top = g.text.top, height = clip_h },
-			controls = g.controls, tray_inset = g.tray_inset }
-	end)
-	local function presented(select: (ViewGeometry) -> number): () -> number
+
+	local function presented(select: (Layout.Geometry) -> number): () -> number
 		return function(): number
-			return select(view_geometry:get())
+			return select(frame_geometry:get())
 		end
 	end
 
-	local attach = ui.show(dictating, Button {
-		tone = "secondary",
-		shape = "pill",
-		size = "sm",
-		icon = true,
+	local attach = ui.show(dictating, IconButton {
+		icon = "close",
+		size = "lg",
 		label = locale.t("ds.composer.cancel_dictation"),
 		on_click = props.on_cancel_dictation,
-		Icon { name = "close", size = 16 },
-	}, Button {
-		tone = "secondary",
-		shape = "pill",
-		size = "sm",
-		icon = true,
+	}, IconButton {
+		icon = "plus",
+		size = "lg",
 		label = locale.t("ds.composer.attach"),
 		disabled = disabled,
 		on_click = props.on_attach,
-		Icon { name = "plus", size = 18 },
 	})
 	local function side(): string
 		local below = props.menus_below
@@ -1142,17 +646,22 @@ return ui.component(function(props: Props): Node
 		end
 		return PLACE_CHROME + math.min(n, PROJECT_MAX) + math.min(b, BRANCH_KEEP) + math.min(d, DEVICE_KEEP + PLACE_CHEVRON)
 	end
+	local function where_folded(): boolean
+		local f, r = footer_w:get(), right_w:get()
+		return f > 0 and place_known:get() and f - r - FOOT_SIDES < where_min(2)
+	end
 	local was = folded:peek()
 	local access_at: { [number]: number } = {}
 	for k, v in was.access_at do
 		access_at[tonumber(k) :: number] = v
 	end
-	local where_icon: number? = was.where_icon
 	local model_at: { [number]: number } = {}
 	for k, v in was.model_at or {} do
 		model_at[tonumber(k) :: number] = v
 	end
 	local model_says: string? = nil
+	local access_mode: string? = nil
+	local rolled = false
 	local level = was.level
 	local tried = ui.use_state(0)
 	local retry = false
@@ -1161,13 +670,12 @@ return ui.component(function(props: Props): Node
 	local reset_pending = false
 	local fold = ui.computed(function(): number
 		tried:get()
-		local f, r, m = footer_w:get(), right_w:get(), model_w:get()
-		if f <= 0 or r <= 0 or m <= 0 or r < m - 0.5 then
+		local f, c, m = bar_w:get(), controls_w:get(), model_w:get()
+		if f <= 0 or m <= 0 then
 			return level
 		end
 		local a = if props.access then access_w:get() else 0
-		local w = if props.branch then where_w:get() else 0
-		if (props.access and a <= 0) or (props.branch and w <= 0) then
+		if props.access and a <= 0 then
 			return level
 		end
 		local says = `{props.model:get()}/{props.effort:get()}`
@@ -1177,22 +685,26 @@ return ui.component(function(props: Props): Node
 			end
 			model_says = says
 		end
-		access_at[math.min(left_fold(level), 2)] = a
-		if left_fold(level) >= 3 then
-			where_icon = math.max(where_icon or 0, w)
+		-- A mode's name has its own width, so another mode's says nothing of it.
+		local mode = `{if props.access then props.access:get() else ""}/{props.plan ~= nil and props.plan:get() == true}`
+		if mode ~= access_mode then
+			if access_mode ~= nil then
+				table.clear(access_at)
+				rolled = true
+			end
+			access_mode = mode
 		end
+		access_at[math.min(left_fold(level), 2)] = a
 		model_at[model_fold(level)] = m
-		local chips = (if props.branch then 1 else 0) + (if props.access then 1 else 0)
-		local room = f - FOOTER_SIDES - FOOTER_GAP * math.max(chips, 1) - math.max(0, r - m)
+		local room = f - CONTROL - c - BAR_GAP * (if props.access then 3 else 2)
 		local function needs(lv: number): number?
 			local left = left_fold(lv)
 			local access_w = access_at[math.min(left, 2)]
-			local where_w = if not props.branch then 0 elseif left >= 3 then where_icon else where_min(left)
 			local chip_w = model_at[model_fold(lv)]
-			if access_w == nil or where_w == nil or chip_w == nil then
+			if (props.access and access_w == nil) or chip_w == nil then
 				return nil
 			end
-			return access_w + where_w + chip_w
+			return (access_w or 0) + chip_w
 		end
 		local next = 5
 		for lv = 0, 4 do
@@ -1218,6 +730,29 @@ return ui.component(function(props: Props): Node
 		level = next
 		return level
 	end)
+	-- Names roll over as they change, so what was measured then is looked at once more when they
+	-- rest. (What this follows never comes from the fold itself: it can't go round.)
+	local settling: (() -> ())? = nil
+	ui.effect(function()
+		local _ = bar_w:get(), controls_w:get(), props.model:get(), props.effort:get(), if props.access then props.access:get() else nil, if props.plan then props.plan:get() else nil
+		if settling then
+			settling()
+		end
+		settling = ui.after(NAME_ROLLS, function()
+			settling = nil
+			if rolled then
+				rolled = false
+				table.clear(access_at)
+			end
+			burst_steps = 0
+			tried:set(tried:peek() + 1)
+		end)
+	end)
+	ui.on_cleanup(function()
+		if settling then
+			settling()
+		end
+	end)
 	ui.effect(function()
 		local now = fold:get()
 		if burst_steps > 0 and not reset_pending then
@@ -1234,7 +769,7 @@ return ui.component(function(props: Props): Node
 			end)
 		end
 		local prev = folded:peek()
-		local same = prev.level == now and prev.where_icon == where_icon
+		local same = prev.level == now
 		if same then
 			for k, v in access_at do
 				if prev.access_at[tostring(k)] ~= v then
@@ -1279,7 +814,7 @@ return ui.component(function(props: Props): Node
 		for k, v in model_at do
 			chip_at[tostring(k)] = v
 		end
-		folded:set { level = now, access_at = at, where_icon = where_icon, model_at = chip_at }
+		folded:set { level = now, access_at = at, model_at = chip_at }
 	end)
 
 	local model = ui.presence(side, function(at: string): Node
@@ -1308,66 +843,136 @@ return ui.component(function(props: Props): Node
 
 	local access: Node? = nil
 	if props.access then
+		local mode = props.access
 		local plan = props.plan
-		access = Dropdown {
-			fold = function()
-				return math.min(left_fold(fold:get()), 2)
-			end,
-			accent = if plan
-				then function()
-					return plan:get()
-				end
-				else nil,
-			value = props.access,
-			items = function(): { Dropdown.Item }
-				local chosen = props.access and props.access:get()
-				return ACCESS(props.access_auto ~= nil and props.access_auto(), chosen)
-			end,
-			tone = "chip",
-			label = locale.t("ds.composer.access.label") :: any,
-			search = false,
-			width = 300,
-			detail = if plan
-				then function()
-					return if plan:get() then locale.s("ds.composer.plan.short") else ""
-				end
-				else nil,
-			extra = if plan then plan_row(plan) else nil,
-			placement = { side = "bottom", align = "start", offset = 6 },
-		}
+		local lit = ui.use_state(nil :: string?)
+		local over = ui.use_state(nil :: string?)
+		local function offers_auto(): boolean
+			return props.access_auto ~= nil and props.access_auto()
+		end
+		access = ui.presence(side, function(at: string): Node
+			return Dropdown {
+				fold = function()
+					return math.min(left_fold(fold:get()), 2)
+				end,
+				accent = if plan
+					then function()
+						return plan:get()
+					end
+					else nil,
+				value = mode,
+				items = function(): { Dropdown.Item }
+					local chosen = mode:get()
+					return ACCESS(offers_auto(), chosen)
+				end,
+				trailing_item = function(item: Dropdown.Item, is_lit: () -> boolean): Node
+					ui.effect(function()
+						if is_lit() then
+							lit:set(item.value)
+						end
+					end)
+					return Menu.check(function(): boolean
+						return mode:get() == item.value
+					end)
+				end,
+				tone = "chip",
+				label = locale.t("ds.composer.access.label") :: any,
+				search = false,
+				width = 300,
+				detail = if plan
+					then function()
+						return if plan:get() then locale.s("ds.composer.plan.short") else ""
+					end
+					else nil,
+				trail = Icon { name = "alt-arrow-down", size = 12 },
+				extra = ui.column {
+					w_full = true,
+					gap = "$space.1",
+					if plan then plan_row(plan, over) else nil,
+					if plan then Menu.Rule() else nil,
+					ui.text {
+						function(): string
+							if over:get() == "plan" then
+								return locale.s("ds.composer.plan.hint")
+							end
+							return access_hint(lit:get() or mode:get(), offers_auto())
+						end,
+						id = "composer-access-hint",
+						px = "$space.2",
+						py = "$space.1",
+						min_h = 40,
+						wrap = true,
+						text_size = "$font.size.sm",
+						line_height = "$font.line.sm",
+						color = "$text.secondary",
+					},
+				},
+				placement = { side = at, align = "start", offset = 6 },
+			}
+		end)
 	end
-	local mic = ui.show(dictating, Button {
-		tone = "accent",
-		shape = "pill",
-		size = "sm",
-		icon = true,
+	local mic = ui.show(dictating, IconButton {
+		size = "lg",
+		lit = true,
 		label = locale.t("ds.composer.stop_dictating"),
 		on_click = props.on_dictate,
-		ui.div { w = 10, h = 10, rounded = ui.raw(3, "the stop glyph's corner"), bg = "$accent.text" },
-	}, Button {
-		tone = "ghost",
-		shape = "pill",
-		size = "sm",
-		icon = true,
+		Icon { name = "stop", size = 14 },
+	}, IconButton {
+		icon = "microphone",
+		size = "lg",
 		label = locale.t("ds.composer.dictate"),
 		disabled = disabled,
 		on_click = props.on_dictate,
-		Icon { name = "microphone", size = 18 },
 	})
+	local function queues(): boolean
+		return running ~= nil and running:get() and not asking()
+	end
+	local function send_says(): string
+		if approval() then
+			return locale.s("ds.composer.deny_and_send")
+		elseif question() then
+			return locale.s("ds.composer.submit")
+		end
+		return locale.s(if queues() then "ds.composer.queue_message" else "ds.composer.send_message")
+	end
+	local function send_off(): boolean
+		if disabled() or access_blocked() then
+			return true
+		elseif question() then
+			return not can_answer()
+		elseif approval() then
+			return not has_text()
+		end
+		return not (has_text() or has_cargo() or dictating())
+	end
 	local function send_control(): Node
-		return Button {
-			shape = "pill",
-			size = "sm",
-			icon = true,
-			label = function()
-				return locale.s(if running and running:get() then "ds.composer.queue_message" else "ds.composer.send_message")
+		return ui.button {
+			w = CONTROL,
+			h = CONTROL,
+			p = 0,
+			shrink = 0,
+			items = "center",
+			justify = "center",
+			rounded = "$radius.md",
+			cursor = "pointer",
+			label = send_says,
+			tooltip = Tooltip {
+				function(): string
+					return if queues() and not send_off() then locale.s("ds.composer.queue_hint") else send_says()
+				end,
+				keys = "enter",
+			},
+			bg = function(): string
+				return if send_off() then "$zeron.selected.flat.bg" else "$zeron.primary.bg"
 			end,
-			disabled = function()
-				return disabled() or access_blocked() or not (has_text() or has_cargo() or dictating())
+			color = function(): string
+				return if send_off() then "$text.tertiary" else "$zeron.primary.text"
 			end,
+			focus = control.ring,
+			disabled = send_off,
 			on_press = if spoken then spoken.on_send_press else nil,
 			on_click = send,
-			Icon { name = "arrow-up", size = 14 },
+			Icon { name = "arrow-up", size = 16 },
 		}
 	end
 	local send_button = ui.show(
@@ -1386,80 +991,14 @@ return ui.component(function(props: Props): Node
 		},
 		send_control()
 	)
-	local stop_button = Button {
-		shape = "pill",
-		size = "sm",
-		icon = true,
+	local stop_button = IconButton {
+		size = "lg",
+		bg = "$zeron.selected.flat.bg",
+		color = "$text.primary",
 		label = locale.t("ds.composer.stop"),
 		on_click = props.on_stop,
-		ui.div { w = 10, h = 10, rounded = ui.raw(3, "the stop glyph's corner"), bg = "$zeron.primary.text" },
+		ui.div { w = 10, h = 10, rounded = ui.raw(2, "the stop glyph's corner"), bg = "$text.primary" },
 	}
-	local function ask_controls(): Node
-		return ui.row {
-			gap = "$space.2",
-			items = "center",
-			ui.show(function()
-				local q = question()
-				return q ~= nil and (q.page or 1) > 1
-			end, Button { locale.t("ds.composer.back"), size = "sm", tone = "ghost", on_click = props.on_back }),
-			ui.show(function()
-				return question() ~= nil
-			end, Button {
-				size = "sm",
-				shape = "pill",
-				label = function()
-					local q = question()
-					return locale.s(if q and q.pages and (q.page or 1) < q.pages then "ds.composer.next" else "ds.composer.submit")
-				end,
-				disabled = function()
-					return not can_answer()
-				end,
-				on_click = answer,
-				ui.text {
-					function()
-						local q = question()
-						return locale.s(if q and q.pages and (q.page or 1) < q.pages then "ds.composer.next" else "ds.composer.submit")
-					end,
-				},
-			}),
-			ui.show(function()
-				return approval() ~= nil
-			end, ui.row {
-				gap = "$space.2",
-				items = "center",
-				Button { locale.t("ds.composer.deny"), size = "sm", tone = "ghost", on_click = props.on_deny },
-				ui.show(
-					function(): boolean
-						local always = props.can_always
-						if type(always) == "function" then
-							return always()
-						end
-						return always ~= false
-					end,
-					Button {
-						locale.t("ds.composer.always_allow"),
-						size = "sm",
-						tone = "secondary",
-						on_click = function()
-							if props.on_approve then
-								props.on_approve("always")
-							end
-						end,
-					}
-				),
-				Button {
-					locale.t("ds.composer.allow"),
-					size = "sm",
-					shape = "pill",
-					on_click = function()
-						if props.on_approve then
-							props.on_approve("once")
-						end
-					end,
-				},
-			}),
-		}
-	end
 
 	local voice_seconds = ui.use_state(0)
 	if props.dictating then
@@ -1486,66 +1025,52 @@ return ui.component(function(props: Props): Node
 		return `{s // 60}:{string.format("%02d", s % 60)}`
 	end
 	local function voice_track(): Node
-		local track_w = ui.ref()
-		return ui.div {
-			absolute = true,
-			left = presented(function(g) return g.controls.voice.left end),
-			right = presented(function(g) return g.controls.voice.right end),
-			bottom = presented(function(g) return g.controls.voice.bottom end),
-			h = "$zeron.composer.voice.h",
-			ref = track_w,
-			overflow = "hidden",
-			rounded = "$radius.full",
-			pointer_events = "none",
-			ui.presence(function(): string?
-				return if dictating() then `on:{ui.theme.current:get()}` else nil
-			end, function(_k: string): Node
-				return ui.row {
-					absolute = true,
-					right = 0,
-					top = 0,
-					bottom = 0,
-					w = function(): number
-						return track_w.width or 0
-					end,
-					pl = "$space.3",
-					pr = "$space.3",
-					gap = "$space.2",
-					items = "center",
+		return ui.presence(function(): string?
+			return if dictating() then `on:{ui.theme.current:get()}` else nil
+		end, function(_k: string): Node
+			return ui.row {
+				w_full = true,
+				h = "$zeron.composer.voice.h",
+				px = "$space.2",
+				gap = "$space.2",
+				items = "center",
+				overflow = "hidden",
+				rounded = "$radius.md",
+				border = 1,
+				border_color = "$border",
+				bg = "$surface.sunken",
+				ui.div {
+					w = 8,
+					h = 8,
+					shrink = 0,
 					rounded = "$radius.full",
-					bg = "$zeron.composer.voice.bg",
-					ui.div {
-						w = 8,
-						h = 8,
-						shrink = 0,
-						rounded = "$radius.full",
-						bg = "$zeron.composer.voice.ink",
-						opacity = ui.loop { from = 0.35, to = 1, duration = 900, fps = 30 },
-					},
-					if spoken and spoken.levels and spoken.phase then VoiceWave { levels = spoken.levels, phase = spoken.phase } else ui.div {
-						grow = 1,
-						h = 16,
-						min_w = 24,
-						bg_shader = VOICE,
-						shader_clock = true,
-						shader_params = { ui.theme.get("zeron.composer.voice.ink"), { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 } },
-					},
-					ui.text {
-						clock,
-						shrink = 0,
-						tabular = true,
-						font = "$font.mono",
-						text_size = "$font.size.xs",
-						color = function()
-							return if VOICE_LIMIT - voice_seconds:get() <= VOICE_WARN then "$warning" else "$text.secondary"
-						end,
-					},
-				}
-			end, {
-				enter = { opacity = { 0, 1 }, x = { 40, 0 }, duration = 320, ease = "out(3)" },
-				exit = { opacity = 0, x = 40, duration = 200, ease = "out(3)" },
-			}),
-		}
+					bg = "$danger",
+				},
+				if spoken and spoken.levels and spoken.phase then VoiceWave { levels = spoken.levels, phase = spoken.phase } else ui.div {
+					grow = 1,
+					h = 16,
+					min_w = 24,
+					bg_shader = VOICE,
+					shader_clock = true,
+					shader_params = { ui.theme.get("zeron.composer.voice.ink"), { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 } },
+				},
+				ui.text {
+					clock,
+					shrink = 0,
+					tabular = true,
+					font = "$font.mono",
+					text_size = "$font.size.sm",
+					color = function()
+						return if VOICE_LIMIT - voice_seconds:get() <= VOICE_WARN then "$warning" else "$text.secondary"
+					end,
+				},
+			}
+		end, {
+			grow = 1,
+			min_w = 0,
+			enter = { opacity = { 0, 1 }, duration = 160, ease = "out(3)" },
+			exit = { opacity = 0, duration = 90 },
+		})
 	end
 
 	local dropping = props.dropping or ui.use_state(false)
@@ -1609,9 +1134,132 @@ return ui.component(function(props: Props): Node
 		)
 	end
 
+	local function note_row(): Node
+		local function tone(): string
+			local n = note()
+			return if n then n.tone or "neutral" else "neutral"
+		end
+		return ui.row {
+			w_full = true,
+			mb = "$space.1",
+			min_h = CONTROL,
+			pl = "$space.2",
+			pr = "$space.1",
+			gap = "$space.2",
+			items = "center",
+			rounded = "$radius.md",
+			role = "status",
+			bg = function(): string
+				return `$zeron.tone.{tone()}.wash`
+			end,
+			ui.div {
+				shrink = 0,
+				color = function(): string
+					return `$zeron.tone.{tone()}.ink`
+				end,
+				ui.show(function(): boolean
+					local n = note()
+					return n ~= nil and n.spinner == true
+				end, status.StatusIcon { kind = "working", size = 14 }, Icon {
+					name = function(): Icon.Name
+						local t = tone()
+						return if t == "danger" or t == "warning" then "danger-triangle" else "info-circle"
+					end,
+					size = 14,
+				}),
+			},
+			ui.text {
+				function(): string
+					local n = note()
+					return if n then n.text else ""
+				end,
+				literal = true,
+				wrap = true,
+				grow = 1,
+				min_w = 0,
+				py = "$zeron.space.tight",
+				text_size = "$font.size.sm",
+				line_height = "$font.line.sm",
+				color = "$text.primary",
+			},
+			ui.show(function(): boolean
+				local n = note()
+				return n ~= nil and n.action ~= nil
+			end, Button {
+				size = "xs",
+				tone = "secondary",
+				on_click = function()
+					if props.on_notice_action then
+						props.on_notice_action()
+					end
+				end,
+				ui.text { function(): string
+					local n = note()
+					return if n then n.action or "" else ""
+				end },
+			}),
+			ui.show(function(): boolean
+				local n = note()
+				return n ~= nil and n.dismissable == true
+			end, IconButton {
+				icon = "close",
+				size = "sm",
+				tone = "quiet",
+				label = locale.t("ds.composer.dismiss"),
+				on_click = function()
+					if props.on_dismiss_notice then
+						props.on_dismiss_notice()
+					end
+				end,
+			}),
+		}
+	end
+
+	local function edit_row(): Node
+		return ui.row {
+			w_full = true,
+			mb = "$space.1",
+			h = CONTROL,
+			pl = "$space.2",
+			pr = "$space.1",
+			gap = "$space.2",
+			items = "center",
+			rounded = "$radius.md",
+			bg = "$zeron.tone.accent.wash",
+			ui.div { shrink = 0, color = "$accent", Icon { name = "pen", size = 14 } },
+			ui.text {
+				function(): string
+					return locale.s("ds.composer.editing_queued", { n = editing_at() or 0 })
+				end,
+				grow = 1,
+				min_w = 0,
+				truncate = true,
+				text_size = "$font.size.sm",
+				weight = "$font.weight.medium",
+				color = "$text.primary",
+			},
+			ask.KeyButton {
+				keys = "enter",
+				label = locale.t("ds.composer.save_queued"),
+				on_click = send,
+			},
+			ask.KeyButton {
+				keys = "escape",
+				label = locale.t("ds.composer_dock.cancel"),
+				on_click = function()
+					local at = editing_at()
+					local q = if at and props.queue then props.queue:peek()[at] else nil
+					if q and props.on_queue_cancel then
+						props.on_queue_cancel(q.id)
+					end
+				end,
+			},
+		}
+	end
+
 	local head: Node = ui.column {
 		on_resize = function(size: Size)
-			local v = if has_cargo() or asking() then size.h else 0
+			local v = if headed() then size.h else 0
 			if math.abs(head_h_seen:peek() - v) >= 0.5 then
 				head_h_seen:set(v)
 			end
@@ -1621,39 +1269,44 @@ return ui.component(function(props: Props): Node
 		right = 0,
 		top = 0,
 		w_full = true,
+		pt = ui.raw(Layout.INSET, "the box's inset"),
+		px = ui.raw(Layout.INSET, "the box's inset"),
+		ui.show(function(): boolean
+			return note() ~= nil
+		end, note_row),
+		ui.show(function(): boolean
+			return editing_at() ~= nil
+		end, edit_row),
 		ui.presence(function(): string?
 			local q = question()
 			if q then
-				return `question:{q.text}:{q.page or 1}:{if q.multi then 1 else 0}`
-			elseif approval() then
-				return "approval"
+				return `question:{q.text}:{q.page or 1}`
 			end
-			return nil
-		end, function(key: string): Node
-			local kind = string.match(key, "^(%a+)")
-			if kind == "question" then
-				local q = question() :: ask.Question
-				return ask.Question {
-					question = q,
-					chosen = props.chosen or ui.use_state({} :: { [string]: boolean }),
-					on_pick = props.on_pick,
-					on_close = props.on_close_question,
-					closes_on_escape = function()
-						return (q.page or 1) <= 1 and not can_answer()
-					end,
-				}
-			end
-			return ask.Approval { approval = approval() :: ask.Approval }
+			local a = approval()
+			return if a then `approval:{a.title}:{a.command or ""}` else nil
+		end, function(_key: string): Node
+			return ask.Strip {
+				question = question(),
+				approval = approval(),
+				picked = picked,
+				can_answer = can_answer,
+				on_answer = answer,
+				on_back = props.on_back,
+				on_close = props.on_close_question,
+				on_approve = props.on_approve,
+				on_deny = props.on_deny,
+			}
 		end, {
 			w_full = true,
-			enter = { opacity = { 0, 1 }, duration = 200, ease = "outCubic" },
-			exit = { opacity = 0, duration = 120 },
+			enter = { opacity = { 0, 1 }, duration = 160, ease = "outCubic" },
 		}),
 		cargo_strip,
 	}
 
 	local function placeholder(): string
-		if question() then
+		if editing_at() then
+			return ""
+		elseif question() then
 			return locale.s(if picked() > 0 then "ds.composer.placeholder.answer_picked" else "ds.composer.placeholder.answer")
 		elseif approval() then
 			return locale.s("ds.composer.placeholder.instead")
@@ -1774,13 +1427,16 @@ return ui.component(function(props: Props): Node
 		ui.div {
 			absolute = true, left = 0, right = 0, top = 0,
 			h = presented(function(g) return g.header_height end),
+			hidden = function(): boolean
+				return not headed()
+			end,
 			overflow = "hidden",
 			head,
 		},
 		ui.div {
 			absolute = true,
-			left = presented(function(g) return g.text.left end),
-			right = presented(function(g) return g.text.right end),
+			left = ui.raw(Layout.TEXT_SIDE, "the words' edge, twelve from the box's"),
+			right = ui.raw(Layout.TEXT_SIDE, "the words' edge, twelve from the box's"),
 			top = presented(function(g) return g.text.top end),
 			h = presented(function(g) return g.text.height end),
 			overflow = "hidden",
@@ -1854,9 +1510,7 @@ return ui.component(function(props: Props): Node
 				absolute = true,
 				left = 0,
 				top = 0,
-				w = function(): Length
-					return editor_width:get()
-				end,
+				w = "100%",
 				h = function(): number
 					return editor_height:get()
 				end,
@@ -1883,12 +1537,14 @@ return ui.component(function(props: Props): Node
 				on_change = if spoken then spoken.on_change else nil,
 				on_focus = function()
 					m.on_focus(true)
+					focused:set(true)
 					if spoken and spoken.on_focus then
 						spoken.on_focus()
 					end
 				end,
 				on_blur = function()
 					m.on_focus(false)
+					focused:set(false)
 					if spoken and spoken.on_blur then
 						spoken.on_blur()
 					end
@@ -1917,9 +1573,15 @@ return ui.component(function(props: Props): Node
 						end
 						return true
 					end
+					-- A key held down answers once at most, and never what comes after.
+					if e["repeat"] and e.key == "Escape" then
+						return true
+					end
 					if m.keys(e) then
 						return true
 					end
+					local editing = editing_at()
+					local queued = if editing and props.queue then props.queue:peek()[editing] else nil
 					local q = question()
 					if q then
 						local d = string.match(e.key, "^(%d)$")
@@ -1930,8 +1592,10 @@ return ui.component(function(props: Props): Node
 							end
 							return true
 						end
-						if e.key == "Escape" then
-							if (q.page or 1) > 1 and props.on_back then
+						if e.key == "Escape" and not queued then
+							if just_asked() then
+								return true
+							elseif (q.page or 1) > 1 and props.on_back then
 								props.on_back()
 							elseif not can_answer() and props.on_close_question then
 								props.on_close_question()
@@ -1940,6 +1604,16 @@ return ui.component(function(props: Props): Node
 						end
 					end
 					if e.key == "Escape" and not e.shift and not e.cmd and not e.alt then
+						if queued and props.on_queue_cancel then
+							props.on_queue_cancel(queued.id)
+							return true
+						end
+						if approval() and not has_text() and props.on_deny then
+							if not just_asked() then
+								props.on_deny()
+							end
+							return true
+						end
 						if props.on_escape and props.on_escape() then
 							return true
 						end
@@ -1952,6 +1626,9 @@ return ui.component(function(props: Props): Node
 					end
 					local enter_breaks = props.send_with ~= nil and props.send_with() == "mod_enter" and not e.cmd
 					if e.key == "Enter" and not e.shift and not enter_breaks then
+						if e["repeat"] then
+							return true
+						end
 						if e.cmd and not has_text() and not has_cargo() and props.queue and props.on_queue_send then
 							local list = props.queue:peek()
 							local newest = list[#list]
@@ -1959,6 +1636,10 @@ return ui.component(function(props: Props): Node
 								props.on_queue_send(newest.id)
 								return true
 							end
+						end
+						if approval() and not has_text() and not queued then
+							approve_by_key()
+							return true
 						end
 						if stopping() then
 							return true
@@ -1985,35 +1666,56 @@ return ui.component(function(props: Props): Node
 				end,
 			}, { takes_paste = props.on_paste_image ~= nil or props.on_files ~= nil })),
 		},
-		ui.div {
+		ui.row {
+			on_resize = measure(bar_w, "w"),
 			absolute = true,
-			left = presented(function(g) return g.controls.leading.left end),
-			bottom = presented(function(g) return g.controls.leading.bottom end),
+			left = ui.raw(Layout.INSET, "the box's inset"),
+			right = ui.raw(Layout.INSET, "the box's inset"),
+			bottom = ui.raw(Layout.INSET, "the box's inset"),
+			h = CONTROL,
+			items = "center",
+			gap = "$space.1",
 			ui.show(function()
 				return not asking()
 			end, attach),
-		},
-		voice_track(),
-		ui.row {
-			on_resize = measure(trailing_seen, "w"),
-			absolute = true,
-			right = presented(function(g) return g.controls.trailing.right end),
-			bottom = presented(function(g) return g.controls.trailing.bottom end),
-			h = presented(function(g) return g.controls.trailing.height end),
-			items = "center",
-			gap = "$space.2",
-			ui.show(asking, ask_controls()),
-			ui.show(function()
-				return not asking()
-			end, ui.row {
+			ui.show(function(): boolean
+				return access ~= nil and not dictating()
+			end, ui.div { on_resize = measure(access_w, "w"), shrink = 0, access }),
+			-- Blank room to press for the draft, or the voice track.
+			ui.row {
+				grow = 1,
+				min_w = 0,
+				h_full = true,
 				items = "center",
-				gap = "$space.2",
-				if spoken then spoken.mic() else mic,
-				ui.show(stopping, stop_button),
-				ui.show(function()
-					return not stopping()
-				end, send_button),
+				cursor = "text",
+				focus_on_press = false,
+				on_press = to_draft,
+				voice_track(),
+			},
+			ui.show(function(): boolean
+				return not dictating() and not asking()
+			end, ui.div { on_resize = measure(model_w, "w"), shrink = 0, model }),
+			ui.show(function(): boolean
+				return asking() and not narrow()
+			end, ui.text {
+				locale.t("ds.composer.after_answer"),
+				shrink = 1,
+				min_w = 0,
+				truncate = true,
+				px = "$space.1",
+				text_size = "$font.size.sm",
+				color = "$text.tertiary",
 			}),
+			ui.row {
+				on_resize = measure(controls_w, "w"),
+				shrink = 0,
+				items = "center",
+				gap = "$space.1",
+				ui.show(function()
+					return not asking()
+				end, if spoken then spoken.mic() else mic),
+				ui.show(stopping, stop_button, send_button),
+			},
 		},
 		if props.drop_overlay ~= false
 			then DropOverlay {
@@ -2033,191 +1735,37 @@ return ui.component(function(props: Props): Node
 			return over_art ~= nil and over_art()
 		end
 		footer_on_tray = on_tray
-		if access then
-			table.insert(left, ui.div { on_resize = measure(access_w, "w"), shrink = 0, access })
-		end
 		if props.branch then
-			local checkout = props.checkout
-			local picker_corridor = if checkout or props.device or props.project then Menu.corridor() else nil
-			local function head_node(): Node?
-				return if picker_corridor
-					then work_in(
-						picker_corridor,
-						props.project,
-						props.projects :: any,
-						props.on_new_project,
-						checkout,
-						props.device,
-						props.devices :: any,
-						props.reach,
-						props.reach_default
-					)
-					else nil
-			end
-			local project = props.project
-			local function in_project(): boolean
-				return project == nil or project:get() ~= NO_PROJECT
-			end
-			local chosen_project_state = ui.computed(function(): Project?
-				if not project or not props.projects or not in_project() then
-					return nil
-				end
-				local v = project:get()
-				for _, pr in list_of(props.projects) :: { Project } do
-					if pr.value == v then
-						return pr
-					end
-				end
-				return nil
-			end)
-			local function chosen_project(): Project?
-				return chosen_project_state:get()
-			end
-			local branch_state = props.branch :: State<string?>
-			local branch_name_state = ui.computed(function(): string
-				local v = branch_state:get()
-				for _, item in list_of(props.branches) :: { Dropdown.Item } do
-					if item.value == v then
-						return item.label
-					end
-				end
-				return v or locale.s("ds.composer.branch.no_ref")
-			end)
-			local function branch_name(): string
-				return branch_name_state:get()
-			end
-			local function runs_in(): Icon.Name?
-				if on_cloud(props.device, props.devices) then
-					return "cloud"
-				end
-				local chosen = chosen_project()
-				if chosen and chosen.plain then
-					return nil
-				end
-				return if checkout and checkout:get() == "local" then nil else "worktree"
-			end
 			local function folded(): boolean
-				return left_fold(fold:get()) >= 3
+				return where_folded()
 			end
-			local chosen_device_state = ui.computed(function(): string?
-				if not props.device or not props.devices then
-					return nil
-				end
-				local v = props.device:get()
-				for _, d in list_of(props.devices) :: { Device } do
-					if d.value == v then
-						return d.label
-					end
-				end
-				return nil
-			end)
-			local function chosen_device(): string?
-				return chosen_device_state:get()
-			end
-			local function chip(menu: Dropdown.Menu, label: Message | () -> string, place: Place): Node
-				return ui.button {
-					label = label :: any,
-					h = CHIP_H,
-					px = "$zeron.space.tight",
-					gap = "$zeron.space.tight",
-					items = "center",
-					min_w = 0,
-					rounded = CHIP_RADIUS,
-					text_size = "$font.size.sm",
-					weight = "$font.weight.medium",
-					bg = function(): string
-						return if menu.open:get() then "$hover" else "#00000000"
-					end,
-					color = "$text.tertiary",
-					hover = { bg = "$hover", color = "$text.secondary" },
-					active = { bg = "$pressed", color = "$text.secondary" },
-					on_click = menu.toggle,
-					table.unpack(place_line(place)),
-				}
-			end
-			local picker = Dropdown {
-				value = props.branch,
-				label = locale.t("ds.composer.branch.label") :: any,
-				search = locale.s("ds.composer.branch.search"),
-				items = (props.branches or {}) :: any,
-				empty = props.branches_empty,
-				list_when = in_project,
-				width = 280,
-				corridor = picker_corridor,
-				head = head_node(),
-				trigger = function(menu: Dropdown.Menu): Node
-					return chip(menu, locale.t("ds.composer.branch.label"), {
-						device = chosen_device,
-						project = chosen_project,
-						in_project = in_project,
-						branch = branch_name,
-						glyph = runs_in,
-						folded = folded,
-						on_measures = place_measures,
-					})
-				end,
+			local picker = Where.Picker {
+				project = props.project,
+				projects = props.projects,
+				on_new_project = props.on_new_project,
+				checkout = props.checkout,
+				device = props.device,
+				devices = props.devices,
+				reach = props.reach,
+				reach_default = props.reach_default,
+				branch = props.branch :: State<string?>,
+				branches = props.branches or {},
+				branches_empty = props.branches_empty,
+				work = props.work,
+				folded = folded,
+				on_measures = place_measures,
 			}
-			local fixed_raw = props.branch_fixed
-			local fixed_state = if fixed_raw then ui.computed(fixed_raw) else nil
-			local fixed: (() -> Fixed?)? = if fixed_state
-				then function(): Fixed?
-					return fixed_state:get()
-				end
-				else nil
-			local static_corridor = if fixed then Menu.corridor() else nil
-			local static: Node? = if fixed and static_corridor
-				then Dropdown {
-					value = ui.use_state(nil :: string?),
-					label = locale.t("ds.composer.branch.label") :: any,
-					items = {},
-					search = false,
-					list_when = function(): boolean
-						return false
-					end,
-					width = 280,
-					corridor = static_corridor,
-					head = fixed_work_in(static_corridor, fixed, props.on_reach),
-					trigger = function(menu: Dropdown.Menu): Node
-						return chip(menu, function(): string
-							local f = fixed()
-							return locale.s("ds.composer.branch.fixed", { name = if f and f.name then f.name else "" })
-						end, {
-							device = function(): string?
-								local f = fixed()
-								return if f then f.device else nil
-							end,
-							project = function(): Project?
-								local f = fixed()
-								if f and f.project then
-									return { value = f.project, label = f.project, hue = f.hue, src = f.src, emoji = f.emoji }
-								end
-								return nil
-							end,
-							in_project = function(): boolean
-								return true
-							end,
-							branch = function(): string
-								local f = fixed()
-								return if f and f.name then f.name else locale.s("ds.composer.branch.no_ref")
-							end,
-							glyph = function(): Icon.Name?
-								local f = fixed()
-								if f and f.cloud then
-									return "cloud"
-								end
-								return if f and f.worktree then "worktree" else nil
-							end,
-							folded = folded,
-							on_measures = place_measures,
-						})
-					end,
-				}
+			local fixed = props.branch_fixed
+			local static: Node? = if fixed
+				then Where.Fixed { fixed = fixed, on_reach = props.on_reach, folded = folded, on_measures = place_measures }
 				else nil
 			table.insert(
 				left,
 				ui.row {
-					on_resize = measure(where_w, "w"),
 					min_w = 0,
+					hidden = function(): boolean
+						return props.place_said ~= nil and props.place_said()
+					end,
 					if static
 						then ui.show(function(): boolean
 							return (fixed :: any)() ~= nil
@@ -2231,15 +1779,11 @@ return ui.component(function(props: Props): Node
 			on_resize = measure(footer_w, "w"),
 			relative = true,
 			h = 24,
-			mt = function(): any
-				return if on_tray() then `${TRAY_GAP}` else "$space.2"
-			end :: any,
+			mt = "$space.1",
 			mb = function(): any
 				return if on_tray() then `${TRAY_GAP}` else 0
 			end :: any,
-			px = function(): any
-				return if on_tray() then ui.raw(view_geometry:get().tray_inset, "the pill's controls' inset") else "$zeron.space.snug"
-			end :: any,
+			px = "$space.1",
 			items = "center",
 			gap = "$space.1",
 			ui.div {
@@ -2267,12 +1811,13 @@ return ui.component(function(props: Props): Node
 				on_resize = measure(right_w, "w"),
 				items = "center",
 				shrink = 0,
-				ui.row { on_resize = measure(model_w, "w"), items = "center", shrink = 0, model },
 				if props.usage
 					then ui.show(function(): boolean
 						local u = (props.usage :: () -> Usage?)()
 						return u ~= nil and u.window ~= nil and u.window > 0
-					end, ring(0, props.usage, side))
+					end, function(): Node
+					return ring(0, props.usage, side)
+				end)
 					elseif props.context then ring(props.context, nil, side)
 					else nil,
 			},
@@ -2280,36 +1825,29 @@ return ui.component(function(props: Props): Node
 	end
 
 	local trays: Node? = nil
-	local tray_pill: Node? = nil
 	local NOTICE = "\0notice"
 	local alerts: any = props.alerts
-	if props.notice then
+	if alerts and props.notice then
 		local notice = props.notice
 		alerts = ui.computed(function(): { dock.Alert }
 			local out: { dock.Alert } = {}
 			local n = notice:get()
-			if n then
-				local tone: dock.AlertTone = if n.tone == "danger" then "danger" elseif n.tone == "warning" then "warning" else "info"
+			if n and n.deck then
 				table.insert(out, {
 					id = NOTICE,
-					tone = tone,
+					tone = if n.tone == "danger" then "danger" elseif n.tone == "warning" then "warning" else "info",
 					title = n.text,
 					action = n.action,
 					spinner = n.spinner,
-					dismissable = n.dismissable == true,
 					quiet = n.quiet == true,
 				})
 			end
-			if props.alerts then
-				for _, x in props.alerts:get() do
-					table.insert(out, x)
-				end
-			end
+			table.move(props.alerts:get(), 1, #props.alerts:get(), #out + 1, out)
 			return out
 		end)
 	end
 	if props.queue or props.todos or props.tasks or alerts then
-		trays, tray_pill = dock.parts {
+		trays = dock.Dock {
 			queue = props.queue,
 			can_steer = props.can_steer,
 			turn_running = props.turn_running,
@@ -2331,27 +1869,14 @@ return ui.component(function(props: Props): Node
 			on_answer_task = props.on_answer_task,
 			open = props.tray,
 			narrow = narrow,
-			aside = props.aside,
 			alerts = alerts,
 			on_alert_action = function(id: string)
-				if id == NOTICE then
-					if props.on_notice_action then
-						props.on_notice_action()
-					end
-				elseif props.on_alert_action then
-					props.on_alert_action(id)
+				local act: any = if id == NOTICE then props.on_notice_action else props.on_alert_action
+				if act then
+					act(id)
 				end
 			end,
-			on_dismiss_alert = function(id: string)
-				if id == NOTICE then
-					if props.on_dismiss_notice then
-						props.on_dismiss_notice()
-					end
-				elseif props.on_dismiss_alert then
-					props.on_dismiss_alert(id)
-				end
-			end,
-			on_pill_width = props.on_pill_width,
+			on_dismiss_alert = props.on_dismiss_alert,
 		}
 	end
 
@@ -2376,12 +1901,7 @@ return ui.component(function(props: Props): Node
 				rounded = "$zeron.composer.tray.radius",
 				rounded_tl = 0,
 				rounded_tr = 0,
-				bg = function(): string
-					return if material.see_through() then "$zeron.composer.tint" else "$zeron.composer.solid"
-				end,
-				backdrop_blur = function(): number
-					return if material.see_through() then 16 else 0
-				end,
+				bg = "$zeron.composer.solid",
 			}
 		end, {
 			absolute = true,
@@ -2393,11 +1913,27 @@ return ui.component(function(props: Props): Node
 			enter = { opacity = { 0, 1 }, duration = 220, ease = "out(3)" },
 			exit = { opacity = 0, duration = 160 },
 		}),
+		ui.column { ref = deck_size, w_full = true, shrink = 0, trays },
 		ui.column {
 			w_full = true,
 			shrink = 0,
 			relative = true,
 			ui.div {
+				absolute = true,
+				left = -FOCUS_RING,
+				right = -FOCUS_RING,
+				top = -FOCUS_RING,
+				bottom = -FOCUS_RING,
+				pointer_events = "none",
+				rounded = ui.raw(10 + FOCUS_RING, "concentric with the box"),
+				border = FOCUS_RING,
+				border_color = "$zeron.tone.accent.wash",
+				opacity = function(): number
+					return if focused:get() and not asking() then 1 else 0
+				end,
+			},
+			ui.div {
+				id = "composer-box",
 				absolute = true,
 				left = 0,
 				right = 0,
@@ -2406,33 +1942,18 @@ return ui.component(function(props: Props): Node
 				pointer_events = "none",
 				rounded = "$zeron.composer.radius",
 				border = 1,
-				border_color = "$zeron.composer.edge",
-				bg = function()
-					return if material.see_through() then "$zeron.composer.tint" else "$zeron.composer.solid"
+				border_color = function(): string
+					return if asking()
+						then "$zeron.ask.edge"
+						elseif focused:get() then "$zeron.composer.edge_focus"
+						else "$zeron.composer.edge"
 				end,
-				backdrop_blur = function()
-					return if material.see_through() then 16 else 0
-				end,
-				shadow = function()
-					return if material.see_through() then "$zeron.composer.rest" else "$zeron.composer.shadow"
-				end,
+				bg = "$zeron.composer.solid",
+				shadow = "$zeron.composer.shadow",
 			},
-			ui.column { ref = deck_size, w_full = true, shrink = 0, trays },
 			ui.popover(m.popover(surface)),
 		},
 		ui.column { ref = footer_size, w_full = true, shrink = 0, footer },
-		if tray_pill
-			then ui.row {
-				absolute = true,
-				left = 0,
-				right = 0,
-				justify = "center",
-				top = ui.raw(-(dock.PILL_H + dock.PILL_GAP), "the pill's height and its gap over the composer"),
-				h = dock.PILL_H,
-				pointer_events = "none",
-				tray_pill,
-			}
-			else nil,
 	}
 
 	if props.on_sizes then
@@ -2440,11 +1961,9 @@ return ui.component(function(props: Props): Node
 		local rest = ui.computed(function(): number
 			local _ = ui.theme.current:get()
 			return Layout.calculate({
-				width = pill_w:peek(), sample = nil, trailing_width = trailing_seen:get(),
-				control_corner = control.nest("$zeron.composer.radius", Layout.BORDER),
-				header_height = 0, header_gap = 0, expanded = read(props.expanded) == true,
-				cargo = false, asking = false, dictating = false, multiline = false,
-			}, false).height
+				width = pill_w:peek(), sample = nil, header_height = 0, header_gap = 0,
+				open = read(props.expanded) == true, headed = false,
+			}).height
 		end)
 		local ready = ui.computed(function(): boolean
 			return settlement:get().status == "ready"

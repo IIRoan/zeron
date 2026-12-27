@@ -32,6 +32,8 @@ local GAP = 2
 return ui.component(function(props: Props): Node
 	local size: control.Size = props.size or "md"
 	local value = props.value
+	-- A small one sits at a row's end, as wide as what it says (`w` its most).
+	local hugs = size == "sm" and not props.w_full
 	local open = ui.use_state(false)
 	local hovered = ui.use_state(false)
 	local lit = ui.use_state(0)
@@ -72,9 +74,9 @@ return ui.component(function(props: Props): Node
 		dim = control.dim(props.disabled),
 		h = control.H[size],
 		px = control.PAD[size],
-		pr = "$space.2",
+		pr = "$zeron.space.tight",
 		gap = "$space.2",
-		w_full = true,
+		w_full = not hugs,
 		rounded = control.RADIUS[size],
 		border = 1,
 		cursor = function(): any
@@ -116,7 +118,11 @@ return ui.component(function(props: Props): Node
 			end
 			return false
 		end,
-		ui.presence(function(): string
+		-- (An empty presence would still take the row's gap.)
+		ui.show(function(): boolean
+				local o = chosen()
+				return o ~= nil and o.mark ~= nil
+			end, ui.presence(function(): string
 				local o = chosen()
 				return if o and o.mark then o.mark else ""
 			end, function(mark: string): Node
@@ -124,7 +130,7 @@ return ui.component(function(props: Props): Node
 					return ui.div {}
 				end
 				return ui.div { shrink = 0, y = -0.5, color = "$text.secondary", Mark { name = mark, size = control.ICON[size], bare = true } }
-			end),
+			end)),
 		ui.show(function(): boolean
 				local o = chosen()
 				return o ~= nil and o.icon ~= nil
@@ -145,7 +151,8 @@ return ui.component(function(props: Props): Node
 				local o = chosen()
 				return if o then (control.text(o.label) or "") else (control.text(props.placeholder) or locale.s("ds.select.placeholder"))
 			end,
-			grow = 1,
+			grow = if hugs then nil else 1,
+			shrink = 1,
 			text_size = control.TEXT[size],
 			color = function()
 				return if chosen() then "$text.primary" else "$zeron.field.placeholder"
@@ -204,12 +211,9 @@ return ui.component(function(props: Props): Node
 				else name,
 			ui.row { h = "$font.line.md", shrink = 0, items = "center", Menu.check(on) },
 		}, tall), i, lit, rows)
-		if not tall then
-			p.h = control.H[size] - 4
-		end
 		p.px = nil
 		p.pl = ui.raw(control.PAD_PT[size] + 1, "a field's inset, past its 1 edge")
-		p.pr = ui.raw(9, "the button's 8 end inset, past its 1 edge")
+		p.pr = ui.raw(7, "the button's 6 end inset, past its 1 edge")
 		return ui.menu_item(p)
 	end
 
@@ -256,7 +260,7 @@ return ui.component(function(props: Props): Node
 				local group = control.text(o.group)
 				if group and group ~= heading then
 					heading = group
-					table.insert(items, Menu.Heading { o.group, first = #items == 0 })
+					table.insert(items, Menu.Heading { o.group })
 				end
 				table.insert(items, row(i, o, rows, now.icons, tall))
 			end
@@ -272,7 +276,7 @@ return ui.component(function(props: Props): Node
 						for i, o in list_now do
 							if rows[i] and (o.value == value:peek() or (value:peek() == nil and not o.disabled)) then
 								rows[i]:focus()
-								local step = control.H[size] - 4 + GAP
+								local step = (ui.theme.get("zeron.menu.row") :: number) + GAP
 								offset:set(math.max(0, (i - 1) * step - (VIEW - step) / 2))
 								return
 							end
@@ -295,7 +299,8 @@ return ui.component(function(props: Props): Node
 		size = size,
 		box = menu,
 		disabled = props.disabled,
-		w = if props.w_full then nil else (props.w or 240),
+		w = if props.w_full or hugs then nil else (props.w or 240),
+		max_w = if hugs then (props.w or 240) else nil,
 		w_full = props.w_full,
 	}
 end)

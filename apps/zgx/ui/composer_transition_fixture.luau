@@ -16,11 +16,9 @@ local target = ui.computed(function()
 	return Layout.calculate({
 		width = width:get(),
 		sample = { unwrapped_width = 40, wrapped_height = height:get(), line_height = 22 },
-		trailing_width = 64, control_corner = 25,
 		header_height = 0, header_gap = 12,
-		expanded = false, cargo = false, asking = false, dictating = false,
-		multiline = height:get() > 22,
-	}, false)
+		open = false, headed = false,
+	})
 end)
 local last: any = nil
 ui.command {

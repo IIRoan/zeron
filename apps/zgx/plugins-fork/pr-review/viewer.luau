@@ -4243,6 +4243,26 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			}
 		end
 
+		-- Wide, the page's own bars: one of the pull request, one of its tabs.
+		local function bar(p: { [any]: any }): Node
+			p.w_full, p.h, p.shrink = true, "$zeron.size.bar", 0
+			p.pr, p.gap, p.items = "$space.2", "$space.2", "center"
+			p.border_sides, p.border_color = { 0, 0, 1, 0 }, "$border"
+			return ui.row(p :: any)
+		end
+		local function back_button(): Node
+			return IconButton { icon = "arrow-left", label = T.s("review.back"), size = "sm", tone = "quiet", on_click = props.back }
+		end
+
+		-- Summary and Activity come and go under the tabs.
+		local function tab_content(d: Detail, narrow: boolean): Node
+			return ui.presence(function(): string
+				return tab:get()
+			end, function(t: string): Node
+				return if t == "activity" then activity(d) else summary(d, narrow)
+			end, { w_full = true, enter = { opacity = { 0, 1 }, duration = 120 }, exit = { opacity = 0, duration = 60 }, mode = "wait" })
+		end
+
 		-- The page for its width (`narrow`, `split`) and its tab: the header,
 		-- the tabs and what the tab shows. Code keeps to the panel's height
 		-- and scrolls in its parts; the others scroll as one.
@@ -4324,7 +4344,34 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			-- badges' words.
 			local space1 = (ui.theme.get("space.1") :: number?) or 4
 			local badge_pad = (ui.theme.get("zeron.space.tight") :: number?) or 6
-			head = ui.div { id = "github-pr-head", w_full = true, px = Settings.inset(), head }
+			if narrow then
+				head = ui.div { id = "github-pr-head", w_full = true, px = Settings.inset(), head }
+			else
+				head = bar({
+					id = "github-pr-head",
+					pl = if props.back then "$space.2" else "$space.4",
+					if props.back then back_button() else nil,
+					ui.text { d.title or "", literal = true, truncate = true, min_w = 80, shrink = 1, text_size = "$font.size.lg", weight = "$font.weight.semibold", color = "$text.primary" },
+					ui.text { `#{d.number}`, literal = true, shrink = 0, font = "$font.mono", text_size = "$font.size.sm", color = "$text.tertiary" },
+					Badge.PullRequest { state = state_of(d) :: any, size = "md" },
+					ui.row {
+						shrink = 3,
+						min_w = 0,
+						gap = "$space.1",
+						items = "center",
+						font = "$font.mono",
+						text_size = "$font.size.sm",
+						color = "$text.secondary",
+						ui.div { shrink = 0, color = "$text.tertiary", Icon { name = "git-branch", size = 14 } },
+						ui.text { d.headRefName or "", literal = true, truncate = true, min_w = 0 },
+						ui.text { `→ {d.baseRefName or ""}`, literal = true, shrink = 0 },
+					},
+					Badge.DiffStat { added = d.additions or 0, removed = d.deletions or 0 },
+					ui.div { grow = 1 },
+					ui.text { `{who(d.author).name} · {if created then ago(created) else ""}`, literal = true, truncate = true, min_w = 0, shrink = 4, text_size = "$font.size.sm", color = "$text.tertiary" },
+					actions(d),
+				})
+			end
 			local tabs = ui.div {
 				id = "github-pr-tabs",
 				w_full = true,
@@ -4343,6 +4390,30 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			}
 			-- The gallery's gutters: a side pane's tighter than the window's.
 			local px = if narrow then "$space.4" else "$space.6"
+			if not narrow then
+				local top = ui.column { w_full = true, shrink = 0, head, ui.div { w_full = true, px = "$space.2", tabs } }
+				if fixed then
+					return ui.column {
+						w_full = true,
+						h_full = true,
+						top,
+						ui.column { w_full = true, grow = 1, min_h = 0, px = "$space.4", pt = "$space.2", pb = "$space.2", gap = "$space.2", code(d, split) },
+					}
+				end
+				return ui.column {
+					w_full = true,
+					h_full = true,
+					top,
+					ui.scroll {
+						ref = page_ref,
+						w_full = true,
+						grow = 1,
+						min_h = 0,
+						offset = scroll,
+						ui.column { w_full = true, items = "center", px = px, pt = "$space.4", pb = "$space.6", ui.column { w_full = true, max_w = 1040, tab_content(d, narrow) } },
+					},
+				}
+			end
 			if fixed then
 				return ui.column {
 					w_full = true,
@@ -4356,12 +4427,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 					code(d, split),
 				}
 			end
-			-- Summary and Activity come and go under the tabs.
-			local content = ui.presence(function(): string
-				return tab:get()
-			end, function(t: string): Node
-				return if t == "activity" then activity(d) else summary(d, narrow)
-			end, { w_full = true, enter = { opacity = { 0, 1 }, duration = 120 }, exit = { opacity = 0, duration = 60 }, mode = "wait" })
+			local content = tab_content(d, narrow)
 			return ui.scroll {
 				ref = page_ref,
 				w_full = true,
@@ -4524,6 +4590,14 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 					end
 				end)
 			end,
+			-- (Nothing to head yet: still a way back.)
+			if props.back
+				then ui.show(function(): boolean
+					return detail:get() == nil or (width:get() > 0 and width:get() < NARROW)
+				end, function(): Node
+					return bar({ pl = "$space.2", back_button(), ui.text { T.t("review.back"), text_size = "$font.size.md", color = "$text.secondary" } })
+				end)
+				else nil,
 			ui.presence(function(): string
 				if detail:get() then
 					return "ready"

@@ -72,7 +72,7 @@ export type Props = {
 local function head_height(head: Head?): number
 	return (ui.theme.get(if head == "stack" then "zeron.files.stack" else "zeron.files.head") :: number?) or 40
 end
-local FOOT = 26
+local FOOT = 28
 local ROOM_SWITCH, ROOM_TOOLS, ROOM_ALL = 440, 440, 640
 local QUIET = 140
 local STEPS = { 0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8, 12, 16 }
@@ -160,11 +160,11 @@ local function tip(key: string, keys: string?, args: { [string]: any }?): string
 	return if keys then `{label}  {ui.shortcut_text(keys)}` else label
 end
 local function action(key: string, icon: Icon.Name | () -> Icon.Name, on_click: () -> (), keys: string?, args: { [string]: any }?): Node
-	local button: IconButtonModule.Props = { label = locale.t(key, args), tooltip = tip(key, keys, args), tooltip_side = "bottom", icon = icon, size = "lg", tone = "quiet", on_click = on_click }
+	local button: IconButtonModule.Props = { label = locale.t(key, args), tooltip = tip(key, keys, args), tooltip_side = "bottom", icon = icon, size = "md", tone = "quiet", on_click = on_click }
 	return IconButton(button)
 end
 local function toggle(key: string, icon: Icon.Name, on: State<boolean>, keys: string?): Node
-	local button: ToggleButton.Props = { label = locale.t(key) :: any, tooltip = tip(key, keys), tooltip_side = "bottom", icon = icon, on = on, size = "lg", tone = "quiet" }
+	local button: ToggleButton.Props = { label = locale.t(key) :: any, tooltip = tip(key, keys), tooltip_side = "bottom", icon = icon, on = on, size = "md", tone = "quiet" }
 	return ToggleButton(button)
 end
 
@@ -234,7 +234,9 @@ local function image_view(doc: Doc, zoom_label: State<string>, commands: { [stri
 		if nat.w <= 0 or nat.h <= 0 or fw <= 0 or fh <= 0 then
 			return 1
 		end
-		return math.min(1, (fw - 48) / nat.w, (fh - 48) / nat.h)
+		-- A drawing has no pixels to blur: a small one opens large enough to see.
+		local most = if doc.svg then math.max(1, 256 / math.max(nat.w, nat.h)) else 1
+		return math.min(most, (fw - 48) / nat.w, (fh - 48) / nat.h)
 	end
 	local function say_zoom()
 		zoom_label:set(`{math.floor(view.s * 100 + 0.5)}%`)
@@ -362,10 +364,18 @@ local function image_view(doc: Doc, zoom_label: State<string>, commands: { [stri
 		local w, h = nat.w * view.s, nat.h * view.s
 		return (fw - w) / 2 + view.x, (fh - h) / 2 + view.y, w, h
 	end
+	local function drawing(props: any): Node
+		if doc.svg then
+			props.src = `code:{doc.svg}`
+			props.fit = nil
+			return ui.svg(props)
+		end
+		props.src = doc.image or ""
+		return ui.image(props)
+	end
 	local measure = if doc.width
 		then nil
-		else ui.image {
-			src = doc.image or "",
+		else drawing {
 			absolute = true,
 			left = 0,
 			top = 0,
@@ -489,8 +499,7 @@ local function image_view(doc: Doc, zoom_label: State<string>, commands: { [stri
 				end
 			end,
 		},
-		ui.image {
-			src = doc.image or "",
+		drawing {
 			label = base_name(doc.path),
 			absolute = true,
 			fit = "contain",
@@ -588,6 +597,9 @@ local function component(props: Props): Node
 		end
 		if is_markdown(d.path) then
 			return "markdown"
+		end
+		if ext(d.path) == "svg" and d.text then
+			return "svg"
 		end
 		return "code"
 	end
@@ -935,9 +947,14 @@ local function component(props: Props): Node
 			return table.find(kinds, kind()) ~= nil
 		end
 	end
+	-- A picture to zoom: an image, or a drawing on its preview.
+	local function picture(): boolean
+		local k = kind()
+		return k == "image" or (k == "svg" and rendered:get())
+	end
 	local function editing(): boolean
 		local k = kind()
-		return k == "code" or (k == "markdown" and not rendered:get())
+		return k == "code" or ((k == "markdown" or k == "svg") and not rendered:get())
 	end
 	local function zoom(name: string): () -> ()
 		return function()
@@ -1013,7 +1030,7 @@ local function component(props: Props): Node
 			IconButton {
 				label = locale.t("ds.file_viewer.fit_or_actual"),
 				tooltip = locale.s("ds.file_viewer.fit_or_actual_tip", { fit = ui.shortcut_text("cmd+0"), actual = ui.shortcut_text("cmd+1") }),
-				size = "lg",
+				size = "md",
 				w = 52,
 				on_click = zoom("toggle"),
 				ui.text { zoom_label, text_size = "$font.size.sm", tabular = true },
@@ -1030,7 +1047,7 @@ local function component(props: Props): Node
 			icon = function(): Icon.Name
 				return if rendered:get() then "file-code" else "eye"
 			end,
-			size = "lg",
+			size = "md",
 			tone = "quiet",
 			on_click = function()
 				rendered:toggle()
@@ -1073,7 +1090,7 @@ local function component(props: Props): Node
 			if r.checked
 				then ui.show(r.checked, ui.div { color = "$text.secondary", shrink = 0, Icon { name = "check", size = 14 } })
 				else nil,
-			if r.keys then Kbd { keys = r.keys, look = "plain", size = "md", tone = "quiet" } else nil,
+			if r.keys then Kbd { keys = r.keys, tone = "quiet" } else nil,
 		}), i, menu_lit, menu_els)))
 	end
 	local function narrower(width: number, also: (() -> boolean)?): () -> boolean
@@ -1129,10 +1146,10 @@ local function component(props: Props): Node
 			end
 		end,
 	}
-	row { label = "ds.file_viewer.zoom_in", icon = "plus", keys = "cmd+=", when = narrower(ROOM_SWITCH, shows({ "image" })), on_click = zoom("zoom_in") }
-	row { label = "ds.file_viewer.zoom_out", icon = "minus", keys = "cmd+-", when = narrower(ROOM_SWITCH, shows({ "image" })), on_click = zoom("zoom_out") }
-	row { label = "ds.file_viewer.fit", keys = "cmd+0", when = shows({ "image" }), on_click = zoom("fit") }
-	row { label = "ds.file_viewer.actual_size", keys = "cmd+1", when = shows({ "image" }), on_click = zoom("actual") }
+	row { label = "ds.file_viewer.zoom_in", icon = "plus", keys = "cmd+=", when = narrower(ROOM_SWITCH, picture), on_click = zoom("zoom_in") }
+	row { label = "ds.file_viewer.zoom_out", icon = "minus", keys = "cmd+-", when = narrower(ROOM_SWITCH, picture), on_click = zoom("zoom_out") }
+	row { label = "ds.file_viewer.fit", keys = "cmd+0", when = picture, on_click = zoom("fit") }
+	row { label = "ds.file_viewer.actual_size", keys = "cmd+1", when = picture, on_click = zoom("actual") }
 	row { label = "ds.file_viewer.copy_path", icon = "copy", keys = "alt+cmd+c", when = narrower(ROOM_ALL, has_file), on_click = copy_path }
 	if reveal_file then
 		row { label = "ds.file_viewer.reveal", args = { platform = locale.platform() }, icon = "folder", keys = "alt+cmd+r", when = and_openable(narrower(ROOM_ALL, has_file)), on_click = reveal_file }
@@ -1174,7 +1191,7 @@ local function component(props: Props): Node
 	local own_group = Menu.Group(menu_rows :: any)
 	local extras_list = ui.each(extras, function(item: Extra, i: number): Node
 		if item.heading then
-			return Menu.Heading { item.heading, first = i == 1 }
+			return Menu.Heading { item.heading }
 		end
 		local label = item.label or ""
 		return ui.menu_item(Menu.lights(Menu.look({
@@ -1201,7 +1218,7 @@ local function component(props: Props): Node
 		label = locale.t("common.more"),
 		tooltip = locale.s("common.more"),
 		icon = "more-horizontal",
-		size = "lg",
+		size = "md",
 		tone = "quiet",
 		tooltip_side = "bottom",
 		lit = function(): boolean
@@ -1225,11 +1242,11 @@ local function component(props: Props): Node
 		pl = function(): any
 			return ui.raw(math.max((ui.theme.get("space.3") :: number?) or 12, lead()), "past the room kept for the pane's control")
 		end,
-		pr = ui.raw((head_height(props.head) - 28) / 2, "a 28 control as far from the end as from the band's top and foot"),
+		pr = "$zeron.space.tight",
 		gap = "$space.2",
 		items = "center",
 		border_sides = { 0, 0, 1, 0 },
-		border_color = "$border.subtle",
+		border_color = "$border",
 		title(),
 		ui.row {
 			hook = if props.hooks then props.hooks.actions else nil,
@@ -1245,15 +1262,15 @@ local function component(props: Props): Node
 			ui.show(editing, ui.row {
 				gap = "$zeron.space.hair",
 				mr = function(): any
-					return if shows({ "markdown" })() then "$space.1" else 0
+					return if shows({ "markdown", "svg" })() then "$space.1" else 0
 				end,
 				toggle("ds.file_viewer.find", "search", find_open, "cmd+f"),
 				ui.show(function(): boolean
 					return room() >= ROOM_TOOLS
 				end, toggle("ds.file_viewer.wrap_lines", "wrap-text", wrap, "alt+z")),
 			}),
-			ui.show(shows({ "markdown" }), source_switch()),
-			ui.show(shows({ "image" }), zoom_controls()),
+			ui.show(shows({ "markdown", "svg" }), source_switch()),
+			ui.show(picture, zoom_controls()),
 			ui.show(function(): boolean
 				return has_file() and room() >= ROOM_ALL
 			end, ui.row {
@@ -1488,8 +1505,14 @@ local function component(props: Props): Node
 				return locale.s("ds.file_viewer.empty.body")
 			end)
 		end
-		if k == "markdown" then
+		if k == "markdown" or k == "svg" then
 			return ui.presence(rendered, function(on: boolean): Node
+				if on and k == "svg" then
+					-- The words as they are now, unsaved edits included.
+					local drawn = table.clone(doc_) :: any
+					drawn.svg = text:peek()
+					return image_view(drawn, zoom_label, image_commands)
+				end
 				if on then
 					return SelectionMenu { w_full = true, h_full = true, ui.scroll {
 						w_full = true,
@@ -1524,7 +1547,7 @@ local function component(props: Props): Node
 						},
 					} }
 				end
-				return code("markdown", doc_)
+				return code(if k == "svg" then language else "markdown", doc_)
 			end, {
 				w_full = true,
 				h_full = true,
@@ -1551,7 +1574,7 @@ local function component(props: Props): Node
 		gap = "$space.3",
 		items = "center",
 		border_sides = { 1, 0, 0, 0 },
-		border_color = "$border.subtle",
+		border_color = "$border",
 		ui.text {
 			function(): string
 				local d = doc()
@@ -1560,13 +1583,13 @@ local function component(props: Props): Node
 					return ""
 				end
 				local parts: { string } = {}
-				if k == "image" then
+				if picture() then
 					zoom_label:get()
 					if d.width and d.height then
 						table.insert(parts, `{d.width} × {d.height}`)
 					end
 					table.insert(parts, string.upper(ext(d.path)))
-				elseif k == "code" or k == "markdown" then
+				elseif k == "code" or k == "markdown" or k == "svg" then
 					local lang = Syntax.name(Syntax.language(d.path))
 					if lang ~= "" then
 						table.insert(parts, lang)
@@ -1586,7 +1609,7 @@ local function component(props: Props): Node
 			tabular = true,
 		},
 		ui.show(function(): boolean
-			return kind() == "image" and room() >= ROOM_SWITCH
+			return picture() and room() >= ROOM_SWITCH
 		end, ui.text { locale.t("ds.file_viewer.toggle_fit"), text_size = "$font.size.xs", color = "$text.tertiary" }),
 	}
 
@@ -1603,7 +1626,7 @@ local function component(props: Props): Node
 	box[#box + 1] = body
 	box[#box + 1] = ui.show(function(): boolean
 		local k = kind()
-		return k == "image" or (k == "markdown" and rendered:get())
+		return k == "image" or ((k == "markdown" or k == "svg") and rendered:get())
 	end, foot)
 	return ui.column(box)
 end

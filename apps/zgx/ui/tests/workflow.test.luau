@@ -33,7 +33,7 @@ test("a workflow's rows follow its run, and its end shows what it came back with
 	app:command("workflow_next")
 	app:frames(60)
 	expect(app:error()).to_be_nil()
-	app:click('role:button "Called 2 tools"')
+	app:click('role:button ~"read 1 file · ran a workflow"')
 	app:frames(60)
 	expect(app:has('role:button "Ran a workflow harbour-check"')).to_be(true)
 	expect(app:has('"3/3"')).to_be(true)

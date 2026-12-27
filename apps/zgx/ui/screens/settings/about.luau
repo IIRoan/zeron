@@ -295,6 +295,7 @@ function M.view(): Node
 			ds.Settings.Group {
 				ui.column {
 					w_full = true,
+					gap = "$space.1",
 					row("updates", {
 						label = function(): string
 							return now_update().title
@@ -331,7 +332,6 @@ function M.view(): Node
 						return M.now:get().channels == true
 					end, ui.column {
 						w_full = true,
-						ds.Settings.Rule(),
 						row("beta", {
 						label = ui.t("settings.about.beta.label"),
 						description = function(): string

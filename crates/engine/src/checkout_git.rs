@@ -890,7 +890,7 @@ async fn publication_remote(
     })
 }
 
-async fn publish(root: &Path, remote: &str, branch: &str) -> Result<(), EngineError> {
+pub(crate) async fn publish(root: &Path, remote: &str, branch: &str) -> Result<(), EngineError> {
     known_remote(root, remote).await?;
     run(
         root,

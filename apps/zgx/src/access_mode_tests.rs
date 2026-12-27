@@ -37,12 +37,50 @@ fn unsupported_auto_is_labelled_unavailable_and_sends_nothing_until_changed() {
             .iter()
             .any(|text| text.contains("Choose another access mode or agent."))
     );
-    app.click("role:option \"Full access Run commands and edits without asking.\"");
+    app.click("role:option \"Full access\"");
     app.frames(30);
     assert_eq!(access.get(), Value::from("full"));
     assert!(app.wait_until(|app| !app.texts().concat().contains("Auto unavailable")));
     app.click("role:button \"Send message\"");
     app.frames(10);
     assert_eq!(sent.get(), Value::from("hello"));
+    assert_eq!(app.error(), None);
+}
+
+/// A key held down is one press: it can't answer an ask, nor the next one, nor end the run after.
+#[test]
+fn a_held_key_answers_nothing() {
+    use zgx::input::{InputEvent, Key, Modifiers};
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/chat_fixture.luau");
+    let mut app = TestApp::new(|runtime| ScriptHost::new(runtime, path));
+    app.ui.scene.borrow_mut().resize(900., 700.);
+    app.frames(10);
+    let press = |app: &mut TestApp, key: Key, repeat: bool| {
+        app.ui.dispatch(InputEvent::KeyDown { key, modifiers: Modifiers::default(), repeat });
+        app.settle();
+        app.frames(4);
+    };
+    let calls = |app: &TestApp| match app.host.states().into_iter().find(|(name, _)| name.ends_with("::calls") || name == "calls") {
+        Some((_, Value::Str(calls))) => calls.to_string(),
+        other => panic!("calls: {other:?}"),
+    };
+    let ask = |app: &mut TestApp| {
+        for command in ["go_s1", "start_reply", "ask_approval"] {
+            assert!(app.host.run_command(command));
+            app.frames(20);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        app.frames(10);
+        app.click("role:textbox \"Message\"");
+    };
+    ask(&mut app);
+    for _ in 0..5 {
+        press(&mut app, Key::Enter, true);
+        press(&mut app, Key::Escape, true);
+    }
+    let said = calls(&app);
+    assert!(!said.contains("approve:") && !said.contains("deny:") && !said.contains("interrupt:"), "{said}");
+    press(&mut app, Key::Enter, false);
+    assert!(calls(&app).contains("approve:s1:r1:once"), "a press of its own answers: {}", calls(&app));
     assert_eq!(app.error(), None);
 }

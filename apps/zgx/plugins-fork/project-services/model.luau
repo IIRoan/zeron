@@ -8,6 +8,22 @@ return function(zeron: any)
     -- Where Project settings opens (a linked checkout's path) when Services
     -- asks from its own checkout; worktrees.luau takes it once.
     M.landing = ui.state("services.settings_checkout", "")
+    -- Services that followed the chat into its checkout, until it's dismissed.
+    function M.moved(context: any): any
+        return ui.state(`services.{context.scope.device}:{context.project}:{context.scope.cwd}.moved`, nil :: any)
+    end
+    -- Every checkout keeps a group of its own from now on.
+    function M.parallel(context: any, m: any)
+        local project=M.context(nil,context.project)
+        local function failed(e: any) m.began=os.time();m.quiet=nil;m.error:set(M.message(e)) end
+        zeron.workbench("GetWorktreeSettings",project,{}):after(function(snapshot: any)
+            local settings=table.clone(snapshot.defaults);settings.serviceMode="parallel"
+            -- (`changes` is what's saved; an engine without it reads `settings`.)
+            zeron.workbench("SaveWorktreeSettings",project,{settings=settings,changes={serviceMode="parallel"}}):after(function()
+                M.moved(context):set(nil);m.refresh()
+            end,failed)
+        end,failed)
+    end
     -- Both editors keep snapshots and in-flight saves immutable. Only copy
     -- the row being edited and, for readiness, its nested settings.
     function M.edit(items: {any}, id: string, field: string, value: any): {any}?
@@ -29,6 +45,21 @@ return function(zeron: any)
         return nil
     end
     M.message = Project.message
+    -- The last `n` lines a terminal showed, as words: no colours or cursor
+    -- moves, and a line drawn over as it was left.
+    function M.last_lines(output: string, n: number): string
+        local text=string.gsub(output,"\27%][^\7\27]*[\7\27]\\?","")
+        text=string.gsub(text,"\27%[[%d;:?<>=]*[ -/]*[@-~]","")
+        text=string.gsub(text,"\27[^%[%]]","")
+        local lines={}
+        for line in string.gmatch(text .. "\n","([^\n]*)\n") do
+            line=string.gsub(line,"\r+$","")
+            line=string.gsub(string.match(line,"([^\r]*)$") or line,"[%z\1-\8\11-\31]","")
+            table.insert(lines,string.sub((string.gsub(line,"%s+$","")),1,500))
+        end
+        while #lines>0 and lines[#lines]=="" do table.remove(lines) end
+        return table.concat(lines,"\n",math.max(1,#lines-n+1))
+    end
     function M.context(session: string?, project: string?, checkout: string?): any?
         return Project.services(zeron, session, project, checkout)
     end

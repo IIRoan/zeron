@@ -6,6 +6,7 @@ mod remote_plugins;
 mod voice_chat;
 mod voice_remote;
 mod windows_vm;
+mod worktrees;
 use async_trait::async_trait;
 use base64::Engine as _;
 use futures::StreamExt;
@@ -243,6 +244,11 @@ struct CreateWorktreeParams {
     /// Detached and without setup ([`Repos::create_temporary_worktree`]).
     #[serde(default)]
     temporary: bool,
+    /// As [`zeron_proto::WorktreeSpec`]'s name and branch.
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    new_branch: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -252,11 +258,12 @@ struct DeleteWorktreeParams {
     repo_path: String,
     #[serde(alias = "path")]
     worktree_path: String,
-    /// Older callers force removal and delete Zeron-owned branches.
+    /// Without it, uncommitted changes refuse the removal.
     #[serde(default)]
-    force: Option<bool>,
+    force: bool,
+    /// A branch Zeron made; unforced, only when its commits are elsewhere.
     #[serde(default)]
-    delete_branch: Option<bool>,
+    delete_branch: bool,
     #[serde(default)]
     archive_sessions: bool,
 }
@@ -392,6 +399,10 @@ struct WorktreeSettingsParams {
     /// older clients, which leave databases unchanged.
     #[serde(default)]
     databases: Option<Vec<zeron_proto::ProjectTerminalService>>,
+    /// Instead of `settings`: only the named fields change, over whatever is
+    /// saved by then.
+    #[serde(default)]
+    changes: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -828,7 +839,13 @@ enum MutateParams {
     #[serde(rename_all = "camelCase")]
     SetChatConfig { chat_id: String, config: ChatConfig },
     #[serde(rename_all = "camelCase")]
-    DeleteChat { chat_id: String },
+    DeleteChat {
+        chat_id: String,
+        /// What becomes of the worktree Zeron made for it, once no other chat
+        /// uses it. Unsaid: removed, unless that would lose work.
+        #[serde(default)]
+        worktree: Option<crate::worktree_lifecycle::OnDelete>,
+    },
     #[serde(rename_all = "camelCase")]
     RenameDevice { device_id: String, name: String },
     #[serde(rename_all = "camelCase")]
@@ -2246,7 +2263,7 @@ impl EngineRpc {
                     .map_err(failed)
                     .map(drop)
             }
-            MutateParams::DeleteChat { chat_id } => {
+            MutateParams::DeleteChat { chat_id, worktree } => {
                 let deleted = self.workspace.chat(&chat_id).ok().flatten();
                 let on_cloud = deleted
                     .as_ref()
@@ -2282,7 +2299,7 @@ impl EngineRpc {
                         terminals: self.terminals.clone(),
                         device_id: self.doc_host.device_id().to_string(),
                     }
-                    .chat_deleted(&deleted, &remaining);
+                    .chat_deleted(&deleted, &remaining, worktree);
                 }
                 Ok(())
             }
@@ -2532,6 +2549,7 @@ fn forward_deadline(method: &str) -> std::time::Duration {
         | methods::CREATE_CHAT_WORKTREE
         | methods::DELETE_WORKTREE
         | methods::PREPARE_WORKTREE
+        | methods::PROJECT_WORKTREES
         | methods::CONTROL_PROJECT_TERMINALS
         | methods::SAVE_PROJECT_TERMINALS
         | methods::SAVE_WORKTREE_SETTINGS =>
@@ -2688,6 +2706,7 @@ fn forwardable(method: &str) -> bool {
             | methods::PREPARE_WORKTREE
             | methods::CANCEL_WORKTREE_SETUP
             | methods::GET_WORKTREE_SETUP_LOG
+            | methods::PROJECT_WORKTREES
             // Background processes run in the chat host's runtime.
             | methods::STOP_BACKGROUND_TASK
             | methods::READ_BACKGROUND_TASK_OUTPUT
@@ -3863,6 +3882,10 @@ impl RpcService for EngineRpc {
                     source_chat_id: String,
                     #[serde(default)]
                     parent_chat_id: Option<String>,
+                    /// The reply the copy ends with; the newest finished one
+                    /// when it isn't named.
+                    #[serde(default)]
+                    through_message_id: Option<String>,
                 }
                 let p: ForkParams = parse_params(params)?;
                 let parent_chat_id = p
@@ -3901,6 +3924,7 @@ impl RpcService for EngineRpc {
                     .rposition(|entry| {
                         entry.role == zeron_doc::MessageRole::Assistant
                             && entry.status == Some(zeron_doc::MessageStatus::Complete)
+                            && p.through_message_id.as_ref().is_none_or(|id| *id == entry.id)
                     })
                     .ok_or_else(|| {
                         RpcError::Failed(
@@ -5812,7 +5836,14 @@ impl RpcService for EngineRpc {
                         .create_temporary_worktree(repo_path, &p.branch)
                         .await
                 } else {
-                    self.repos.create_worktree(repo_path, &p.branch).await
+                    let created = self
+                        .repos
+                        .create_worktree_as(repo_path, &p.branch, p.name.as_deref(), p.new_branch.as_deref())
+                        .await;
+                    if let Ok(worktree) = &created {
+                        self.repos.prepare_created(repo_path, worktree).await;
+                    }
+                    created
                 }
                 .map_err(|e| RpcError::Failed(e.to_string()))?;
                 let mut outcome = CreateWorktreeOutcome {
@@ -5873,22 +5904,13 @@ impl RpcService for EngineRpc {
             }
             methods::DELETE_WORKTREE => {
                 let p: DeleteWorktreeParams = parse_params(params)?;
-                let force = p.force.unwrap_or(true);
+                let force = p.force;
                 self.repos.validate_worktree_removal(
                     std::path::Path::new(&p.repo_path),
                     std::path::Path::new(&p.worktree_path), force,
                 ).await.map_err(|e| RpcError::Failed(e.to_string()))?;
-                let target = std::path::Path::new(&p.worktree_path).canonicalize()
-                    .unwrap_or_else(|_| (&p.worktree_path).into());
-                let chats: Vec<_> = self.workspace.read_chats()
-                    .map_err(|e| RpcError::Failed(e.to_string()))?.into_iter()
-                    .filter(|chat| chat.device_id == self.doc_host.device_id())
-                    .filter(|chat| chat.cwd.as_ref().is_some_and(|cwd| {
-                        std::path::Path::new(cwd).canonicalize().unwrap_or_else(|_| cwd.into()).starts_with(&target)
-                    })).collect();
-                if chats.iter().any(|chat| self.sessions.session_status(&chat.id).is_some_and(|s| {
-                    matches!(s.status, zeron_proto::SessionStatus::Working | zeron_proto::SessionStatus::AwaitingInput)
-                })) {
+                let chats = self.chats_in(std::path::Path::new(&p.worktree_path))?;
+                if self.agents_working(&chats) {
                     return Err(RpcError::Failed("Stop agents using this worktree before removing it.".into()));
                 }
                 let profiles=self.project_actions.project_terminals.clone();
@@ -5899,7 +5921,7 @@ impl RpcService for EngineRpc {
                         std::path::Path::new(&p.repo_path),
                         std::path::Path::new(&p.worktree_path),
                         force,
-                        p.delete_branch.unwrap_or(true),
+                        p.delete_branch,
                     )
                     .await
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
@@ -5979,6 +6001,18 @@ impl RpcService for EngineRpc {
                 let profiles = self.project_actions.project_terminals.clone();
                 adopt_legacy_services(&profiles, &environments, &space.id, &root).await?;
                 match method {
+                    methods::SAVE_WORKTREE_SETTINGS if p.changes.is_some() => {
+                        let changes = p.changes.unwrap_or_default();
+                        if let Some(key) = changes.keys().find(|key| !services::app_editable(key)) {
+                            return Err(RpcError::BadParams(format!("Unknown worktree setting: {key}")));
+                        }
+                        profiles
+                            .edit_environment(&environments, &space.id, &root, checkout.as_deref(), |current| {
+                                services::with_changes(current, changes).map(Some)
+                            })
+                            .await
+                            .map_err(|e| RpcError::Failed(e.to_string()))?;
+                    }
                     methods::SAVE_WORKTREE_SETTINGS => {
                         profiles
                             .save_environment(
@@ -6056,6 +6090,7 @@ impl RpcService for EngineRpc {
             | methods::SET_PROJECT_WINDOWS_VM
             | methods::CONTROL_PROJECT_WINDOWS_VM => self.project_windows_vm(method, params).await,
             methods::CHAT_WINDOWS_VM => self.chat_windows_vm(params).await,
+            methods::PROJECT_WORKTREES => self.project_worktrees(params).await,
             methods::GET_CHAT_WORKTREE_SETTINGS | methods::EDIT_CHAT_WORKTREE_SETTINGS => {
                 self.chat_worktree_settings(method, params).await
             }

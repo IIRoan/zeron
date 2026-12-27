@@ -13,7 +13,8 @@ Git and GitHub plugins remain disabled. Stock zgx UI and built-in plugin
 source directories are unchanged.
 
 The latest layout choice supersedes the original bottom Services bar:
-Explorer, search, Git, history, and **Services live in the left tools panel**.
+the tools' rail is at the left; since 2.0 their panel is at the page's right,
+beside the chats, with **Services** among its tabs.
 Projects/chats stay on the right. Services has a vertical filterable list
 and adjacent output, stacking vertically in narrow panels. Ordinary shell
 terminals have their own optional dock; Services never occupies that dock.
@@ -23,8 +24,8 @@ terminals have their own optional dock; Services never occupies that dock.
 | Fork behaviour | Demo implementation | Evidence and limits |
 | --- | --- | --- |
 | Tools left; project chats right; remembered widths | `linux-workbench/screens/{shell,page,sidebar,fork_layout,prefs}.luau` | Geometry and restart checks. Preferences use engine-owned plugin storage so new signed plugin paths retain them. |
-| File hierarchy, full checkout path and breadcrumbs | `linux-workbench/screens/files.luau`, `files_pane.luau` | Nested files opened in the real UI; directory and clickable breadcrumbs retained. Wide tree is flush with the editor; narrow tree is an edge drawer. |
-| Files added show at once in a big checkout; a Refresh button | Engine `crates/engine/src/workspace_files.rs` (`WatchPlan::Folders`, Linux); the directory bar's refresh in `linux-workbench/screens/files.luau` | Upstream stops watching a checkout over `MAX_WATCH_DIRS` folders and re-reads it every two minutes, and counts what git ignores (`node_modules`, `target`) towards that limit, so most monorepos qualified. The fork watches only the folders git doesn't ignore, one watch per folder, plus folders made later, as the search index does. It falls back to upstream's re-read only if those alone are over the limit. Refresh lists the folder again and repeats the tree's filter search, which also repeats as the folder changes. |
+| File hierarchy, full checkout path and breadcrumbs | `linux-workbench/screens/files.luau`, `files_pane.luau` | Nested files opened in the real UI; directory and clickable breadcrumbs retained. Tree and editor share one band and one tab. |
+| Files added show at once in a big checkout; a Refresh button | Engine `crates/engine/src/workspace_files.rs` (`WatchPlan::Folders`, Linux); Refresh files in the root row's menu, `linux-workbench/screens/files.luau` | Upstream stops watching a checkout over `MAX_WATCH_DIRS` folders and re-reads it every two minutes, and counts what git ignores (`node_modules`, `target`) towards that limit, so most monorepos qualified. The fork watches only the folders git doesn't ignore, one watch per folder, plus folders made later, as the search index does. It falls back to upstream's re-read only if those alone are over the limit. Refresh lists the folder again and repeats the tree's filter search, which also repeats as the folder changes. |
 | File operations, editor tabs, save/conflict handling and unsaved close guard | Existing zgx workspace/editor, reached through the layout plugin | Reuses the engine workspace protocol; no second file store or editor. |
 | Editor find; content search with case, word, regex, globs, folder and ignored-file controls | Existing zgx editor, a scoped file-viewer adapter, and `linux-workbench/screens/files_search.luau`; bounded `files.search_content` native bridge | Real files, invalid regex, ignored files, include/exclude/folder, and UTF-8 match navigation and focused-editor Ctrl+F checked. |
 | Staged/unstaged/conflict groups, Ctrl/Shift selection, queued staging, partial files, submodules | `zeron-git/{selection,staging,workbench,fork_changes}.luau` | Real index and UI checks; failed queue and conflict-marker regressions. Repository/index sides stay separate. |
@@ -181,6 +182,18 @@ zgx. Engine-side work needs no port: zgx runs the same engine.
   had answered the fork's change itself (the panel's "+" placement, the
   narrow files pane without a floating card) upstream's stands. Every
   upstream merge now repeats this per file (see Updating from upstream).
+- Tabs (2.0). One strip for the chats in the title bar, a chat's panel and
+  the dock: `ui/ds/tab_strip.luau` over the plain rules in
+  `ui/ds/tab_model.luau` and `ui/screens/shell/tab_list.luau`. The
+  Workbench's `screens/panel.luau` no longer copies upstream's panel, it
+  wraps ours (`@app-original/screens/panel`): the panel is changed in
+  `ui/screens/panel`. Its tabs are kept in `panel_tabs`; the dock's are the
+  checkout's (`dock:<device>:<folder>`) and which chats show it is
+  `fork.terminal_docks`. `ui/screens/shell/levels.luau` says which level the
+  tab keys act on. A plugin's tab wears a count or a dot with
+  `panel.open_tab { …, badge = … }` or `zeron.badge(session, kind, badge)`
+  (`fork_sdk.luau`), and a launcher row's letter works by being a
+  `PanelHome.Choice`.
 - Project settings moved out of sheets onto a page, as the desktop app had
   them: Linux Workbench overrides `@app/screens/settings/projects` (copied
   from upstream v0.3.7, `ui/screens/settings/projects.luau` at
@@ -193,6 +206,13 @@ zgx. Engine-side work needs no port: zgx runs the same engine.
   `navigate` permission). The chat list's project gear (and its right-click
   Project settings…) replaces the three per-plugin buttons there. Re-merge
   this copy with the others.
+- **Since 2.0 (Graphite)** the window is laid out as: the 44px rail, the page
+  (the terminal dock under it), the panel, the chat list, under one title bar.
+  Sizes and roles are in `ui/ds/tokens.luau` (`zeron.size`, `zeron.sheet`,
+  `zeron.ask`); every pane, a plugin's too, is drawn in `ui/ds/pane.luau`.
+  Nothing is see-through (`material.see_through()` is false): while any blur
+  shows, zgx redraws the whole window each frame. The point below describes
+  the look before 2.0.
 - The original Linux fork's look, theme-driven: the window and the chat in
   the theme's chrome (`shell`, read as the menus' tint made opaque), the
   tools rail and tools panel in its background, the chat list in Zeron's

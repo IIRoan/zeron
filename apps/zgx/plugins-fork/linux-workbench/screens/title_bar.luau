@@ -1,18 +1,203 @@
--- The title bar where the original Linux fork had it: upstream's own
--- (`@app-original`), its box over the chat list at the right
--- (fork_layout.bar_w), so the sidebar's toggle, Back, Forward and the
--- list's "…" stand at the list's top left and the window's buttons at the
--- window's top right.
-local original = require("@app-original/screens/shell/title_bar")
-local fork_layout = require("./fork_layout")
+-- The title bar: one bar from the tools rail to the window's right edge.
+-- Back and Forward, the open chats, what there is to update, the search
+-- field, the columns' toggles, then room for the window's own buttons.
+local ds = require("@ds")
+local Kbd = require("@ds/kbd")
+local locale = require("@ds/locale")
+local route = require("@app/screens/shell/route")
+local fit = require("@app/screens/shell/fit")
+local view = require("@app/screens/shell/view")
+local keys = require("@app/screens/shell/keys")
+local updates = require("@app/screens/shell/updates")
+local session_tabs = require("@app/screens/shell/session_tabs")
+local RAIL = require("./fork_layout").RAIL
 
-return function(props: any): Node
-	return ui.div {
-		absolute = true,
-		top = 0,
-		right = 0,
-		w = fork_layout.bar_w,
-		pointer_events = "none",
-		original(props),
+export type Props = {
+	collapsed: State<boolean>,
+	files: State<boolean>,
+	width: () -> number,
+}
+
+-- Below this wide the search field is an icon.
+local SEARCH_FOLDS = 1200
+local BAR = 36
+
+-- The window with a column at its right: the panel's, the chat list's.
+local function columns_glyph(column: string, lit: State<boolean>): Node
+	return ui.svg {
+		src = `code:<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/>{column}</svg>`,
+		w = 16,
+		h = 16,
+		aria_hidden = true,
+		tint = function(): string
+			return if lit:get() then "$text.primary" else "$text.secondary"
+		end,
+	}
+end
+
+local function tip(key: string, id: string): () -> string
+	return function(): string
+		local combo = keys.combo(id)
+		local name = locale.s(key)
+		return if combo == "" then name else `{name}  {ui.shortcut_text(combo)}`
+	end
+end
+
+-- A toggle, lit as the thing it shows is there.
+local function toggle(props: { [any]: any }): Node
+	local lit = props.lit
+	props.lit = nil
+	props.size = "lg"
+	props.tooltip_side = "bottom"
+	props.selected = lit
+	props.color = function(): string
+		return if lit() then "$text.primary" else "$text.secondary"
+	end
+	props.bg = function(): string
+		return if lit() then "$selection.item" else "#00000000"
+	end
+	return ds.IconButton(props)
+end
+
+local function step(icon: string, label: string, able: State<boolean> | () -> boolean, go: () -> ()): Node
+	return ds.IconButton {
+		icon = icon,
+		label = ui.t(label),
+		tooltip_side = "bottom",
+		tone = "bar",
+		disabled = function(): boolean
+			return not (if type(able) == "function" then able() else able:get())
+		end,
+		on_click = go,
+	}
+end
+
+local function search(width: () -> number): Node
+	local function open()
+		view.palette:set(true)
+	end
+	return ui.show(function(): boolean
+		return width() >= SEARCH_FOLDS
+	end, ui.button {
+		id = "titlebar-search",
+		label = ui.t("shell.title_bar.search"),
+		w = 240,
+		h = "$zeron.size.button",
+		shrink = 0,
+		pl = "$space.2",
+		pr = "$space.1",
+		gap = "$space.2",
+		items = "center",
+		justify = "start",
+		rounded = "$radius.md",
+		border = 1,
+		border_color = "$border",
+		bg = "#00000000",
+		hover = { bg = "$hover", border_color = "$border.strong" },
+		active = { bg = "$pressed" },
+		color = "$text.tertiary",
+		on_click = open,
+		ds.Icon { name = "search", size = 16 },
+		ui.text { ui.t("shell.title_bar.search"), grow = 1, min_w = 0, truncate = true, text_size = "$font.size.sm", color = "$text.tertiary" },
+		ui.presence(function(): string
+			return keys.combo("shell.palette")
+		end, function(combo: string): Node
+			return if combo == "" then ui.div {} else Kbd { keys = combo, tone = "quiet" }
+		end),
+	}, ds.IconButton {
+		id = "titlebar-search",
+		icon = "search",
+		label = ui.t("shell.title_bar.search"),
+		tooltip = tip("shell.title_bar.search", "shell.palette"),
+		tooltip_side = "bottom",
+		size = "lg",
+		on_click = open,
+	})
+end
+
+return function(props: Props): Node
+	-- The window's own buttons (zgx draws them over the bar), on the side the
+	-- desktop asks: the room they take at each end.
+	local function buttons(side: "left" | "right"): number
+		local controls, area = ui.window.controls:get(), ui.window.titlebar_area:get()
+		if not controls or not area or (controls.x < area.x) ~= (side == "left") then
+			return 0
+		end
+		return if side == "left" then math.max(controls.x + controls.width - RAIL, 0) else controls.width
+	end
+	local list_shown = ui.computed(function(): boolean
+		return not props.collapsed:get()
+	end)
+	local panel_shown = ui.computed(function(): boolean
+		return props.files:get() and fit.current:get().right and route.current:get().name ~= "settings"
+	end)
+	return ui.row {
+		id = "titlebar",
+		w_full = true,
+		h = BAR,
+		shrink = 0,
+		items = "center",
+		window_drag = true,
+		pl = function(): number
+			return ui.raw(buttons("left"), "clear of the window's buttons at the left")
+		end,
+		step("arrow-left", "common.back", route.can_back, route.back),
+		step("arrow-right", "ds.title_bar.forward", route.can_forward, route.forward),
+		ui.row {
+			id = "titlebar-tabs",
+			grow = 1,
+			min_w = 0,
+			h_full = true,
+			mx = "$space.2",
+			session_tabs.Strip {},
+		},
+		ui.row {
+			id = "titlebar-actions",
+			shrink = 0,
+			gap = "$space.1",
+			items = "center",
+			ui.show(updates.shown, updates.Button { words = true }),
+			search(props.width),
+			ui.show(function(): boolean
+				local name = route.chat:get().name
+				return name == "session" or name == "plugin" or name == "home"
+			end, toggle {
+				id = "titlebar-panel",
+				label = ui.t("shell.title_bar.panel"),
+				tooltip = tip("shell.title_bar.panel", "shell.toggle_files"),
+				lit = function(): boolean
+					return panel_shown:get()
+				end,
+				on_click = function()
+					if route.current:peek().name == "settings" then
+						route.leave_settings()
+					end
+					fit.toggle_panel()
+				end,
+				columns_glyph('<path d="M14.5 4v16"/>', panel_shown),
+			}),
+			toggle {
+				id = "titlebar-list",
+				label = ui.t("ds.title_bar.toggle_sidebar"),
+				tooltip = tip("shell.title_bar.list", "shell.toggle_sidebar"),
+				lit = function(): boolean
+					return list_shown:get()
+				end,
+				on_click = fit.toggle_sidebar,
+				columns_glyph('<path d="M15 4v16M17.5 8.5h.5M17.5 12h.5"/>', list_shown),
+			},
+		},
+		ui.show(function(): boolean
+			return buttons("right") > 0
+		end, ui.row {
+			shrink = 0,
+			h_full = true,
+			items = "center",
+			pl = "$space.2",
+			ui.div { w = 1, h = 16, bg = "$border" },
+			ui.div { w = function(): number
+				return ui.raw(buttons("right"), "the window's own buttons")
+			end },
+		}, ui.div { w = 8, shrink = 0 }),
 	}
 end

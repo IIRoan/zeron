@@ -173,7 +173,9 @@ local function bind(name: string, messages: any, can_open: () -> boolean, bar_id
 				top = 8,
 				right = 16,
 				w = 380,
-				p = "$space.1",
+				max_w = "100%",
+				h = 36,
+				px = "$space.1",
 				gap = "$space.1",
 				items = "center",
 				rounded = "$radius.lg",
@@ -207,7 +209,9 @@ local function bind(name: string, messages: any, can_open: () -> boolean, bar_id
 							max_w = 120,
 							tabular = true,
 							text_size = "$font.size.xs",
-							color = "$text.tertiary",
+							color = function(): string
+								return if M.query:get() ~= "" and none() then "$danger" else "$text.tertiary"
+							end,
 						},
 					},
 					on_key = function(e: any): boolean?

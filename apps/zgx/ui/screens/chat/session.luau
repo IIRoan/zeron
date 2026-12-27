@@ -6,6 +6,8 @@ local store = require("@app/screens/chat/store")
 local route = require("@app/screens/shell/route")
 local lanes = require("@app/screens/chat/lanes")
 local TurnGlue = require("@app/screens/chat/turn_glue")
+local TurnActions = require("@app/screens/chat/turn_actions")
+local Asks = require("@app/screens/chat/asks")
 local shared = require("@app/screens/chat/shared")
 local prefs = require("@app/screens/settings/prefs")
 local ReplyImages = require("@app/screens/chat/reply_images")
@@ -155,6 +157,17 @@ local function Session(id: Id?): Node
 	local session = ui.computed(function(): string?
 		return which()
 	end)
+	local function open_session(): any
+		local s = store.session:get()
+		return if s and s.id == which() then s else nil
+	end
+	local ask = Asks.view({
+		id = which,
+		session = open_session,
+		chosen = shared.chosen,
+		asked = ui.state("chat_asked_by", nil :: any),
+	}, shared.text)
+	local turn = TurnActions.bind { id = which, session = open_session, messages = store.messages, switches = ui.shared("chat.switches", {} :: { any }), home = which }
 	local zone = shared.drop_zone("session")
 	return ui.column {
 		id = "chat-session",
@@ -170,10 +183,28 @@ local function Session(id: Id?): Node
 		h_full = true,
 		min_h = 0,
 		on_key = function(e): boolean
-			if e.key == "Escape" and not e.shift and not e.cmd and not e.alt then
-				return store.escape()
+			local plain = not e.shift and not e.cmd and not e.alt and not e.ctrl
+			if not plain or (e.key ~= "Enter" and e.key ~= "Escape") then
+				return false
 			end
-			return false
+			local a = ask.ask()
+			-- Held down, neither answers again. (True keeps a button in here from it too.)
+			if e["repeat"] and (a or e.key == "Escape") then
+				return true
+			end
+			-- Enter is whatever has the keys': Deny, a step, or the composer's box. It bubbles through
+			-- here from all of them, so nothing here may take it for a yes.
+			if e.key == "Enter" or e.editing then
+				return false
+			end
+			-- (A draft begun means Esc is the composer's.)
+			if a and a.approval and not ask.typed() then
+				if ask.settled() then
+					ask.on_deny()
+				end
+				return true
+			end
+			return store.escape()
 		end,
 		ui.presence(kind, function(k: string): Node
 			if k == "waiting" then
@@ -221,9 +252,11 @@ local function Session(id: Id?): Node
 					relative = true,
 					T.Transcript {
 						measure = function(): number
-							return prefs.conversation_width:get() + 24
+							return prefs.conversation_width:get()
 						end,
-						side = 20,
+						side = Dock.SIDE,
+						ask = ask,
+						turn = turn,
 						fade_lead = 12,
 						messages = store.messages,
 						offset = offset,
@@ -234,10 +267,6 @@ local function Session(id: Id?): Node
 						end,
 						foot = room.foot,
 						foot_target = room.foot_target,
-						beside = function(): number?
-							return shared.pill_width_of("waiting", "window"):get()
-						end,
-						on_jump_width = shared.pill_teller("jump", "page"),
 						draft = store.draft,
 						compact = function(): boolean
 							return prefs.compact_transcript:get()
@@ -253,6 +282,7 @@ local function Session(id: Id?): Node
 						turn_state = TurnGlue.of(function(): any
 							return store.session:get()
 						end, store.messages),
+						under_prompt = require("@app/screens/worktrees/setup").under(which),
 						on_retry = function(message: string)
 							local s = which()
 							if s then
@@ -281,7 +311,6 @@ local function Session(id: Id?): Node
 				},
 			}
 		end, { w_full = true, grow = 1, min_h = 0 }),
-		lanes.Overlay(),
 	}
 end
 

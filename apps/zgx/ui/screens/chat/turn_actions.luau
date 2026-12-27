@@ -1,0 +1,185 @@
+-- What a chat's turns offer (ds/turn's Actions), for one chat: the main
+-- window's, a side chat's, a split pane's.
+
+local T = require("@ds/transcript")
+local locale = require("@ds/locale")
+local lanes = require("@app/screens/chat/lanes")
+local prefs = require("@app/screens/settings/prefs")
+local shared = require("@app/screens/chat/shared")
+local store = require("@app/screens/chat/store")
+local boundary = require("@app/screens/shell/boundary")
+local Worktrees = require("@app/screens/worktrees/data")
+
+local M = {}
+
+export type Bind = {
+	id: () -> string?,
+	session: () -> any,
+	messages: any,
+	switches: State<{ any }>,
+	-- The chat its tabs open beside: itself, or a side chat's own parent.
+	home: () -> string?,
+	-- Its transcript's name, when it isn't the page's.
+	name: string?,
+}
+
+-- Source control asked for at a scope; its plugin reads it (zeron-git's view).
+local source = ui.shared("zeron.source_control", nil :: any)
+local GIT = { "zeron-git", "git" }
+local plugins = ui.shared("plugins", { list = {} } :: any)
+local function git_plugin(): string?
+	for _, id in GIT do
+		for _, p in (plugins:get() or {}).list or {} do
+			if p.id == id and p.status == "on" then
+				return id
+			end
+		end
+	end
+	return nil
+end
+
+local asked = 0
+function M.review(chat: string)
+	local plugin = git_plugin()
+	local panel: any = boundary.load("@app/screens/panel")
+	if not plugin or not panel then
+		return
+	end
+	asked += 1
+	source:set { chat = chat, scope = "turn", n = asked }
+	panel.open_plugin_tab(chat, {
+		plugin = plugin,
+		kind = "git-changes",
+		title = "Source control",
+		icon = "file-diff",
+		data = { session = chat, scope = "turn", opened = `turn:{asked}` },
+	})
+end
+
+-- The prompt a reply answers.
+local function prompt_before(messages: any, message: string): any
+	local at = messages:index_of("id", message)
+	for i = (at or 0) - 1, 1, -1 do
+		local m = messages:at(i)
+		if m and m.role == "user" then
+			return m
+		end
+	end
+	return nil
+end
+
+function M.bind(b: Bind): any
+	local function again(message: string)
+		local id = b.id()
+		local prompt = prompt_before(b.messages, message)
+		if not id or not prompt then
+			return
+		end
+		local text = prompt.sent or prompt.text
+		local s = b.session()
+		local req: { [string]: any } = { session = id, text = text }
+		if s and s.running then
+			store.send(req :: any):after(function() end, function() end)
+			return
+		end
+		local mid = store.new_id()
+		req.message_id = mid
+		T.send(function()
+			b.messages:push {
+				id = mid,
+				role = "user",
+				text = prompt.text,
+				attachments = prompt.attachments,
+				waiting = "sending",
+			}
+			store.send(req :: any):after(function() end, function() end)
+		end, mid, b.name)
+	end
+	local ACCESS = { supervised = true, edits = true, auto = true, full = true }
+	return {
+		switches = b.switches,
+		agent = function(): any
+			local s = b.session()
+			local id = T.session_harness(store.catalog:get(), s)
+			if not id then
+				return nil
+			end
+			local name, mark = T.harness_side(store.catalog:get(), id)
+			return { name = name, mark = mark }
+		end,
+		hints = function(): { any }
+			local s = b.session()
+			local ask = if s then s.ask else nil
+			if ask and ask.approval then
+				local plan = ask.approval.plan ~= nil
+				return {
+					{ keys = "enter", label = locale.s(if plan then "ds.composer_ask.approve" else "ds.composer.allow") },
+					{ keys = "escape", label = locale.s(if plan then "ds.composer_ask.keep_planning" else "ds.composer.deny") },
+				}
+			elseif ask then
+				return {}
+			end
+			return if prefs.escape_stops:get() then { { keys = "escape", label = locale.s("ds.working.stop") } } else {}
+		end,
+		access = function(): string?
+			local s = b.session()
+			local mode = if s then s.access else nil
+			return if mode and ACCESS[mode] then locale.s(`ds.composer.access.{mode}`) else nil
+		end,
+		can_review = function(): boolean
+			return git_plugin() ~= nil and b.id() ~= nil
+		end,
+		on_review = function(_message: string)
+			local id = b.home()
+			if id then
+				M.review(id)
+			end
+		end,
+		on_again = again,
+		on_fork = function(message: string, last: boolean)
+			local id = b.id()
+			if id then
+				lanes.fork(id, if last then nil else message)
+			end
+		end,
+		-- (An older engine takes no end for a copy, and would copy it all.)
+		forks_anywhere = function(): boolean
+			local s = b.session()
+			return s ~= nil and Worktrees.supports(s.device)
+		end,
+		more = function(message: string): { any }
+			local at = b.messages:index_of("id", message)
+			local m = if at then b.messages:at(at) else nil
+			local out: { any } = {}
+			if m and m.copy then
+				table.insert(out, {
+					label = locale.s("ds.transcript.copy_message"),
+					icon = "copy",
+					on_select = function()
+						ui.clipboard.write(m.copy)
+					end,
+				})
+			end
+			table.insert(out, {
+				label = ui.t("chat.turn.new_side_chat"):get(),
+				icon = "side-chat",
+				on_select = function()
+					lanes.new_side_chat(b.home())
+				end,
+			})
+			table.insert(out, {
+				label = ui.t("chat.turn.fork_whole"):get(),
+				icon = "git-branch",
+				on_select = function()
+					lanes.fork(b.id())
+				end,
+			})
+			return out
+		end,
+		on_account = function()
+			shared.open_model_picker()
+		end,
+	}
+end
+
+return M

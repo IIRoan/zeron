@@ -1544,6 +1544,9 @@ M.Sidebar = ui.component(function(props: Props): Node
 			else function(): boolean
 				return M.jump_hints:get()
 			end,
+		jump = function(id: string): number?
+			return require("@app/screens/shell/session_tabs").jump_of(id)
+		end,
 		renaming_session = if props.island then nil else renaming_row,
 		on_card = if props.island
 			then nil

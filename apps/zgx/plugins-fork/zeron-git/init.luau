@@ -27,28 +27,13 @@ zeron.place {
 		if not session or not panel then
 			return ui.div {}
 		end
-		local key = zeron.live("panel_key")
-		local now = key()
-		local seen = if type(now) == "table" then now.n else nil
-		ui.effect(function()
-			local k = key()
-			if type(k) ~= "table" or k.n == seen then
-				return
-			end
-			seen = k.n
-			local letter = string.upper(tostring(k.key or ""))
-			if letter == "C" or (Repo.HISTORY and letter == "H") then
-				ui.after(0, function()
-					Repo.open_tab(panel, session.id, if letter == "H" then "history" else "changes")
-				end)
-			end
-		end)
 		local function row(id: string, icon: string, label: () -> string, view: string, letter: string): Node
 			return PanelHome.Choice {
 				id = id,
 				icon = icon :: any,
 				label = label :: any,
 				key = letter,
+				kind = if view == "history" then Repo.KINDS.history else Repo.KINDS.changes,
 				on_click = function()
 					Repo.open_tab(panel, session.id, view)
 				end,
@@ -67,6 +52,75 @@ zeron.place {
 zeron.place {
 	at = "slot:zeron.panel.branch",
 	after = require("./branch_row")(zeron, Repo),
+}
+
+-- On the tools rail (Linux Workbench's): how many files the open chat's
+-- checkout has uncommitted. Read as the chat shows and as its turns start and
+-- end, and with the tab whenever that reads; never on a timer.
+zeron.place {
+	at = "slot:linux-workbench.rail.git",
+	after = function(): Node
+		local asked = ""
+		-- (The rail's chat, held from the build: read bare later, it is the
+		-- page's, and Settings has none.)
+		local session = zeron.live("session")
+		local function chat(): string?
+			local s = session()
+			return if s then s.id else nil
+		end
+		local function current(): any
+			local id = chat()
+			return if id then Repo.get(id) else nil
+		end
+		ui.effect(function()
+			local id = chat()
+			local record = if id then zeron.sessions()[id] else nil
+			if not record or not record.cwd or record.cwd == "" then
+				return
+			end
+			local key = `{id}|{record.cwd}|{record.branch or ""}|{record.status or ""}`
+			if key ~= asked then
+				asked = key
+				Repo.get(id).refresh()
+			end
+		end)
+		local function count(): number
+			local m = current()
+			local s = if m then m.status:get() else nil
+			return if s then s.changes or 0 else 0
+		end
+		-- (On its tab too.)
+		ui.effect(function()
+			local id, n = chat(), count()
+			if id then
+				zeron.badge(id, Repo.KINDS.changes, if n > 0 then { count = n } else nil)
+			end
+		end)
+		return ui.show(function(): boolean
+			return count() > 0
+		end, ui.row {
+			id = "git-rail-count",
+			h = 20,
+			min_w = 20,
+			px = "$zeron.space.hair",
+			items = "center",
+			justify = "center",
+			rounded = "$radius.full",
+			bg = "$zeron.accent.fill",
+			border = 2,
+			border_color = "$zeron.window",
+			ui.text {
+				function(): string
+					local n = count()
+					return if n > 99 then "99+" else tostring(n)
+				end,
+				text_size = "$font.size.xs",
+				weight = "$font.weight.medium",
+				color = "$zeron.primary.text",
+				tabular = true,
+			},
+		})
+	end,
 }
 
 do

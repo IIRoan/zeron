@@ -43,8 +43,6 @@ local enabled = ui.state("browser_agents_enabled", {} :: { [string]: boolean })
 local shown = ui.state("browser_agents_shown", {} :: { [string]: number })
 -- Requests handed to the page already (kept over a reload: none runs twice).
 local taken = ui.state("browser_agents_taken", {} :: { [string]: boolean })
--- The last tab an agent opened (its id `agent<n>`, as the panel's are `tab<n>`).
-local opened = ui.state("browser_agents_opened", 0)
 local requests = ui.shared("browser_agents.requests", {})
 
 function M.enabled(id: string): boolean
@@ -53,6 +51,27 @@ end
 
 function M.set_enabled(id: string, on: boolean)
 	enabled:set_key(id, if on then true else nil)
+end
+
+-- An agent acting on a tab, from its first action until 2s after its last:
+-- what it did, when, and (a click) where on the page.
+export type Driving = { action: string, at: number, x: number?, y: number? }
+local driving = ui.state("browser_agents_driving", {} :: { [string]: Driving })
+local QUIET = 2000
+
+function M.driving(id: string): Driving?
+	return driving:get()[id]
+end
+
+local function acting(id: string, action: string, point: { x: number, y: number }?)
+	local at = ui.now()
+	driving:set_key(id, { action = action, at = at, x = point and point.x, y = point and point.y })
+	ui.after(QUIET, function()
+		local now = driving:peek()[id]
+		if now and now.at == at then
+			driving:set_key(id, nil)
+		end
+	end)
 end
 
 function M.showing(id: string): () -> ()
@@ -142,6 +161,7 @@ local function page_work(r: any, web: any)
 				reply(r.id, nil, "browser_invalid_target")
 				return
 			end
+			acting(r.tab, "click", point)
 			web:click(point.x, point.y)
 			-- Answered once the page has had the click (it may navigate).
 			web:eval("({clicked:true})", function(done: any, e: string?)
@@ -173,20 +193,20 @@ local function run(r: any)
 	end
 	local c = r.command
 	local action = c.action
+	if action ~= "close" and action ~= "new_tab" then
+		acting(t.id, action)
+	end
 	if action == "new_tab" then
 		if not api.allowed(c.url) then
 			reply(r.id, nil, "Only explicit http and https links are supported.")
 			return
 		end
 		-- Beside the chat's others, not in front: the person's tab stays theirs.
-		local s = state.sessions:peek()[key]
-		local n = opened:peek() + 1
-		opened:set(n)
-		local id = `agent{n}`
-		local tabs = table.clone(s.tabs)
-		table.insert(tabs, { id = id, kind = "browser", url = c.url })
-		state.sessions:set_key(key, { tabs = tabs, active = s.active, visited = s.visited })
+		-- (Its id is never one a tab kept from an earlier run has: agents may use this tab alone.)
+		local id = state.new_id()
+		state.add_behind(key, { id = id, kind = "browser", url = c.url })
 		enabled:set_key(id, true)
+		acting(id, "navigate")
 		reply(r.id, { tab = id, loading = true })
 		return
 	end

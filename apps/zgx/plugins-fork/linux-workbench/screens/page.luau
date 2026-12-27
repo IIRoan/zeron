@@ -24,9 +24,8 @@ local sessions = require("@account/sessions")
 local appearance = require("@app/screens/shell/appearance")
 local art = require("@app/screens/shell/art")
 local boundary = require("@app/screens/shell/boundary")
-local updates = require("@app/screens/shell/updates")
 local splits = require("@app/screens/shell/split")
-local session_tabs = require("@app/screens/shell/session_tabs")
+local SplitHead = require("@app/screens/shell/split_header")
 local lanes = require("@app/screens/chat/lanes")
 local LaneTab = require("@app/screens/chat/lane_tab")
 local chat_shared = require("@app/screens/chat/shared")
@@ -42,25 +41,12 @@ export type Props = {
 	settings: (() -> Node)?,
 }
 
-local TITLE_H = 38
-local function top_bar(): number
-	return ds.TitleBar.bar_height()
-end
--- (The original Linux fork's columns are flush: no gap at the window's
--- edges or beside the chat list.)
-local WINDOW_EDGE = 0
--- The window's gap before the sidebar's card, part of the sidebar's move
--- (screens/shell/sidebar `before`).
-local SIDEBAR_GAP = 0
--- What the title line's right end keeps for the bar's controls there. (The
--- line itself is the bar's: `ds.TitleBar.middle`.)
-local TITLE_RIGHT = 64
-local TITLE_ROW_PAD = 10
+-- The sheet (page, panel, dock) stands this far off the window's bottom, and
+-- off its right while no chat list is there.
+local WINDOW_EDGE = 6
 local FILES_MIN, FILES_W = fit.RIGHT_PANE_MIN, 660
--- The original Linux fork uses flush columns, without inset cards.
+-- The page and the panel share one sheet: a hairline between them, no gap.
 local INSET = 0
--- A split pane's ×: its size.
-local CLOSE = 22
 local COMPOSER_ROOM = 130
 fit.page_holds(function(): number
 	return fit.floor_of(splits.across:get(), splits.GAP)
@@ -117,6 +103,10 @@ return function(props: Props): Node
 	local function grouped(): boolean
 		return grouped_now:get()
 	end
+	-- (A split has no page header: its composers say where each side works, the focused one too.)
+	ui.effect(function()
+		route.header_says_where:set(not grouped())
+	end)
 	local function box_of(id: string?): any
 		local b = if id then splits.shown_frames:get()[id] else nil
 		return b or splits.WHOLE
@@ -126,9 +116,6 @@ return function(props: Props): Node
 	end
 	local panel_beside: () -> number = function(): number
 		return 0
-	end
-	local function close_right(id: string?): number
-		return 8
 	end
 
 	local pane: ContainerProps = ds.wallpaper.follow(box, px, py, function(): boolean
@@ -267,23 +254,6 @@ return function(props: Props): Node
 	local has_chat = ui.computed(function(): boolean
 		return open_chat:get() ~= nil
 	end)
-	local chat_title = ui.computed(function(): string
-		local c = open_chat:get()
-		return if c then c.title else ""
-	end)
-	local inset = (ui.theme.get("space.4") :: number?) or 16
-	local function title_left(id: string?, full: boolean?, tracked: boolean?): number
-		return inset
-	end
-	local function full_screen_shift(id: string?, full: boolean?, tracked: boolean?): number
-		return title_left(id, full, tracked) - title_left(id, false, tracked)
-	end
-	local header_ref = ui.ref()
-	ds.TitleBar.follow(header_ref, {
-		x = function(full: boolean): number
-			return full_screen_shift(splits.focused:get(), full)
-		end,
-	}, motion.sidebar)
 	local function head_preview(id: string?, card: any): Node
 		local el = if card then card:peek() else nil
 		local cw, ch = if el then el.width or 0 else 0, if el then el.height or 0 else 0
@@ -409,50 +379,6 @@ return function(props: Props): Node
 	end, function(): boolean
 		return lone_near:get()
 	end, box)))
-	table.insert(
-		pane,
-		ui.show(
-			function(): boolean
-				return has_chat:get() and not on_plugin() and not grouped()
-			end,
-			ui.row {
-				id = "session-header",
-				provide = {
-					session = ui.computed(function(): string?
-						local s = route.session:get()
-						return if s then s.id else nil
-					end),
-				},
-				absolute = true,
-				top = 0,
-				h = Dock.head(),
-				ref = header_ref,
-				left = motion.tween(ui.computed(function(): number
-					return title_left(splits.focused:get(), false, true)
-				end), motion.sidebar),
-				x = full_screen_shift(splits.focused:peek(), ds.TitleBar.full_screen_now(), false),
-				right = function(): number
-					if grouped() then
-						return ui.raw(close_right(splits.focused:get()) + CLOSE + 6, "its pane's × at its right")
-					end
-					return ui.raw(TITLE_RIGHT - TITLE_ROW_PAD + ds.TitleBar.actions_right(), "the title bar's controls at the right, and their room")
-				end,
-				gap = "$zeron.space.tight",
-				items = "center",
-				pointer_events = "none",
-				ui.row {
-					id = "page-title",
-					hidden = true,
-					ds.FadeText {
-						function(): string
-							return chat_title:get()
-						end,
-						text_size = "$font.size.sm",
-					},
-				},
-			}
-		)
-	)
 	local function plugin_page(key: string): Node
 		local plugin, page = string.match(key, "^([^/]*)/(.*)$")
 		local listed: any = nil
@@ -537,8 +463,7 @@ return function(props: Props): Node
 		return if fit.current:get().files then TREE else 0
 	end
 	local function less_gaps(v: number, sd: number): number
-		local before = if sd > 0 then SIDEBAR_GAP + INSET else WINDOW_EDGE
-		return v - before - INSET - WINDOW_EDGE
+		return v - (if sd > 0 then 0 else WINDOW_EDGE)
 	end
 	local row_ref = ui.ref()
 	local function expanded(): boolean
@@ -582,9 +507,11 @@ return function(props: Props): Node
 		elseif pref ~= was.pref then
 			r = math.min(pref, allowed)
 		elseif not chosen:peek() and floor <= fit.CHAT_PANEL_MIN and floor == was.floor and vw ~= was.vw then
-			local by = share(vw, side) - share(was.vw, was.side)
-			r = math.min(r + by, allowed)
-			local moved_pref = math.max(pref + by, 0)
+			-- (Its share, outright: adding what the window grew by, as this
+			-- did, widened a panel that opens with the window at each launch,
+			-- while the window was still coming to its size.)
+			local moved_pref = share(vw, side)
+			r = math.min(moved_pref, allowed)
 			if moved_pref ~= pref then
 				alloc.pref = moved_pref
 				files_w:set(reserve() + moved_pref)
@@ -685,8 +612,7 @@ return function(props: Props): Node
 	end)
 	local function target(): number
 		if expanded() then
-			local before = if fit.current:get().sidebar then INSET else WINDOW_EDGE
-			local room: number = (row_ref.width or 0) - before - WINDOW_EDGE
+			local room: number = row_ref.width or 0
 			if away() and not shell_view.collapsed:get() then
 				local sidebar: any = require("@app/screens/shell/sidebar")
 				room -= math.clamp(sidebar.width:get(), fit.SIDEBAR_MIN, fit.SIDEBAR_MAX) + 6
@@ -802,7 +728,7 @@ return function(props: Props): Node
 			end
 			off:set(showing - to)
 			local params = if now.sidebar ~= was.sidebar and not opened
-				then motion.column(math.max(now.side, was.side) + SIDEBAR_GAP, 0)
+				then motion.column(math.max(now.side, was.side), 0)
 				else motion.panel(0)
 			steps += 1
 			local this = steps
@@ -866,33 +792,14 @@ return function(props: Props): Node
 	local panel_seen = ui.computed(function(): boolean
 		return open_w:get() >= 2
 	end)
-	local gap_before = ui.computed(function(): number
-		if expanded() then
-			return 0
-		end
-		return math.min(INSET, if panel_seen:get() then open_w:get() else 0)
-	end)
 	local beside = ui.column {
 		id = "shell-files",
 		hook = "shell.files",
 		w = open_w,
 		shrink = 0,
-		-- (The Linux fork's tools run the window's full height, their band
-		-- the top bar's line: up over the page's room for the bar, stretched
-		-- by it, not held to the room under it.)
-		self = "stretch",
-		mt = ui.raw(-top_bar(), "the window's top, over the page's room for the bar"),
+		h_full = true,
 		overflow = "hidden",
 		relative = true,
-		-- (A card of its own beside the page's, the window between
-		-- them as it opens; its hairline stronger under the pointer at its
-		-- edge and as it's dragged. Shut, nothing of it shows.)
-		-- (Expanded over the page, the page's card is gone: no gap before
-		-- it, so it stands the window's gap in from the sidebar, as every
-		-- card does.)
-		mr = function(): number
-			return ui.raw(gap_before:get(), "the gap before the panel's card, closing with it")
-		end,
 		opacity = function(): number
 			return if panel_seen:get() then 1 else 0
 		end,
@@ -915,12 +822,10 @@ return function(props: Props): Node
 						content = {
 							id = "shell-files-content",
 							w = inner_w,
-							-- (At the card's left, the side the Linux fork's panel is
-							-- attached to, out of its flow: laid out at its width while
-							-- the card's edge sweeps over it, a clip meant, not content
-							-- overflowing the card.)
+							-- (At its right, the side it's attached to, out of its flow:
+							-- laid out at its width while its edge sweeps over it.)
 							absolute = true,
-							left = 0,
+							right = 0,
 							top = 0,
 							bottom = 0,
 							on_mount = function(el: any)
@@ -939,24 +844,22 @@ return function(props: Props): Node
 					end),
 				},
 		},
+		ui.div { absolute = true, left = 0, top = 0, bottom = 0, w = 1, pointer_events = "none", bg = "$border" },
 	}
 	panel_open = function(): boolean
 		return shown:get()
 	end
 	panel_beside = function(): number
-		return open_w:get() + gap_before:get()
+		return open_w:get()
 	end
 	local panel_edge = ui.div {
 			absolute = true,
-			-- (The Linux fork's panel stands at the page's left: its edge is
-			-- its right, between it and the conversation.)
-			left = function(): number
-				return ui.raw(open_w:get() + gap_before:get() / 2 - seam.REACH, "the seam's reach before the gap's middle")
+			-- (Its left edge, between it and the conversation.)
+			right = function(): number
+				return ui.raw(open_w:get() - seam.REACH, "the seam's reach either side of the hairline")
 			end,
-			top = function(): number
-				return ui.raw(top_bar(), "as the panel's top")
-			end,
-			bottom = ui.raw(WINDOW_EDGE, "the window's edge"),
+			top = 0,
+			bottom = 0,
 			w = function(): number
 				return if expanded() then 0 else ui.raw(2 * seam.REACH, "the seam's reach either side")
 			end,
@@ -987,7 +890,7 @@ return function(props: Props): Node
 				if e.key ~= "ArrowLeft" and e.key ~= "ArrowRight" then
 					return false
 				end
-				local by = (if e.shift then 64 else 16) * (if e.key == "ArrowRight" then 1 else -1)
+				local by = (if e.shift then 64 else 16) * (if e.key == "ArrowLeft" then 1 else -1)
 				set_width(open_w:peek() + by)
 				return true
 			end,
@@ -1007,9 +910,7 @@ return function(props: Props): Node
 			end,
 			on_pointer_move = function(e)
 				if resizing then
-					-- (The Linux fork's panel stands at the left: dragging its edge
-					-- right widens it.)
-					local want = from_w + (e.x - from_x)
+					local want = from_w - (e.x - from_x)
 					edge_drag.at(want, FILES_MIN, most_w())
 					set_width(want)
 				end
@@ -1035,7 +936,7 @@ return function(props: Props): Node
 			},
 	}
 
-	local over = ui.use_state(nil :: { id: string, side: string }?)
+	local over = ui.use_state(nil :: { id: string, side: string, chat: string? }?)
 	ui.effect(function()
 		if not splits.dragging:get() and over:peek() ~= nil then
 			over:set(nil)
@@ -1083,10 +984,10 @@ return function(props: Props): Node
 			local d = splits.dragged(payload)
 			return d ~= nil and d ~= id and splits.can_take(d)
 		end
-		props.on_drag_over = function(_payload: any)
+		props.on_drag_over = function(payload: any)
 			local o = over:peek()
 			if not o or o.id ~= id or o.side ~= side then
-				over:set({ id = id, side = side })
+				over:set({ id = id, side = side, chat = splits.dragged(payload) })
 			end
 		end
 		props.on_drag_leave = function()
@@ -1126,8 +1027,6 @@ return function(props: Props): Node
 		local function focused(): boolean
 			return splits.focused:get() == id
 		end
-		local hovered = ui.use_state(false)
-		local near = ui.use_state(false)
 		local card_ref = ui.ref()
 		local files_zone = chat_shared.drop_zone(`split-{id}`)
 		local carrying = ui.use_state(nil :: string?)
@@ -1152,16 +1051,11 @@ return function(props: Props): Node
 				return if size then ui.raw(size.h, "the size it's opening to") else 0
 			end,
 			overflow = "hidden",
-			-- (The focused pane lifted, the others sunk.)
-			bg = "$background",
+			bg = "$zeron.sheet",
+			-- (The room the window's composer has in its frame: focused or not, a side's stands in one place.)
+			border = 1,
+			border_color = "#00000000",
 			rounded = 0,
-			border_sides = {0,1,0,0},
-			border_color = function(): string
-				return if focused() then "$border.strong" else "$border.subtle"
-			end,
-			on_hover = function(inside: boolean)
-				hovered:set(inside)
-			end,
 			on_file_hover = function(inside: boolean)
 				if focused() then
 					files_zone.on_file_hover(inside)
@@ -1222,13 +1116,20 @@ return function(props: Props): Node
 					end)
 				end
 			end,
+			SplitHead.Header {
+				chat = id,
+				focused = focused,
+				preview = function(): Node
+					return head_preview(id, card_ref)
+				end,
+			},
 			ui.column((function()
 				local lane: { [any]: any } = {
 					id = `split-lane-{id}`,
 					absolute = true,
 					left = 0,
 					right = 0,
-					top = 0,
+					top = SplitHead.H,
 					bottom = 0,
 					LaneTab.Tab {
 						tab = {
@@ -1239,18 +1140,12 @@ return function(props: Props): Node
 							data = { split = true, focused = focused },
 						},
 					},
-					pane_grip(function(): string?
-						return id
-					end, function(): boolean
-						return near:get()
-					end, card_ref),
 				}
 				lane.on_mount = function(el: any)
 					if splits.just_added(id) then
 						anime.animate(el, motion.content(true, false, true))
 					end
 				end
-				tracks_near(lane, near)
 				return lane
 			end)()),
 			ui.div {
@@ -1260,11 +1155,9 @@ return function(props: Props): Node
 				top = 0,
 				bottom = 0,
 				pointer_events = "none",
-				bg = function(): string
-					if focused() then
-						return "#00000000"
-					end
-					return if hovered:get() then "$zeron.inset.dim_hover" else "$zeron.inset.dim"
+				border = 1,
+				border_color = function(): string
+					return if focused() then "$zeron.split.ring" else "#00000000"
 				end,
 			},
 			DropOverlay {
@@ -1324,6 +1217,30 @@ return function(props: Props): Node
 			border = 2,
 			border_color = "$zeron.inset.drop_edge",
 			rounded = "$zeron.inset.radius",
+			items = "center",
+			justify = "center",
+			ui.row {
+				h = 28,
+				max_w = "90%",
+				px = "$space.3",
+				items = "center",
+				rounded = "$radius.md",
+				bg = "$surface.overlay",
+				border = 1,
+				border_color = "$border.strong",
+				shadow = "$shadow.md",
+				ui.text {
+					function(): string
+						local o = over:get()
+						return if o then locale.s(`shell.split.drop.{o.side}`, { title = if o.chat then splits.title(o.chat) else "" }) else ""
+					end,
+					literal = true,
+					min_w = 0,
+					truncate = true,
+					text_size = "$font.size.sm",
+					weight = "$font.weight.medium",
+				},
+			},
 		})
 		local item: { [any]: any } = {
 			pointer_events = "none",
@@ -1338,7 +1255,7 @@ return function(props: Props): Node
 		end)
 		return ui.column(item)
 	end
-	local PANE_LEAST_WIDE, PANE_LEAST_TALL = 288, 160
+	local PANE_LEAST_WIDE, PANE_LEAST_TALL = 320, 160
 	local DIVIDER_REACH = seam.REACH - splits.GAP / 2
 	local function divider(id: string): Node
 		local function find(list: { any }): any
@@ -1550,98 +1467,74 @@ return function(props: Props): Node
 		},
 	}
 
-	return ui.row {
-		ref = row_ref,
+	-- The sheet: the page (its header, the conversation, the shell dock under
+	-- it), then the panel at its right. Settings take the sheet over.
+	return ui.div {
 		grow = 1,
 		min_w = 0,
 		h_full = true,
 		relative = true,
-		pt = function(): number
-			return ui.raw(top_bar(), "room for the top bar")
-		end,
 		pb = ui.raw(WINDOW_EDGE, "the window's edge"),
-		pl = function(): number
-			local shown = math.min(shell_view.sidebar_shown:get(), WINDOW_EDGE)
-			return ui.raw(WINDOW_EDGE - (WINDOW_EDGE - INSET) * shown / WINDOW_EDGE, "the window's edge, or the gap beside the sidebar")
+		pr = function(): number
+			local list = if away() then 0 else math.min(shell_view.sidebar_shown:get(), WINDOW_EDGE)
+			return ui.raw(WINDOW_EDGE - list, "the window's edge, closed as the chat list comes in")
 		end,
-		pr = ui.raw(WINDOW_EDGE, "the window's edge"),
-		pointer_events = "none",
-		ui.div { id = "shell-drag", absolute = true, left = 0, right = 0, top = 0, h = TITLE_H, window_drag = true },
-		-- The Linux fork's layout: the panel (the tools) at the page's left,
-		-- its edge beside it, then the conversation with the shell dock under it.
-		beside,
-		panel_edge,
-		ui.column {
-			id = "fork-conversation-column",
-			ref = conversation_box,
-			grow = 1,
-			min_w = 0,
-			min_h = 0,
+		ui.row {
+			id = "shell-sheet",
+			ref = row_ref,
+			w_full = true,
 			h_full = true,
-			-- (Settings take the page's place: the chat out of their way.)
-			hidden = away,
-			split_area,
-			require("./fork_layout").Dock({ room = conversation_box }),
-		},
-		-- (Settings, in the page's place.)
-		if props.settings
-			then ui.column {
+			relative = true,
+			overflow = "hidden",
+			rounded = "$radius.xl",
+			bg = "$zeron.sheet",
+			ui.column {
+				id = "fork-conversation-column",
+				ref = conversation_box,
 				grow = 1,
 				min_w = 0,
+				min_h = 0,
 				h_full = true,
-				overflow = "hidden",
-				pointer_events = "auto",
-				hidden = function(): boolean
-					return not away()
-				end,
-				-- (The Linux fork's: its list and page flush on the window, as
-				-- the chats are, not cards.)
-				theme = {
-					["zeron.inset.bg"] = ui.raw("#00000000", "no card: the window's own colour"),
-					["zeron.inset.edge"] = ui.raw("#00000000", "no card: no edge"),
-					["zeron.inset.radius"] = 0,
-				},
-				props.settings(),
-			}
-			else nil,
-		-- The sessions open, along the top bar: from just past Back and Forward
-		-- to the panel toggle.
-		session_tabs.Strip {
-			-- (The Linux fork's page starts past the tools rail, 44 wide
-			-- (fork_layout.Activity), whatever the chat list at the right is
-			-- doing: upstream's "what the page's width leaves" was the right
-			-- sidebar's width here, and put the tabs under Back and Forward.)
-			window_x = function(): number
-				return 44
-			end,
-			width = props.width,
-			-- (Past the tools panel at the left while it's open, whose own band
-			-- the top of it is, else past the rail.)
-			start = function(): number
-				return 44 + (if shown:get() then open_w:get() + gap_before:get() else 0) + 8
-			end,
-			-- (Clear of the title bar's box where it stands over the page (the
-			-- chat list folded: screens/title_bar). The fork has no Expand.)
-			right = function(): number
-				local fork_layout = require("./fork_layout")
-				local right = fork_layout.bar_w() - fork_layout.list_w() + 8
-				-- (And of what there is to update.)
-				local button = updates.width()
-				return if button > 0 then right + button + 8 else right
-			end,
+				-- (Settings take the page's place: the chat out of their way.)
+				hidden = away,
+				-- (A split's sides have heads of their own.)
+				ui.show(function(): boolean
+					return not grouped() or on_plugin()
+				end, require("./page_header") {
+					width = function(): number
+						return conversation_box.width or 0
+					end,
+				}),
+				split_area,
+				require("./fork_layout").Dock({ room = conversation_box }),
+			},
+			beside,
+			panel_edge,
+			if props.settings
+				then ui.column {
+					grow = 1,
+					min_w = 0,
+					h_full = true,
+					overflow = "hidden",
+					hidden = function(): boolean
+						return not away()
+					end,
+					props.settings(),
+				}
+				else nil,
+			-- (Its edge over what's in it: a border would take 2 from the
+			-- columns the fit counts.)
+			ui.div {
+				absolute = true,
+				left = 0,
+				right = 0,
+				top = 0,
+				bottom = 0,
+				pointer_events = "none",
+				rounded = "$radius.xl",
+				border = 1,
+				border_color = "$border",
+			},
 		},
-		-- What there is to update, beside the panel toggle: nothing with
-		-- nothing to say.
-		ui.show(updates.shown, ui.div {
-			absolute = true,
-			right = function(): number
-				return ui.raw(24 + 8 + ds.TitleBar.actions_right(), "off the panel toggle")
-			end,
-			top = function(): number
-				return ds.TitleBar.middle() - 14
-			end,
-			pointer_events = "auto",
-			updates.Button {},
-		}),
 	}
 end

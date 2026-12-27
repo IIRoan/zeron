@@ -215,10 +215,10 @@ test("while its catalog is on its way, the model holds its shape rather than say
 	local catalog = app:state("chat.catalog")
 	app:set_state("chat.catalog", { state = "looking", complete = false, harnesses = {}, models = {} })
 	app:frames(5)
-	expect(app:has('#composer-toolbar >> "Choose…"')).to_be(false)
+	expect(app:has('#chat-composer >> "Choose…"')).to_be(false)
 	app:set_state("chat.catalog", { state = "ready", complete = true, harnesses = {}, models = {} })
 	app:frames(5)
-	expect(app:has('#composer-toolbar >> "Choose…"')).to_be(true)
+	expect(app:has('#chat-composer >> "Choose…"')).to_be(true)
 	app:set_state("chat.catalog", catalog)
 end)
 

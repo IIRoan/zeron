@@ -221,7 +221,7 @@ local Control = ui.component(function(props: { plugin: string, setting: Setting,
 		if s.style == "segmented" then
 			return ds.Segmented { value = bound(plugin, s), options = options, label = label }
 		end
-		return ds.Select { value = bound(plugin, s), options = options, name = label, w = 168 }
+		return ds.Select { size = "sm", value = bound(plugin, s), options = options, name = label, w = 168 }
 	elseif s.kind == "text" then
 		local text = ui.use_state(tostring(value_of(plugin, s.id) or ""))
 		local pending: (() -> ())? = nil
@@ -424,7 +424,6 @@ local WallpaperRows = ui.component(function(props: { plugin: string, setting: Se
 			return on:get()
 		end, ui.column {
 			w_full = true,
-			ds.Settings.Rule(),
 			search.anchor(
 				`{s.id}.effect`,
 				ds.Settings.Row {
@@ -516,7 +515,32 @@ local function view(plugin: string): Node
 					ds.Settings.Group(rows :: any),
 				})
 			end
-			return ui.column { w_full = true, gap = "$space.6", table.unpack(out) }
+			return ui.column { w_full = true, gap = "$space.5", table.unpack(out) }
+		end, { w_full = true }),
+		-- What it can do, in the words its consent asked in.
+		ui.presence(function(): string
+			local out = {}
+			local it = item()
+			if it and it.status == "on" then
+				for _, line in words.can(it) do
+					table.insert(out, `{line.title} {line.detail or ""}`)
+				end
+			end
+			return table.concat(out, "\n")
+		end, function(key: string): Node
+			if key == "" then
+				return ui.div { hidden = true }
+			end
+			local rows: { Node } = {}
+			for _, line in words.can(item()) do
+				table.insert(rows, ds.Settings.Row {
+					label = line.title,
+					icon = line.icon :: any,
+					description = line.detail,
+					control = ui.div {},
+				})
+			end
+			return ds.Settings.Section { title = ui.t("plugins.settings.can"), ds.Settings.Group(rows :: any) }
 		end, { w_full = true }),
 	}
 end

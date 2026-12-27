@@ -21,38 +21,14 @@ M.atoms = ui.shared("chat.composer.atoms", {} :: { ComposerAtoms.AtomEntry })
 M.cargo = ui.shared("chat.composer.cargo", {} :: { any })
 M.quotes = ui.shared("chat.composer.quotes", {} :: { [string]: string })
 M.chosen = ui.shared("chat.composer.chosen", {} :: { [string]: boolean })
+-- What the composer is set to now, for the page's header on a new chat.
+M.target = ui.shared("chat.composer.target", {} :: { project: string?, branch: string?, model: string? })
 M.picks = ui.shared("chat.composer.picks", {} :: { [string]: { [string]: any } })
 M.offset = ui.shared("chat.transcript.offset", 1e9)
 M.shown = ui.shared("chat.transcript.session", nil :: string?)
 M.anchor = ui.shared("chat.transcript.anchor", nil :: any)
-local pill_widths: { [string]: State<number?> } = {}
-function M.pill_width_of(kind: "jump" | "waiting", key: string): State<number?>
-	local k = `{kind}|{key}`
-	local s = pill_widths[k]
-	if not s then
-		s = ui.shared(`chat.pills.{k}`, nil :: number?)
-		pill_widths[k] = s
-	end
-	return s :: State<number?>
-end
-local pill_owner: { [string]: any } = {}
-function M.pill_teller(kind: "jump" | "waiting", key: string): (w: number?) -> ()
-	local me = {}
-	local s = M.pill_width_of(kind, key)
-	local k = `{kind}|{key}`
-	return function(w: number?)
-		if w == nil and pill_owner[k] ~= me then
-			return
-		end
-		pill_owner[k] = if w == nil then nil else me
-		if s:peek() ~= w then
-			s:set(w)
-		end
-	end
-end
+-- Whose transcript sits over the window's composer.
 M.at_foot = ui.shared("chat.pills.at_foot", "page")
-M.jump_width = M.pill_width_of("jump", "page")
-M.pill_width = M.pill_width_of("waiting", "window")
 M.places = ui.shared("chat.transcript.places", {} :: { [string]: any })
 local KEPT_PLACES = 200
 local saved_places = ui.persist("chat_places", {} :: { [string]: any })

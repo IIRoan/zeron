@@ -284,6 +284,7 @@ fn starts_run(id: &str) -> bool {
     id.bytes().fold(0u64, |h, b| (h * 31 + u64::from(b)) % 1_000_003) % RUN == 0
 }
 
+/// How tall a block stands, as `guess_block` in ui/ds/transcript.luau has it.
 fn guess_block(block: &Value) -> f64 {
     let s = |key: &str| match block.field(key) {
         Some(Value::Str(s)) => Some(s.clone()),
@@ -294,7 +295,7 @@ fn guess_block(block: &Value) -> f64 {
             let (mut h, mut chars, mut code, mut fenced) = (0f64, 0usize, 0usize, false);
             let paragraph = |h: &mut f64, chars: &mut usize| {
                 if *chars > 0 {
-                    *h += (*chars as f64 / 85.).ceil() * 24. + 16.;
+                    *h += (*chars as f64 / 95.).ceil() * 20. + 12.;
                     *chars = 0;
                 }
             };
@@ -302,7 +303,7 @@ fn guess_block(block: &Value) -> f64 {
             for line in text.split('\n') {
                 if line.trim_start().starts_with("```") {
                     if fenced {
-                        h += code as f64 * 19. + 56. + 16.;
+                        h += code as f64 * 20. + 54. + 12.;
                         code = 0;
                     } else {
                         paragraph(&mut h, &mut chars);
@@ -317,14 +318,14 @@ fn guess_block(block: &Value) -> f64 {
                 }
             }
             paragraph(&mut h, &mut chars);
-            (h - 16.).max(24.)
+            (h - 12.).max(20.)
         }
         Some("tools" | "work") => {
             let live = matches!(block.field("live"), Some(Value::Bool(true)));
             let tools = block.field("tools").map_or(0, |t| t.list().len());
-            if live { 26. * tools.max(1) as f64 } else { 26. }
+            if live { 28. * tools.max(1) as f64 } else { 28. }
         }
-        Some("delegated") => 26. + 28. * block.field("tasks").map_or(0, |t| t.list().len()) as f64,
+        Some("delegated") => 36. + 28. * block.field("tasks").map_or(0, |t| t.list().len()) as f64,
         _ => 240.,
     }
 }
@@ -378,7 +379,7 @@ fn set_aside(row: Value) -> (Value, Option<Rc<Aside>>) {
     for (from, to) in cuts {
         let slice: List = blocks[from..to].iter().cloned().collect();
         let key = id_of(&slice[0]);
-        let guess = slice.iter().map(|b| guess_block(b) + 12.).sum::<f64>() - 12.;
+        let guess = slice.iter().map(|b| guess_block(b) + 8.).sum::<f64>() - 8.;
         let sum = slice.iter().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(block_sum(b)));
         listed.push(Value::record([
             ("key", Value::Str(key.clone())),
@@ -689,6 +690,8 @@ struct View {
     session: Shared,
     messages: Shared,
     subagents: Shared,
+    /// Where the chat changed agents, so no row is opened to look for it.
+    switches: Shared,
     draft: Shared,
     rpc: RefCell<Option<Rpc>>,
     open: RefCell<Option<Open>>,
@@ -969,6 +972,7 @@ pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
         session: host.shared("chat.session", Value::Nil),
         messages: host.shared("chat.messages", Value::List(zgx_script::List::from([]))),
         subagents: host.shared("chat.subagents", Value::List(zgx_script::List::from([]))),
+        switches: host.shared("chat.switches", Value::List(zgx_script::List::from([]))),
         draft: host.shared("chat.draft", draft_value("", "")),
         rpc: RefCell::default(),
         open: RefCell::default(),
@@ -1209,6 +1213,7 @@ fn lane_view(host: &ScriptHost, slot: &str) -> Rc<View> {
         session: host.shared(&format!("chat.lane.{slot}.session"), Value::Nil),
         messages: host.shared(&format!("chat.lane.{slot}.messages"), Value::List(zgx_script::List::from([]))),
         subagents: host.shared(&format!("chat.lane.{slot}.subagents"), Value::List(zgx_script::List::from([]))),
+        switches: host.shared(&format!("chat.lane.{slot}.switches"), Value::List(zgx_script::List::from([]))),
         draft: host.shared(&format!("chat.lane.{slot}.draft"), draft_value("", "")),
         rpc: RefCell::default(),
         open: RefCell::default(),
@@ -3317,6 +3322,7 @@ impl View {
         } else {
             self.messages.set(Value::List(zgx_script::List::from([])));
             self.subagents.set(Value::List(zgx_script::List::from([])));
+            self.switches.set(Value::List(zgx_script::List::from([])));
         }
         self.draft.set(draft_value("", ""));
         self.subscribe();
@@ -3340,6 +3346,7 @@ impl View {
         *self.open.borrow_mut() = Some(Open { id: id.clone(), ..Open::default() });
         self.messages.set(Value::List(zgx_script::List::from([])));
         self.subagents.set(Value::List(zgx_script::List::from([])));
+        self.switches.set(Value::List(zgx_script::List::from([])));
         self.draft.set(draft_value("", ""));
         self.publish_session();
         let generation = self.generation.get();
@@ -3653,7 +3660,7 @@ impl View {
                 .enumerate()
                 .take(whole_from)
                 .rev()
-                .filter(|(_, e)| !e.id.is_empty() && !built.contains_key(&e.id))
+                .filter(|(_, e)| !e.id.is_empty() && !built.contains_key(&e.id) && !e.json.as_ref().is_some_and(in_system))
                 .filter_map(|(at, e)| Some((at, e.id.to_string(), e.json.take()?)))
                 .collect();
             if !off.is_empty() {
@@ -3699,6 +3706,7 @@ impl View {
     fn publish_messages(&self) {
         let chats = CHATS.with(Rc::clone);
         let subagents;
+        let mut switches: Vec<Value> = Vec::new();
         let list = {
             let mut slot = self.open.borrow_mut();
             let Some(open) = slot.as_mut() else { return };
@@ -3715,6 +3723,11 @@ impl View {
                 if e.id.is_empty() {
                     list.extend(e.json.as_ref().and_then(|json| message(json, context.model.as_deref())));
                     continue;
+                }
+                if let Some(json) = &e.json
+                    && in_system(json)
+                {
+                    switches.extend(message(json, None).filter(|row| row.field("role") == Some(&Value::from("switch"))));
                 }
                 if let Some(json) = &e.json
                     && json["role"].as_str() == Some("user")
@@ -3773,9 +3786,13 @@ impl View {
             }
             one_row_per_id(&mut list);
             chats.apply_pending_switches(&open.id, &mut list);
+            if let Some(pending) = chats.pending_switches.borrow().get(&open.id) {
+                switches.extend(pending.iter().map(PendingSwitch::value));
+            }
             list
         };
         self.subagents.set(Value::List(subagents.into()));
+        self.switches.set(Value::List(switches.into()));
         self.messages.set(Value::List(list.into()));
         self.publish_draft();
         self.after_model_moved();
@@ -4008,6 +4025,9 @@ impl View {
                 "repoPath": cwd,
                 "base": field("branch").unwrap_or_else(|| "HEAD".into()),
                 "spaceId": field("project"),
+                // As the Work in menu showed them (`WorktreeSpec`).
+                "name": field("worktree_name"),
+                "branch": field("worktree_branch"),
             });
         }
         let run = json!({ "kind": "run", "messageId": message_id, "request": request });
@@ -5672,8 +5692,13 @@ fn settle_off(open: &mut Open, folded: FoldedOff, context: &Rc<RowContext>) {
     built.insert(entry.id.clone(), Built { row, subagents, folded, aside: None });
 }
 
+/// The chat's own entries (a switch of agents, a fork): a few words each, never folded away.
+fn in_system(entry: &Json) -> bool {
+    entry["role"].as_str() == Some("system")
+}
+
 fn settle(entry: &mut Entry, at: usize, older_todo: &mut Option<(usize, Json)>) {
-    if entry.json.is_none() {
+    if entry.json.as_ref().is_none_or(in_system) {
         return;
     }
     entry.sum = entry.sum();
@@ -6116,6 +6141,8 @@ pub(crate) fn message(entry: &Json, model: Option<&str>) -> Option<Value> {
                 ("attachments", crate::appshots::tag_attachments(carried_value(&paths, &quotes, &picks, &comments, &chats), &shots)),
                 ("at", stamp(created as i64).map_or(Value::Nil, |at| Value::from(at.as_str()))),
                 ("copy", copy_value(&words)),
+                // Its words with what it carried, to send it again.
+                ("sent", if words == body { Value::Nil } else { Value::from(body) }),
                 ("sender", sender),
             ]))
         }
@@ -6154,6 +6181,12 @@ pub(crate) fn message(entry: &Json, model: Option<&str>) -> Option<Value> {
             if let Some(ms) = entry["durationMs"].as_f64() {
                 fields.push(("worked", Value::Num((ms / 1000.).round().max(1.))));
             }
+            if entry["status"].as_str() == Some("aborted") {
+                fields.push(("stopped", Value::Bool(true)));
+            }
+            if !streaming && let Some(changed) = changed_value(entry) {
+                fields.push(("changed", changed));
+            }
             if (COMPACT_SHOWN.get() || (COMPACT_ANYWAY.get() && !streaming))
                 && let Some(compact) = compact_blocks(entry)
             {
@@ -6162,10 +6195,18 @@ pub(crate) fn message(entry: &Json, model: Option<&str>) -> Option<Value> {
             Some(Value::record(fields))
         }
         "system" => {
-            let part = entry["parts"]
-                .as_array()
-                .into_iter()
-                .flatten()
+            let parts = || entry["parts"].as_array().into_iter().flatten();
+            if let Some(fork) = parts().find(|p| p["kind"].as_str() == Some("fork")) {
+                let made = entry["createdAt"].as_f64().unwrap_or(0.) / 1000.;
+                return Some(Value::record([
+                    ("id", Value::from(id)),
+                    ("role", Value::from("fork")),
+                    ("text", Value::from("")),
+                    ("title", Value::from(single_line(fork["sourceTitle"].as_str().unwrap_or_default()).as_str())),
+                    ("at", stamp(made as i64).map_or(Value::Nil, |at| Value::from(at.as_str()))),
+                ]));
+            }
+            let part = parts()
                 .find(|p| p["kind"].as_str() == Some("switch"))?;
             let side = |name: &str, harness: &str| {
                 let mark = part[harness].as_str().and_then(switch_mark);
@@ -6188,6 +6229,36 @@ pub(crate) fn message(entry: &Json, model: Option<&str>) -> Option<Value> {
         }
         _ => None,
     }
+}
+
+/// The files a reply's steps edited, each once, and their lines.
+fn changed_value(entry: &Json) -> Option<Value> {
+    let mut files: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let (mut added, mut removed, mut counted) = (0., 0., true);
+    let parts = entry["parts"].as_array().into_iter().flatten();
+    for part in parts.filter(|p| p["isError"].as_bool() != Some(true) && p["resolved"].as_bool() != Some(false)) {
+        let stats = part["diffStats"].as_array().map(Vec::as_slice).unwrap_or_default();
+        for s in stats {
+            files.extend(s["path"].as_str());
+            added += s["additions"].as_f64().unwrap_or(0.);
+            removed += s["deletions"].as_f64().unwrap_or(0.);
+        }
+        let call = &part["call"];
+        if stats.is_empty() && matches!(call["kind"].as_str(), Some("writeFile" | "editFile" | "applyPatch")) {
+            files.extend(call["path"].as_str());
+            counted = false;
+        }
+    }
+    if files.is_empty() {
+        return None;
+    }
+    let mut fields = vec![("files", Value::Num(files.len() as f64))];
+    // Not every agent says how many lines an edit changed: all of them, or none said here.
+    if counted {
+        fields.push(("added", Value::Num(added)));
+        fields.push(("removed", Value::Num(removed)));
+    }
+    Some(Value::record(fields))
 }
 
 fn switch_mark(harness: &str) -> Option<String> {
@@ -6276,8 +6347,90 @@ fn delegated_block(parts: &mut Vec<&Json>) -> Option<Value> {
     ]))
 }
 
+fn error_block(part: &Json) -> Value {
+    Value::record([
+        ("id", Value::from(part["id"].as_str().unwrap_or_default())),
+        ("kind", Value::from("error")),
+        ("text", Value::from(part["message"].as_str().unwrap_or_default().trim())),
+    ])
+}
+
+/// The step an ask is about. The two reach the document by different ways, so it stands on either
+/// side of its ask: the nearest one of the kind asked about, never one another ask is about.
+fn asking_step<'a>(parts: &[&'a Json], at: usize, taken: &[&str]) -> Option<&'a Json> {
+    let ask = parts[at];
+    let open = ask["resolved"].as_bool() != Some(true);
+    let questions = ask["questions"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let words = questions.first().and_then(|q| q["question"].as_str()).unwrap_or_default();
+    let header = questions.first().and_then(|q| q["header"].as_str()).unwrap_or_default();
+    let command = is_approval(questions).then(|| approval_parts(words, questions[0]["note"].as_str()).0).flatten();
+    let wanted = |p: &Json| {
+        let call = &p["call"];
+        if !is_approval(questions) {
+            return call["name"].as_str() == Some("AskUserQuestion");
+        }
+        match (command, header) {
+            (Some(command), _) => call["command"].as_str().is_some_and(|whole| whole.trim() == command),
+            (None, "Approve plan") => call["name"].as_str() == Some("ExitPlanMode"),
+            (None, "Approve file change") => {
+                matches!(call["kind"].as_str(), Some("writeFile" | "editFile" | "applyPatch"))
+                    && call["path"].as_str().is_none_or(|path| words.contains(path))
+            }
+            _ => false,
+        }
+    };
+    let steps = |side: &mut dyn Iterator<Item = &&'a Json>| -> Vec<&'a Json> {
+        side.take_while(|p| p["kind"].as_str() != Some("text"))
+            .filter(|p| p["kind"].as_str() == Some("tool") && !p["id"].as_str().is_some_and(|id| taken.contains(&id)))
+            .copied()
+            .collect()
+    };
+    let before = steps(&mut parts[..at].iter().rev());
+    let after = steps(&mut parts[at + 1..].iter());
+    let near = || before.iter().chain(&after).copied();
+    near()
+        .find(|p| wanted(p) && (!open || p["resolved"].as_bool() != Some(true)))
+        .or_else(|| near().find(|p| wanted(p)))
+        .or_else(|| near().find(|p| open && p["resolved"].as_bool() != Some(true)))
+        // (Still open, its step may be yet to come: a finished one isn't it, and has its own diff.)
+        .or_else(|| before.first().copied().filter(|_| !open))
+}
+
+/// What came of each ask, by the step it was about: a tag, and the words of
+/// an answer.
+fn answered_asks<'a>(parts: &[&'a Json]) -> Vec<(&'a str, &'static str, String)> {
+    let mut taken: Vec<&'a str> = Vec::new();
+    parts
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p["kind"].as_str() == Some("input") && p["resolved"].as_bool() == Some(true))
+        .filter_map(|(at, ask)| {
+            let step = asking_step(parts, at, &taken)?["id"].as_str()?;
+            taken.push(step);
+            let labels: Vec<&str> =
+                ask["answers"].as_array().into_iter().flatten().flat_map(|a| a["labels"].as_array().into_iter().flatten()).filter_map(Json::as_str).collect();
+            let questions = ask["questions"].as_array().map(Vec::as_slice).unwrap_or_default();
+            if !is_approval(questions) {
+                return Some((step, if labels.is_empty() { "skipped" } else { "answered" }, labels.join(" · ")));
+            }
+            let yes = labels.iter().any(|l| l.eq_ignore_ascii_case("yes"));
+            let tag = match (yes, asks_for_plan(questions)) {
+                (true, true) => "approved",
+                (true, false) => "allowed",
+                (false, _) => "denied",
+            };
+            Some((step, tag, String::new()))
+        })
+        .collect()
+}
+
+fn asks_for_plan(questions: &[Json]) -> bool {
+    questions.first().is_some_and(|q| q["header"].as_str() == Some("Approve plan"))
+}
+
 fn blocks_of(parts: &[&Json], streaming: bool) -> Value {
     let last_ix = parts.len().saturating_sub(1);
+    let asked = answered_asks(parts);
     let mut out: Vec<Value> = Vec::new();
     let mut group: Vec<&Json> = Vec::new();
     let mut group_last = 0usize;
@@ -6290,7 +6443,14 @@ fn blocks_of(parts: &[&Json], streaming: bool) -> Value {
         let tools: Vec<Value> = group
             .iter()
             .enumerate()
-            .filter_map(|(i, p)| tool_live(p, live && i + 1 == group.len()))
+            .filter_map(|(i, p)| {
+                let row = tool_live(p, live && i + 1 == group.len())?;
+                let id = p["id"].as_str().unwrap_or_default();
+                Some(match asked.iter().find(|(tool, ..)| *tool == id) {
+                    Some((_, tag, said)) => with_fields(row, [("asked", Value::from(*tag)), ("said", Value::from(said.as_str()))]),
+                    None => row,
+                })
+            })
             .collect();
         out.push(Value::record([
             ("id", Value::from(format!("g:{first}").as_str())),
@@ -6355,9 +6515,12 @@ fn blocks_of(parts: &[&Json], streaming: bool) -> Value {
                     out.push(visual_block(part));
                     continue;
                 }
+                if kind == Some("error") {
+                    out.push(error_block(part));
+                    continue;
+                }
                 let words = match kind {
                     Some("text") => part["text"].as_str().unwrap_or_default().to_owned(),
-                    Some("error") => format!("> {}", part["message"].as_str().unwrap_or_default()),
                     _ => continue,
                 };
                 if words.trim().is_empty() {
@@ -6406,7 +6569,7 @@ fn compact_blocks(entry: &Json) -> Option<Value> {
         return None;
     }
     let work_parts: Vec<&Json> =
-        parts.iter().enumerate().filter(|(ix, p)| is_work(*ix, p)).map(|(_, p)| p).collect();
+        parts.iter().enumerate().filter(|(ix, p)| is_work(*ix, p) || p["kind"].as_str() == Some("input")).map(|(_, p)| p).collect();
     let worked = (!streaming)
         .then(|| entry["durationMs"].as_f64())
         .flatten()
@@ -6445,7 +6608,10 @@ fn compact_blocks(entry: &Json) -> Option<Value> {
         }
         let words = match part["kind"].as_str() {
             Some("text") => part["text"].as_str().unwrap_or_default().to_owned(),
-            Some("error") => format!("> {}", part["message"].as_str().unwrap_or_default()),
+            Some("error") => {
+                out.push(error_block(part));
+                continue;
+            }
             Some("visual") => {
                 out.push(visual_block(part));
                 continue;
@@ -7215,9 +7381,10 @@ fn approval_parts<'a>(words: &'a str, note: Option<&str>) -> (Option<&'a str>, O
     (command, Some(detail))
 }
 
-fn ask_value(part: &Json, answered: usize) -> Option<Value> {
+fn ask_value(part: &Json, answered: usize, step: Option<&Json>) -> Option<Value> {
     let request = part["requestId"].as_str()?;
     let questions = part["questions"].as_array()?;
+    let tool = step.and_then(|p| p["id"].as_str()).map_or(Value::Nil, Value::from);
     if is_approval(questions) {
         let q = &questions[0];
         let words = q["question"].as_str().unwrap_or_default();
@@ -7234,8 +7401,14 @@ fn ask_value(part: &Json, answered: usize) -> Option<Value> {
         if let Some(d) = detail {
             fields.push(("detail", Value::from(d.as_str())));
         }
+        if asks_for_plan(questions)
+            && let Some(plan) = step.and_then(|p| p["call"]["input"]["plan"].as_str())
+        {
+            fields.push(("plan", Value::from(plan)));
+        }
         return Some(Value::record([
             ("request", Value::from(request)),
+            ("tool", tool),
             ("kind", Value::from("approval")),
             ("approval", Value::record(fields)),
         ]));
@@ -7261,6 +7434,7 @@ fn ask_value(part: &Json, answered: usize) -> Option<Value> {
     }
     Some(Value::record([
         ("request", Value::from(request)),
+        ("tool", tool),
         ("kind", Value::from("question")),
         ("question", Value::record(question)),
     ]))
@@ -7302,7 +7476,18 @@ fn session_value(chats: &Chats, open: &Open, offline: bool) -> Value {
     let fast = fast_in(&config["modelOptions"]);
     let options = options_value(&config["modelOptions"]);
     let answered = if open.answering.is_some() { open.answers.len() } else { 0 };
-    let ask = asked(open.entries.iter().rev().filter_map(|e| e.json.as_ref())).and_then(|p| ask_value(p, answered)).unwrap_or(Value::Nil);
+    let newest = || open.entries.iter().rev().filter_map(|e| e.json.as_ref());
+    let ask = asked(newest())
+        .and_then(|ask| {
+            let reply = newest().find(|e| e["role"].as_str() == Some("assistant"))?;
+            let parts: Vec<&Json> = reply["parts"].as_array()?.iter().collect();
+            let step = parts.iter().position(|p| std::ptr::eq(*p, ask)).and_then(|at| {
+                let settled = answered_asks(&parts);
+                asking_step(&parts, at, &settled.iter().map(|(id, ..)| *id).collect::<Vec<_>>())
+            });
+            ask_value(ask, answered, step)
+        })
+        .unwrap_or(Value::Nil);
     let session = chats.sessions.borrow().get(&open.id).cloned().unwrap_or(Json::Null);
     let live = chats.running(&open.id);
     let tasks = background_tasks(&session);
@@ -9179,7 +9364,7 @@ mod tests {
         app
     }
 
-    const TOGGLE: &str = "role:button \"Read 1 file · ran 1 command\"";
+    const TOGGLE: &str = "role:button ~\"read 1 file · ran 1 command\"";
 
     #[test]
     fn a_press_on_a_groups_toggle_selects_no_text() {
@@ -9221,7 +9406,7 @@ mod tests {
         app.host.run_command("add_tool");
         app.host.run_command("add_tool");
         app.frames(30);
-        let toggle = "role:button \"Ran 2 commands\"";
+        let toggle = "role:button ~\"ran 2 commands\"";
         for _ in 0..3 {
             app.click(toggle);
             app.frames(30);
@@ -9577,6 +9762,93 @@ mod tests {
         assert_eq!((words.as_str(), quotes.len()), ("", 1));
         let plain = "See: Selected from this conversation: is a header";
         assert_eq!(split_quotes(plain), (plain.to_owned(), Vec::new()));
+    }
+
+    #[test]
+    fn an_ask_is_told_by_its_step_then_leaves_a_tag_on_it() {
+        let step = |id: &str, call: Json| json!({ "id": id, "kind": "tool", "call": call, "resolved": true, "isError": false });
+        let bash = |id: &str, command: &str| step(id, json!({ "kind": "exec", "command": command }));
+        let ask = |header: &str, question: &str, options: Json, answers: Json| {
+            json!({ "id": "r", "kind": "input", "resolved": !answers.is_null(), "answers": answers,
+                "questions": [{ "id": "q", "header": header, "question": question, "options": options, "multiSelect": false }] })
+        };
+        let say = |labels: Json| json!([{ "questionId": "q", "labels": labels }]);
+        let yes_no = || json!(["Yes", "No"]);
+        let run = |answers| ask("Approve command", "Claude wants to run `bun add x`. Allow it?", yes_no(), answers);
+        let tag = |parts: Vec<Json>, id: &str| {
+            let parts: Vec<&Json> = parts.iter().collect();
+            let rows: Vec<Value> = blocks_of(&parts, false).list().iter().flat_map(|b| b.field("tools").map(Value::list).unwrap_or_default().to_vec()).collect();
+            let row = rows.into_iter().find(|t| t.field("id").map(text).as_deref() == Some(id)).expect("the step shows");
+            (row.field("asked").map(text), row.field("said").map(text))
+        };
+        let two = || vec![bash("a", "bun add x"), bash("b", "ls")];
+        let with = |last: Json| two().into_iter().chain([last]).collect::<Vec<_>>();
+        assert_eq!(tag(with(run(say(json!(["Yes"])))), "a").0.as_deref(), Some("allowed"), "the one whose command it quotes");
+        assert_eq!(tag(with(run(say(json!(["Yes"])))), "b").0, None);
+        assert_eq!(tag(with(run(say(json!(["No"])))), "a").0.as_deref(), Some("denied"));
+        assert_eq!(tag(with(run(Json::Null)), "a").0, None, "nothing yet while it's open");
+        let question = |answers| ask("Table", "Which?", json!(["Office", "Almanac"]), answers);
+        assert_eq!(tag(with(question(say(json!(["Office"])))), "b"), (Some("answered".into()), Some("Office".into())));
+        assert_eq!(tag(with(question(json!([]))), "b").0.as_deref(), Some("skipped"));
+
+        // An ask can reach the document before its own step does.
+        let change = |answers| ask("Approve file change", "Claude wants to modify /w/a.rs. Allow it?", yes_no(), answers);
+        let (read, edit) = (
+            |id: &str| step(id, json!({ "kind": "readFile", "path": "/w/a.rs" })),
+            |id: &str| step(id, json!({ "kind": "editFile", "path": "/w/a.rs" })),
+        );
+        let early = || vec![read("r1"), change(say(json!(["No"]))), edit("e1")];
+        assert_eq!(tag(early(), "e1").0.as_deref(), Some("denied"));
+        assert_eq!(tag(early(), "r1").0, None, "a read of the same file ran; the edit was refused");
+        let twice = || vec![edit("e1"), change(say(json!(["Yes"]))), change(say(json!(["No"]))), edit("e2")];
+        assert_eq!(tag(twice(), "e1").0.as_deref(), Some("allowed"));
+        assert_eq!(tag(twice(), "e2").0.as_deref(), Some("denied"), "a step answers for one ask");
+        let mut waiting = edit("e3");
+        waiting["resolved"] = json!(false);
+        let still = [read("r1"), change(Json::Null), waiting];
+        let still: Vec<&Json> = still.iter().collect();
+        assert_eq!(asking_step(&still, 1, &[]).and_then(|p| p["id"].as_str()), Some("e3"));
+        let done = edit("e0");
+        let first = [done, ask("Approve", "Claude wants to use search. Allow it?", yes_no(), Json::Null)];
+        let first: Vec<&Json> = first.iter().collect();
+        assert!(asking_step(&first, 1, &[]).is_none(), "its step isn't here yet: not the one before, whose diff would show");
+
+        let plan = step("p", json!({ "kind": "unknown", "name": "ExitPlanMode", "input": { "plan": "1. Look" } }));
+        let approve = ask("Approve plan", "Claude wants to start. Allow it?", yes_no(), Json::Null);
+        let shown = ask_value(&{ let mut a = approve.clone(); a["requestId"] = json!("r"); a }, 0, Some(&plan)).expect("an ask");
+        assert_eq!(shown.field("tool").map(text).as_deref(), Some("p"));
+        assert_eq!(shown.field("approval").and_then(|a| a.field("plan")).map(text).as_deref(), Some("1. Look"));
+        assert_eq!(tag(vec![plan, ask("Approve plan", "…", yes_no(), say(json!(["Yes"])))], "p").0.as_deref(), Some("approved"));
+    }
+
+    #[test]
+    fn a_finished_reply_says_what_it_changed_and_an_error_is_a_block_of_its_own() {
+        let edit = |id: &str, path: &str, add: u64, del: u64, failed: bool| {
+            json!({ "id": id, "kind": "tool", "call": { "kind": "editFile", "path": path }, "resolved": true, "isError": failed,
+                "diffStats": [{ "path": path, "additions": add, "deletions": del }] })
+        };
+        let mut entry = json!({ "id": "m", "role": "assistant", "status": "complete", "createdAt": 1, "parts": [
+            edit("a", "/w/a.rs", 3, 1, false), edit("b", "/w/a.rs", 2, 0, false), edit("c", "/w/c.rs", 1, 4, false), edit("d", "/w/d.rs", 9, 9, true),
+            { "id": "e", "kind": "error", "message": "overloaded" },
+        ] });
+        let row = message(&entry, None).expect("a reply");
+        let changed = row.field("changed").expect("its changes");
+        let n = |key: &str| changed.field(key).and_then(Value::as_f64);
+        assert_eq!((n("files"), n("added"), n("removed")), (Some(2.), Some(6.), Some(5.)));
+        let mut uncounted = entry.clone();
+        uncounted["parts"][0].as_object_mut().unwrap().remove("diffStats");
+        uncounted["parts"][0]["call"]["path"] = json!("/w/z.rs");
+        let row = message(&uncounted, None).expect("a reply");
+        let changed = row.field("changed").expect("its changes");
+        assert_eq!(changed.field("files").and_then(Value::as_f64), Some(3.), "an edit with no counts is a file changed all the same");
+        assert!(changed.field("added").is_none_or(|v| matches!(v, Value::Nil)), "lines are said only when every edit's are known");
+        let row = message(&entry, None).expect("a reply");
+        let last = row.field("blocks").unwrap().list().last().cloned().unwrap();
+        assert_eq!((last.field("kind").map(text).as_deref(), last.field("text").map(text).as_deref()), (Some("error"), Some("overloaded")));
+        entry["status"] = json!("streaming");
+        assert!(message(&entry, None).unwrap().field("changed").is_none(), "not until it's done");
+        entry["status"] = json!("aborted");
+        assert!(message(&entry, None).unwrap().field("stopped").is_some_and(Value::truthy));
     }
 
     #[test]
@@ -10194,6 +10466,7 @@ mod tests {
                 session: app.host.shared("t.session", Value::Nil),
                 messages: app.host.shared("t.messages", Value::List(zgx_script::List::from([]))),
                 subagents: app.host.shared("t.subagents", Value::List(zgx_script::List::from([]))),
+                switches: app.host.shared("t.switches", Value::List(zgx_script::List::from([]))),
                 draft: app.host.shared("t.draft", draft_value("", "")),
                 rpc: RefCell::default(),
                 open: RefCell::new(Some(open)),
@@ -10240,6 +10513,7 @@ mod tests {
             session: app.host.shared("t.session", Value::Nil),
             messages: app.host.shared("t.messages", Value::List(zgx_script::List::from([]))),
             subagents: app.host.shared("t.subagents", Value::List(zgx_script::List::from([]))),
+            switches: app.host.shared("t.switches", Value::List(zgx_script::List::from([]))),
             draft: app.host.shared("t.draft", draft_value("", "")),
             rpc: RefCell::default(),
             open: RefCell::new(Some(Open { id: "c".into(), ..Open::default() })),
@@ -10278,6 +10552,7 @@ mod tests {
             session: app.host.shared("t.session", Value::Nil),
             messages: app.host.shared("t.messages", Value::List(zgx_script::List::from([]))),
             subagents: app.host.shared("t.subagents", Value::List(zgx_script::List::from([]))),
+            switches: app.host.shared("t.switches", Value::List(zgx_script::List::from([]))),
             draft: app.host.shared("t.draft", draft_value("", "")),
             rpc: RefCell::default(),
             open: RefCell::new(Some(Open { id: "c".into(), entries: held, heard: true, has_whole: true, ..Open::default() })),
@@ -10357,6 +10632,7 @@ mod tests {
             session: app.host.shared("t.session", Value::Nil),
             messages: app.host.shared("t.messages", Value::List(zgx_script::List::from([]))),
             subagents: app.host.shared("t.subagents", Value::List(zgx_script::List::from([]))),
+            switches: app.host.shared("t.switches", Value::List(zgx_script::List::from([]))),
             draft: app.host.shared("t.draft", draft_value("", "")),
             rpc: RefCell::default(),
             open: RefCell::new(Some(Open { id: "c".into(), entries: held, heard: true, has_whole: true, ..Open::default() })),
@@ -10397,6 +10673,7 @@ mod tests {
             session: app.host.shared("t.session", Value::Nil),
             messages: app.host.shared("t.messages", Value::List(zgx_script::List::from([]))),
             subagents: app.host.shared("t.subagents", Value::List(zgx_script::List::from([]))),
+            switches: app.host.shared("t.switches", Value::List(zgx_script::List::from([]))),
             draft: app.host.shared("t.draft", draft_value("", "")),
             rpc: RefCell::default(),
             open: RefCell::new(Some(Open { id: "c".into(), entries: held, heard: true, has_whole: true, ..Open::default() })),
@@ -10445,6 +10722,7 @@ mod tests {
             session: app.host.shared("t.session", Value::Nil),
             messages: app.host.shared("t.messages", Value::List(zgx_script::List::from([]))),
             subagents: app.host.shared("t.subagents", Value::List(zgx_script::List::from([]))),
+            switches: app.host.shared("t.switches", Value::List(zgx_script::List::from([]))),
             draft: app.host.shared("t.draft", draft_value("", "")),
             rpc: RefCell::default(),
             open: RefCell::new(Some(Open { id: "c".into(), entries: held, heard: true, has_whole: true, ..Open::default() })),
@@ -10477,6 +10755,17 @@ mod tests {
         view.heard_frame(json!({ "reset": [reply("a0"), prompt("u1")], "historyPending": true, "count": 2 }));
         assert_eq!(ids(), ["u0", "a0", "u1"], "once, the engine's copy");
         assert!(view.pending.borrow().get("c").is_none(), "the copy pending here is let go");
+    }
+
+    #[test]
+    fn switches_of_agent_are_listed_and_never_folded_away() {
+        let entry = json!({ "id": "sw", "role": "system", "createdAt": 1, "parts": [{ "id": "p", "kind": "switch", "from": "A", "to": "B", "fromHarness": "codex", "toHarness": "claude-code" }] });
+        let mut kept = super::Entry::new(entry);
+        super::settle(&mut kept, 0, &mut None);
+        assert!(kept.json.as_ref().is_some_and(super::in_system), "still there to be listed");
+        let mut reply = super::Entry::new(json!({ "id": "a", "role": "assistant", "parts": [] }));
+        super::settle(&mut reply, 1, &mut None);
+        assert!(reply.json.is_none(), "a reply is let go");
     }
 
     #[test]

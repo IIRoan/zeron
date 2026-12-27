@@ -81,7 +81,7 @@ test("hover lane: a pointer crossing into a message mid-scroll shows its lane at
 	app:hover('~"Part 29 works like this"')
 	settle(app)
 	expect(app:state("transcript_hover")).to_be("a29")
-	expect(app:count('"' .. time_of("a29") .. '"')).to_be(1)
+	expect(app:count('~"' .. time_of("a29") .. '"')).to_be(1)
 	one_lane(app)
 end)
 

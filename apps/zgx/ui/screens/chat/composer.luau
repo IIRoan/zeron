@@ -14,6 +14,7 @@ local art = require("@app/screens/shell/art")
 local shared = require("@app/screens/chat/shared")
 local sessions = require("@account/sessions")
 local cloud = require("@account/cloud")
+local checkouts = require("@app/screens/worktrees/data")
 local LinkNotice = require("@app/screens/chat/link_notice")
 local CloudTray = require("@app/screens/chat/cloud_tray")
 local Held = require("@app/screens/chat/held")
@@ -137,6 +138,9 @@ local function Composer(): Node
 	local locals: { [string]: State<any> } =
 		{ model = model, effort = effort, fast = fast, options = options, access = access, plan = plan }
 
+	ui.effect(function()
+		shared.target:set({ project = project:get(), branch = branch:get(), model = model:get() })
+	end)
 	local applied: { [string]: any } = {}
 	local was = ui.state("chat_composer_was", "?" :: string?)
 	ui.effect(function()
@@ -421,6 +425,7 @@ local function Composer(): Node
 			project:get()
 			checkout:get()
 			branch:get()
+			where.work.existing:get()
 			if where.blocked:peek() then
 				return nil
 			end
@@ -649,13 +654,19 @@ local function Composer(): Node
 			end
 		end
 		local intent = Draft.has_text(shared.text) or #shared.cargo:get() > 0 or #queue:get() > 0
-		return LinkNotice.of {
+		local link = LinkNotice.of {
 			connection = sessions.connection:get(),
 			cloud = machine.cloud_link(intent),
 			host_unreachable = host_unreachable,
 			host = host,
 			intent = intent,
 		}
+		if link then
+			return link
+		end
+		-- Two agents in one checkout can write over each other's edits.
+		local beside = checkouts.shared_work(checkouts.chat(session_id:get()))
+		return if beside then { tone = "warning", text = beside } else nil
 	end)
 
 	local looked_up = ui.state("chat_catalog_asked", false)
@@ -777,7 +788,7 @@ local function Composer(): Node
 	local function send(text: string)
 		if editing:peek() then
 			end_edit("commit")
-			return
+			return true
 		end
 		local zeron = completions.command_of(shared.text:peek())
 		if zeron then
@@ -857,6 +868,8 @@ local function Composer(): Node
 							local tail = list:at(list:len())
 							if (not tail or tail.role ~= "switch") and list:index_of("id", sw.id) == nil then
 								list:push(sw)
+								-- (The host says so too, as it hears of it.)
+								ui.shared(if list == store.messages then "chat.switches" else `chat.lane.{lane}.switches`, {} :: { any }):push(sw)
 							end
 						end
 						list:push {
@@ -985,6 +998,8 @@ local function Composer(): Node
 				T.sent_here(req.message_id :: string)
 				req.cwd = plan.cwd
 				req.worktree = plan.worktree
+				req.worktree_name, req.worktree_branch = plan.name, plan.own_branch
+				where.sent()
 				own_notice:set(nil)
 				store.open(id)
 				slide_to = id
@@ -1106,10 +1121,6 @@ local function Composer(): Node
 			open_model = shared.open_model,
 			model_open = model_open,
 			tray = TRAY,
-			aside = function(): number?
-				return shared.pill_width_of("jump", shared.at_foot:get()):get()
-			end,
-			on_pill_width = shared.pill_teller("waiting", "window"),
 			value = shared.text,
 			atoms = shared.atoms,
 			placeholder = ui.t("chat.composer.placeholder"),
@@ -1178,7 +1189,13 @@ local function Composer(): Node
 			branch = branch,
 			branches = where.branches,
 			branches_empty = where.branches_empty,
+			work = where.work,
 			branch_fixed = branch_fixed,
+			-- (A Cloud chat's reach is still picked there.)
+			place_said = function(): boolean
+				local f = branch_fixed()
+				return route.header_says_where:get() and f ~= nil and f.project ~= nil and not f.cloud
+			end,
 			on_reach = function(r: string)
 				local s = open()
 				local machine = if s then cloud.session_for(s.id, (s :: any).device) else nil
@@ -1327,9 +1344,18 @@ local function Composer(): Node
 			on_close_question = asks.on_close_question,
 			on_back = asks.on_back,
 			approval = asks.approval,
-			can_always = asks.can_always,
 			on_approve = asks.on_approve,
 			on_deny = asks.on_deny,
+			on_instead = function(text: string): boolean?
+				-- A queued edit saved, or a command of Zeron's, says nothing to the agent.
+				if editing:peek() or completions.command_of(shared.text:peek()) then
+					return send(text)
+				end
+				asks.instead(function()
+					send(text)
+				end)
+				return nil
+			end,
 			notice = notice,
 			on_dismiss_notice = function()
 				own_notice:set(nil)
@@ -1483,6 +1509,61 @@ local function Composer(): Node
 			end)
 		end
 	end)
+	local HINTS = {
+		{ keys = "cmd+k", words = "chat.home.hint.search" },
+		{ text = "@", words = "chat.home.hint.mention" },
+		{ text = "/", words = "chat.home.hint.commands" },
+		{ keys = "shift+enter", words = "chat.home.hint.newline" },
+	}
+	-- Around the new chat's composer: the greeting over it, the keys and plugins' cards under it.
+	local function around(): Node
+		local hints: { [any]: any } = { gap = "$space.5", items = "center", justify = "center", wrap = true, selectable = false }
+		for _, h in HINTS do
+			table.insert(hints, ui.row {
+				gap = "$zeron.space.tight",
+				items = "center",
+				shrink = 0,
+				ds.Kbd { keys = h.keys, text = h.text, tone = "quiet" },
+				ui.text { ui.t(h.words), text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" },
+			})
+		end
+		return ui.overlay {
+			absolute = true,
+			left = 0,
+			right = 0,
+			top = 0,
+			bottom = 0,
+			pointer_events = "none",
+			ui.column {
+				id = "chat-greeting",
+				absolute = true,
+				left = 0,
+				right = 0,
+				bottom = "100%",
+				pb = "$space.4",
+				items = "center",
+				ui.text {
+					ui.t("chat.home.greeting"),
+					role = "heading",
+					text_size = "$zeron.prose.h1.size",
+					line_height = "$zeron.prose.h1.line",
+					weight = "$font.weight.semibold",
+					color = "$text.primary",
+					align = "center",
+				},
+			},
+			ui.column {
+				absolute = true,
+				left = 0,
+				right = 0,
+				top = "100%",
+				pt = "$space.5",
+				gap = "$space.8",
+				ui.row(hints),
+				ui.slot("chat.home", { w_full = true, items = "center", gap = "$space.3", pointer_events = "auto" }),
+			},
+		}
+	end
 	return ui.overlay {
 		ref = page,
 		opacity = function(): number
@@ -1548,6 +1629,9 @@ local function Composer(): Node
 				ui.show(function(): boolean
 					return not route.needs_project:get() and route.current:get().name ~= "plugin"
 				end, composer()),
+				ui.show(function(): boolean
+					return new_chat() and not route.needs_project:get() and route.current:get().name ~= "plugin"
+				end, around),
 			},
 		},
 		DropOverlay { shown = shared.carrying, id = "chat-drop" },

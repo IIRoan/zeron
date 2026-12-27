@@ -1,26 +1,37 @@
 local HoverCard = require("@self/hover_card")
 local control = require("@self/control")
+local Kbd = require("@self/kbd")
 
-export type Props = { [number]: string | Message | State<string> | () -> string }
+export type Props = { keys: string?, [number]: string | Message | State<string> | () -> string }
 
 local M = {}
 
 local function build(props: Props): Node
 	local text = props[1]
 	return HoverCard.Tip {
+		min_h = "$zeron.size.row",
 		px = "$space.2",
 		py = "$space.1",
 		max_w = 320,
-		ui.text {
-			if type(text) == "function"
-				then function(): string
-					return control.text(text) or ""
-				end
-				else text,
-			literal = true,
-			text_size = "$font.size.xs",
-			color = "$text.primary",
-			wrap = true,
+		justify = "center",
+		ui.row {
+			gap = "$space.2",
+			items = "center",
+			ui.text {
+				if type(text) == "function"
+					then function(): string
+						return control.text(text) or ""
+					end
+					else text,
+				literal = true,
+				min_w = 0,
+				text_size = "$font.size.sm",
+				line_height = "$font.line.sm",
+				weight = "$font.weight.medium",
+				color = "$text.primary",
+				wrap = true,
+			},
+			if props.keys then Kbd { keys = props.keys, tone = "quiet" } else nil,
 		},
 	}
 end

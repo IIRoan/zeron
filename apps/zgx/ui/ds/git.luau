@@ -474,7 +474,7 @@ function M.gutter(narrow: boolean?): number
 	return Inline.SLOT + (if narrow then NUM else NUM * 2) + SIGN
 end
 
-M.HUNK_H, M.LINE_H = 24, 22
+M.HUNK_H, M.LINE_H = 20, 20
 
 local function code(l: Line, runs_of: { Run }?, wrap: boolean?): Node
 	local base: { [any]: any } = {

@@ -1,11 +1,21 @@
+-- What an agent asks before it goes on: an approval, a question, a plan. The
+-- card sits in the transcript, at the step that asked; the strip is its
+-- mirror in the composer, with the same keys.
+local Button = require("@self/button")
 local Icon = require("@self/icon")
 local IconButton = require("@self/icon_button").IconButton
-local Badge = require("@self/badge").Badge
-local control = require("@self/control")
+local FadeText = require("@self/fade_text")
+local Kbd = require("@self/kbd")
+local Markdown = require("@self/markdown")
 local SelectionMenu = require("@self/selection_menu")
+local ToolDetail = require("@self/tool_detail")
+local control = require("@self/control")
 local locale = require("@self/locale")
 
 local M = {}
+
+-- How long an approval stands, and typing rests, before Enter can allow it.
+M.ENTER_SETTLES = 700
 
 export type Option = { value: string, label: string, detail: string? }
 export type Question = {
@@ -16,243 +26,567 @@ export type Question = {
 	page: number?,
 	pages: number?,
 }
-export type QuestionProps = {
-	question: Question,
-	chosen: State<{ [string]: boolean }>,
-	on_pick: ((value: string) -> ())?,
-	on_close: (() -> ())?,
-	closes_on_escape: (() -> boolean)?,
-}
-
 export type Approval = {
 	title: string,
 	command: string?,
 	cwd: string?,
 	detail: string?,
+	plan: string?,
+	-- What "always" would cover, in the agent's words. None: it isn't offered.
+	scope: string?,
 }
-export type ApprovalProps = { approval: Approval }
+export type Ask = { request: string, kind: string?, tool: string?, approval: Approval?, question: Question? }
 
-local function head(kind: string | () -> string, page: string?, on_close: (() -> ())?, close_hint: (() -> string)?): Node
-	return ui.row {
-		h = 28,
-		items = "center",
-		gap = "$space.2",
-		ui.text {
-			function(): string
-				return string.upper(if type(kind) == "function" then kind() else kind)
-			end,
-			text_size = "$font.size.xs",
-			line_height = "$font.line.xs",
-			weight = "$font.weight.medium",
-			letter_spacing = 0.6,
-			color = "$text.tertiary",
-		},
-		if page then Badge { page, size = "sm", tabular = true } else nil,
-		ui.div { grow = 1 },
-		if on_close
-			then IconButton {
-				icon = "close",
-				label = locale.t("ds.composer_ask.close"),
-				tooltip = if close_hint then close_hint() else locale.s("ds.composer_ask.close"),
-				size = "sm",
-				tone = "quiet",
-				mr = ui.raw(-4, "the ×'s glyph sits on the text's edge, its box past it"),
-				on_click = on_close,
-			}
-			else nil,
-	}
+-- An open ask and what can be done about it, for a transcript's card.
+export type View = {
+	ask: () -> Ask?,
+	chosen: State<{ [string]: boolean }>,
+	-- Words typed in the composer, which answer a question too.
+	typed: () -> boolean,
+	on_pick: (value: string) -> (),
+	on_submit: () -> (),
+	on_back: () -> (),
+	on_close: () -> (),
+	on_approve: (scope: "once" | "always") -> (),
+	on_deny: () -> (),
+}
+
+export type StripProps = {
+	question: Question?,
+	approval: Approval?,
+	picked: () -> number,
+	can_answer: () -> boolean,
+	on_answer: () -> (),
+	on_back: (() -> ())?,
+	on_close: (() -> ())?,
+	on_approve: ((scope: "once" | "always") -> ())?,
+	on_deny: (() -> ())?,
+}
+
+function M.title(a: Approval): string
+	return if a.plan then locale.s("ds.composer_ask.plan_ready") else a.title
 end
 
-local function key(n: number): Node
-	return ui.div {
-		w = "$zeron.composer.option.key",
-		h = "$zeron.composer.option.key",
+-- A key and what it does, quiet enough for a strip or a line of text.
+function M.KeyButton(props: { keys: string, label: any, on_click: () -> (), disabled: (() -> boolean)? }): Node
+	return ui.button {
+		h = "$zeron.size.button_sm",
+		px = "$space.1",
+		gap = "$space.1",
 		shrink = 0,
 		items = "center",
-		justify = "center",
-		rounded = "$zeron.composer.option.key_radius",
-		bg = "$zeron.secondary.bg",
-		ui.text {
-			tostring(n),
-			text_size = "$font.size.xs",
+		rounded = "$radius.sm",
+		bg = "#00000000",
+		color = "$text.secondary",
+		text_size = "$font.size.sm",
+		cursor = "pointer",
+		selectable = false,
+		disabled = props.disabled,
+		label = props.label,
+		hover = { bg = "$hover", color = "$text.primary" },
+		active = { bg = "$pressed", color = "$text.primary" },
+		focus = control.ring,
+		on_click = props.on_click,
+		Kbd { keys = props.keys, tone = "quiet" },
+		ui.text { props.label },
+	}
+end
+
+local function dot(size: number): Node
+	return ui.div { w = size, h = size, shrink = 0, rounded = "$radius.full", bg = "$warning", aria_hidden = true }
+end
+
+local function last_page(q: Question): boolean
+	return not q.pages or (q.page or 1) >= q.pages
+end
+
+function M.Strip(props: StripProps): Node
+	local row: { [any]: any } = {
+		w_full = true,
+		mb = "$space.1",
+		h = "$zeron.size.row",
+		pl = "$space.2",
+		pr = "$space.1",
+		gap = "$space.2",
+		items = "center",
+		overflow = "hidden",
+		rounded = "$radius.md",
+		bg = "$zeron.ask.wash",
+		role = "group",
+		selectable = false,
+		dot(6),
+	}
+	local function say(text: string)
+		row.label = text
+		table.insert(row, ui.text {
+			text,
+			literal = true,
+			shrink = 0,
+			text_size = "$font.size.sm",
 			weight = "$font.weight.medium",
-			tabular = true,
+			color = "$text.primary",
+		})
+	end
+	local q, a = props.question, props.approval
+	if q then
+		say(q.header or locale.s("ds.composer_ask.question"))
+		table.insert(row, FadeText {
+			function(): string
+				local n = props.picked()
+				local parts = {}
+				if q.pages and q.pages > 1 then
+					table.insert(parts, locale.s("ds.composer_ask.page", { page = q.page or 1, pages = q.pages }))
+				end
+				if n > 0 then
+					table.insert(parts, locale.s("ds.composer_ask.picked", { n = n }))
+				end
+				return if #parts > 0 then table.concat(parts, " · ") else (string.gsub(q.text, "%s+", " "))
+			end,
+			literal = true,
+			grow = 1,
+			basis = 0,
+			text_size = "$font.size.sm",
+			color = "$text.tertiary",
+		})
+		table.insert(row, M.KeyButton {
+			keys = "enter",
+			label = locale.t(if last_page(q) then "ds.composer.submit" else "ds.composer.next"),
+			disabled = function(): boolean
+				return not props.can_answer()
+			end,
+			on_click = props.on_answer,
+		})
+		local back = (q.page or 1) > 1
+		table.insert(row, M.KeyButton {
+			keys = "escape",
+			label = locale.t(if back then "ds.composer.back" else "common.close"),
+			on_click = function()
+				local go = if back then props.on_back else props.on_close
+				if go then
+					go()
+				end
+			end,
+		})
+	elseif a then
+		say(M.title(a))
+		table.insert(row, FadeText {
+			(string.gsub(a.command or a.detail or "", "%s+", " ")),
+			literal = true,
+			grow = 1,
+			basis = 0,
+			font = if a.command then "$font.mono" else nil,
+			text_size = "$font.size.sm",
 			color = "$text.secondary",
+		})
+		table.insert(row, M.KeyButton {
+			keys = "enter",
+			label = locale.t(if a.plan then "ds.composer_ask.approve" else "ds.composer.allow"),
+			on_click = function()
+				if props.on_approve then
+					props.on_approve("once")
+				end
+			end,
+		})
+		table.insert(row, M.KeyButton {
+			keys = "escape",
+			label = locale.t(if a.plan then "ds.composer_ask.keep_planning" else "ds.composer.deny"),
+			on_click = function()
+				if props.on_deny then
+					props.on_deny()
+				end
+			end,
+		})
+	end
+	return ui.row(row)
+end
+
+local function needs_you(): Node
+	return ui.row {
+		h = 20,
+		px = "$zeron.space.tight",
+		gap = "$space.1",
+		shrink = 0,
+		items = "center",
+		rounded = "$radius.sm",
+		bg = "$zeron.ask.wash",
+		color = "$warning",
+		text_size = "$font.size.sm",
+		weight = "$font.weight.medium",
+		dot(6),
+		ui.text { locale.t("ds.composer_ask.needs_you") },
+	}
+end
+
+local function head(icon: Icon.Name, title: string, ...: Node?): Node
+	local row: { [any]: any } = {
+		w_full = true,
+		min_h = "$zeron.size.row",
+		px = "$space.2",
+		gap = "$space.2",
+		items = "center",
+		ui.div { shrink = 0, color = "$warning", Icon { name = icon, size = 16 } },
+		ui.text {
+			title,
+			literal = true,
+			shrink = 0,
+			max_w = "60%",
+			truncate = true,
+			text_size = "$font.size.md",
+			line_height = "$font.line.md",
+			weight = "$font.weight.semibold",
+			color = "$text.primary",
+		},
+		needs_you(),
+	}
+	for _, node in { ... } do
+		table.insert(row, node)
+	end
+	return ui.row(row)
+end
+
+local function well(inside: Node, tall: number): Node
+	return ui.div {
+		w_full = true,
+		px = "$space.2",
+		ui.div {
+			w_full = true,
+			min_h = 32,
+			max_h = ui.raw(tall, "then it scrolls"),
+			overflow = "hidden",
+			rounded = "$radius.md",
+			border = 1,
+			border_color = "$border",
+			bg = "$surface.sunken",
+			inside,
 		},
 	}
 end
 
-M.Question = ui.component(function(props: QuestionProps): Node
-	local q = props.question
-	local chosen = props.chosen
-	local function picked(v: string): boolean
-		return chosen:get()[v] == true
+local function words(text: string, ink: string?): Node
+	return ui.text {
+		text,
+		literal = true,
+		wrap = true,
+		w_full = true,
+		px = "$space.2",
+		text_size = "$font.size.md",
+		line_height = "$font.line.md",
+		color = ink or "$text.primary",
+	}
+end
+
+local function hint(key: string): Node
+	return ui.text {
+		locale.t(key),
+		wrap = true,
+		px = "$space.2",
+		text_size = "$font.size.sm",
+		line_height = "$font.line.sm",
+		color = "$text.tertiary",
+	}
+end
+
+local function actions(...: Node?): Node
+	local row: { [any]: any } = { w_full = true, px = "$space.2", pt = "$space.1", gap = "$space.2", items = "center", flex_wrap = true }
+	for _, node in { ... } do
+		table.insert(row, node)
 	end
-	local rows: { Node } = {}
-	for i, o in q.options do
-		local function on(): boolean
-			return picked(o.value)
+	return ui.row(row)
+end
+
+local PLAN_TALL, COMMAND_TALL, DIFF_TALL = 248, 200, 340
+-- A plan longer than the engine keeps (16 KB) ends there, in "…".
+local PLAN_KEPT = 16 * 1024 - 8
+
+local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Node }
+	local t = if tool then tool() else nil
+	local diff = if t and type(t.diff) == "table" then t.diff else nil
+	local short = a.detail ~= nil and #a.detail <= 64
+	local out: { Node } = {
+		head(
+			if a.plan then "map-arrow-right" elseif diff then "pen" elseif a.command then "terminal" else "shield-check",
+			M.title(a),
+			ui.div { grow = 1 },
+			if a.detail and a.command and short
+				then ui.text { a.detail, literal = true, truncate = true, min_w = 0, shrink = 1, text_size = "$font.size.sm", color = "$text.tertiary" }
+				else nil
+		),
+	}
+	if a.plan then
+		table.insert(out, well(ui.scroll {
+			w_full = true,
+			max_h = ui.raw(PLAN_TALL, "then it scrolls"),
+			overscroll = "contain",
+			ui.div { w_full = true, px = "$space.3", py = "$space.2", Markdown { text = a.plan, small = true } },
+		}, PLAN_TALL))
+		if #a.plan >= PLAN_KEPT and string.sub(a.plan, -#"…") == "…" then
+			table.insert(out, words(locale.s("ds.composer_ask.plan_cut"), "$warning"))
 		end
-		table.insert(
-			rows,
-			ui.row {
-				mx = ui.raw(-8, "the row's wash hangs a step past the text's edge"),
-				pl = "$space.2",
-				pr = "$space.2",
-				py = "$zeron.space.tight",
-				gap = "$zeron.space.snug",
-				items = "center",
-				rounded = "$zeron.composer.option.radius",
-				role = if q.multi then "checkbox" else "radio",
-				checked = on,
-				label = o.label,
-				focusable = true,
-				cursor = "pointer",
-				bg = "#00000000",
-				border = 1,
-				border_over = true,
-				border_color = function()
-					return if on() then "$zeron.composer.option.ring" else "#00000000"
-				end,
-				hover = { bg = "$hover" },
-				active = { bg = "$pressed" },
-				focus = control.ring,
-				on_click = function()
-					if props.on_pick then
-						props.on_pick(o.value)
-					end
-				end,
-				on_key = function(e)
-					if e.key == " " or e.key == "Enter" then
-						if props.on_pick then
-							props.on_pick(o.value)
-						end
-						return true
-					end
-					return false
-				end,
-				if i <= 9 then key(i) else ui.div { w = "$zeron.composer.option.key", shrink = 0 },
-				ui.column {
-					grow = 1,
-					min_w = 0,
-					gap = 0,
-					ui.text {
-						o.label,
-						literal = true,
-						wrap = true,
-						text_size = "$font.size.md",
-						line_height = "$font.line.md",
-						weight = "$font.weight.medium",
-						color = "$text.primary",
+	else
+		if a.detail and not (a.command and short) then
+			table.insert(out, words(a.detail, "$text.secondary"))
+		end
+		if a.command then
+			table.insert(out, well(ui.scroll {
+				w_full = true,
+				max_h = ui.raw(COMMAND_TALL, "then it scrolls"),
+				overscroll = "contain",
+				SelectionMenu {
+					w_full = true,
+					ui.scroll_x {
+						w_full = true,
+						fade_x = { 12, 24 },
+						fade_overflow = true,
+						ui.row {
+							px = "$space.3",
+							py = "$zeron.space.tight",
+							gap = "$space.2",
+							items = "start",
+							ui.text {
+								"$",
+								literal = true,
+								shrink = 0,
+								selectable = false,
+								font = "$font.mono",
+								text_size = "$font.size.sm",
+								line_height = "$font.line.md",
+								color = "$text.tertiary",
+							},
+							ToolDetail.highlighted_node(a.command, "shell", { shrink = 0, line_height = "$font.line.md", color = "$text.primary" }),
+						},
 					},
-					if o.detail
-						then ui.text {
-							o.detail,
-							literal = true,
-							wrap = true,
-							text_size = "$font.size.sm",
-							line_height = "$font.line.sm",
-							color = "$text.tertiary",
-						}
-						else nil,
 				},
-				ui.div {
-					w = 14,
-					shrink = 0,
-					items = "center",
-					color = "$accent",
-					ui.show(on, Icon { name = "check", size = 14 }),
+			}, COMMAND_TALL))
+		end
+		if diff then
+			table.insert(out, well(ui.scroll {
+				class = "ask-diff",
+				w_full = true,
+				max_h = ui.raw(DIFF_TALL, "then it scrolls"),
+				overscroll = "contain",
+				ToolDetail.diff_view(diff, true),
+			}, DIFF_TALL))
+		end
+	end
+	table.insert(out, actions(
+		Button {
+			locale.t(if a.plan then "ds.composer_ask.approve_plan" else "ds.composer.allow"),
+			keys = "enter",
+			on_click = function()
+				view.on_approve("once")
+			end,
+		},
+		Button {
+			locale.t(if a.plan then "ds.composer_ask.keep_planning" else "ds.composer.deny"),
+			tone = "secondary",
+			keys = "escape",
+			on_click = view.on_deny,
+		},
+		if a.scope then ui.div { grow = 1 } else nil,
+		if a.scope
+			then Button {
+				locale.t("ds.composer_ask.always_allow", { scope = a.scope }),
+				tone = "ghost",
+				on_click = function()
+					view.on_approve("always")
+				end,
+			}
+			else nil
+	))
+	table.insert(out, hint(if a.plan then "ds.composer_ask.instead_plan" else "ds.composer_ask.instead"))
+	return out
+end
+
+local function option(q: Question, i: number, o: Option, view: View): Node
+	local function on(): boolean
+		return view.chosen:get()[o.value] == true
+	end
+	local function pick()
+		view.on_pick(o.value)
+	end
+	return ui.row {
+		w_full = true,
+		min_h = "$zeron.size.row",
+		pl = "$space.1",
+		pr = "$space.2",
+		py = ui.raw(3, "a 28 row with a 20 key in it"),
+		gap = "$space.2",
+		items = "center",
+		rounded = "$radius.md",
+		role = if q.multi then "checkbox" else "radio",
+		checked = on,
+		label = o.label,
+		focusable = true,
+		cursor = "pointer",
+		bg = "$surface.sunken",
+		border = 1,
+		border_color = function(): string
+			return if on() then "$accent" else "$border"
+		end,
+		hover = { bg = "$hover" },
+		active = { bg = "$pressed" },
+		focus = control.ring,
+		on_click = pick,
+		on_key = function(e)
+			if e.key == " " or e.key == "Space" then
+				pick()
+				return true
+			end
+			return false
+		end,
+		if i <= 9
+			then ui.div {
+				w = 20,
+				h = 20,
+				shrink = 0,
+				items = "center",
+				justify = "center",
+				rounded = "$radius.sm",
+				bg = function(): string
+					return if on() then "$zeron.accent.fill" else "$hover"
+				end,
+				ui.text {
+					tostring(i),
+					text_size = "$font.size.xs",
+					weight = "$font.weight.medium",
+					tabular = true,
+					color = function(): string
+						return if on() then "$zeron.primary.text" else "$text.secondary"
+					end,
 				},
 			}
-		)
-	end
-	local page = if q.pages and q.pages > 1 then `{q.page or 1}/{q.pages}` else nil
-	return ui.column {
-		w_full = true,
-		px = "$space.4",
-		pt = "$space.2",
-		gap = "$space.1",
-		head(q.header or function(): string
-			return locale.s("ds.composer_ask.question")
-		end, page, props.on_close, if props.closes_on_escape
-			then function()
-				return locale.s(if (props.closes_on_escape :: () -> boolean)() then "ds.composer_ask.close_esc" else "ds.composer_ask.close")
-			end
-			else nil),
-		ui.column {
-			pb = "$space.2",
-			gap = "$zeron.space.hair",
-			ui.text {
-				q.text,
-				literal = true,
-				wrap = true,
-				text_size = "$font.size.lg",
-				line_height = "$font.line.lg",
-				weight = "$font.weight.medium",
-				color = "$text.primary",
-			},
-			if q.multi
-				then ui.text { locale.t("ds.composer_ask.multi"), text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" }
-				else nil,
+			else ui.div { w = 20, shrink = 0 },
+		if q.multi
+			then ui.div {
+				w = 16,
+				h = 16,
+				shrink = 0,
+				items = "center",
+				justify = "center",
+				rounded = "$radius.sm",
+				border = 1,
+				border_color = function(): string
+					return if on() then "$zeron.accent.fill" else "$border.strong"
+				end,
+				bg = function(): string
+					return if on() then "$zeron.accent.fill" else "#00000000"
+				end,
+				color = "$zeron.primary.text",
+				ui.show(on, Icon { name = "check", size = 12 }),
+			}
+			else nil,
+		ui.text {
+			o.label,
+			literal = true,
+			wrap = true,
+			grow = 1,
+			min_w = 0,
+			text_size = "$font.size.md",
+			line_height = "$font.line.md",
+			color = "$text.primary",
 		},
-		ui.column { w_full = true, gap = "$zeron.space.hair", role = if q.multi then "group" else "radiogroup", label = q.text, table.unpack(rows) },
+		if o.detail
+			then ui.text { o.detail, literal = true, truncate = true, shrink = 1, min_w = 0, text_size = "$font.size.sm", color = "$text.tertiary" }
+			else nil,
+		if q.multi then nil else ui.show(on, ui.div { shrink = 0, color = "$accent", Icon { name = "check", size = 16 } }),
 	}
-end)
+end
 
-M.Approval = ui.component(function(props: ApprovalProps): Node
-	local a = props.approval
-	return ui.column {
+local function question_card(q: Question, view: View): { Node }
+	local function answerable(): boolean
+		return next(view.chosen:get()) ~= nil or view.typed()
+	end
+	local rows: { [any]: any } = {
 		w_full = true,
-		px = "$space.4",
-		pt = "$space.2",
+		px = "$space.1",
 		gap = "$space.1",
-		head(function(): string
-			return locale.s("ds.composer_ask.approval")
-		end, nil, nil, nil),
-		ui.column {
-			pb = "$space.2",
-			gap = "$space.2",
-			ui.text {
-				a.title,
-				literal = true,
-				wrap = true,
-				text_size = "$font.size.lg",
-				line_height = "$font.line.lg",
-				weight = "$font.weight.medium",
-				color = "$text.primary",
-			},
-			if a.command
-				then ui.column {
-					w_full = true,
-					px = "$space.3",
-					py = "$space.2",
-					rounded = "$zeron.composer.chip.radius",
-					bg = "$zeron.code.wash",
-					border = 1,
-					border_color = "$zeron.prose.code.edge",
-					SelectionMenu { w_full = true, ui.text {
-						a.command,
-						literal = true,
-						wrap = true,
-						font = "$font.mono",
-						text_size = "$zeron.prose.code.size",
-						line_height = "$zeron.prose.code.line",
-						color = "$text.primary",
-					} },
+		role = if q.multi then "group" else "radiogroup",
+		label = q.text,
+	}
+	for i, o in q.options do
+		table.insert(rows, option(q, i, o, view))
+	end
+	local back = (q.page or 1) > 1
+	return {
+		head(
+			"chat-round-line",
+			q.header or locale.s("ds.composer_ask.question"),
+			ui.div { grow = 1 },
+			if q.pages and q.pages > 1
+				then ui.text {
+					locale.t("ds.composer_ask.page", { page = q.page or 1, pages = q.pages }),
+					shrink = 0,
+					tabular = true,
+					text_size = "$font.size.sm",
+					color = "$text.tertiary",
 				}
 				else nil,
-			ui.row {
-				gap = "$space.2",
-				items = "center",
-				if a.cwd
-					then ui.text { a.cwd, literal = true, truncate = true, shrink = 1, min_w = 0, font = "$font.mono", text_size = "$font.size.xs", color = "$text.tertiary" }
-					else nil,
-				if a.detail
-					then ui.text { a.detail, literal = true, wrap = true, grow = 1, min_w = 0, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.secondary" }
-					else nil,
-			},
-		},
+			IconButton {
+				icon = "close",
+				size = "sm",
+				tone = "quiet",
+				label = locale.t("ds.composer_ask.close"),
+				on_click = view.on_close,
+			}
+		),
+		words(q.text),
+		ui.column(rows),
+		hint(if q.multi then "ds.composer_ask.own_words_multi" else "ds.composer_ask.own_words"),
+		actions(
+			ui.div { grow = 1 },
+			if back then Button { locale.t("ds.composer.back"), tone = "ghost", keys = "escape", on_click = view.on_back } else nil,
+			Button {
+				locale.t(if last_page(q) then "ds.composer.submit" else "ds.composer.next"),
+				keys = "enter",
+				disabled = function(): boolean
+					return not answerable()
+				end,
+				on_click = view.on_submit,
+			}
+		),
 	}
+end
+
+-- What an ask is, for a view that rebuilds only when it changes.
+function M.key(a: Ask?): string?
+	if not a then
+		return nil
+	end
+	return `{a.request}:{if a.question then a.question.page or 1 else 0}`
+end
+
+M.Card = ui.component(function(props: { view: View, tool: (() -> any)? }): Node
+	local view = props.view
+	return ui.presence(function(): string?
+		return M.key(view.ask())
+	end, function(_key: string): Node
+		local a = view.ask()
+		if not a then
+			return ui.div {}
+		end
+		local box: { [any]: any } = {
+			class = "ask-card",
+			w_full = true,
+			relative = true,
+			overflow = "hidden",
+			py = "$space.1",
+			gap = "$space.1",
+			rounded = "$radius.xl",
+			border = 1,
+			border_color = "$zeron.ask.edge",
+			bg = "$surface.raised",
+			role = "group",
+			label = if a.approval then M.title(a.approval) else (a.question :: Question).text,
+			ui.div { absolute = true, left = 0, right = 0, top = 0, bottom = 0, pointer_events = "none", bg = "$zeron.ask.wash" },
+		}
+		for _, node in if a.approval then approval_card(a.approval, view, props.tool) else question_card(a.question :: Question, view) do
+			table.insert(box, node)
+		end
+		return ui.column(box)
+	end, {
+		w_full = true,
+		enter = { opacity = { 0, 1 }, duration = 160, ease = "outCubic" },
+	})
 end)
 
 return M

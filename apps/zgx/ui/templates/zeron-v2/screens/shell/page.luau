@@ -14,8 +14,9 @@ export type Props = {
 	width: () -> number,
 }
 
-local TITLE_H = 38
+local TITLE_H = 36
 local TITLE_TOP, TITLE_RIGHT = 4, 64
+local TOGGLE_ROOM = 24
 local FILES_MIN, FILES_W = fit.RIGHT_PANE_MIN, 660
 
 return function(props: Props): Node
@@ -62,6 +63,9 @@ return function(props: Props): Node
 	pane.h_full = true
 	pane.relative = true
 	pane.overflow = "hidden"
+	pane.bg = "$zeron.sheet"
+	pane.border_sides = { 0, 0, 0, 1 }
+	pane.border_color = "$border"
 	ui.effect(function()
 		local on = home() and not on_plugin() and appearance.showing:get() ~= "none"
 		if art.showing:peek() ~= on then
@@ -498,6 +502,27 @@ return function(props: Props): Node
 			chosen:set(true)
 		end
 	end
+	local function hold(): number
+		return math.min(0, open_w:get() - inner_w())
+	end
+	local function expander(): Node
+		return ui.div {
+			shrink = 0,
+			ui.presence(function(): string
+				return if shell_view.expanded:get() then "collapse" else "expand"
+			end, function(which: string): Node
+				return ds.IconButton {
+					id = "panel-expand",
+					label = ui.t(`panel.strip.{which}`),
+					tooltip_side = "bottom",
+					on_click = function()
+						shell_view.toggle_expanded()
+					end,
+					ds.Icon { name = (if which == "collapse" then "collapse-arrows" else "expand-arrows") :: any, size = 16 },
+				}
+			end),
+		}
+	end
 	local beside = ui.column {
 		id = "shell-files",
 		hook = "shell.files",
@@ -518,15 +543,20 @@ return function(props: Props): Node
 						project = route.project,
 						session = route.session,
 						page = route.page,
-						left = function(): number
-							return props.width() - open_w:get()
-						end,
-						hold = function(): number
-							return math.min(0, open_w:get() - inner_w())
-						end,
-						docked = function(): boolean
-							return tree_docked:get()
-						end,
+						rounded = 0,
+						-- Its tabs are on the title bar's line, between the bar's own controls.
+						head = {
+							h = ds.TitleBar.bar_height,
+							x = hold,
+							pl = function(): number
+								local left = props.width() - open_w:get() + hold()
+								return ui.raw(math.max(4, ds.TitleBar.controls_end() - left), "clear of the title bar's controls, as its edge moves")
+							end,
+							pr = function(): number
+								return ui.raw(TOGGLE_ROOM + ds.TitleBar.actions_right(), "the title bar's panel toggle, and the window's buttons, stand over the strip's end")
+							end,
+							expander(),
+						},
 					}
 				end)
 				else boundary.screen(boundary.named("shell.boundary.screen.files"), "@app/screens/files", function(files): Node

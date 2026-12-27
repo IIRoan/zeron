@@ -37,6 +37,7 @@ impl Driver {
             session: host.shared("chat.session", Value::Nil),
             messages: host.shared("chat.messages", Value::List(zgx_script::List::from([]))),
             subagents: host.shared("chat.subagents", Value::List(zgx_script::List::from([]))),
+            switches: host.shared("chat.switches", Value::List(zgx_script::List::from([]))),
             draft: host.shared("chat.draft", draft_value("", "")),
             rpc: RefCell::default(),
             open: RefCell::default(),

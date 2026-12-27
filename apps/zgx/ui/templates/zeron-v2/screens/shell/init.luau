@@ -11,12 +11,13 @@ local MenuAt = require("@ds/menu_at")
 local prefs = require("@app/screens/settings/prefs")
 local fit = require("@app/screens/shell/fit")
 local keys = require("@app/screens/shell/keys")
+local levels = require("@app/screens/shell/levels")
 local host = require("@app/screens/settings/host")
 local appearance = require("@app/screens/shell/appearance")
 local motion = require("@ds/motion")
 local CommandPalette = require("@ds/command_palette")
 
-local TITLE_H = 38
+local TITLE_H = 36
 
 for _, module in {
 	"@app/screens/shell/sidebar",
@@ -31,6 +32,19 @@ for _, module in {
 	"@app/screens/files",
 } do
 	boundary.load(module)
+end
+
+-- (Settings covers the whole window here: nothing opens in the panel under it.)
+do
+	local panel: any = boundary.load("@app/screens/panel")
+	for _, name in { "show_files", "show_terminal", "toggle_files", "toggle_terminal" } do
+		local own = panel and panel[name]
+		if own then
+			panel[name] = function(...): boolean
+				return route.current:peek().name ~= "settings" and own(...)
+			end
+		end
+	end
 end
 
 local seen_told: string? = nil
@@ -113,6 +127,25 @@ return function(): Node
 			fit.toggle_panel()
 		end
 	end
+	-- (One page, no strip of chat tabs: the chats are gone through as the sidebar lists them.)
+	local session_tabs: any = require("@app/screens/shell/session_tabs")
+	local function listed(tracked: boolean?): { string }
+		local sidebar: any = boundary.load("@app/screens/shell/sidebar")
+		return if not sidebar then {} elseif tracked then sidebar.order:get() else sidebar.order:peek()
+	end
+	session_tabs.go_at = function(n: number): boolean
+		local id = listed()[n]
+		if id then
+			route.open_session(id)
+		end
+		return id ~= nil
+	end
+	session_tabs.jump_of = function(id: string): number?
+		local at = table.find(listed(true), id)
+		return if at and at <= 9 then at else nil
+	end
+	session_tabs.split_right = function() end
+	require("@app/screens/shell/tab_keys")(runs)
 	runs["shell.close"] = function()
 		local panel: any = boundary.load("@app/screens/panel")
 		if panel and panel.close_active_tab and (panel.close_active_tab :: any)() then
@@ -125,8 +158,7 @@ return function(): Node
 		if panel and panel.step_tab and (panel.step_tab :: any)(by) then
 			return
 		end
-		local sidebar: any = boundary.load("@app/screens/shell/sidebar")
-		local ids: { string } = if sidebar then sidebar.order:peek() else {}
+		local ids = listed()
 		if #ids == 0 then
 			return
 		end
@@ -192,15 +224,6 @@ return function(): Node
 				if sidebar then
 					sidebar.archive(id)
 				end
-			end
-		end
-	end
-	for i = 1, 9 do
-		runs[`shell.session_{i}`] = function()
-			local sidebar: any = boundary.load("@app/screens/shell/sidebar")
-			local id = sidebar and sidebar.order:peek()[i]
-			if id then
-				route.open_session(id)
 			end
 		end
 	end
@@ -341,6 +364,10 @@ return function(): Node
 			if sidebar and sidebar.key_pressed then
 				sidebar.key_pressed(string.match(e.key, "^[1-9]$") ~= nil and not (e.shift or e.alt or (e.ctrl and e.meta)))
 			end
+			if e.key == "F6" and not (e.cmd or e.alt or e.ctrl) then
+				levels.cycle(if e.shift then -1 else 1)
+				return true
+			end
 			if e.key == "Escape" and not (e.shift or e.cmd or e.alt or e.ctrl) then
 				local store: any = boundary.load("@app/screens/chat/store")
 				return store ~= nil and store.escape ~= nil and (store.escape :: any)() == true
@@ -361,12 +388,8 @@ return function(): Node
 			end
 			return false
 		end,
-		on_focus = function()
-			local panel: any = boundary.load("@app/screens/panel")
-			if panel and panel.focus_moved then
-				(panel.focus_moved :: any)()
-			end
-		end,
+		on_focus = levels.moved,
+		on_press = levels.moved,
 		bg = ui.tween(frosted, { from = "$zeron.window", to = "$background", duration = 320, ease = "outQuad" }),
 		ui.column {
 			id = "shell-chats",
@@ -503,6 +526,7 @@ return function(): Node
 			in_settings,
 			ui.column {
 				id = "shell-settings",
+				bg = "$zeron.sheet",
 				w_full = true,
 				h_full = true,
 				focusable = true,

@@ -101,7 +101,7 @@ local function member_row(_m: store.Member, _i: number, m: State<store.Member>):
 		end,
 		lead = ds.Avatar {
 			seed = first.username or id,
-			size = 32,
+			size = 20,
 			label = member_name(first),
 			src = function(): string
 				return store.photo_file(m:get().avatar)
@@ -172,7 +172,7 @@ local function invitation_row(_i: store.Invitation, _n: number, inv: State<store
 			end
 			return if day then ui.t("settings.members.invited_on", { day = day }):get() else ui.t("settings.members.invited"):get()
 		end,
-		lead = ds.Avatar { seed = inv:peek().email, size = 32 },
+		lead = ds.Avatar { seed = inv:peek().email, size = 20 },
 		badge = ui.show(function()
 			return inv:get().state == "expired"
 		end, ds.Badge { ui.t("settings.members.expired"), tone = "warning" }),

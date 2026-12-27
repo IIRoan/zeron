@@ -198,6 +198,9 @@ impl WorktreeSettingsStore {
             settings.services = checkout.and_then(|c| c.services.clone());
             // A project's concurrency policy must be consistent across all its checkouts.
             settings.service_mode = defaults.service_mode;
+            settings.rename_from_title = defaults.rename_from_title;
+            settings.on_last_archive = defaults.on_last_archive;
+            settings.new_chats_in = defaults.new_chats_in;
             Ok(settings)
         })
     }
@@ -282,8 +285,18 @@ impl WorktreeSettingsStore {
         let defaults = self.defaults(root)?;
         self.with(true, |projects| {
             let project = projects.entry(key).or_insert_with(|| Project { defaults, ..Project::default() });
-            if let Some(cwd) = cwd { project.checkouts.entry(cwd).or_default().settings = settings; }
-            else { project.defaults = settings.unwrap(); }
+            if let Some(cwd) = cwd {
+                let settings = settings.map(|s| WorktreeSettings { rename_from_title: None, on_last_archive: None, new_chats_in: None, ..s });
+                project.checkouts.entry(cwd).or_default().settings = settings;
+            } else {
+                let (settings, saved) = (settings.unwrap(), &project.defaults);
+                project.defaults = WorktreeSettings {
+                    rename_from_title: settings.rename_from_title.or(saved.rename_from_title),
+                    on_last_archive: settings.on_last_archive.or(saved.on_last_archive),
+                    new_chats_in: settings.new_chats_in.or(saved.new_chats_in),
+                    ..settings
+                };
+            }
             if project.defaults.service_mode == WorktreeServiceMode::Parallel &&
                 (project.defaults.env_files.iter().any(|f| f.mode == WorktreeEnvMode::Follow) || project.checkouts.values().filter_map(|c| c.settings.as_ref()).any(|s| s.env_files.iter().any(|f| f.mode == WorktreeEnvMode::Follow))) {
                 return Err(EngineError::Other("Env files that follow your conversation require one active service group. Choose independent copies or shared links for parallel services.".into()));
@@ -383,11 +396,14 @@ impl WorktreeSettingsStore {
         let key = canonical(root)?;
         let cwd = checkout.map(canonical).transpose()?;
         let detected = self.detect(root)?;
-        // Folders deleted outside Zeron leave entries behind. A checkout that
-        // is still being created has no folder yet and keeps its progress.
-        let stale = |path: &String, c: &Checkout| {
+        // Folders deleted outside Zeron leave entries behind. One Zeron made
+        // is kept, marked missing, until it is recreated or forgotten: its
+        // branch is there. A checkout that is still being created has no
+        // folder yet and keeps its progress.
+        let gone = |path: &String, c: &Checkout| {
             c.state.phase != WorktreeSetupPhase::Preparing && !Path::new(path).is_dir()
         };
+        let stale = |path: &String, c: &Checkout| c.branch.is_none() && gone(path, c);
         if self.with(false, |p| {
             Ok(p.get(&key)
                 .is_some_and(|p| p.checkouts.iter().any(|(path, c)| stale(path, c))))
@@ -431,6 +447,7 @@ impl WorktreeSettingsStore {
                     .map(|(path, branch)| {
                         let c = project.and_then(|p| p.checkouts.get(&path));
                         WorktreeEnvironmentEntry {
+                            missing: c.map_or_else(|| !Path::new(&path).is_dir(), |c| gone(&path, c)),
                             path,
                             branch,
                             has_overrides: c
@@ -1377,6 +1394,9 @@ fn preparation_hash(settings: &WorktreeSettings) -> Result<String, EngineError> 
     preparation.branch_prefix.clear();
     preparation.services = None;
     preparation.service_mode = WorktreeServiceMode::FollowActive;
+    preparation.rename_from_title = None;
+    preparation.on_last_archive = None;
+    preparation.new_chats_in = None;
     preparation.activate_command.clear();
     preparation.cleanup_command.clear();
     preparation.create_command.clear();

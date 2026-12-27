@@ -62,6 +62,8 @@ export type Request = {
 	fresh: boolean?,
 	cwd: string?,
 	worktree: boolean?,
+	worktree_name: string?,
+	worktree_branch: string?,
 	message_id: string?,
 }
 
@@ -125,8 +127,27 @@ function M.new_id(): string
 	return `{string.sub(s, 1, 8)}-{string.sub(s, 9, 12)}-{string.sub(s, 13, 16)}-{string.sub(s, 17, 20)}-{string.sub(s, 21, 32)}`
 end
 
+-- (Who sent last, `<chat>#<n>`: its tab is kept, screens/shell/split.)
+local sent, sends = ui.shared("chat.sent", ""), 0
+-- Chats whose worktree is still being made, by the folder they stand in until then (the project's own): what would run in the chat's
+-- folder waits. The engine makes it after the send is answered, and says so by the chat's cwd alone.
+-- ponytail: one that couldn't be made is given up on after a while; the engine's refusal isn't told apart from a slow one.
+local MAKING_MS = 120000
+M.making = ui.state("chat.making_worktree", {} :: { [string]: string })
 function M.send(req: Request): any
-	return ui.call("chat.send", req)
+	sends += 1
+	sent:set(`{req.session or ""}#{sends}`)
+	local out = ui.call("chat.send", req)
+	local id = req.session
+	if id and req.worktree then
+		local function done()
+			M.making:set_key(id, nil)
+		end
+		M.making:set_key(id, req.cwd or "")
+		ui.after(MAKING_MS, done)
+		out:after(function() end, done)
+	end
+	return out
 end
 
 function M.warm(id: string, req: Request, typed: boolean): any
@@ -236,11 +257,13 @@ function M.catalog_on(device: string?)
 	ui.invoke("chat.catalog_on", { device = device })
 end
 
-function M.escape_chat(id: string, running: boolean): boolean
+-- (`writing`: the chat's draft has words or files, which Esc must not cost a turn.)
+function M.escape_chat(id: string, s: any, writing: boolean?): boolean
 	if shared.let_go() then
 		return true
 	end
-	if not prefs.escape_stops:peek() or not running then
+	-- (While it asks, Esc is an answer or nothing: never the end of the run.)
+	if not prefs.escape_stops:peek() or not s or not s.running or s.ask or writing then
 		return false
 	end
 	M.interrupt(id)
@@ -251,12 +274,12 @@ function M.escape(): boolean
 	if shared.let_go() then
 		return true
 	end
-	if not prefs.escape_stops:peek() then
+	if not prefs.escape_stops:peek() or shared.text:peek() ~= "" or #shared.cargo:peek() > 0 then
 		return false
 	end
 	local now = route.current:peek()
 	local s = M.session:peek()
-	if now.name ~= "session" or not s or s.id ~= now.session or not s.running then
+	if now.name ~= "session" or not s or s.id ~= now.session or not s.running or s.ask then
 		return false
 	end
 	M.interrupt(s.id)

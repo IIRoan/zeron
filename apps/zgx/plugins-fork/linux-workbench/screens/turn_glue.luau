@@ -8,6 +8,8 @@ local original = require("@app-original/screens/chat/turn_glue")
 local host = require("@app/screens/settings/host")
 local sessions = require("@account/sessions")
 
+local setup = require("@app/screens/worktrees/setup")
+
 local M = table.clone(original)
 
 local setup_of = require("./setup_wait")(function(request: any)
@@ -19,7 +21,9 @@ function M.of(session: () -> any, messages: any?): (m: any, sending: boolean) ->
 	return function(m: any, sending: boolean): any
 		local s = session()
 		if sending and s and s.project and s.device == sessions.here:get() then
-			local said = setup_of(s, m and m.id)
+			-- (Said shorter while the setup's card shows its steps.)
+			local short = if m and m.id then setup.waiting(s, m.id) else nil
+			local said = short or setup_of(s, m and m.id)
 			if said then
 				return { text = said, spinner = true }
 			end

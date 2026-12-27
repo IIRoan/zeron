@@ -43,7 +43,7 @@ test("an approval shows in the composer, allowed once", function()
 	settle(app)
 	expect(app:has('~"rm -rf build"')).to_be(true)
 	expect(app:has('role:button "Always allow"')).to_be(false)
-	app:click('role:button "Allow"')
+	app:click('.ask-card >> role:button "Allow"')
 	settle(app)
 	expect(app:state("calls")).to_contain("approve:s1:r1:once")
 	expect(app:wait('~"rm -rf build"', { gone = true, timeout_ms = 2000 })).to_be(true)
@@ -120,7 +120,7 @@ test("a queued message that switches provider offers Send now instead of Steer",
 	open(app, "s1")
 	app:command("queue_switch")
 	settle(app)
-	app:click('role:button "Open Queued"')
+	app:click('role:tab "Open Queued"')
 	settle(app)
 	app:hover('role:listitem "1. Switch to GPT"')
 	settle(app)
@@ -222,7 +222,7 @@ test("a queued message edits in the composer and saves, the draft put back", fun
 	app:type('role:textbox "Message"', "My own draft")
 	app:command("queue_one")
 	settle(app)
-	app:click('role:button "Open Queued"')
+	app:click('role:tab "Open Queued"')
 	settle(app)
 	app:hover('role:listitem "1. Queued words"')
 	settle(app)
@@ -281,6 +281,9 @@ test("Escape stops the running agent only with the setting on", function()
 	local app = mount("chat_fixture.luau")
 	app:resize(900, 700)
 	open(app, "s1")
+	-- On unless turned off, and never while there are words to lose.
+	expect(app:state("settings_escape_stops")).to_be(true)
+	app:set_state("settings_escape_stops", false)
 	app:command("start_reply")
 	settle(app)
 	app:type("role:textbox", "x")
@@ -291,11 +294,16 @@ test("Escape stops the running agent only with the setting on", function()
 	expect(app:tree():find('textbox "[^"\n]*" focused')).to_be(nil)
 	app:set_state("settings_escape_stops", true)
 	settle(app)
+	app:type("role:textbox", "half a thought")
+	app:key("Escape")
+	settle(app)
+	expect(app:state("calls")).never.to_contain("interrupt:s1")
+	app:set_state("chat.composer.text", "")
+	settle(app)
 	app:click("role:textbox")
 	app:key("Escape")
 	settle(app)
 	expect(app:state("calls")).to_contain("interrupt:s1")
-	app:set_state("settings_escape_stops", false)
 end)
 
 test("a compact transcript folds each reply's work into one group, its reply shown", function()
@@ -305,16 +313,17 @@ test("a compact transcript folds each reply's work into one group, its reply sho
 	expect(app:has('~"First I\'ll look around the tests."')).to_be(true)
 	app:set_state("settings_compact_transcript", true)
 	settle(app)
-	expect(app:has('role:button "Worked for 12s"')).to_be(true)
+	expect(app:has('role:button ~"Worked for 12s"')).to_be(true)
 	expect(app:has('~"First I\'ll look around the tests."')).to_be(false)
 	expect(app:has('~"It passes now"')).to_be(true)
-	app:click('role:button "Worked for 12s"')
+	app:click('role:button ~"Worked for 12s"')
 	settle(app)
 	expect(app:wait('~"First I\'ll look around the tests."', { timeout_ms = 1000 })).to_be(true)
-	expect(app:has('role:button "Ran 1 command · read 1 file"')).to_be(true)
+	expect(app:has('role:button ~"read 1 file · ran 1 command"')).to_be(true)
+	expect(app:count('role:button ~"Worked for 12s"')).to_be(1)
 	app:set_state("settings_compact_transcript", false)
 	settle(app)
-	expect(app:has('role:button "Worked for 12s"')).to_be(false)
+	expect(app:count('role:button ~"read 1 file · ran 1 command"')).to_be(1)
 end)
 
 local function chip(app: any): (number?, { [string]: number })
@@ -456,7 +465,7 @@ test("a command of five lines is one line in its row, and opened shows them all"
 	app:click(rows[2])
 	settle(app)
 	local block = nil :: any
-	for line in app:tree("#transcript"):gmatch("[^\n]+") do
+	for line in app:tree(".tool-detail"):gmatch("[^\n]+") do
 		if line:find("text \"echo '--- extension-ish", 1, true) then
 			local x, y, w, h = line:match(" (%-?%d+),(%-?%d+) (%d+)x(%d+)")
 			if h and (tonumber(h) or 0) > 28 then
@@ -467,12 +476,17 @@ test("a command of five lines is one line in its row, and opened shows them all"
 	expect(block ~= nil).to_be(true)
 	local full = app:text(block.id)
 	expect(string.find(full, "--- issues", 1, true) ~= nil).to_be(true)
-	expect(block.h >= 5 * 13 and block.h <= 5 * 18).to_be(true)
-	local ran2 = box_of(app, "#transcript", rows[2]) :: any
+	expect(block.h >= 5 * 13 and block.h <= 5 * 20).to_be(true)
+	-- An opened step is made again as a card, its head the same button.
+	local opened: string? = nil
+	for line in app:tree("#transcript"):gmatch("[^\n]+") do
+		opened = line:match("^%s*(@%d+) button \"Ran echo") or opened
+	end
+	local ran2 = box_of(app, "#transcript", opened :: string) :: any
 	local after = nil :: any
 	local seen = false
 	for line in app:tree("#transcript"):gmatch("[^\n]+") do
-		if line:find(rows[2], 1, true) then
+		if line:find(opened :: string, 1, true) then
 			seen = true
 		elseif seen and line:find("button \"Used ToolSearch\"", 1, true) then
 			local _, y = line:match(" (%-?%d+),(%-?%d+) ")
@@ -481,17 +495,10 @@ test("a command of five lines is one line in its row, and opened shows them all"
 		end
 	end
 	expect(after ~= nil and after >= block.y + block.h).to_be(true)
-	expect(ran2.h).to_be(28)
-	app:click(rows[2])
+	expect(ran2.h).to_be(24)
+	app:click(opened :: string)
 	settle(app)
-	local tall = false
-	for line in app:tree("#transcript"):gmatch("[^\n]+") do
-		local h = line:match("text \"echo '%-%-%- extension%-ish.* %-?%d+,%-?%d+ %d+x(%d+)")
-		if h and (tonumber(h) or 0) > 28 then
-			tall = true
-		end
-	end
-	expect(tall).to_be(false)
+	expect(app:has(".tool-detail")).to_be(false)
 end)
 
 test("project files added to the chat are chips, sent where they are", function()

@@ -356,6 +356,13 @@ stub.open = function(id: string?)
 	end
 	local function arrive()
 		local whole = TRANSCRIPTS[id] or {}
+		local switches: { any } = {}
+		for _, m in whole do
+			if m.role == "switch" then
+				table.insert(switches, m)
+			end
+		end
+		ui.shared("chat.switches", {} :: { any }):set(switches)
 		local tail = TAIL_FIRST:peek()
 		if tail > 0 and #whole > tail then
 			pending_history = whole
@@ -960,6 +967,61 @@ ui.command {
 }
 
 ui.command {
+	id = "ask_scoped",
+	title = "The agent asks, with a scope to allow always",
+	run = function()
+		if opened then
+			publish(opened, { ask = { request = "r1", kind = "approval", approval = { title = "Run this command?", command = "bun add zod", scope = "bun add" } } })
+		end
+	end,
+}
+ui.command {
+	id = "ask_long_change",
+	title = "The agent asks to make a long change",
+	run = function()
+		local lines = {}
+		for i = 1, 60 do
+			table.insert(lines, { kind = "+", new = i, text = `line {i}` })
+		end
+		store.messages:push {
+			id = "long1",
+			role = "assistant",
+			text = "",
+			streaming = true,
+			blocks = { { id = "lg", kind = "tools", live = true, tools = { { id = "le", kind = "edit", verb = "Edited", target = "long.ts", diff = { kind = "diff", path = "long.ts", added = 60, removed = 0, lines = lines } } } } },
+		}
+		if opened then
+			publish(opened, { running = true, ask = { request = "r1", kind = "approval", tool = "le", approval = { title = "Make this change?", detail = "Claude wants to modify long.ts. Allow it?" } } })
+		end
+	end,
+}
+ui.command {
+	id = "ask_long_plan",
+	title = "The agent proposes a plan longer than is kept",
+	run = function()
+		if opened then
+			publish(opened, { ask = { request = "r1", kind = "approval", approval = { title = "Allow this?", detail = "Claude wants to start.", plan = string.rep("word ", 3277) .. "…" } } })
+		end
+	end,
+}
+ui.command {
+	id = "escape_anywhere",
+	title = "Esc nothing else took, as the window hears it",
+	run = function()
+		store.escape()
+	end,
+}
+ui.command {
+	id = "on_known_host",
+	title = "The chat runs on a device that answers for its worktrees",
+	run = function()
+		if opened then
+			publish(opened, { device = "here" })
+		end
+	end,
+}
+
+ui.command {
 	id = "reply_without_time",
 	title = "A reply with no time",
 	run = function()
@@ -1526,6 +1588,7 @@ do
 			text = "First I'll look around the tests.\n\n" .. fix,
 			model = "Opus",
 			at = "Sep 8, 1:41 PM",
+			worked = 12,
 			copy = "First I'll look around the tests.\n\n" .. fix,
 			blocks = {
 				{ id = "p1", kind = "text", text = "First I'll look around the tests." },
@@ -1559,6 +1622,39 @@ do
 		{ id = "switch:9", role = "switch", text = "", from = "Devin", to = "Factory Droid", from_mark = "devin", to_mark = "acp.factory-droid" },
 		line("g2", "user", 2, "hello"),
 	}
+	TRANSCRIPTS.s10 = {
+		{ id = "du0", role = "user", text = "Limit the uploads", at = "Sep 8, 1:40 PM", copy = "Limit the uploads" },
+		{
+			id = "da0",
+			role = "assistant",
+			text = "Uploads are limited now.",
+			model = "Opus",
+			at = "Sep 8, 1:41 PM",
+			copy = "Uploads are limited now.",
+			worked = 72,
+			changed = { files = 2, added = 42, removed = 3 },
+			blocks = {
+				{ id = "g:r1", kind = "tools", tools = {
+					{ id = "r1", kind = "read", verb = "Read", target = "upload.ts", call = "src/routes/upload.ts" },
+					{ id = "r2", kind = "read", verb = "Read", target = "package.json", call = "package.json" },
+					{ id = "x1", kind = "exec", verb = "Ran", target = "rm -rf build", call = "rm -rf build", asked = "denied" },
+					{ id = "e1", kind = "edit", verb = "Edited", target = "upload.ts", added = 12, removed = 3, stats = { { path = "src/routes/upload.ts", added = 12, removed = 3 } } },
+					{ id = "e2", kind = "edit", verb = "Edited", target = "limit.ts", added = 30, removed = 0, stats = { { path = "src/limit.ts", added = 30, removed = 0 } } },
+				} },
+				{ id = "p", kind = "text", text = "Uploads are limited now." },
+			},
+		},
+		{ id = "du1", role = "user", text = "Now the avatars", at = "Sep 8, 1:42 PM", copy = "Now the avatars" },
+		{
+			id = "da1",
+			role = "assistant",
+			text = "",
+			model = "Opus",
+			at = "Sep 8, 1:43 PM",
+			blocks = { { id = "bad", kind = "error", text = "Claude usage limit reached, resets at 5:00 PM." } },
+		},
+	}
+	META.s10 = { title = "Limit the uploads", project = "atlas", model = "opus", effort = "high", access = "full", plan = false }
 	META.s9 = { title = "Moved to Factory Droid", project = "atlas", model = "droid", effort = "high", access = "full", plan = false, agent = "acp.factory-droid" }
 	seed()
 end
@@ -2094,7 +2190,7 @@ ui.command {
 		require("@app/screens/chat/shared").mention_chat("s1")
 	end,
 }
-for _, id in { "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9" } do
+for _, id in { "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10" } do
 	ui.command {
 		id = `go_{id}`,
 		title = `Open {id}`,

@@ -6,6 +6,7 @@ local Mark = require("@self/mark")
 local AgentMark = require("@self/agent_mark")
 local Avatar = require("@self/avatar")
 local Badge = require("@self/badge").Badge
+local StatusGlyph = require("@self/status_glyph")
 local Tooltip = require("@self/tooltip")
 local Menu = require("@self/menu")
 local Switch = require("@self/switch")
@@ -77,55 +78,37 @@ local function level(fraction: number): string
 	return if fraction >= 0.95 then "danger" elseif fraction >= 0.8 then "warning" else "accent"
 end
 
-local METER = { label = 52, bar = 88, percent = 34 }
-
+-- A window's use, as a short bar; its name, percent and reset are the
+-- tooltip's (and the bar's own label's).
 local function meter(label: string, fraction: () -> number): Node
-	local function tone(): string
-		return level(fraction())
-	end
-	return ui.row {
-		gap = "$space.2",
-		items = "center",
+	return ui.div {
+		w = 36,
 		shrink = 0,
-		ui.text { locale.t(label), w = METER.label, shrink = 0, text_size = "$font.size.xs", line_height = "$font.line.xs", color = "$text.tertiary" },
-		ui.div {
-			w = METER.bar,
-			shrink = 0,
-			progress.ProgressBar {
-				value = fraction,
-				tone = tone :: any,
-				size = "thin",
-				w_full = true,
-				label = locale.s("ds.provider_card.usage", { label = locale.s(label) }),
-			},
-		},
-		ui.text {
-			function()
-				return `{math.floor(fraction() * 100 + 0.5)}%`
-			end,
-			w = METER.percent,
-			shrink = 0,
-			align = "right",
-			tabular = true,
-			text_size = "$font.size.xs",
-			line_height = "$font.line.xs",
-			color = function()
-				local t = tone()
-				return if t == "accent" then "$text.tertiary" else `$zeron.tone.{t}.ink`
-			end,
+		progress.ProgressBar {
+			value = fraction,
+			tone = (function(): string
+				return level(fraction())
+			end) :: any,
+			size = "thin",
+			w_full = true,
+			label = locale.s("ds.provider_card.usage", { label = locale.s(label) }),
 		},
 	}
 end
 
+local function percent(fraction: number): string
+	return `{math.floor(fraction * 100 + 0.5)}%`
+end
+
+-- What leads a row, in the one box they line up by.
+local LEAD = 20
 function M.disc(inside: Node, tone: string?): Node
 	return ui.row {
-		w = 32,
-		h = 32,
+		w = LEAD,
+		h = LEAD,
 		shrink = 0,
 		items = "center",
 		justify = "center",
-		rounded = "$radius.full",
-		bg = if tone then `$zeron.tone.{tone}.wash` else "$zeron.secondary.bg",
 		color = if tone then `$zeron.tone.{tone}.ink` else "$text.secondary",
 		inside,
 	}
@@ -219,7 +202,7 @@ local Actions = ui.component(function(p: { card: CardProps, account: State<Accou
 		icon = "more-horizontal",
 		label = locale.t("ds.provider_card.account_actions"),
 		tooltip = locale.s("ds.provider_card.account_actions"),
-		size = "md",
+		size = "sm",
 		tone = "quiet",
 		on_click = function()
 			open:set(not open:peek())
@@ -231,7 +214,7 @@ local Actions = ui.component(function(p: { card: CardProps, account: State<Accou
 			open = open,
 			anchor = trigger,
 			placement = { side = "bottom", align = "end", offset = 4 },
-			w = 232,
+			w = "$zeron.menu.width",
 			ui.column {
 				w_full = true,
 				p = "$space.1",
@@ -331,17 +314,16 @@ local function account(c: CardProps, row: State<Account>, group: { read_only: bo
 		local a = row:get()
 		return a.key ~= true and a.error == nil
 	end
-	-- Both windows' resets, over the meters (the shipping app's tooltip).
-	local function resets(): string?
+	-- Both windows, over the meters: how much is used and when it resets.
+	local function windows(): string
 		local a = row:get()
 		local parts: { string } = {}
-		for _, w in { { "ds.provider_card.session", a.session_resets }, { "ds.provider_card.week", a.week_resets } } do
-			local words = M.reset_words(w[2] :: number?)
-			if words then
-				table.insert(parts, locale.s("ds.provider_card.window_resets", { window = locale.s(w[1] :: string), words = words }))
-			end
+		for _, w in { { "ds.provider_card.session", a.session, a.session_resets }, { "ds.provider_card.week", a.week, a.week_resets } } do
+			local said = `{locale.s(w[1] :: string)} {percent(w[2] :: number)}`
+			local words = M.reset_words(w[3] :: number?)
+			table.insert(parts, if words then `{said}, {words}` else said)
 		end
-		return if #parts > 0 then table.concat(parts, " · ") else nil
+		return table.concat(parts, " · ")
 	end
 	local function email(): string
 		return row:get().email
@@ -349,7 +331,7 @@ local function account(c: CardProps, row: State<Account>, group: { read_only: bo
 	return Settings.Row {
 		label = email,
 		private_label = row:peek().key ~= true,
-		description = detail,
+		byline = detail,
 		lead = if row:peek().key == true
 			then M.disc(
 				if KEY_PROVIDERS[row:peek().provider or ""]
@@ -357,7 +339,7 @@ local function account(c: CardProps, row: State<Account>, group: { read_only: bo
 					else Icon { name = "keyboard", size = 16 }
 			)
 			else ui.presence(email, function(e: string): Node
-				return Avatar { seed = e, size = 32, label = locale.t("ds.provider_card.account") }
+				return Avatar { seed = e, size = LEAD, label = locale.t("ds.provider_card.account") }
 			end),
 		badge = ui.show(function()
 			if group then
@@ -369,19 +351,17 @@ local function account(c: CardProps, row: State<Account>, group: { read_only: bo
 			gap = "$space.3",
 			items = "center",
 			-- (An API key has no plan, so no windows: no meters for it.)
-			ui.show(metered, ui.column {
-				gap = "$zeron.space.hair",
-				tooltip = Tooltip {
-					function(): string
-						return resets() or locale.s("ds.provider_card.windows")
-					end,
-				},
+			ui.show(metered, ui.row {
+				gap = "$space.2",
+				h = "$zeron.size.row",
+				items = "center",
+				tooltip = Tooltip { windows },
 				meter("ds.provider_card.session", session),
 				meter("ds.provider_card.week", week),
 			}),
 			ui.show(function(): boolean
 				return row:get().credit_meter == true
-			end, meter("ds.provider_card.credit", session)),
+			end, ui.row { h = "$zeron.size.row", items = "center", tooltip = Tooltip { function(): string return `{locale.s("ds.provider_card.credit")} {percent(session())}` end }, meter("ds.provider_card.credit", session) }),
 			if group and group.read_only
 				then ui.div { w = ui.raw(24, "the actions button's width"), shrink = 0, aria_hidden = true }
 				else Actions { card = c, account = row, rename = if group then group.rename else nil },
@@ -487,9 +467,8 @@ local function banked(c: CardProps, row: State<Account>): Node
 	}
 end
 
-local function rule(): Node
-	return ui.div { h = 1, w_full = true, shrink = 0, bg = "$zeron.settings.rule", aria_hidden = true }
-end
+-- Rows one under the other in a card.
+local GAP = "$space.1"
 
 local function key_row(provider: Provider, method: LoginMethod, c: CardProps): Node
 	return ui.component(function(): Node
@@ -601,13 +580,11 @@ local function method_rows(provider: Provider, c: CardProps, first: Node): Node
 		for _, m in list do
 			if m.kind == "env_var" then
 				if m.var then
-					table.insert(rows, rule())
 					table.insert(rows, key_row(provider, m, c))
 				end
 			elseif not first_used then
 				first_used = true
 			else
-				table.insert(rows, rule())
 				table.insert(rows, Settings.Row {
 					label = m.name,
 					description = m.description,
@@ -620,7 +597,7 @@ local function method_rows(provider: Provider, c: CardProps, first: Node): Node
 				})
 			end
 		end
-		return ui.column { w_full = true, table.unpack(rows) }
+		return ui.column { w_full = true, gap = GAP, table.unpack(rows) }
 	end)
 end
 
@@ -693,7 +670,8 @@ local function waiting(provider: Provider, settle: (next: string) -> (), note: (
 	end
 	return Settings.Row {
 		label = locale.t("ds.provider_card.signing_in_to", { name = provider.name }),
-		description = if note
+		tone = "accent",
+		byline = if note
 			then function(): string
 				if code() then
 					return locale.s("ds.provider_card.code_check")
@@ -701,7 +679,7 @@ local function waiting(provider: Provider, settle: (next: string) -> (), note: (
 				return note() or locale.s("ds.provider_card.signing_in_hint")
 			end
 			else locale.t("ds.provider_card.signing_in_hint"),
-		lead = M.disc(progress.ProgressRing { size = 16, tone = "neutral", label = locale.s("ds.provider_card.signing_in") }),
+		lead = M.disc(StatusGlyph { kind = "working", label = locale.s("ds.provider_card.signing_in") }),
 		control = ui.row {
 			gap = "$space.2",
 			items = "center",
@@ -811,13 +789,13 @@ local function failed(provider: Provider, settle: (next: string) -> (), note: ((
 	end
 	return Settings.Row {
 		label = locale.t("ds.provider_card.failed", { name = provider.name }),
-		description = if note
+		detail = if note
 			then function(): string
 				return note() or locale.s("ds.provider_card.failed_hint")
 			end
 			else locale.t("ds.provider_card.failed_hint"),
-		danger = true,
-		lead = M.disc(Icon { name = "danger-triangle", size = 16 }, "danger"),
+		tone = "danger",
+		lead = M.disc(StatusGlyph { kind = "failed" }),
 		control = ui.row {
 			gap = "$space.2",
 			items = "center",
@@ -864,7 +842,6 @@ local function login_row(c: CardProps, group: State<AccountGroup>, kind: () -> s
 	return ui.column {
 		w_full = true,
 		id = `account-add-{c.provider.id}-{id}`,
-		rule(),
 		ui.presence(mine, function(k: string): Node
 			if k == "waiting" then
 				return waiting(named, c.settle, c.login_note, c)
@@ -1151,7 +1128,6 @@ local function key_row_foot(c: CardProps, keyed: () -> { AccountGroup }, open_ke
 	end, ui.column {
 		w_full = true,
 		id = `account-add-key-{c.provider.id}`,
-		rule(),
 		Settings.Row {
 			label = locale.t("ds.provider_card.add_api_key"),
 			lead = M.disc(Icon { name = "plus", size = 16 }),
@@ -1244,17 +1220,17 @@ local function grouped(c: CardProps, kind: () -> string): Node
 		end
 		return ui.column {
 			w_full = true,
+			gap = GAP,
 			ui.each(placed, function(a: Account, _i: number, row: State<Account>): Node
 				return ui.column {
 					w_full = true,
 					id = `account-row-{a.id or key(a)}`,
-					rule(),
 					account(c, row, { read_only = (a :: any).read_only == true, rename = if c.on_rename then rename else nil }),
 				}
-			end, { key = key }),
+			end, { key = key, w_full = true, gap = GAP }),
 			ui.each(logins, function(_g: AccountGroup, _i: number, row: State<AccountGroup>): Node
 				return login_row(c, row, kind)
-			end, { key = by_id }),
+			end, { key = by_id, w_full = true, gap = GAP }),
 			key_row_foot(c, keyed, open_keys),
 			key_dialog(c, keys_open, key_choice, keyed),
 			rename_dialog(c, renaming, renamed),
@@ -1276,14 +1252,14 @@ function M.Card(c: CardProps): Node
 	end
 	local head = Settings.Row {
 		label = provider.name,
-		description = function()
+		byline = function()
 			local v, l = version(), latest()
 			if not v then
 				return ""
 			end
 			return if l then locale.s("ds.provider_card.version_available", { v = v, latest = l }) else `v{v}`
 		end,
-		lead = AgentMark { label = provider.name, seed = provider.id, mark = provider.mark, icon = provider.icon, size = 32 },
+		lead = AgentMark { label = provider.name, seed = provider.id, mark = provider.mark, icon = provider.icon, size = LEAD },
 		control = ui.row {
 			gap = "$space.3",
 			items = "center",
@@ -1303,7 +1279,7 @@ function M.Card(c: CardProps): Node
 					icon = "settings-minimalistic",
 					label = locale.t("ds.provider_card.settings", { name = provider.name }),
 					tooltip = locale.s("ds.provider_card.settings", { name = provider.name }),
-					size = "md",
+					size = "sm",
 					tone = "quiet",
 					on_click = c.on_settings,
 				}
@@ -1314,14 +1290,14 @@ function M.Card(c: CardProps): Node
 	local list = ui.each(ui.computed(accounts), function(_a: Account, _i: number, row: State<Account>): Node
 		return ui.column {
 			w_full = true,
-			rule(),
+			gap = GAP,
 			account(c, row),
 			ui.show(function()
 				local a = row:get()
 				return banks(c, a) and (count(a) > 0 or word(a) ~= nil)
-			end, ui.column { w_full = true, rule(), banked(c, row) }),
+			end, banked(c, row)),
 		}
-	end, { key = key })
+	end, { key = key, w_full = true, gap = GAP })
 	local function foot(kind: string?): Node
 		if kind == "waiting" then
 			return waiting(provider, c.settle, c.login_note, c)
@@ -1345,7 +1321,6 @@ function M.Card(c: CardProps): Node
 			return (c.note :: any)() ~= nil
 		end, ui.column {
 			w_full = true,
-			rule(),
 			Settings.Row {
 				label = locale.t("ds.provider_card.how_it_signs_in"),
 				description = function(): string
@@ -1357,14 +1332,14 @@ function M.Card(c: CardProps): Node
 		else nil
 	if c.groups then
 		return Settings.Group {
-			ui.column { w_full = true, head, note, grouped(c, kind) },
+			ui.column { w_full = true, gap = GAP, head, note, grouped(c, kind) },
 		}
 	end
 	local function adds(): boolean
 		return c.can_add == nil or c.can_add()
 	end
 	return Settings.Group {
-		ui.column { w_full = true, head, note, list },
+		ui.column { w_full = true, gap = GAP, head, note, list },
 		ui.show(adds, ui.presence(kind, foot, { w_full = true })),
 	}
 end
@@ -1392,7 +1367,7 @@ function M.InstallRow(p: { id: string?, name: string, mark: string?, icon: strin
 	return Settings.Row {
 		label = p.name,
 		description = if p.manual then locale.t("ds.provider_card.manual", { name = p.name }) else nil,
-		lead = AgentMark { label = p.name, seed = p.id, mark = p.mark, icon = p.icon, size = 32 },
+		lead = AgentMark { label = p.name, seed = p.id, mark = p.mark, icon = p.icon, size = LEAD },
 		control = control,
 	}
 end

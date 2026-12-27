@@ -10,8 +10,7 @@ local Prefs=require("./prefs")
 -- (`island`) its rail. The two share their view options, their places and
 -- the session chosen, which is the route's (screens/shell/route).
 
-local ds = table.clone(require("@ds"))
-ds.Sidebar = require("../ui/sidebar")
+local ds = require("@ds")
 local sessions = require("@account/sessions")
 local project_calls = require("@account/projects")
 local project_editor_used = ui.state("shell_project_editor_used", false)
@@ -30,6 +29,8 @@ local control = require("@ds/control")
 local locale = require("@ds/locale")
 local ds_session_row = require("@ds/session_row")
 local activity = require("@app/screens/shell/activity")
+local worktrees = require("@app/screens/worktrees/actions")
+local worktree_data = require("@app/screens/worktrees/data")
 
 export type Props = {
 	collapsed: State<boolean>,
@@ -382,6 +383,7 @@ type Groups = { list: { ds.SidebarProject }, of: { [string]: string } }
 local groups = ui.computed(function(): Groups
 	local all = sessions.now:get().projects
 	local out: Groups = { list = {}, of = {} }
+	local here, names = sessions.here:get(), devices()
 	local seen: { [string]: boolean } = {}
 	for _, p in all do
 		local first = oldest_checkout(p, all)
@@ -389,7 +391,12 @@ local groups = ui.computed(function(): Groups
 		if not seen[first.id] then
 			seen[first.id] = true
 			local l = route.look(first.id) or { hue = route.hue(first.id) }
-			table.insert(out.list, { id = first.id, name = first.name, hue = l.hue, src = l.src, emoji = l.emoji, sessions = {} })
+			-- (On another device, and not on this one: which.)
+			local away: string? = nil
+			if first.device ~= here and checkout_here(first.id) == first.id then
+				away = names[first.device]
+			end
+			table.insert(out.list, { id = first.id, name = first.name, away = away, hue = l.hue, src = l.src, emoji = l.emoji, sessions = {} })
 		end
 	end
 	table.insert(out.list, { id = NO_PROJECT, name = locale.s("shell.sidebar.chats"), icon = "side-chat", sessions = {} })
@@ -410,7 +417,7 @@ local shelf = ui.computed(function(): { any }
 			harness = c.harness,
 			agent_icon = c.agent_icon,
 			device = names[c.device] or locale.s("shell.sidebar.unknown_device"),
-			branch = c.branch,
+			branch = worktree_data.where_line(c),
 			project = (c.project and of[c.project]) or NO_PROJECT,
 		})
 	end
@@ -487,7 +494,7 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			created = c.created,
 			agent = c.agent :: any,
 			device = names[c.device] or locale.s("shell.sidebar.unknown_device"),
-			branch = c.branch,
+			branch = worktree_data.where_line(c),
 			subagents = (c.running_subagents or 0) + (c.working_side_chats or 0),
 		}) :: any)
 	end
@@ -553,6 +560,7 @@ local function project_filter(): Node
 		end,
 		ui.div {
 			id = "sidebar-project-filter",
+			pb = "$space.2",
 			w_full = true,
 			shrink = 0,
 			ds.Dropdown {
@@ -583,21 +591,22 @@ local function project_filter(): Node
 							return said()
 						end,
 						w_full = true,
-						h = 32,
+						h = "$zeron.size.row",
+						border = 1,
+						border_color = "$border",
 						px = "$space.2",
 						gap = "$space.2",
 						items = "center",
 						rounded = "$radius.md",
-						text_size = "$font.size.sm",
-						weight = "$font.weight.medium",
+						text_size = "$font.size.md",
 						bg = function(): string
-							return if menu.open:get() then "$zeron.secondary.hover" else "$zeron.secondary.bg"
+							return if menu.open:get() then "$pressed" else "#00000000"
 						end,
 						color = "$text.secondary",
-						hover = { bg = "$zeron.secondary.hover", color = "$text.primary" },
-						active = { bg = "$zeron.secondary.active", color = "$text.primary" },
+						hover = { bg = "$hover", color = "$text.primary" },
+						active = { bg = "$pressed", color = "$text.primary" },
 						on_click = menu.toggle,
-						ds.Icon { name = "folder", size = 14 },
+						ds.Icon { name = "folder", size = 16 },
 						ui.text { said, grow = 1, min_w = 0, truncate = true, color = "$text.primary" },
 						ds.Icon { name = "alt-arrow-down", size = 12 },
 					}
@@ -633,7 +642,10 @@ local function filter_notice(): Node
 			id = "sidebar-filter",
 			w_full = true,
 			shrink = 0,
-			px = "$space.2",
+			mb = "$space.2",
+			p = "$space.2",
+			rounded = "$radius.md",
+			bg = "$zeron.tone.accent.wash",
 			gap = "$space.2",
 			items = "start",
 			ui.text { says, grow = 1, min_w = 0, wrap = true, text_size = "$font.size.xs", color = "$text.tertiary" },
@@ -684,10 +696,15 @@ local function connection_line(): Node
 			id = "connection-line",
 			w_full = true,
 			shrink = 0,
+			h = "$zeron.size.row",
 			px = "$space.2",
-			pb = "$space.2",
+			mb = "$space.1",
 			gap = "$zeron.space.tight",
 			items = "center",
+			rounded = "$radius.md",
+			bg = function(): string
+				return if connection() == "unsaved" then "$zeron.tone.danger.wash" else "$zeron.ask.wash"
+			end,
 			ui.row {
 				shrink = 0,
 				w = 12,
@@ -698,7 +715,9 @@ local function connection_line(): Node
 					if glyph == "ring" then
 						return ui.div { shrink = 0, status.StatusIcon { kind = "connecting", size = 10 } }
 					end
-					return ui.div { shrink = 0, w = 5, h = 5, rounded = "$radius.full", bg = "$warning" }
+					return ui.div { shrink = 0, w = "$zeron.size.dot", h = "$zeron.size.dot", rounded = "$radius.full", bg = function(): string
+						return if connection() == "unsaved" then "$zeron.status.failed" else "$zeron.status.approval"
+					end }
 				end),
 			},
 			ds.FadeText {
@@ -708,7 +727,9 @@ local function connection_line(): Node
 				end,
 				grow = 1,
 				text_size = "$font.size.xs",
-				color = "$text.tertiary",
+				color = function(): string
+					return if connection() == "unsaved" then "$zeron.status.failed" else "$zeron.status.approval"
+				end,
 			},
 		}
 	)
@@ -756,7 +777,7 @@ function star(): Node
 			role = "link",
 			label = ui.t("shell.sidebar.star"),
 			w_full = true,
-			h = ui.raw(30, "a sidebar row's height (ds/sidebar's SLOT)"),
+			h = "$zeron.size.row",
 			shrink = 0,
 			pl = "$space.2",
 			pr = "$space.1",
@@ -946,11 +967,27 @@ fit.sidebar_width(function(): number
 	return shared.width:get()
 end)
 
-function M.archive(id: string)
-	if route.current:peek().session == id then
+worktrees.commands()
+local function archive_all(ids: { string })
+	local open = route.current:peek().session
+	local opened = if open and table.find(ids, open) then open else nil
+	if opened then
 		route.new_chat()
 	end
-	sessions.archive(id)
+	worktrees.archived_toast(ids, opened)
+	for _, id in ids do
+		sessions.archive(id)
+	end
+end
+local function archive_now(id: string)
+	archive_all({ id })
+end
+worktrees.archives_with(archive_now)
+-- (The last chat of a worktree: what becomes of that is asked first.)
+function M.archive(id: string)
+	worktrees.archive(id, function()
+		archive_now(id)
+	end)
 end
 
 local function same_checkout(c: any)
@@ -1166,6 +1203,7 @@ local function ask_delete(ids: { string })
 			delete_sides:set(sides)
 			deleting:set(ids)
 			delete_of:set(#ids)
+			worktrees.deleting(ids)
 			delete_open:set(true)
 		end
 	end
@@ -1176,7 +1214,8 @@ local function ask_delete(ids: { string })
 	end
 end
 
-local function menu_of(wanted: { string }): { any }?
+-- (`page`: what the page's own menu adds, above Archive.)
+local function menu_of(wanted: { string }, page: { any }?): { any }?
 	local ids: { string } = {}
 	local chats: { sessions.Chat } = {}
 	local busy = 0
@@ -1205,7 +1244,7 @@ local function menu_of(wanted: { string }): { any }?
 			end,
 		},
 		one ~= nil and {
-			label = locale.s("common.rename"),
+			label = locale.s("shell.sidebar.menu.rename"),
 			icon = "pen",
 			on_select = function()
 				M.rename(ids[1])
@@ -1232,17 +1271,22 @@ local function menu_of(wanted: { string }): { any }?
 		not side and activity.on:peek() and sleep_entry(chats),
 		stop_waiting_entry(chats),
 		stop_delegated_entry(chats),
+		page ~= nil and { separator = true },
+		{ page = true },
 		{ separator = true },
 		{
 			label = locale.s("common.archive"),
 			icon = "archive-minimalistic",
+			shortcut = if one then "cmd+shift+a" else nil,
 			disabled = if busy == 0
 				then nil
 				elseif one then locale.s("shell.sidebar.menu.archive_working")
 				else locale.s("shell.sidebar.menu.archive_working_some", { n = busy }),
 			on_select = function()
-				for _, id in ids do
-					M.archive(id)
+				if one then
+					M.archive(ids[1])
+				else
+					archive_all(table.clone(ids))
 				end
 			end,
 		},
@@ -1257,7 +1301,11 @@ local function menu_of(wanted: { string }): { any }?
 	}
 	local entries: { any } = {}
 	for _, e in all do
-		if e then
+		if e and e.page then
+			for _, own in page or {} do
+				table.insert(entries, own)
+			end
+		elseif e then
 			table.insert(entries, e)
 		end
 	end
@@ -1269,8 +1317,8 @@ local function menu_of(wanted: { string }): { any }?
 	end
 	return entries
 end
-local function menu(id: string): { any }?
-	return menu_of({ id })
+local function menu(id: string, page: { any }?): { any }?
+	return menu_of({ id }, page)
 end
 
 M.session_menu = menu
@@ -1292,8 +1340,16 @@ local function project_menu(id: string): { any }?
 		return nil
 	end
 	return {
+		{
+			label = locale.s("ds.sidebar.new_chat_in", { name = p.name }),
+			icon = "plus",
+			on_select = function()
+				route.new_chat(checkout_here(id))
+			end,
+		},
 		{label="Choose image…",icon="gallery",on_select=function() require("./project_icons").choose(p) end},
 		{label="Reset icon",icon="refresh",disabled=require("./project_icons").of(p)==nil,on_select=function() require("./project_icons").reset(p) end},
+		{label=locale.s("worktrees.tab"),icon="worktree",disabled=not p.git or route.session:peek()==nil,on_select=function() worktrees.show(route.session:peek(),id) end},
 		{label="Project settings…",icon="settings",on_select=function() require("@app/screens/settings/projects").open(id) end},
 		{
 			label = locale.s("shell.sidebar.menu.edit_project"),
@@ -1321,6 +1377,7 @@ local function project_menu(id: string): { any }?
 		},
 	}
 end
+M.project_menu = project_menu
 local function project_dialogs(): Node
 	local function acting_checkouts(): { any }
 		local p = project_of(project_acting:get())
@@ -1479,11 +1536,11 @@ local function delete_dialog(): Node
 				local ids = deleting:peek()
 				deleting:set({})
 				for _, id in ids do
-					local title = title_of(chat(id))
+					local title, choice = title_of(chat(id)), worktrees.delete_choice(id)
 					if route.current:peek().session == id then
 						route.new_chat()
 					end
-					sessions.delete(id):after(function() end, function(err: any)
+					sessions.delete(id, choice):after(function() end, function(err: any)
 						ds.toast.show {
 							title = locale.s("shell.sidebar.session.couldnt_delete", { title = title }),
 							body = if type(err) == "string" and err ~= "" then err else nil,
@@ -1494,6 +1551,7 @@ local function delete_dialog(): Node
 			end,
 		},
 		ui.text { says, w_full = true, wrap = true, text_size = "$font.size.md", line_height = 20, color = "$text.secondary" },
+		worktrees.delete_notes(),
 	}
 end
 
@@ -1575,7 +1633,6 @@ M.Sidebar = ui.component(function(props: Props): Node
 		width = shared.width,
 		default_width = fit.SIDEBAR_DEFAULT,
 		shown = if card then view.sidebar_shown else nil,
-		before = if card then 5 else nil,
 		on_reset = function()
 			view.seam_reset:set(view.seam_reset:peek() + 1)
 		end,
@@ -1594,7 +1651,7 @@ M.Sidebar = ui.component(function(props: Props): Node
 		end :: any,
 		user = user,
 		top = props.top,
-		card = card,
+		side = "right",
 		on_new = function(project: string?, device: string?)
 			route.new_chat(if device then project else checkout_here(project), if device then device_named(device, project) else nil)
 		end,
@@ -1614,14 +1671,11 @@ M.Sidebar = ui.component(function(props: Props): Node
 		on_page = function(page: any)
 			route.plugin_page(page.plugin, page.id)
 		end,
-		on_search = function()
-			view.palette:set(true)
-		end,
 		on_user = M.account.on_user,
         user_menu=function() return {
-            {label="Profile",icon="user",on_select=M.account.on_user},
-            {label="What's new",icon="document-text",on_select=function() require("./release_notes").show() end},
-            {label="Settings",icon="settings",on_select=M.account.on_settings},
+            {label="Profile",icon="user-rounded",on_select=M.account.on_user},
+            {label="What's new",icon="info-circle",on_select=function() require("./release_notes").show() end},
+            {label="Settings",icon="settings",shortcut="cmd+,",on_select=M.account.on_settings},
         } end,
 		user_open = M.account.user_open,
 		on_settings = M.account.on_settings,
@@ -1635,7 +1689,7 @@ M.Sidebar = ui.component(function(props: Props): Node
 		end,
 		notice = if props.island
 			then nil
-			else ui.column { w_full = true, gap = "$zeron.list.gap", project_filter(), filter_notice() },
+			else ui.column { w_full = true, project_filter(), filter_notice() },
 		tip = if props.island then nil else foot_notes(),
 		offset = if props.island then nil else shared.offset,
 		folded = if props.island then nil else shared.folded,
@@ -1646,6 +1700,9 @@ M.Sidebar = ui.component(function(props: Props): Node
 			else function(): boolean
 				return M.jump_hints:get()
 			end,
+		jump = function(id: string): number?
+			return require("@app/screens/shell/session_tabs").jump_of(id)
+		end,
 		renaming_session = if props.island then nil else renaming_row,
 		on_card = if props.island
 			then nil
@@ -1665,30 +1722,13 @@ M.Sidebar = ui.component(function(props: Props): Node
 		h_full = true,
 		shrink = 0,
 		relative = true,
-		pl = if card
-			then function(): number
-				local shown = view.sidebar_shown:get()
-				return ui.raw(math.min(5, shown), "the window's gap before its card")
-			end
-			else nil,
 	}
-	if card then
-		table.insert(holder, ui.div {
-			absolute = true,
-			left = 0,
-			top = 0,
-			w = ui.raw(5, "the window's gap"),
-			h = function(): number
-				return ui.raw(ds.TitleBar.bar_height(), "the top bar")
-			end,
-			window_drag = true,
-		})
-	end
 	table.insert(holder, bar)
 	table.insert(holder, rename_dialog())
 	table.insert(holder, delete_dialog())
 	table.insert(holder, sleep_dialog())
 	table.insert(holder, project_dialogs())
+	table.insert(holder, worktrees.Dialogs())
 	return ui.div(holder)
 end)
 

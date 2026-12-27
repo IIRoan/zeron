@@ -8,6 +8,7 @@ local M = {}
 
 function M.EffectSelect(value: State<string>): Node
 	return ds.Select {
+		size = "sm",
 		value = value,
 		name = ui.t("settings.appearance.effect.label"),
 		w = 160,

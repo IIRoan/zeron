@@ -89,20 +89,19 @@ test("a long group shows five, then Show N more and Show less; the session open 
 	expect(shows(app, "Show 3 more")).to_be(true)
 end)
 
-test("⌘1–9 and Ctrl-Tab go by the sessions that show", function()
+test("⌥⌘↑ and ↓ go by the sessions that show", function()
 	local app = open()
 	app:command("crowd_atlas")
 	app:frames(30)
 	expect(order(app)).to_be("a1,a2,a3,x1,x2,b1,b2")
-	app:command("shell.session_6")
-	app:frames(20)
-	expect(app:state("shell_route_path")).to_be("/session/b1")
-	app:command("shell.session_5")
+	for _, id in { "a1", "a2", "a3", "x1", "x2", "b1" } do
+		app:command("shell.next_chat")
+		app:frames(20)
+		expect(app:state("shell_route_path")).to_be(`/session/{id}`)
+	end
+	app:command("shell.previous_chat")
 	app:frames(20)
 	expect(app:state("shell_route_path")).to_be("/session/x2")
-	app:command("shell.next_session")
-	app:frames(20)
-	expect(app:state("shell_route_path")).to_be("/session/b1")
 	app:click(`{SIDE} >> role:button "Show 4 more"`)
 	app:frames(40)
 	expect(order(app)).to_be("a1,a2,a3,x1,x2,x3,x4,x5,x6,b1,b2")
@@ -143,6 +142,9 @@ test("a collapsed group still lists its sessions in a state, each leaving as it 
 	expect(order(app)).to_be("b1,b2")
 end)
 
+-- The room over each group's head (ds/sidebar SPACE).
+local SPACE = 8
+
 test("a group taller than the list folds and opens around a session in a state far down it", function()
 	local app = open()
 	app:command("tall_atlas")
@@ -158,7 +160,7 @@ test("a group taller than the list folds and opens around a session in a state f
 		app:frames(1)
 		if shows(app, "Atlas 45") and shows(app, "Borealis") then
 			local over = top(app, "Atlas 45") - top(app, "Fix the build") - pitch
-			local under = top(app, "Borealis") - top(app, "Atlas 45") - pitch
+			local under = top(app, "Borealis") - top(app, "Atlas 45") - pitch - SPACE
 			if under >= pitch / 2 then
 				measured += 1
 				expect(`over {over}, under {under}: 46 to 6 {math.abs(over / under - 46 / 6) < 1}`).to_be(`over {over}, under {under}: 46 to 6 true`)
@@ -171,7 +173,7 @@ test("a group taller than the list folds and opens around a session in a state f
 	expect(shows(app, "Write the docs")).to_be(false)
 	expect(shows(app, "Show less")).to_be(false)
 	expect(order(app)).to_be("a1,y45,b1,b2")
-	expect(top(app, "Atlas 45") - top(app, "Fix the build")).to_be(top(app, "Borealis") - top(app, "Atlas 45"))
+	expect(top(app, "Atlas 45") - top(app, "Fix the build")).to_be(top(app, "Borealis") - top(app, "Atlas 45") - SPACE)
 
 	app:click(`{SIDE} >> role:button "Atlas"`)
 	for _ = 1, 60 do

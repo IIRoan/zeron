@@ -3,7 +3,7 @@ local keys = require("../screens/shell/keys")
 test("each shortcut is one command's, on one key, in a known group", function()
 	local ids: { [string]: boolean } = {}
 	local taken: { [string]: string } = {}
-	local GROUPS = { Sessions = true, Panels = true, Go = true, App = true }
+	local GROUPS = { Sessions = true, Panels = true, Tabs = true, Go = true, App = true }
 	for _, k in keys.LIST do
 		expect(ids[k.id]).to_be(nil)
 		ids[k.id] = true
@@ -26,6 +26,13 @@ test("Zeron's defaults", function()
 		["shell.archive"] = "cmd+shift+a",
 		["shell.next_session"] = "ctrl+tab",
 		["shell.previous_session"] = "ctrl+shift+tab",
+		["shell.new_tab"] = "cmd+t",
+		["shell.close"] = "cmd+w",
+		["shell.reopen_tab"] = "cmd+shift+t",
+		["shell.split_right"] = "cmd+\\",
+		["shell.next_side"] = "cmd+alt+arrowright",
+		["shell.next_chat"] = "cmd+alt+arrowdown",
+		["shell.previous_chat"] = "cmd+alt+arrowup",
 		["shell.new_chat"] = "cmd+n",
 		["shell.palette"] = "cmd+k",
 	}

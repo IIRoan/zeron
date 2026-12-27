@@ -156,12 +156,12 @@ fn composer_inline_chips_backspace_keeps_attachment_and_removing_attachment_dele
             .style
             .as_ref()
             .expect("inline chip should carry transcript-matching chip style");
-        assert_eq!(style.padding, Some([2.0, 7.0, 2.4]), "asymmetric chip padding must match transcript");
-        assert_eq!(style.radius, Some(5.0), "chip corner radius must be 5");
+        assert_eq!(style.padding, Some([2.0, 7.0, 2.46]), "asymmetric chip padding must match transcript");
+        assert_eq!(style.radius, Some(4.0), "chip corner radius must be 4");
         assert!(style.weight.is_none(), "chip label should use regular body weight, not bold");
         let icon = style.icon.as_ref().expect("inline chip should carry icon well");
         assert!(icon.bg.is_some(), "icon well background must be set");
-        assert_eq!(icon.size, 13.0);
+        assert_eq!(icon.size, 12.0);
         assert_eq!(icon.gap, 2.0);
         assert_eq!(icon.pad, 2.0);
         assert_eq!(icon.radius, 3.0);
@@ -353,11 +353,11 @@ fn composer_inline_chip_icon_well_and_drag_preview_position() {
             }
             stack.extend_from_slice(scene.children(id));
         }
-        (chip_rect, well.expect("inline chip must mount a 17x17 icon well"))
+        (chip_rect, well.expect("inline chip must mount a 16x16 icon well"))
     };
     assert!(
-        (well_rect.width - 17.0).abs() <= 0.5 && (well_rect.height - 17.0).abs() <= 0.5,
-        "expected 17x17 icon well, got {:.1}x{:.1}",
+        (well_rect.width - 16.0).abs() <= 0.5 && (well_rect.height - 16.0).abs() <= 0.5,
+        "expected 16x16 icon well, got {:.1}x{:.1}",
         well_rect.width,
         well_rect.height
     );

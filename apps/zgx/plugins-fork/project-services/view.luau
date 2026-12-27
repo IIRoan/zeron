@@ -1,9 +1,9 @@
 --!strict
 local Button = require("@ds/button")
-local Icon = require("@ds/icon")
 local IconButton = require("@ds/icon_button").IconButton
 local FadeText = require("@ds/fade_text")
-local Status = require("@ds/status")
+local StatusGlyph = require("@ds/status_glyph")
+local PaneChrome = require("@ds/pane")
 local EmptyState = require("@ds/empty_state")
 local Project = require("./fork_project")
 local ContextMenu = require("./ui/context_menu")
@@ -11,6 +11,8 @@ local TextField = require("@ds/text_field")
 local fm = require("./fork_motion")
 local Dialog = require("@ds/dialog")
 local Notice = require("./fork_notice")
+local Banner = require("@ds/banner")
+local Icon = require("@ds/icon")
 
 return function(zeron: any, Model: any, Running: any?)
     Running = Running or require("./running")(zeron,Model)
@@ -65,15 +67,16 @@ return function(zeron: any, Model: any, Running: any?)
             local tone=ink(id)
             return if tone=="$danger" then tone else "$text.tertiary"
         end
-        local function dot(id: string): Node
-            return ui.div {w=10,h=10,shrink=0,items="center",justify="center",aria_hidden=true,
-                ui.presence(function()
-                    return if m.service_busy(id) then "busy" else "idle"
-                end,function(kind: string): Node
-                    if kind=="busy" then return Status.Spinner {size=10,ink="$warning"} end
-                    return ui.div {w=7,h=7,rounded="$radius.full",bg=function() return ink(id) end}
-                end,fm.swap()),
-            }
+        local function glyph(id: string): Node
+            return StatusGlyph {kind=function(): any
+                local run=m.run(id)
+                if m.service_busy(id) then return "working" end
+                if run and (run.status=="failed" or run.readiness=="notReady") then return "failed" end
+                return if Model.known_up(run) then "running" else "idle"
+            end}
+        end
+        local function checkout_name(): string
+            return if p.context.scope.cwd==p.context.root then "main checkout" else string.match(p.context.scope.cwd,"([^/]+)/*$") or p.context.scope.cwd
         end
         ui.effect(function()
             local id=m.selected:get()
@@ -105,35 +108,135 @@ return function(zeron: any, Model: any, Running: any?)
             if rows[id] then rows[id]:focus() end
             return true
         end
-        local function service_list(wide: boolean): Node
-            return ui.column {id="services-sidebar",w=if wide then 220 else nil,w_full=not wide,h_full=wide,
-                h=if wide then nil else function() return math.min(250,math.max(96,#visible:get()*46+48)) end,
-                min_h=0,shrink=0,border_sides=if wide then {0,1,0,0} else {0,0,1,0},border_color="$border.subtle",
-                ui.div {w_full=true,p="$space.2",TextField {value=filter,placeholder="Filter services",size="sm",w_full=true}},
-                ui.scroll {id="services-list",w_full=true,grow=1,min_h=0,on_key=step,
-                    ui.column {w_full=true,p="$space.1",gap="$space.1",
-                        -- (Services added, removed or filtered slide into place.)
-                        fm.each(visible,function(service: any): string return service.id end,function(service: any): Node
-                            return ContextMenu {w_full=true,items=function() return service_menu(service) end,
-                                Project.choice(function() return m.selected:get()==service.id end,{label=service.name,min_w=0,h=42,
-                                    px="$space.2",gap="$space.2",
-                                    on_mount=function(el: any) rows[service.id]=el end,
-                                    on_click=function() m.selected:set(service.id) end,
-                                    ui.column {grow=1,min_w=0,gap="$space.1",
-                                        ui.row {w_full=true,items="center",gap="$space.2",
-                                            dot(service.id),FadeText {service.name,literal=true,grow=1,weight="$font.weight.medium",text_size="$font.size.sm"},
-                                            if Model.database(service) then ui.text {"Shared",text_size="$font.size.xs",color="$text.tertiary"} else nil},
-                                        ui.row {w_full=true,items="center",gap="$space.2",pl=ui.raw(18,"align status with the service name"),
-                                            ui.text {function() return m.service_label(service.id) end,color=function() return label_ink(service.id) end,text_size="$font.size.xs"},
-                                            if wide then FadeText {service.command,literal=true,grow=1,font="$font.mono",text_size="$font.size.xs",color="$text.tertiary"} else nil}}})}
-                        end),
-                        fm.show(function() return #visible:get()==0 end,ui.text {"No matching services",px="$space.2",py="$space.3",wrap=true,color="$text.tertiary",text_size="$font.size.sm"})}}}
+        local function reason(service: any): string
+            local run=m.run(service.id)
+            if not run or m.service_busy(service.id) or not (run.status=="failed" or run.readiness=="notReady") then return "" end
+            local code=if run.exitCode~=nil then `exited {run.exitCode}` else ""
+            local why=(string.gsub(run.message or "","%s+"," "))
+            return if code~="" and why~="" then `{code} · {why}` elseif why~="" then why elseif code~="" then code else m.service_label(service.id)
+        end
+        -- A draft in the chat's message box: read, changed and sent by the person.
+        local asking=ui.use_state("")
+        local function ask(service: any)
+            if asking:peek()~="" then return end
+            asking:set(service.id)
+            local said=`The service “{service.name}” failed in {checkout_name()}: {reason(service)}\n\nIt runs \`{service.command}\`. Find out why and fix it.`
+            local function draft(log: string)
+                asking:set("")
+                zeron.compose(if log=="" then said else `{said}\n\nThe end of its output:\n\n\`\`\`\`\n{log}\n\`\`\`\``,{session=p.context.session})
+            end
+            local function without() draft("") end
+            -- Its terminal's bridge prints what the engine kept of it, and
+            -- leaves once its own input ends: a second is time for all of it.
+            m.call("ProjectServiceTerminal",{serviceId=service.id}):after(function(value: any)
+                zeron.run("sh",{"-c",`sleep 1 | {value.command} | tail -n 200`},{timeout=10}):after(function(result: any)
+                    draft(Model.last_lines(result.stdout or "",40))
+                end,without)
+            end,without)
+        end
+        -- App services running in other checkouts: only where each keeps a
+        -- group of its own. Read as this shows and as its own services change.
+        local others=ui.use_state({} :: {any})
+        local others_open=ui.use_state(false)
+        local function read_others()
+            zeron.workbench("ListActiveProjectServices",p.context,{}):after(function(rows: any)
+                local list={}
+                for _,row in rows or {} do
+                    if not row.shared and row.checkoutPath~=p.context.scope.cwd then table.insert(list,row) end
+                end
+                table.sort(list,function(a: any,b: any): boolean
+                    if a.checkoutPath~=b.checkoutPath then return a.checkoutPath<b.checkoutPath end
+                    return a.name<b.name
+                end)
+                others:set(list)
+            end,function() end)
+        end
+        local statuses=ui.computed(function(): string
+            local out={};local snapshot=m.snapshot:get()
+            if snapshot then table.insert(out,tostring(#snapshot.config.services)) end
+            for _,run in (snapshot and snapshot.runs) or {} do table.insert(out,`{run.serviceId}={run.status}`) end
+            return table.concat(out," ")
+        end)
+        ui.effect(function()
+            statuses:get();local snapshot=m.snapshot:peek()
+            if snapshot and #snapshot.config.services>0 then ui.after(0,read_others) end
+        end)
+        local function other_name(path: string): string
+            return if path==p.context.root then "Main checkout" else string.match(path,"([^/]+)/*$") or path
+        end
+        local function other_row(row: any): Node
+            local id=row.run.terminal and row.run.terminal.id
+            return ui.row {class="other-service",w_full=true,h="$zeron.size.row",px="$space.2",gap="$space.2",items="center",
+                StatusGlyph {kind=if Model.known_up(row.run) then "running" else "working"},
+                ui.text {row.name,literal=true,shrink=0,max_w=200,truncate=true,color="$text.primary",text_size="$font.size.md"},
+                FadeText {other_name(row.checkoutPath),literal=true,grow=1,text_size="$font.size.sm",color="$text.tertiary",tooltip=row.checkoutPath},
+                Button {"Stop",label=`Stop {row.name} in {other_name(row.checkoutPath)}`,tone="ghost",size="sm",disabled=id==nil,on_click=function()
+                    zeron.workbench("StopActiveProjectService",p.context,{terminalId=id}):after(read_others,function(e: any)
+                        m.began,m.quiet=os.time(),nil;m.error:set(Model.message(e));read_others()
+                    end)
+                end}}
+        end
+        local function service_row(service: any): Node
+            local id=service.id
+            return ui.column {w_full=true,
+                ContextMenu {w_full=true,items=function() return service_menu(service) end,
+                    Project.choice(function() return m.selected:get()==id end,{label=service.name,min_w=0,h="$zeron.size.row",
+                        px="$space.2",gap="$space.2",
+                        on_mount=function(el: any) rows[id]=el end,
+                        on_click=function() m.selected:set(id) end,
+                        glyph(id),
+                        ui.text {service.name,literal=true,shrink=0,max_w=200,truncate=true,color="$text.primary",text_size="$font.size.md"},
+                        FadeText {service.command,literal=true,grow=1,font="$font.mono",text_size="$font.size.sm",color="$text.tertiary"},
+                        ui.text {function() return m.service_label(id) end,shrink=0,color=function() return label_ink(id) end,text_size="$font.size.sm"}})},
+                -- (Why it failed, always in sight, with what helps.)
+                ui.show(function() return reason(service)~="" end,ui.row {class="service-reason",w_full=true,h="$zeron.size.row",pl=ui.raw(32,"under the service's name"),pr="$space.1",gap="$space.2",items="center",
+                    FadeText {function() return reason(service) end,literal=true,grow=1,font="$font.mono",text_size="$font.size.sm",color="$danger"},
+                    if p.context.session then Button {"Ask the agent",tone="ghost",size="sm",busy=function() return asking:get()==id end,on_click=function() ask(service) end} else nil,
+                    Button {"Restart",label=`Restart {service.name}`,tone="secondary",size="sm",disabled=function() return m.busy(id) end,on_click=function() m.control("restart",id) end}}),
+            }
+        end
+        local function part(shared: boolean): () -> {any}
+            return function()
+                local out={}
+                for _,service in visible:get() do if Model.database(service)==shared then table.insert(out,service) end end
+                return out
+            end
+        end
+        local apps,shared=ui.computed(part(false)),ui.computed(part(true))
+        local function heading(title: () -> string,where: string): Node
+            return ui.row {w_full=true,h="$zeron.size.row",px="$space.2",gap="$space.2",items="center",
+                ui.text {title,literal=true,shrink=0,text_size="$font.size.sm",weight="$font.weight.medium",color="$text.secondary"},
+                FadeText {where,literal=true,grow=1,text_size="$font.size.sm",color="$text.tertiary",tooltip=where}}
+        end
+        local function service_list(): Node
+            local function height(): number
+                local failed=0
+                for _,service in visible:get() do if reason(service)~="" then failed+=1 end end
+                local lines=#visible:get()+failed+(if #apps:get()>0 then 1 else 0)+(if #shared:get()>0 then 1 else 0)
+                    +(if #others:get()>0 then 1+(if others_open:get() then #others:get() else 0) else 0)
+                return math.min(math.max(lines,1)*28+8,math.max(120,(box.height or 600)*0.5))
+            end
+            return ui.scroll {id="services-list",w_full=true,shrink=0,h=height,on_key=step,border_sides={0,0,1,0},border_color="$border",
+                ui.column {w_full=true,p="$space.1",
+                    ui.show(function() return #apps:get()>0 end,heading(function() return `This checkout · {checkout_name()}` end,p.context.scope.cwd)),
+                    -- (Services added, removed or filtered slide into place.)
+                    fm.each(apps,function(service: any): string return service.id end,service_row),
+                    ui.show(function() return #shared:get()>0 end,heading(function() return "Shared by every checkout" end,"runs in the main checkout")),
+                    fm.each(shared,function(service: any): string return service.id end,service_row),
+                    ui.show(function() return #others:get()>0 end,ui.button {id="services-others",w_full=true,h="$zeron.size.row",px="$space.2",gap="$space.2",items="center",justify="start",
+                        rounded="$radius.md",border=0,bg="#00000000",hover={bg="$hover"},label="Other checkouts",expanded=function() return others_open:get() end,
+                        on_click=function() others_open:toggle();if others_open:peek() then read_others() end end,
+                        ui.text {"Other checkouts",shrink=0,text_size="$font.size.sm",weight="$font.weight.medium",color="$text.secondary"},
+                        ui.text {function() return `{#others:get()} running` end,literal=true,grow=1,min_w=0,text_size="$font.size.sm",color="$text.tertiary"},
+                        ui.presence(function() return if others_open:get() then "alt-arrow-up" else "alt-arrow-down" end,function(name: string): Node
+                            return ui.div {color="$text.tertiary",Icon {name=name :: any,size=12}} end)}),
+                    ui.show(function() return others_open:get() end,ui.each(others,other_row,{key=function(row: any): string return `{row.checkoutPath}:{row.run.serviceId}` end})),
+                    fm.show(function() return #visible:get()==0 end,ui.text {"No matching services",px="$space.2",py="$space.1",wrap=true,color="$text.tertiary",text_size="$font.size.md"})}}
         end
         local function output(): Node
             return ui.column {w_full=true,h_full=true,grow=1,min_w=0,min_h=0,
                 fm.show(function() local s=m.snapshot:get();return s~=nil and #s.config.services>0 end,
-                ui.row {id="service-output-toolbar",w_full=true,h=40,shrink=0,px="$space.3",gap="$space.2",items="center",border_sides={0,0,1,0},border_color="$border.subtle",
-                    Icon {name="terminal",size=14,color="$text.tertiary"},
+                ui.row {id="service-output-toolbar",w_full=true,h="$zeron.size.bar",shrink=0,pl="$space.4",pr="$space.2",gap="$space.2",items="center",border_sides={0,0,1,0},border_color="$border",
                     FadeText {function() local s=m.selected_service();return if s then s.name else "Output" end,grow=1,weight="$font.weight.medium",text_size="$font.size.sm"},
                     -- What the engine says of the run (why it failed, a readiness
                     -- check's answer). The stopped view says it itself.
@@ -146,7 +249,7 @@ return function(zeron: any, Model: any, Running: any?)
                     end},
                     ui.show(function() return terminal:get()~=nil end,
                         ui.text {function() return m.service_label(m.selected:get()) end,text_size="$font.size.xs",color=function() return label_ink(m.selected:get()) end}),
-                    Button {function() return if m.going(m.selected:get()) then "Stop" else "Start" end,size="xs",tone="secondary",
+                    Button {function() return if m.going(m.selected:get()) then "Stop" else "Start" end,size="sm",tone="secondary",
                         busy=function() local id=m.selected:get();return m.pending:get()["*"]~=nil or (m.pending:get()[id]~=nil and not m.can_stop(id)) end,
                         disabled=function() local id=m.selected:get();return id=="" or (m.busy(id) and not m.can_stop(id)) end,
                         on_click=function() local id=m.selected:peek();m.control(if m.going(id) then "stop" else "start",id) end},
@@ -191,10 +294,17 @@ return function(zeron: any, Model: any, Running: any?)
                 end,fm.swap {w_full=true,grow=1,min_h=0}),
             }
         end
+        local filtering=ui.use_state(false)
+        local moved=Model.moved(p.context)
         return ui.column {ref=box,id="project-services",w_full=true,h_full=true,min_h=0,
-            ui.row {id="services-toolbar",w_full=true,h=40,shrink=0,px="$space.3",gap="$space.2",items="center",border_sides={0,0,1,0},border_color="$border.subtle",
-                ui.text {"Services",weight="$font.weight.semibold",text_size="$font.size.sm"},
-                ui.div {grow=1,min_w=0,ui.show(function() return (box.width or 0)>=520 end,FadeText {p.context.name,literal=true,w_full=true,text_size="$font.size.xs",color="$text.secondary"})},
+            PaneChrome.Toolbar {
+                ui.text {checkout_name,literal=true,shrink=1,min_w=0,truncate=true,text_size="$font.size.sm",weight="$font.weight.medium",color="$text.primary"},
+                ui.show(function() return (box.width or 0)>=520 end,PaneChrome.Meta {function()
+                    local snapshot=m.snapshot:get();if not snapshot or #snapshot.config.services==0 then return "" end
+                    local active=0;for _,run in snapshot.runs do if Model.active(run) then active+=1 end end
+                    return `{active}/{#snapshot.config.services} running`
+                end}),
+                PaneChrome.Space(),
                 Notice {id="services-problem",items=function()
                     if m.snapshot:get() and m.error:get() ~= "" and m.error:get() == m.activation_error and not m.asked() then
                         return {{title="Couldn't start the services",body=m.error:get(),dismiss=function() m.error:set("") end}}
@@ -204,13 +314,12 @@ return function(zeron: any, Model: any, Running: any?)
                     -- (The editor over this says its own.)
                     eager=function() return (m.asked() or m.refresh_failed~=nil) and not m.editor:get() end,
                     since=function() return if m.asked() then m.began else m.refresh_failed end},
-                ui.show(function() return (box.width or 0)>=650 end,ui.text {function()
-                    local snapshot=m.snapshot:get();if not snapshot or #snapshot.config.services==0 then return "" end
-                    local active=0;for _,run in snapshot.runs do if Model.active(run) then active+=1 end end
-                    return `{active}/{#snapshot.config.services} running`
-                end,text_size="$font.size.xs",color="$text.secondary"}),
-                ui.show(function() return (box.width or 0)>=400 end,Button {"Edit services",tone="ghost",size="xs",on_click=function() edit("services") end}),
-                Button {"Running services",tone="ghost",size="xs",on_click=function() running_open:set(true) end},
+                IconButton {icon="search",label="Filter services",size="sm",selected=function() return filtering:get() end,on_click=function()
+                    filtering:toggle();if not filtering:peek() then filter:set("") end
+                end},
+                ui.show(function() return (box.width or 0)>=560 end,Button {"Edit services",tone="ghost",size="sm",on_click=function() edit("services") end}),
+                Button {"Running services",tone="ghost",size="sm",on_click=function() running_open:set(true) end},
+                ui.show(function() return (box.width or 0)>=440 end,Button {"Start all",tone="secondary",size="sm",disabled=function() return m.busy(nil) end,on_click=function() m.control("start",nil) end}),
                 ContextMenu {open=actions_open,label="Service actions",items=function() return {
                     {label="Start all",icon="action-play",disabled=m.busy(nil),on_select=function() m.control("start",nil) end},
                     {label="Stop app services",icon="stop",disabled=m.busy(nil),on_select=function() m.control("stop-worktree",nil) end},
@@ -224,18 +333,21 @@ return function(zeron: any, Model: any, Running: any?)
                         Model.landing:set(if p.context.scope.cwd~=p.context.root then p.context.scope.cwd else "")
                         zeron.open {settings=`project:{p.context.project}`}
                     end},
-                    {label="Refresh",icon="refresh",on_select=function() m.refresh(true) end},
+                    {label="Refresh",icon="refresh",on_select=function() m.refresh(true);read_others() end},
                 } end,
                     IconButton {icon="more-horizontal",label="Service actions",size="sm",on_click=function() actions_open:set(not actions_open:peek()) end},
                 },
             },
-            -- (No "running in another checkout" banner: selecting a chat hands
-            -- the services to its checkout (init.luau), and the engine's
-            -- snapshot names the checkout asked about, never another.)
-            ui.presence(function() return if (box.width or 0)>=580 then "wide" else "narrow" end,function(kind: string): Node
-                return (if kind=="wide" then ui.row else ui.column) {w_full=true,grow=1,min_h=0,
-                    ui.show(function() local s=m.snapshot:get();return s~=nil and #s.config.services>0 end,service_list(kind=="wide")),output()}
-            end,{w_full=true,grow=1,min_h=0}),
+            -- (Selecting a chat hands the services to its checkout (init.luau).
+            -- Said once, where they went; never a poll's news.)
+            ui.show(function() return moved:get()~=nil end,ui.div {w_full=true,Banner.Banner {edge=true,tone="neutral",
+                title=function() local at=moved:get();return if at then `Moved here from {at.from}` else "" end,
+                body="One checkout runs app services at a time.",
+                actions={{label="One group per worktree",on_click=function() Model.parallel(p.context,m) end}},
+                on_dismiss=function() moved:set(nil) end}}),
+            ui.show(function() return filtering:get() end,ui.div {w_full=true,p="$space.2",TextField {value=filter,placeholder="Filter services",size="sm",w_full=true,autofocus=true}}),
+            ui.show(function() local s=m.snapshot:get();return s~=nil and #s.config.services>0 end,service_list()),
+            ui.column {w_full=true,grow=1,min_h=0,output()},
             editors.Editor {model=m,kind=function() return editor_kind:get() end},
             Dialog.Sheet {open=running_open,size=640,title="Running services",Running {open=running_open}},
         }

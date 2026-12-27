@@ -26,10 +26,6 @@ function M.solid_theme(): { [string]: any }?
 		["zeron.island.tint"] = "$zeron.menu.solid",
 		["zeron.island.blur"] = 0,
 	}
-	if ui.theme.get("zeron.solid.secondary") ~= nil then
-		out["text.secondary"] = "$zeron.solid.secondary"
-		out["text.tertiary"] = "$zeron.solid.tertiary"
-	end
 	return out
 end
 
@@ -39,8 +35,10 @@ local system_solid: State<boolean>? = if ok then shared :: any else nil
 local ok_blur, popups_blur = pcall(ui.shared, "system.popups_blur", true)
 local menus_blur: State<boolean>? = if ok_blur then popups_blur :: any else nil
 
+-- Graphite is opaque everywhere: while any blur is on screen zgx redraws the
+-- whole window every frame, a streamed reply's included.
 function M.see_through(): boolean
-	return M.frosted:get() and not prefers.reduced_transparency:get() and not (system_solid ~= nil and system_solid:get())
+	return false
 end
 
 function M.menus_see_through(): boolean

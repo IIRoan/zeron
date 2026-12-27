@@ -105,7 +105,7 @@ test("Codex resets: the dialog lists the soonest first, chosen and focused; Use 
 
 	app:command("resets.fresh")
 	settle(app)
-	expect(shows(app, PAGE, '"2%"')).to_be(true)
+	expect(shows(app, PAGE, "Session usage, 2%")).to_be(true)
 	expect(shows(app, PAGE, "Plus · Limits reset just now")).to_be(true)
 end)
 

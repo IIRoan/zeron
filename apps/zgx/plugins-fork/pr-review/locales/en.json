@@ -417,7 +417,7 @@
     "errored": "Ended with an error before it finished."
   },
   "home": {
-    "signed_in": "Signed in as {login}",
+    "signed_in": "Signed in as {login} · {n, plural, one {1 repository} other {# repositories}}",
     "sign_out": "Sign out",
     "field": "Search, or open a pull request",
     "field_placeholder": "Search pull requests, or paste a link",
@@ -435,9 +435,6 @@
     "empty_title": "No pull requests yet",
     "empty_body": "Your open pull requests in your projects' repositories, and your chats' ones, show here. Search above for anyone else's.",
     "no_open_chats": "None of your chats has an open pull request.",
-    "yours": "Your open pull requests",
-    "by": "by {login}",
-    "updated": "updated {when}",
     "pr_label": "{repository} pull request #{number}, {title}, {state}",
     "loading": "Loading your pull requests…",
     "enter_to_open": "Press Enter to open {repository} #{number}",
@@ -448,6 +445,22 @@
       "ready": "Ready to merge",
       "waiting": "Waiting for review",
       "drafts": "Drafts"
+    },
+    "more": "More",
+    "open_chat": "Open {title}",
+    "asked": "You're asked",
+    "approved": "Approved",
+    "changes": "Changes requested",
+    "no_review": "No review yet",
+    "checks": {
+      "failed": "Failing",
+      "pending": "Running",
+      "passed": "Passing"
+    },
+    "state": {
+      "draft": "Draft",
+      "closed": "Closed",
+      "merged": "Merged"
     }
   },
   "settings": {
@@ -534,5 +547,11 @@
     "changes": "Changes requested on #{number}",
     "failed": "Checks failing on #{number}",
     "asked": "Your review is asked for on #{number}"
+  },
+  "branch": {
+    "none": "No pull request yet",
+    "ahead": "{n, plural, one {1 commit} other {# commits}} ahead of {base}",
+    "create": "Create pull request",
+    "review": "Review"
   }
 }

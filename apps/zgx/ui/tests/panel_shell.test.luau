@@ -109,7 +109,8 @@ test("closing a chat's last tab closes its panel, easing shut; other chats keep 
 	show_chat(app, "Fix the build")
 	app:click('#titlebar >> role:button "Panel"')
 	expect(app:wait("#panel-empty", { timeout_ms = 15000 })).to_be(true)
-	expect(app:has("#panel-strip >> role:tab")).to_be(false)
+	expect(app:has('#panel-strip >> role:tab "New tab"')).to_be(true)
+	expect(app:has('#panel-strip >> role:tab "Files"')).to_be(false)
 	expect(eventually(app, function(): boolean
 		app:frames(5)
 		local page, block = box(app, "panel-empty"), box(app, "panel-home-block")
@@ -223,7 +224,8 @@ test("closing a chat's last tab, the panel shuts on what it showed: no frame of 
 	expect(seen > 3).to_be(true)
 	app:click('#titlebar >> role:button "Panel"')
 	expect(app:wait("#panel-empty", { timeout_ms = 15000 })).to_be(true)
-	expect(app:has("#panel-strip >> role:tab")).to_be(false)
+	expect(app:has('#panel-strip >> role:tab "New tab"')).to_be(true)
+	expect(app:has('#panel-strip >> role:tab "Files"')).to_be(false)
 end)
 
 test("the last terminal keeps its state while the panel eases shut", function()
@@ -233,6 +235,8 @@ test("the last terminal keeps its state while the panel eases shut", function()
 	show_chat(app, "Fix the build")
 	app:click('#titlebar >> role:button "Panel"')
 	expect(app:wait("#panel-open-terminal", { timeout_ms = 15000 })).to_be(true)
+	-- (The panel eased open: its button is under the pointer, not still sliding in.)
+	app:frames(60)
 	app:click("#panel-open-terminal")
 	expect(eventually(app, function(): boolean
 		local s = app:state("panel_sessions")["chat:a1"]
@@ -309,7 +313,7 @@ test("Files with no file and its tree put away shows the tree, never an empty fi
 	show_chat(app, "Fix the build")
 	open_files_tab(app)
 	expect(tree_w(app) > 200).to_be(true)
-	app:click('#files-pane >> role:button "Toggle File Tree"')
+	app:click('#files-pane >> role:button "Toggle file tree"')
 	for _ = 1, 30 do
 		app:frames(1)
 		expect(tree_w(app) > 200).to_be(true)
@@ -326,6 +330,9 @@ test("switching the panel's tabs, Files or not, and its tree in or out, never mo
 	for _, size in { { 1440, 900 }, { 1100, 760 } } do
 		local app = mount("shell_fixture.luau")
 		app:resize(size[1], size[2])
+		-- (A panel's tabs outlive the window, the one before's too.)
+		app:set_state("shell_panel_open", {})
+		app:set_state("panel_sessions", {})
 		app:frames(30)
 		show_chat(app, "Fix the build")
 		open_files_tab(app)
@@ -339,7 +346,7 @@ test("switching the panel's tabs, Files or not, and its tree in or out, never mo
 			end
 		end
 		held("a Browser tab", function()
-			app:click('#panel-strip >> role:button "New Tab"')
+			app:click('#panel-strip >> role:button "New tab"')
 			app:frames(2)
 			app:click("#panel-open-browser")
 		end)
@@ -347,10 +354,10 @@ test("switching the panel's tabs, Files or not, and its tree in or out, never mo
 			app:click('#panel-strip >> role:tab "Files"')
 		end)
 		held("its tree toggled", function()
-			app:click('#files-pane >> role:button "Toggle File Tree"')
+			app:click('#files-pane >> role:button "Toggle file tree"')
 		end)
 		held("its tree toggled back", function()
-			app:click('#files-pane >> role:button "Toggle File Tree"')
+			app:click('#files-pane >> role:button "Toggle file tree"')
 		end)
 		expect(app:error()).to_be_nil()
 	end
