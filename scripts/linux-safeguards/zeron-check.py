@@ -37,29 +37,44 @@ def execute_payload(filename):
         raise SystemExit("Refusing an unprotected command environment file")
     payload = json.loads(path.read_text())
     path.unlink()
-    # pidfds remain bound to this exact runner even if its numeric PID is reused.
-    # The in-service guardian also handles SIGKILL, which a Python finally block
-    # cannot catch. Opening cgroup.kill before starting work fails closed if this
-    # kernel/user session cannot provide complete descendant cleanup.
+    # Opening cgroup.kill before starting work fails closed if this kernel/user
+    # session cannot provide complete descendant cleanup.
+    group = Path("/sys/fs/cgroup" + own_group())
+    kill_group = os.open(group / "cgroup.kill", os.O_WRONLY)
+    # A pidfd stays bound to this exact runner even if its numeric PID is reused.
     owner = os.pidfd_open(payload["ownerPid"])
-    relative = Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1].lstrip("/")
-    kill_group = os.open(Path("/sys/fs/cgroup") / relative / "cgroup.kill", os.O_WRONLY)
-    if os.fork() == 0:
-        for descriptor in (0, 1, 2):
-            os.close(descriptor)
-        poll = select.poll()
-        poll.register(owner, select.POLLIN)
-        poll.poll()
+    # This process stays beside the command, so that nothing the command does to
+    # its own process group or children reaches it, and systemd, which counts an
+    # end by SIGTERM as success, only sees an exit code. Stopping the service
+    # signals both; the handler is there to outlive the command.
+    signal.signal(signal.SIGTERM, lambda *_: None)
+    try:
+        process = subprocess.Popen(payload["argv"], cwd=payload["cwd"], env=payload["env"], start_new_session=True)
+    except OSError as error:
+        raise SystemExit(f"zeron-check: {error}")
+    ended = os.pidfd_open(process.pid)
+    if owner in select.select([ended, owner], [], [])[0]:
         try:
             path.parent.rmdir()
         except OSError:
             pass
         os.write(kill_group, b"1\n")
-        os._exit(0)
-    os.close(owner)
-    os.close(kill_group)
-    os.chdir(payload["cwd"])
-    os.execvpe(payload["argv"][0], payload["argv"], payload["env"])
+    code = process.wait()
+    # Leftovers get no five seconds to stop: systemd reports those as a timeout.
+    while left := [int(pid) for pid in (group / "cgroup.procs").read_text().split() if int(pid) != os.getpid()]:
+        for pid in left:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.01)
+    if code < 0:
+        print(f"zeron-check: the command was ended by {signal.Signals(-code).name}", file=sys.stderr, flush=True)
+    raise SystemExit(255 if code < 0 else code)
+
+
+def own_group():
+    return Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1]
 
 
 def seconds(duration):
@@ -69,8 +84,7 @@ def seconds(duration):
 
 def engine_groups():
     """This chat's agents and work groups, when the engine keeps them."""
-    own = Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1]
-    match = re.fullmatch(r"(/.+)/(?:agents|work)/([^/]+)(?:/[^/]+)?", own)
+    match = re.fullmatch(r"(/.+)/(?:agents|work)/([^/]+)(?:/[^/]+)?", own_group())
     if not match:
         return None
     root = Path("/sys/fs/cgroup" + match[1])
@@ -171,7 +185,9 @@ def run_as_job(groups, command, env, args):
 
         print(f"Running as job: {job.name}", file=sys.stderr, flush=True)
         try:
-            process = subprocess.Popen(command, env=env, preexec_fn=join)
+            # In a session of its own, as in the service: a command that signals
+            # or stops its process group must not hit this runner or its caller.
+            process = subprocess.Popen(command, env=env, preexec_fn=join, start_new_session=True)
         except OSError as error:
             print(f"zeron-check: {command[0]}: {error.strerror}", file=sys.stderr)
             return 1
