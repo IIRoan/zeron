@@ -1791,7 +1791,7 @@ return ui.component(function(props: Props): Node
 					shrink = 0,
 					text_size = "$font.size.md",
 					color = function(): string
-						return if asking:get() then "$warning" else "$text.secondary"
+						return if asking:get() then "$zeron.status.approval" else "$text.secondary"
 					end,
 				},
 				ui.show(function(): boolean

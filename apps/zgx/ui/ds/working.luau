@@ -69,7 +69,7 @@ return ui.component(function(props: Props): Node
 			shrink = 0,
 			text_size = "$font.size.md",
 			color = function(): string
-				return if waiting() then "$warning" else "$text.secondary"
+				return if waiting() then "$zeron.status.approval" else "$text.secondary"
 			end,
 		},
 		ui.text {

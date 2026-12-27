@@ -56,7 +56,7 @@ local function box(kind: Kind, side: number): Node
 	if kind == "working" then
 		return ui.div { w = side, h = side, relative = true, pulse(side, "$zeron.status.working"), circle(side, DOT, "$zeron.status.working") }
 	elseif kind == "waiting" then
-		return ui.div { w = side, h = side, relative = true, circle(side, HALO, "$warning", { opacity = 0.25 }), circle(side, DOT, "$warning") }
+		return ui.div { w = side, h = side, relative = true, circle(side, HALO, "$zeron.status.approval", { opacity = 0.25 }), circle(side, DOT, "$zeron.status.approval") }
 	elseif kind == "running" then
 		return ui.div { w = side, h = side, relative = true, circle(side, DOT, "$success") }
 	elseif kind == "done" then

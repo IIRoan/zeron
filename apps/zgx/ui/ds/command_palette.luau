@@ -1494,7 +1494,7 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 				}
 			end
 			if waits then
-				return ui.text { status.KINDS[s.status :: status.Kind].label, literal = true, text_size = "$font.size.sm", color = "$warning" }
+				return ui.text { status.KINDS[s.status :: status.Kind].label, literal = true, text_size = "$font.size.sm", color = "$zeron.status.approval" }
 			end
 			return ui.row {
 				gap = "$zeron.space.tight",
