@@ -787,3 +787,54 @@ test("the arrows go from tab to tab, choosing each", function()
 	expect(app:tree("#session-tab-b1")).to_contain("focused")
 	expect(app:error()).to_be_nil()
 end)
+
+test("an archived chat's tab goes for good; a deleted chat's once it's surely gone", function()
+	local app = all_open()
+	app:set_state("inset_split_trees", {
+		{ kind = "leaf", id = "a1", key = "a1", kept = true },
+		{ kind = "row", key = "both", children = { { kind = "leaf", id = "a2" }, { kind = "leaf", id = "b1" } } },
+		{ kind = "leaf", id = "b2", key = "b2", kept = true },
+	})
+	app:set_state("shell_panel_open", { a1 = true, a2 = true, home = true })
+	app:frames(30)
+	open(app, "Answer the review")
+	local function kept(): string
+		local out = {}
+		for _, t in app:state("inset_split_trees") :: any do
+			table.insert(out, t.key or t.id)
+		end
+		return table.concat(out, ",")
+	end
+	expect(kept()).to_be("a1,both,b2")
+	app:command("archive_a1")
+	app:frames(30)
+	expect(kept()).to_be("both,b2")
+	expect((app:state("shell_panel_open") :: any).a1).to_be_nil()
+	expect((app:state("shell_panel_open") :: any).a2).to_be(true)
+	app:command("unarchive_a1")
+	app:frames(30)
+	expect(kept()).to_be("both,b2")
+	app:set_state("inset_split_trees", { { kind = "leaf", id = "b2", key = "b2", kept = true }, { kind = "leaf", id = "gone", key = "gone", kept = true } })
+	expect(kept()).to_be("b2,gone")
+	for _ = 1, 240 do
+		if kept() == "b2" then
+			break
+		end
+		app:wait('"never shown, only waited past"', { timeout_ms = 50 })
+	end
+	expect(kept()).to_be("b2")
+	expect(app:error()).to_be_nil()
+end)
+
+test("an archived chat still in front keeps its place until another is", function()
+	local app = all_open()
+	app:set_state("inset_split_trees", { { kind = "leaf", id = "a1", key = "a1", kept = true }, { kind = "leaf", id = "b2", key = "b2", kept = true } })
+	open(app, "Fix the build")
+	app:command("archive_a1")
+	app:frames(30)
+	expect(#(app:state("inset_split_trees") :: any)).to_be(2)
+	open(app, "Answer the review")
+	expect(#(app:state("inset_split_trees") :: any)).to_be(1)
+	expect(tabs_shown(app).a1).to_be_nil()
+	expect(app:error()).to_be_nil()
+end)

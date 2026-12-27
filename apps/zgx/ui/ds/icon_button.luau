@@ -97,7 +97,7 @@ function M.IconButton(props: Props): Node
 		p.tooltip = Tooltip { p.tooltip, keys = props.keys }
 	end
 	if p.tooltip then
-		p.tooltip_placement = M.placement(props.tooltip_side)
+		p.tooltip_placement = props.tooltip_placement or M.placement(props.tooltip_side)
 	end
 	local icon = props.icon
 	if icon ~= nil and p[1] == nil then

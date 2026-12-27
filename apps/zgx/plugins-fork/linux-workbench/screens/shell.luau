@@ -546,7 +546,13 @@ return function(): Node
 				exit = motion.transition({ opacity = 0, duration = 100 }),
 			}),
 		},
-		ds.toast.Host {},
+		-- (In the sheet's corner: clear of the chat list, 10 in from the edge.)
+		ds.toast.Host {
+			right = function(): number
+				local list = if in_settings() then 0 else view.sidebar_shown:get()
+				return ui.raw(math.max(list, 6) + 10, "past the chat list, inside the sheet")
+			end,
+		},
 		MenuAt.Host {},
 		boundary.screen(boundary.named("shell.boundary.screen.update_watch"), "@app/screens/engine/update", function(update): Node
 			return update.Watch()

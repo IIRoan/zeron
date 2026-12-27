@@ -1,5 +1,4 @@
 local Settings = require("@self/settings")
-local Segmented = require("@self/segmented")
 local control = require("@self/control")
 local look = require("@self/look")
 local locale = require("@self/locale")
@@ -7,7 +6,6 @@ local palettes = require("@self/palettes")
 
 export type Props = {
 	scheme: State<string>,
-	frosted: State<boolean>,
 	accent: State<string>,
 }
 
@@ -231,7 +229,7 @@ local function accents(accent: State<string>): Node
 end
 
 local function picker(props: Props): Node
-	local scheme, frosted, accent = props.scheme, props.frosted, props.accent
+	local scheme, accent = props.scheme, props.accent
 	local function chosen_ink(): string
 		return look.ink(look.find(accent:get()))
 	end
@@ -248,21 +246,6 @@ local function picker(props: Props): Node
 			scheme_card(scheme, chosen_ink, "dark", locale.t("ds.appearance_picker.scheme.dark")),
 		},
 		Settings.Group {
-			Settings.Row {
-				label = locale.t("ds.appearance_picker.window"),
-				description = function()
-					return if frosted:get() then locale.s("ds.appearance_picker.frosted_hint") else locale.s("ds.appearance_picker.opaque_hint")
-				end,
-				control = Segmented {
-					value = frosted,
-					label = locale.t("ds.appearance_picker.window"),
-					segment = 64,
-					options = {
-						{ value = true, label = locale.t("ds.appearance_picker.frosted") },
-						{ value = false, label = locale.t("ds.appearance_picker.opaque") },
-					},
-				},
-			},
 			Settings.Row {
 				label = locale.t("ds.appearance_picker.accent"),
 				description = function()

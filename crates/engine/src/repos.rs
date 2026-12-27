@@ -1699,18 +1699,20 @@ impl Repos {
             if !status.is_empty() {
                 return Err(EngineError::Other("This worktree has uncommitted changes. Commit or stash them, or select ‘Discard uncommitted changes’ before removing it.".into()));
             }
-            // The branch keeps its commits. With none checked out, only the
-            // folder holds them.
-            if self.current_branch(worktree_path).await? == "HEAD"
-                && self.head_sha(worktree_path).await?.is_some()
-            {
-                let kept = self.git(
-                    &["for-each-ref", "--count=1", "--contains", "HEAD", "refs/heads", "refs/remotes", "refs/tags"],
-                    Some(worktree_path),
-                ).await?;
-                if kept.is_empty() {
-                    return Err(EngineError::Other("This worktree has commits that aren't on any branch. Create a branch for them, or select ‘Discard uncommitted changes’ before removing it.".into()));
-                }
+        }
+        // The branch keeps its commits. With none checked out only the folder
+        // holds them, and what a person agreed to discard is uncommitted
+        // changes: this is refused even when forced.
+        if worktree_path.exists()
+            && self.current_branch(worktree_path).await? == "HEAD"
+            && self.head_sha(worktree_path).await?.is_some()
+        {
+            let kept = self.git(
+                &["for-each-ref", "--count=1", "--contains", "HEAD", "refs/heads", "refs/remotes", "refs/tags"],
+                Some(worktree_path),
+            ).await?;
+            if kept.is_empty() {
+                return Err(EngineError::Other("This worktree has commits that aren't on any branch. Create a branch for them first.".into()));
             }
         }
         Ok(())

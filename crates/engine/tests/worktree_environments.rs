@@ -3245,10 +3245,16 @@ async fn deleting_a_chat_keeps_a_worktree_whose_work_would_be_lost() {
     let detached = core.repos.create_worktree(&f.root, "main").await.unwrap();
     git(Path::new(&detached.path), &["switch", "--detach"]);
     commit(Path::new(&detached.path), "loose.txt", "on no branch");
+    let detached_dirty = core.repos.create_worktree(&f.root, "main").await.unwrap();
+    git(Path::new(&detached_dirty.path), &["switch", "--detach"]);
+    commit(Path::new(&detached_dirty.path), "loose.txt", "on no branch either");
+    std::fs::write(Path::new(&detached_dirty.path).join("notes.txt"), "uncommitted").unwrap();
     let client = zeron_rpc::memory_client(core.rpc_service());
     for (chat, wt, choice) in [
         ("dirty", &dirty, None),
         ("detached", &detached, None),
+        // Discarding is for uncommitted changes, never for commits on no branch.
+        ("detached-dirty", &detached_dirty, Some("discard")),
         ("kept", &kept, Some("keep")),
         ("clean", &clean, None),
         ("discarded", &discarded, Some("discard")),
@@ -3272,6 +3278,7 @@ async fn deleting_a_chat_keeps_a_worktree_whose_work_would_be_lost() {
     }
     assert_eq!(std::fs::read_to_string(Path::new(&dirty.path).join("notes.txt")).unwrap(), "only here");
     assert!(Path::new(&detached.path).join("loose.txt").exists());
+    assert!(Path::new(&detached_dirty.path).join("loose.txt").exists());
     assert!(Path::new(&kept.path).exists());
     assert_eq!(ask(serde_json::json!({"op": "status", "path": dirty.path})).await.unwrap()["files"][0], "notes.txt");
     core.shutdown().await;

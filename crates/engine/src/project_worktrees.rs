@@ -48,7 +48,8 @@ fn changes(status: &str) -> (Vec<String>, u32) {
 async fn status(checkout: &Path) -> Result<(Vec<String>, u32), EngineError> {
     text(
         checkout,
-        &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"],
+        // (Reading never takes the index's lock from an agent's own git.)
+        &["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"],
     )
     .await
     .map(|status| changes(&status))
@@ -383,7 +384,7 @@ impl Repos {
 
     /// Where the base branch is checked out, if anywhere. An error if that
     /// folder has changes: moving the branch would move files under them.
-    async fn base_checkout(&self, root: &Path, base: &str) -> Result<Option<PathBuf>, EngineError> {
+    pub(crate) async fn base_checkout(&self, root: &Path, base: &str) -> Result<Option<PathBuf>, EngineError> {
         let list = text(root, &["worktree", "list", "--porcelain", "-z"]).await?;
         let (mut path, mut found) = (None, None);
         for field in list.split('\0') {

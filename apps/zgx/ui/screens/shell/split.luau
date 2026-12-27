@@ -305,6 +305,83 @@ ui.effect(function()
 	end
 end)
 
+-- Tabs outlive the window, not their chats: an archived chat's goes at once, and one no longer listed once it has been missing a while
+-- (a list still arriving isn't a chat deleted). The chat in front stays while it is.
+local MISSING_MS = 10000
+local placement = steady(function(): { [string]: string }?
+	local now = sessions.now:get()
+	-- (None at all is more likely a list on its way than every chat deleted.)
+	if now.state ~= "ready" or #now.chats == 0 then
+		return nil
+	end
+	local out: { [string]: string } = {}
+	for _, c in now.archived or {} do
+		out[c.id] = "archived"
+	end
+	for _, list in now.children or {} do
+		for _, c in list do
+			out[c.id] = "here"
+		end
+	end
+	for _, c in now.chats do
+		out[c.id] = "here"
+	end
+	return out
+end)
+local missing: { [string]: number } = {}
+local look_again = ui.state("split.look_again", 0)
+local waiting = false
+-- What else is kept by chat, cleared with them: each is given what says a chat is gone.
+M.sweeps = {} :: { [string]: (gone: (id: string) -> boolean) -> () }
+local function clear(kept: any): (gone: (id: string) -> boolean) -> ()
+	return function(gone: (id: string) -> boolean)
+		for id in kept:peek() do
+			if gone(id) then
+				kept:set_key(id, nil)
+			end
+		end
+	end
+end
+M.clear = clear
+ui.effect(function()
+	look_again:get()
+	local where, focused = placement:get(), M.focused:get()
+	if not where then
+		return
+	end
+	local list = trees:get()
+	local again = false
+	local function gone(id: string): boolean
+		if id == focused or where[id] == "here" then
+			missing[id] = nil
+			return false
+		elseif where[id] == "archived" then
+			return true
+		end
+		local since = missing[id] or ui.now()
+		missing[id] = since
+		if ui.now() - since >= MISSING_MS then
+			return true
+		end
+		again = true
+		return false
+	end
+	local out = list_of.pruned(list, gone)
+	if out ~= list then
+		trees:set(out)
+	end
+	for _, sweep in M.sweeps do
+		sweep(gone)
+	end
+	if again and not waiting then
+		waiting = true
+		ui.after(MISSING_MS + 100, function()
+			waiting = false
+			look_again:set(look_again:peek() + 1)
+		end)
+	end
+end)
+
 -- One pin for the chat list and the tabs: a tab is pinned while its chats are. One pinned here or there gets a tab; those the list came
 -- with only have one if they had.
 local pins = steady(function(): { ready: boolean, list: { string } }

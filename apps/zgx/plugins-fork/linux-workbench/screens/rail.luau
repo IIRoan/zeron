@@ -3,6 +3,7 @@
 -- front of the panel (the terminal: while this chat's dock shows).
 local ds = require("@ds")
 local HoverCard = require("@ds/hover_card")
+local SVGS: { [string]: string } = require("@ds/icon_svgs")
 local Kbd = require("@ds/kbd")
 local motion = require("@ds/motion")
 local route = require("@app/screens/shell/route")
@@ -142,6 +143,20 @@ local function tip(tool: Tool, idle: () -> boolean): Node
 	}
 end
 
+-- An icon's closed shapes, filled: what a tool that is on wears under its
+-- lines. (Open strokes would close across the glyph, so they stay lines.)
+local function solid(name: string): string
+	local src = SVGS[if name == "magnifer" then "search" else name] or ""
+	local shapes = {}
+	for shape in string.gmatch(src, "<[cpr][^>]*/>") do
+		local path = string.match(shape, ' d="([^"]*)"')
+		if path == nil or string.match(path, "[zZ]%s*$") then
+			table.insert(shapes, (string.gsub(shape, ' stroke[%w%-]*="[^"]*"', "")))
+		end
+	end
+	return `code:<svg xmlns="http://www.w3.org/2000/svg" viewBox="{string.match(src, 'viewBox="([^"]*)"') or "0 0 24 24"}" fill="currentColor">{table.concat(shapes)}</svg>`
+end
+
 local function button(tool: Tool): Node
 	local function idle(): boolean
 		return tool.needs ~= nil and route.session:get() == nil
@@ -170,7 +185,6 @@ local function button(tool: Tool): Node
 			end), { duration = 160, ease = "out(3)" }),
 		},
 		ds.IconButton {
-			icon = tool.icon,
 			label = ui.t(tool.label),
 			w = BUTTON,
 			h = BUTTON,
@@ -183,10 +197,29 @@ local function button(tool: Tool): Node
 			end,
 			disabled = idle,
 			tooltip = tip(tool, idle),
-			tooltip_side = "right",
+			tooltip_placement = { side = "right", align = "center", offset = 8 },
 			on_click = function()
 				M.run(tool.run)
 			end,
+			ui.div {
+				relative = true,
+				w = 16,
+				h = 16,
+				ui.svg {
+					src = solid(tool.icon),
+					absolute = true,
+					left = 0,
+					top = 0,
+					w = 16,
+					h = 16,
+					tint = "currentColor",
+					aria_hidden = true,
+					opacity = motion.tween(ui.computed(function(): number
+						return if tool.on() then 0.22 else 0
+					end), motion.hover()),
+				},
+				ds.Icon { name = tool.icon :: any, size = 16 },
+			},
 		},
 		if tool.mark then tool.mark() else nil,
 	}

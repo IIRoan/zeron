@@ -51,6 +51,19 @@ ui.effect(function()
 	end
 end)
 
+splits.sweeps.recent = function(gone: (id: string) -> boolean)
+	local left: { string } = {}
+	for _, id in recent:peek() do
+		if not gone(id) then
+			table.insert(left, id)
+		end
+	end
+	if #left ~= #recent:peek() then
+		recent:set(left)
+	end
+end
+splits.sweeps.panels = view.sweep
+
 local function on_new(): boolean
 	return route.chat:get().name == "home"
 end
