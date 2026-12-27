@@ -664,7 +664,7 @@ fn sidebar_backsteps(steps: usize) -> (Vec<(usize, f32)>, TestApp) {
 #[test]
 fn the_sidebar_never_scrolls_back_as_pull_requests_arrive() {
     let (back, mut app) = sidebar_backsteps(40);
-    assert!(app.texts().iter().any(|t| t == "Session 25"), "{:?}", app.texts());
+    assert!(app.texts().iter().any(|t| t == "Session 20"), "{:?}", app.texts());
     assert!(app.texts().iter().filter(|t| t.parse::<u32>().is_ok()).count() >= 10);
     assert!(back.is_empty(), "the sidebar moved back while wheeled down: {back:?}");
     assert_eq!(app.error(), None);

@@ -452,10 +452,10 @@ mod tests {
         assert_eq!(zeron["names"], json!({ "dark": "theme-dark", "light": "theme-light" }), "the names never change");
         let slots = json!({ "light": palette(find_builtin("gruvbox").unwrap().variant(false).unwrap(), "gruvbox"),
                             "dark": palette(find_builtin("tokyo-night").unwrap().variant(true).unwrap(), "tokyo-night") });
-        // (The page wears the palette's card.)
-        for kind in ["light", "dark"] {
-            let (card, worn) = (slots[kind]["card"].as_str().unwrap(), rig.wear(&slots, kind));
-            assert!(same(worn["resolved"]["surface.base"].as_str().unwrap(), card), "{kind}: {} for {card}", worn["resolved"]["surface.base"]);
+        // (The page wears a light palette's card, a dark one's background.)
+        for (kind, slot) in [("light", "card"), ("dark", "background")] {
+            let (page, worn) = (slots[kind][slot].as_str().unwrap(), rig.wear(&slots, kind));
+            assert!(same(worn["resolved"]["surface.base"].as_str().unwrap(), page), "{kind}: {} for {page}", worn["resolved"]["surface.base"]);
         }
         let dracula = rig.wear(&slots_of(&find_builtin("dracula").unwrap()), "light");
         assert_eq!(dracula["current"], "theme-light");

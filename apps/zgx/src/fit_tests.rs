@@ -5,7 +5,7 @@ const RIGHT_PANE_MIN: f32 = 360.0;
 const FILES_PANEL_MIN: f32 = 0.0;
 const CHAT_PANEL_MIN: f32 = 300.0;
 const SIDEBAR_EDGE: f32 = 5.0;
-const SIDEBAR_DEFAULT: f32 = 256.;
+const SIDEBAR_DEFAULT: f32 = 288.;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct HorizontalPanelFit {
@@ -284,7 +284,7 @@ fn a_window_resize_keeps_the_chat_and_the_panel_at_half_each() {
         "#transcript",
     ];
     let fit = |w: f32| {
-        let f = horizontal_panel_fit(w, 256., (true, 1), (true, 3), (true, 0), false);
+        let f = horizontal_panel_fit(w, SIDEBAR_DEFAULT, (true, 1), (true, 3), (true, 0), false);
         (f.sidebar, f.right, f.files)
     };
     let mut faults = Vec::new();
