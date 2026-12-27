@@ -1782,12 +1782,17 @@ fn find_in_files_is_the_explorer_s_code_view() {
         zgx_script::driver::find_all(&app.ui, &app.handle, &tabs).unwrap().len()
     };
     assert_eq!(count(&mut app), 1);
-    // A file chosen in the tree opens beside it, in this tab.
-    app.click("#file-tree >> role:treeitem \"README.md\"");
-    app.frames(60);
-    assert_eq!(app.error(), None);
-    assert_eq!(count(&mut app), 1, "{}", app.tree());
-    assert!(app.find("role:tab \"README.md\"").is_some(), "{}", app.tree());
+    // A file chosen in the tree opens in a tab of its own; the tree's tab
+    // stays, and the same file goes to the tab that has it.
+    for _ in 0..2 {
+        app.click("#fork-activity >> role:button \"Explorer\"");
+        app.frames(60);
+        app.click("#file-tree >> role:treeitem \"README.md\"");
+        app.frames(60);
+        assert_eq!(app.error(), None);
+        assert_eq!(count(&mut app), 2, "{}", app.tree());
+        assert!(app.find("role:tab \"README.md\"").is_some(), "{}", app.tree());
+    }
     // (This panel hasn't the room for both: the file has it, and the toggle
     // brings the tree back over it.)
     assert!(app.shown("file-viewer-head") && !app.shown("file-tree"), "{}", app.tree());

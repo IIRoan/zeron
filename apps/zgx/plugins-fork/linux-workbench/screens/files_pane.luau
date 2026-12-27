@@ -192,13 +192,11 @@ local made = ui.component(function(props: Props): Node
 	local function tree_props(): FileTree.Props
 		local tp: FileTree.Props = table.clone(props.tree)
 		local opened = props.tree.on_open
-		tp.on_open = function(path: string)
+		tp.on_open = function(path: string): any
 			if over:peek() then
 				over:set(false)
 			end
-			if opened then
-				opened(path)
-			end
+			return opened and opened(path)
 		end
 		tp.head = if bare then nil else head_h
 		if bare then

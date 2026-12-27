@@ -491,7 +491,8 @@ export type Props = {
 	show_ignored: State<boolean>?,
 	reveal: State<string?>?,
 	offset: State<number>?,
-	on_open: ((path: string) -> ())?,
+	-- (True: it opened somewhere else, and the row of the file here stays lit.)
+	on_open: ((path: string) -> ...any)?,
 	on_open_new: ((path: string) -> ())?,
 	on_add_to_chat: ((paths: { string }, root: string?) -> ())?,
 	on_rename: ((from: string, to: string) -> string?)?,
@@ -1253,11 +1254,11 @@ local function component(props: Props): Node
 			set_open(id, not wants_open(id))
 			return
 		end
+		if props.on_open and props.on_open(n.path) then
+			return
+		end
 		opened_here = n.path
 		active:set(n.path)
-		if props.on_open then
-			props.on_open(n.path)
-		end
 	end
 
 	local function open_new(id: number)

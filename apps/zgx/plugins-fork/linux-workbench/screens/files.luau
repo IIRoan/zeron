@@ -331,9 +331,10 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 	local function open_external(path: string)
 		Workspace.open_external(w, path)
 	end
-	-- The tree stands beside the file in every tab: a file chosen in it opens
-	-- in this tab, or in one of its own while this one has unsaved edits (the
-	-- effect over `v.active`) or when asked for (⌘⏎, a middle click).
+	-- The tree stands beside the file in every tab, and a file chosen in it
+	-- opens in a tab of its own, or goes to the tab that has it: it never takes
+	-- the place of the one open here. The tab with no file stays the tree's.
+	local open_tab = props.on_open_in_new_tab
 	local shown = tree_shown
 	-- What folder this is, over its files, with what acts on all of them.
 	local function refresh()
@@ -412,7 +413,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		over = ui.state(`files_tree_over:{v.id}`, false),
 		room = w.pane_room,
 		head = "line",
-		-- A match opens here, as a file chosen in the tree does.
+		-- (A match of Find in Files opens here, beside the list it's stepped through.)
 		open_at = function(path: string, at: any)
 			if v.dirty:peek() and path ~= v.active:peek() then
 				local s: any = control.value(props.session)
@@ -437,6 +438,13 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			show_ignored = w.all,
 			revision = w.revision,
 			trash = false,
+			on_open = function(path: string): any
+				if open_tab and path ~= v.active:peek() then
+					open_tab(path)
+					return true
+				end
+				return nil
+			end,
 			hooks = { tools = "files.tree.tools" },
 			top = root_row,
 			loading = function(): boolean
