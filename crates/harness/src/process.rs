@@ -1203,6 +1203,14 @@ mod tests {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub mod groups;
+#[cfg(not(target_os = "linux"))]
+pub mod groups {
+    pub fn start() {}
+    pub fn enter(_: &mut super::Command, _: Option<&str>) {}
+    pub fn adopt(_: i32, _: &str) {}
+}
 pub mod owned;
 pub mod registry;
 pub use registry::spawn as spawn_agent;

@@ -695,6 +695,12 @@ impl Terminals {
                 .spawn_command(cmd)
                 .map_err(|e| EngineError::Other(format!("could not spawn {shell_name}: {e}")))?;
             drop(pair.slave);
+            if let Some(pid) = child.process_id() {
+                zeron_harness::process::groups::adopt(
+                    pid as i32,
+                    &zeron_proto::terminal_origin(&id),
+                );
+            }
             (pair.master, child)
         };
         let mut killer = child.clone_killer();

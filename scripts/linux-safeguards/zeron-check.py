@@ -1,10 +1,17 @@
 #!/usr/bin/python3
-"""Run a check/build in its own systemd service, preserving cwd, env and stdio."""
+"""Run a check/build in its own resource group, preserving cwd, env and stdio.
+
+Started by an agent or terminal of a Zeron engine that shares the machine out
+(crates/harness/src/process/groups.rs), the command becomes a job of that chat:
+it gets every core nobody else needs and is paused, not killed, when memory runs
+short. Anywhere else it runs as a systemd service with fixed limits.
+"""
 import argparse
 import json
 import os
 from pathlib import Path
 import re
+import resource
 import select
 import shutil
 import signal
@@ -12,6 +19,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 
@@ -54,13 +62,178 @@ def execute_payload(filename):
     os.execvpe(payload["argv"][0], payload["argv"], payload["env"])
 
 
+def seconds(duration):
+    number, unit = re.fullmatch(r"([\d.]+)(ms|s|min|h)", duration).groups()
+    return float(number) * {"ms": 0.001, "s": 1, "min": 60, "h": 3600}[unit]
+
+
+def engine_groups():
+    """This chat's agents and work groups, when the engine keeps them."""
+    own = Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1]
+    match = re.fullmatch(r"(/.+)/(?:agents|work)/([^/]+)(?:/[^/]+)?", own)
+    if not match:
+        return None
+    root = Path("/sys/fs/cgroup" + match[1])
+    agents, work = root / "agents" / match[2], root / "work" / match[2]
+    return (agents, work) if agents.is_dir() and os.access(work / "cgroup.procs", os.W_OK) else None
+
+
+def field(path, key):
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return 0
+    return next((int(line.split()[1]) for line in lines if line.split()[0] == key), 0)
+
+
+def end_group(job, grace=0.0):
+    """Ends every process of the job, also detached ones, and removes it."""
+    try:
+        if grace and not field(job / "cgroup.events", "frozen"):
+            for pid in (job / "cgroup.procs").read_text().split():
+                try:
+                    os.kill(int(pid), signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            until = time.monotonic() + grace
+            while field(job / "cgroup.events", "populated") and time.monotonic() < until:
+                time.sleep(0.05)
+        (job / "cgroup.kill").write_text("1")
+        for _ in range(100):
+            if not field(job / "cgroup.events", "populated"):
+                break
+            time.sleep(0.02)
+        job.rmdir()
+    except OSError:
+        pass  # Already gone, or removed by the engine once it is empty.
+
+
+def guard(job):
+    """Ends the job if this runner is killed outright, which no handler sees."""
+    owner = os.pidfd_open(os.getpid())
+    child = os.fork()
+    if child:
+        os.close(owner)
+        os.waitpid(child, 0)
+        return
+    os.setsid()
+    if os.fork():
+        os._exit(0)
+    null = os.open(os.devnull, os.O_RDWR)
+    for descriptor in (0, 1, 2):
+        os.dup2(null, descriptor)
+    os.closerange(3, owner)
+    os.closerange(owner + 1, 64)
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, signal.SIG_IGN)
+    select.select([owner], [], [])
+    end_group(job)
+    os._exit(0)
+
+
+def amount(size_in_bytes):
+    for unit in "BKMG":
+        if size_in_bytes < 1024 or unit == "G":
+            return f"{size_in_bytes:.0f}B" if unit == "B" else f"{size_in_bytes:.1f}{unit}"
+        size_in_bytes /= 1024
+
+
+def run_as_job(groups, command, env, args):
+    agents, work = groups
+    job = work / ("check-" + uuid.uuid4().hex[:12])
+    job.mkdir()
+    started = time.monotonic()
+    paused = 0.0
+    process = None
+    result = "exit-code"
+
+    def interrupted(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    old_handlers = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        # Tools start as many workers as the quota they find here allows.
+        (job / "cpu.max").write_text((agents / "cpu.max").read_text())
+        (job / "memory.oom.group").write_text("1")
+        if args.memory:
+            (job / "memory.max").write_text(str(args.memory))
+        if args.swap is not None:
+            (job / "memory.swap.max").write_text(str(args.swap))
+        guard(job)
+
+        def join():
+            (job / "cgroup.procs").write_text("0")
+            Path("/proc/self/oom_score_adj").write_text("500")
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+        print(f"Running as job: {job.name}", file=sys.stderr, flush=True)
+        try:
+            process = subprocess.Popen(command, env=env, preexec_fn=join)
+        except OSError as error:
+            print(f"zeron-check: {command[0]}: {error.strerror}", file=sys.stderr)
+            return 1
+        ended = os.pidfd_open(process.pid)
+        deadline = started + seconds(args.timeout)
+        was_paused = False
+        while True:
+            looked = time.monotonic()
+            if select.select([ended], [], [], min(1.0, max(0.0, deadline - looked)))[0]:
+                break
+            if field(job / "cgroup.events", "frozen"):
+                # Waiting for memory is not the command's own time.
+                waited = time.monotonic() - looked
+                paused += waited
+                deadline += waited
+                if not was_paused:
+                    print("zeron-check: paused while other work needs the memory; it continues by itself",
+                          file=sys.stderr, flush=True)
+                was_paused = True
+            elif time.monotonic() >= deadline:
+                result = "timeout"
+                break
+            else:
+                was_paused = False
+        killed = field(job / "memory.events", "oom_kill")
+        if result != "timeout":
+            code = process.wait()
+            result = "oom-kill" if killed else "signal" if code < 0 else "exit-code" if code else "success"
+        else:
+            end_group(job, grace=5.0)
+            code = process.wait()
+        status = f"code=killed, status={-code}/{signal.Signals(-code).name[3:]}" if code < 0 else f"code=exited, status={code}"
+        summary = [
+            ("Finished with result", result),
+            ("Main processes terminated with", status),
+            ("Service runtime", f"{time.monotonic() - started:.3f}s"),
+        ]
+        if result != "timeout":  # Its group, and these counters, are gone then.
+            summary += [
+                ("CPU time consumed", f"{field(job / 'cpu.stat', 'usage_usec') / 1e6:.3f}s"),
+                ("Memory peak", f"{amount(int((job / 'memory.peak').read_text()))} "
+                                f"(swap: {amount(int((job / 'memory.swap.peak').read_text()))})"),
+            ]
+        if paused:
+            summary.append(("Paused for memory", f"{paused:.0f}s"))
+        for name, value in summary:
+            print(f"{name:>30}: {value}", file=sys.stderr)
+        sys.stderr.flush()
+        # As systemd-run reports them: 1 for a resource failure, 255 for a signal.
+        return 1 if result in ("timeout", "oom-kill") else 255 if code < 0 else code
+    finally:
+        for sig, handler in old_handlers.items():
+            signal.signal(sig, handler)
+        end_group(job)
+        if process:
+            process.wait()
+
+
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--exec-file":
         execute_payload(sys.argv[2])
         return
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--memory", type=size, default=8 * 1024**3, help="RAM cap; default 8G")
-    parser.add_argument("--swap", type=size, default=1024**3, help="swap cap; default 1G")
+    parser.add_argument("--memory", type=size, help="RAM cap; default none in Zeron, 8G elsewhere")
+    parser.add_argument("--swap", type=size, help="swap cap; default none in Zeron, 1G elsewhere")
     parser.add_argument("--timeout", default="30min", help="maximum duration; default 30min")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -69,20 +242,26 @@ def main():
         command = command[1:]
     if not command:
         parser.error("supply a command after --")
-    if args.memory < 64 * 1024**2:
+    if args.memory is not None and args.memory < 64 * 1024**2:
         parser.error("the RAM cap must be at least 64M")
     duration = re.fullmatch(r"(\d+(?:\.\d+)?)(?:ms|s|min|h)", args.timeout)
     if not duration or float(duration[1]) <= 0:
         parser.error("use a duration such as 30min or 2h")
+    env = dict(os.environ)
+    # A soft target for Go's collector (the native TypeScript compiler), not a cap.
+    env.setdefault("GOMEMLIMIT", str((args.memory or 8 * 1024**3) * 3 // 4))
+    groups = engine_groups()
+    if groups:
+        return run_as_job(groups, command, env, args)
+    args.memory = args.memory or 8 * 1024**3
+    args.swap = 1024**3 if args.swap is None else args.swap
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
     if not runtime.is_dir():
         parser.error("a running systemd user session is required")
     unit = "zeron-check-" + uuid.uuid4().hex + ".service"
-    env = dict(os.environ)
     # The native TypeScript/Go compiler otherwise scales workers to all CPUs.
     # Existing explicit settings always win. These do not disable any checks.
     env.setdefault("GOMAXPROCS", "4")
-    env.setdefault("GOMEMLIMIT", str(args.memory * 3 // 4))
     env.setdefault("CARGO_BUILD_JOBS", "4")
     directory = Path(tempfile.mkdtemp(prefix="zeron-check-", dir=runtime))
     payload = directory / "command.json"

@@ -1,27 +1,36 @@
 #!/usr/bin/python3
-"""Live, isolated regression checks for the installed bounded command runner."""
+"""Live, isolated regression checks for the installed bounded command runner.
+
+Run from an agent or terminal of an engine that keeps resource groups, they cover
+the runner's jobs there; anywhere else its systemd services.
+"""
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
 import unittest
 
 
-RUNNER = str(Path.home() / ".local/bin/zeron-check")
+RUNNER = os.environ.get("ZERON_CHECK", str(Path.home() / ".local/bin/zeron-check"))
+OWN = Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1]
+# <service>/agents/<chat> or <service>/work/<chat>/<job>
+IN_ENGINE = "/agents/" in OWN or "/work/" in OWN
 
 
-@unittest.skipUnless(Path(RUNNER).is_file() and os.environ.get("DBUS_SESSION_BUS_ADDRESS"), "requires the installed runner and a Linux systemd user session")
+@unittest.skipUnless(Path(RUNNER).is_file() and (IN_ENGINE or os.environ.get("DBUS_SESSION_BUS_ADDRESS")), "requires the installed runner and a Linux systemd user session")
 class LinuxSafeguards(unittest.TestCase):
     def test_stdio_environment_cwd_limits_and_exit_status(self):
         code = """import json,os,pathlib,resource,subprocess,sys
+in_engine=IN_ENGINE
 cg=pathlib.Path('/sys/fs/cgroup')/pathlib.Path('/proc/self/cgroup').read_text().strip().split('::')[1].lstrip('/')
-failure=subprocess.check_output(['systemctl','--user','show',cg.name,'-p','TimeoutStopFailureMode','--value'],text=True).strip()
+failure='kill' if in_engine else subprocess.check_output(['systemctl','--user','show',cg.name,'-p','TimeoutStopFailureMode','--value'],text=True).strip()
 print(json.dumps({'cwd':os.getcwd(),'sentinel':os.environ['GUARD_TEST_SENTINEL'],'workers':os.environ['GOMAXPROCS'],'input':sys.stdin.read(),'max':(cg/'memory.max').read_text().strip(),'swap':(cg/'memory.swap.max').read_text().strip(),'core':resource.getrlimit(resource.RLIMIT_CORE),'timeoutFailureMode':failure}))
 print('stderr-preserved',file=sys.stderr)
 raise SystemExit(23)
-"""
+""".replace("IN_ENGINE", str(IN_ENGINE))
         env = dict(os.environ, GUARD_TEST_SENTINEL="$(must remain literal)", GOMAXPROCS="3")
         with tempfile.TemporaryDirectory() as cwd:
             run = subprocess.run([RUNNER, "--memory", "256MiB", "--swap", "0", "--timeout", "20s", "--", "/usr/bin/python3", "-c", code], cwd=cwd, env=env, input="stdin-preserved", capture_output=True, text=True, timeout=30)
@@ -42,6 +51,26 @@ raise SystemExit(23)
         self.assertNotEqual(run.returncode, 0)
         self.assertNotIn("unexpected success", run.stdout)
         self.assertIn("oom-kill", run.stderr)
+
+    def test_exit_status_of_signals_and_missing_commands(self):
+        for command, expected in ((["sh", "-c", "kill -9 $$"], 255), (["/no/such/command"], 1), (["true"], 0)):
+            run = subprocess.run([RUNNER, "--timeout", "20s", "--", *command], capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, expected, run.stderr)
+
+    @unittest.skipUnless(IN_ENGINE, "only an engine pauses jobs")
+    def test_paused_time_does_not_count_towards_the_timeout(self):
+        run = subprocess.Popen([RUNNER, "--timeout", "4s", "--", "sh", "-c", "sleep 2; echo finished"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        name = run.stderr.readline().split()[-1]
+        root, chat = re.fullmatch(r"(/.+)/(?:agents|work)/([^/]+)(?:/[^/]+)?", OWN).groups()
+        freeze = Path("/sys/fs/cgroup" + root) / "work" / chat / name / "cgroup.freeze"
+        time.sleep(0.5)
+        freeze.write_text("1")
+        time.sleep(6)
+        freeze.write_text("0")
+        output, errors = run.communicate(timeout=15)
+        self.assertEqual((run.returncode, output), (0, "finished\n"), errors)
+        self.assertIn("paused while other work needs the memory", errors)
+        self.assertIn("Paused for memory", errors)
 
     def test_timeout_removes_detached_descendants(self):
         with tempfile.TemporaryDirectory() as directory:

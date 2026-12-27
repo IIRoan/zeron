@@ -257,6 +257,7 @@ impl EngineCore {
         update_trial::refuse_mid_update(data_dir)?;
         let agent_ledger = zeron_harness::process::registry::attach(data_dir);
         zeron_harness::process::registry::sweep_in_background(data_dir);
+        zeron_harness::process::groups::start();
         let legacy_uploads_root = profile.claim_legacy_uploads_root()?;
         let device_id = load_or_create_device_id(data_dir)?;
         registry.load_prefs(data_dir);
