@@ -12,6 +12,7 @@ local route = require("@app/screens/shell/route")
 local keys = require("@app/screens/shell/keys")
 local view = require("@app/screens/shell/view")
 local fit = require("@app/screens/shell/fit")
+local lanes = require("@app/screens/chat/lanes")
 local state = require("@app/screens/panel/state")
 local fork_layout = require("./fork_layout")
 local search = require("./files_search")
@@ -50,6 +51,28 @@ local front = ui.computed(function(): any
 	end
 	return nil
 end)
+
+-- A chat's side chats and subagents, listed in the panel's New tab: `any` it
+-- has some, `count` how many are at work, `shown` it's in front.
+local details = {}
+M.details = details
+function details.any(): boolean
+	local chat = route.session:get()
+	return chat ~= nil and (#lanes.side(chat.id) > 0 or #lanes.subagents() > 0 or lanes.badge() > 0)
+end
+details.count = lanes.badge
+details.shown = ui.computed(function(): boolean
+	local tab = front:get()
+	return route.session:get() ~= nil and route.current:get().name ~= "settings" and view.files:get() and fit.current:get().right and (tab == nil or tab.kind == "launcher")
+end)
+function details.toggle()
+	if details.shown:peek() then
+		fit.toggle_panel()
+	else
+		panel().new_tab()
+	end
+end
+
 local function plugin_in_front(id: string): () -> boolean
 	return function(): boolean
 		local tab = front:get()

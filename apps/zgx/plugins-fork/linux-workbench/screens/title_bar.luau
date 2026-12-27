@@ -11,6 +11,7 @@ local keys = require("@app/screens/shell/keys")
 local updates = require("@app/screens/shell/updates")
 local session_tabs = require("@app/screens/shell/session_tabs")
 local RAIL = require("./fork_layout").RAIL
+local details = require("./rail").details
 
 export type Props = {
 	collapsed: State<boolean>,
@@ -70,6 +71,57 @@ local function step(icon: string, label: string, able: State<boolean> | () -> bo
 		end,
 		on_click = go,
 	}
+end
+
+-- The open chat's side chats and subagents, with how many are at work.
+local function session_details(): Node
+	local function name(): string
+		return locale.s(if details.shown:get() then "shell.title_bar.hide_details" else "shell.title_bar.show_details")
+	end
+	return ui.show(function(): boolean
+		return route.current:get().name == "session" and details.any()
+	end, function(): Node
+		return ui.div {
+			relative = true,
+			shrink = 0,
+			toggle {
+				id = "titlebar-session-details",
+				label = name,
+				tooltip = name,
+				lit = function(): boolean
+					return details.shown:get()
+				end,
+				on_click = details.toggle,
+				columns_glyph('<path d="M13 8.5h4.5v3.5H13z"/>', details.shown),
+			},
+			ui.show(function(): boolean
+				return details.count() > 0
+			end, ui.row {
+				id = "titlebar-session-count",
+				absolute = true,
+				right = -2,
+				top = -2,
+				h = 14,
+				min_w = 14,
+				px = "$zeron.space.hair",
+				items = "center",
+				justify = "center",
+				rounded = "$radius.full",
+				bg = "$zeron.status.working",
+				pointer_events = "none",
+				ui.text {
+					function(): string
+						local n = details.count()
+						return if n > 99 then "99+" else tostring(n)
+					end,
+					text_size = "$font.size.xs",
+					weight = "$font.weight.medium",
+					color = "$background",
+					tabular = true,
+				},
+			}),
+		}
+	end)
 end
 
 local function search(width: () -> number): Node
@@ -158,6 +210,7 @@ return function(props: Props): Node
 			items = "center",
 			ui.show(updates.shown, updates.Button { words = true }),
 			search(props.width),
+			session_details(),
 			ui.show(function(): boolean
 				local name = route.chat:get().name
 				return name == "session" or name == "plugin" or name == "home"

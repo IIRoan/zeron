@@ -33,6 +33,13 @@ local MAIN_FROM, CHECKOUT_FROM, MODEL_FROM, FULL_FROM = 860, 700, 600, 520
 local CUT = { device = 1e6, checkout = 1e6, branch = 1e4, project = 1e2, title = 1 }
 local GLYPH_ONLY = 28
 
+-- A text that ends in an ellipsis, with 2 of air that go first: the sliver
+-- that falls to it while another part is being cut costs it no letter.
+local function cut(text: { [any]: any }): Node
+	text.literal, text.truncate, text.min_w = true, true, 0
+	return ui.row { min_w = 0, ui.text(text), ui.div { w = ui.raw(2, "air, not a gap"), shrink = 1e6 } }
+end
+
 type Head = {
 	kind: "session" | "home" | "plugin",
 	id: string?,
@@ -194,6 +201,13 @@ local function switches(): { any }
 		})
 		table.insert(out, { separator = true })
 	end
+	if chat and rail.details.any() then
+		table.insert(out, {
+			label = locale.s(if rail.details.shown:peek() then "shell.title_bar.hide_details" else "shell.title_bar.show_details"),
+			icon = "side-chat",
+			on_select = rail.details.toggle,
+		})
+	end
 	table.insert(out, { label = keys.title(keys.get("shell.toggle_files") :: any), icon = "split-columns", shortcut = keys.combo("shell.toggle_files"), on_select = fit.toggle_panel })
 	if chat then
 		table.insert(out, { label = keys.title(keys.get("shell.toggle_terminal") :: any), icon = "terminal", shortcut = keys.combo("shell.toggle_terminal"), on_select = fork_layout.toggle_terminal })
@@ -284,13 +298,10 @@ local function title(): Node
 					end)
 				end
 			end,
-			ui.text {
+			cut {
 				function(): string
 					return head:get().title
 				end,
-				literal = true,
-				truncate = true,
-				min_w = 0,
 				text_size = "$font.size.lg",
 				line_height = 20,
 				weight = "$font.weight.semibold",
@@ -351,14 +362,11 @@ return function(props: { width: () -> number }): Node
 					return if p then p.id else nil
 				end,
 			},
-			ui.show(full, ui.text {
+			ui.show(full, cut {
 				function(): string
 					local p = project:get()
 					return if p then p.name else ""
 				end,
-				literal = true,
-				truncate = true,
-				min_w = 0,
 				max_w = 160,
 				text_size = "$font.size.sm",
 			}),
@@ -494,11 +502,8 @@ return function(props: { width: () -> number }): Node
 		end
 		local function inside(): (Node, Node)
 			return ds.Icon { name = "git-branch", size = 16 },
-				ui.text {
+				cut {
 					name,
-					literal = true,
-					truncate = true,
-					min_w = 0,
 					max_w = function(): number
 						return if full() then 240 else 104
 					end,
@@ -540,6 +545,7 @@ return function(props: { width: () -> number }): Node
 		local pr = pull_request:peek()
 		return ui.button {
 			id = "page-pull-request",
+			h = "$zeron.size.button_sm",
 			shrink = 0,
 			px = 0,
 			bg = "#00000000",
