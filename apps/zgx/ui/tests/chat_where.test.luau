@@ -308,10 +308,12 @@ test("a typed branch that can't be made is said before sending, and nothing is s
 	expect(app:state("calls")).never.to_contain("run:")
 	-- The words stay, and go once the branch is another.
 	expect(app:has('~"Cut the release"')).to_be(true)
+	expect(app:tree('role:button "Send message"')).to_contain("disabled")
 	branch_as(app, "-2")
 	app:key("Escape")
 	app:key("Escape")
 	settle(app)
+	expect(app:tree('role:button "Send message"')).never.to_contain("disabled")
 	app:click('role:textbox "Message"')
 	app:key("Enter")
 	settle(app)

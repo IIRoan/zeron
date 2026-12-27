@@ -150,6 +150,8 @@ export type Props = {
 	disabled: (boolean | () -> boolean)?,
 	-- What the chat runs as isn't known yet: its controls hold their shape and nothing is sent.
 	unknown: State<boolean>?,
+	-- Why nothing can be sent as it stands, nil when it can: Send is off, and says so.
+	blocked: State<string?>?,
 	mentions: any?,
 	narrow: (() -> boolean)?,
 	focus: State<number>?,
@@ -390,6 +392,13 @@ return ui.component(function(props: Props): Node
 			and props.access_auto ~= nil
 			and props.access:get() == "auto"
 			and not props.access_auto()
+	end
+	-- What Send says when it's off for a reason.
+	local function send_blocked(): string?
+		if access_blocked() then
+			return locale.s("ds.composer.send_auto_unavailable")
+		end
+		return if props.blocked then props.blocked:get() else nil
 	end
 	local function dictating(): boolean
 		return props.dictating ~= nil and props.dictating:get()
@@ -959,7 +968,7 @@ return ui.component(function(props: Props): Node
 		return locale.s(if queues() then "ds.composer.queue_message" else "ds.composer.send_message")
 	end
 	local function send_off(): boolean
-		if disabled() or unknown() or access_blocked() then
+		if disabled() or unknown() or send_blocked() ~= nil then
 			return true
 		elseif question() then
 			return not can_answer()
@@ -1001,7 +1010,9 @@ return ui.component(function(props: Props): Node
 		}
 	end
 	local send_button = ui.show(
-		access_blocked,
+		function(): boolean
+			return send_blocked() ~= nil
+		end,
 		ui.div {
 			relative = true,
 			send_control(),
@@ -1011,7 +1022,11 @@ return ui.component(function(props: Props): Node
 				right = 0,
 				top = 0,
 				bottom = 0,
-				tooltip = Tooltip { locale.t("ds.composer.send_auto_unavailable") },
+				tooltip = Tooltip {
+					function(): string
+						return send_blocked() or ""
+					end,
+				},
 			},
 		},
 		send_control()

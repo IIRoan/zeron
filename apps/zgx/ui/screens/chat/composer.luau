@@ -1548,6 +1548,7 @@ local function Composer(): Node
 				local id = session_id:get()
 				return id ~= nil and s ~= nil and s.id == id and (s.state == "missing" or s.state == "offline")
 			end,
+			blocked = where.blocked,
 			focus = shared.focus,
 			mentions = completions.lists,
 			on_mention = completions.on_mention,
