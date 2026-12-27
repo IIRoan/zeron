@@ -1865,7 +1865,7 @@ return ui.component(function(props: Props): Node
 		local all = ordered(everything, placed)
 		table.insert(groups, {
 			key = "all",
-			name = "Sessions",
+			name = "Chats",
 			sessions = all,
 			tile = function(hidden: () -> boolean, live: Sessions?): Node
 				return group_tile(QUIET, Icon { name = "list", size = 12 }, live or all, hidden)

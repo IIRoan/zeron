@@ -95,7 +95,7 @@ test("another device is removed after a confirm that says what stays", function(
 	app:frames(20)
 	local dialog = 'role:dialog "Remove “devbox”?"'
 	expect(app:has(dialog)).to_be(true)
-	expect(app:has(`{dialog} >> ~"Its sessions and projects stay"`)).to_be(true)
+	expect(app:has(`{dialog} >> ~"Its chats and projects stay"`)).to_be(true)
 	expect(app:has(`{dialog} >> ~"If Zeron opens on it again, it comes back."`)).to_be(true)
 	app:click(`{dialog} >> role:button "Remove device"`)
 	app:frames(30)
@@ -138,8 +138,8 @@ test("Projects lists each device's projects under it, this one first", function(
 	local _, mac_y = box(app, `{PAGE} >> "MacBook Pro"`)
 	local _, box_y = box(app, `{PAGE} >> "devbox"`)
 	expect(mac_y < box_y).to_be(true)
-	expect(shows(app, PAGE, "4 sessions · /work/atlas")).to_be(true)
-	expect(shows(app, PAGE, "2 sessions · /srv/borealis")).to_be(true)
+	expect(shows(app, PAGE, "4 chats · /work/atlas")).to_be(true)
+	expect(shows(app, PAGE, "2 chats · /srv/borealis")).to_be(true)
 	expect(shows(app, PAGE, "This device")).to_be(true)
 end)
 
@@ -164,7 +164,7 @@ test("a project is removed after a confirm that says its folder stays, its runni
 	app:frames(20)
 	local dialog = 'role:dialog "Remove “Atlas”?"'
 	expect(app:has(dialog)).to_be(true)
-	expect(app:has(`{dialog} >> ~"Its 4 sessions are deleted for good, on every device."`)).to_be(true)
+	expect(app:has(`{dialog} >> ~"Its 4 chats are deleted for good, on every device."`)).to_be(true)
 	expect(app:has(`{dialog} >> ~"One of them is running now and is stopped first."`)).to_be(true)
 	expect(app:has(`{dialog} >> ~"The folder /work/atlas stays on MacBook Pro with all its files. Zeron just forgets it."`)).to_be(true)
 	app:click(`{dialog} >> role:button "Remove project"`)
@@ -278,7 +278,7 @@ test("the confirm says how many of a project's sessions are running, or that its
 	app:click('role:menu >> role:button "Remove…"')
 	app:frames(20)
 	dialog = 'role:dialog "Remove “Solo”?"'
-	expect(app:has(`{dialog} >> ~"Its session is deleted for good, on every device. It's running now and is stopped first."`)).to_be(true)
+	expect(app:has(`{dialog} >> ~"Its chat is deleted for good, on every device. It's running now and is stopped first."`)).to_be(true)
 end)
 
 test("This device stands right after its name on Projects, as on Devices", function()

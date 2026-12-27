@@ -377,7 +377,7 @@ test("Shortcuts lists the shell's shortcuts under their groups, each with its ke
 	if shows(app, PAGE, "No shortcuts yet") then
 		return
 	end
-	for _, title in { "Sessions", "New chat", "Panels", "Tabs", "New tab", "Reopen closed tab", "App", "Search", "Settings" } do
+	for _, title in { "Chats", "New chat", "Panels", "Tabs", "New tab", "Reopen closed tab", "App", "Search", "Settings" } do
 		expect(`{title} {app:has(`{PAGE} >> "{title}"`)}`).to_be(`{title} true`)
 	end
 end)
