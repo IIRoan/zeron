@@ -2106,6 +2106,12 @@ fn a_side_gaining_focus_keeps_its_composer_and_where_it_works() {
     let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
     let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
     app.ui.scene.borrow_mut().resize(1900., 900.);
+    // The host says whose session each pane shows.
+    let shows = |app: &TestApp, pane: &str, id: &str| {
+        app.host.shared(&format!("chat.{pane}session"), zgx_script::Value::Nil).set(super::json_value(&json!({ "id": id, "state": "ready" })));
+    };
+    shows(&app, "", "a1");
+    shows(&app, "lane.split-a3.", "a3");
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
     app.frames(30);
     let tree = json!([{ "kind": "row", "children": [{ "kind": "leaf", "id": "a1" }, { "kind": "leaf", "id": "a3" }] }]);
@@ -2118,6 +2124,8 @@ fn a_side_gaining_focus_keeps_its_composer_and_where_it_works() {
     let (window, side) = ("#chat-composer-dock", |id: &str| format!("#lane-composer-split-{id}"));
     let (a1_on, a3_off) = (at(&mut app, window), at(&mut app, &side("a3")));
     app.click("#split-head-a3");
+    shows(&app, "", "a3");
+    shows(&app, "lane.split-a1.", "a1");
     app.frames(60);
     let (a1_off, a3_on) = (at(&mut app, &side("a1")), at(&mut app, window));
     for (id, on, off) in [("a1", a1_on, a1_off), ("a3", a3_on, a3_off)] {
