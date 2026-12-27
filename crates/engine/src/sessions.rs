@@ -6262,10 +6262,15 @@ async fn drive_run(
             .store(true, std::sync::atomic::Ordering::Release);
     }
     // Providers keep their sessions per folder, so a chat moved to another
-    // checkout starts a new one: the conversation goes along as words.
+    // checkout starts a new one: the conversation goes along as words. Only
+    // the chat's own folder is a move: a chat that names none didn't go anywhere.
     if !resume_state.idle
         && request.resume.is_none()
         && !carried_history
+        && inner
+            .workspace()
+            .and_then(|ws| ws.chat(&chat_id).ok()??.cwd)
+            .is_some_and(|own| !own.is_empty() && session_cwd_matches(&own, &request.cwd))
         && inner
             .owned_session(&chat_id)
             .is_some_and(|known| !session_cwd_matches(&known.cwd, &request.cwd))
