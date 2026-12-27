@@ -67,8 +67,10 @@ function M.tag(row: Row, chats: number, idle: number): Tag?
 		return { key = "tag_setup", tone = "accent" }
 	elseif row.conflicts > 0 then
 		return { key = "tag_conflict", tone = "warning", n = row.conflicts }
-	elseif row.state.phase == "failed" or row.state.phase == "interrupted" then
+	elseif row.state.phase == "failed" then
 		return { key = "tag_failed", tone = "danger" }
+	elseif row.state.phase == "interrupted" then
+		return { key = "tag_stopped", tone = "warning" }
 	elseif row.error then
 		return { key = "tag_unread", tone = "warning" }
 	elseif row.main then
@@ -83,9 +85,9 @@ end
 function M.glyph(row: Row): string
 	if row.state.phase == "preparing" then
 		return "working"
-	elseif row.missing or row.conflicts > 0 then
+	elseif row.missing or row.conflicts > 0 or row.state.phase == "interrupted" then
 		return "waiting"
-	elseif row.state.phase == "failed" or row.state.phase == "interrupted" then
+	elseif row.state.phase == "failed" then
 		return "failed"
 	end
 	return "idle"
@@ -339,7 +341,7 @@ local function detail(p: sessions.Project, now: () -> Row): Node
 		end, line("setup", StatusGlyph {
 			kind = function(): any
 				local phase = now().state.phase
-				return if phase == "ready" then "done" elseif phase == "preparing" then "working" elseif phase == "failed" or phase == "interrupted" then "failed" else "idle"
+				return if phase == "ready" then "done" elseif phase == "preparing" then "working" elseif phase == "failed" then "failed" elseif phase == "interrupted" then "waiting" else "idle"
 			end,
 		}, quiet(function(): string
 			local state = now().state

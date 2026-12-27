@@ -23,8 +23,8 @@ end
 local function s(key: string, args: { [string]: any }?): string
 	return t(key, args):get()
 end
-local function complain(title: string, why: string)
-	ds.toast.show { title = title, body = why, tone = "danger" }
+local function complain(title: string, why: string, key: string?)
+	ds.toast.show { title = title, body = why, tone = "danger", key = key }
 end
 
 local function chat_of(id: string): sessions.Chat?
@@ -64,6 +64,7 @@ local function overview_dialog(): Node
 		size = "lg",
 		icon = "worktree",
 		title = t("tab"),
+		cancel = ui.t("common.close"),
 		build = function(): Node
 			local id = overview:peek()
 			return ui.div {
@@ -658,12 +659,14 @@ function M.forget(p: Project, path: string)
 	end)
 end
 function M.restore(p: Project, path: string, branch: string)
-	ds.toast.show { title = s("recreating", { name = data.folder(path) }) }
+	-- (One toast: what came of it takes the place of the one that said so.)
+	local key = `recreate:{path}`
+	ds.toast.show { title = s("recreating", { name = data.folder(path) }), key = key, duration = 0 }
 	data.ask(p, "restore", { path = path, branch = branch }, function()
 		data.refresh(p.id)
-		ds.toast.show { title = s("recreated", { name = data.folder(path) }), tone = "success" }
+		ds.toast.show { title = s("recreated", { name = data.folder(path) }), tone = "success", key = key }
 	end, function(why: string)
-		complain(s("couldnt_recreate", { name = data.folder(path) }), why)
+		complain(s("couldnt_recreate", { name = data.folder(path) }), why, key)
 	end)
 end
 function M.prepare(p: Project, path: string)
@@ -1117,11 +1120,11 @@ end
 
 -- ── Moving a chat ─────────────────────────────────────────────────────────
 
-local function move(chat: string, path: string, branch: string?, name: string)
+local function move(chat: string, path: string, branch: string?, name: string, key: string?)
 	ui.call("sessions.move", { id = chat, cwd = path, branch = branch }):after(function()
-		ds.toast.show { title = s("moved", { name = name }), body = s("moved_hint"), tone = "success" }
+		ds.toast.show { title = s("moved", { name = name }), body = s("moved_hint"), tone = "success", key = key }
 	end, function(err: any)
-		complain(s("couldnt_move"), tostring(if type(err) == "table" then err.message else err))
+		complain(s("couldnt_move"), tostring(if type(err) == "table" then err.message else err), key)
 	end)
 end
 
@@ -1146,12 +1149,13 @@ local function move_entries(p: Project, path: string, chat: string): { any }
 		icon = "plus",
 		on_select = function()
 			local branch = (data.row(p.id, path) or {} :: any).branch
-			ds.toast.show { title = s("creating") }
+			local key = `move:{chat}`
+			ds.toast.show { title = s("creating"), key = key, duration = 0 }
 			data.call(p.device, "CreateWorktree", { spaceId = p.id, repoPath = p.path, branch = branch or "HEAD" }, function(made: any)
 				data.refresh(p.id)
-				move(chat, made.path, made.branch, made.name)
+				move(chat, made.path, made.branch, made.name, key)
 			end, function(why: string)
-				complain(s("couldnt_create_worktree"), why)
+				complain(s("couldnt_create_worktree"), why, key)
 			end)
 		end,
 	})
@@ -1182,7 +1186,10 @@ function M.menu(p: Project, path: string, chat: string?): { any }
 	end)
 	if row then
 		local at = if row.main then ui.t("ds.where.main"):get() else row.name
-		add { heading = if row.branch ~= "" then `{at} · {row.branch}` else at }
+		-- (The chat hears of a branch's new name before the list is read again.)
+		local own = if chat then chat_of(chat) else nil
+		local branch = if own and own.cwd == path and (own.branch or "") ~= "" then own.branch else row.branch
+		add { heading = if branch ~= "" then `{at} · {branch}` else at }
 		if not row.main and not row.missing and not row.error and row.branch ~= "" then
 			add { heading = s("against_base", { ahead = row.ahead, behind = row.behind, base = row.base }) }
 		end

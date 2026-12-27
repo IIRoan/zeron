@@ -180,7 +180,7 @@ ui.command { id = "show_no_chat", title = "o", run = function()
 end }
 ui.command { id = "menu_c1", title = "n", run = function()
 	for _, entry in actions.menu(data.project("atlas") :: any, "/trees/keen-falcon", "c1") do
-		note(`menu:{entry.label or ""}`)
+		note(`menu:{entry.label or entry.heading or ""}`)
 	end
 end }
 ui.command { id = "put_away", title = "j", run = function()
