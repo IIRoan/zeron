@@ -458,6 +458,9 @@ local function Composer(): Node
 			end)
 		end
 	end)
+	-- What came back unsent, by chat, until that chat sends again.
+	local given_back = ui.persist("chat_given_back", {} :: { [string]: { text: string?, attachments: any } })
+	local given: { [string]: boolean } = {}
 	-- Its first message, called back while its worktree was being set up.
 	local function called_back(): boolean
 		local s = open()
@@ -836,9 +839,26 @@ local function Composer(): Node
 	-- What a chat without a folder was sent waits first in its queue: it goes
 	-- back into the box, unless something else is being written there.
 	local taking: string? = nil
+	local function fill(words: string?, attachments: any)
+		ui.batch(function()
+			shared.text:set(words or "")
+			shared.atoms:set({})
+			shared.cargo:set(Asks.chips_of(attachments))
+		end)
+	end
 	ui.effect(function()
 		local id, s, head = session_id:get(), open(), queue:get()[1]
-		if not id or not s or s.running or not head or head.locked or not (placing() or called_back()) then
+		if not id or not s or s.running or not (placing() or called_back()) then
+			return
+		elseif not head then
+			-- (Taken into the box before a restart, which keeps no chat's draft.)
+			local words = given_back:peek()[id]
+			if words and not given[id] and shared.showing_now() == id and shared.text:peek() == "" and #shared.cargo:peek() == 0 then
+				given[id] = true
+				fill(words.text, words.attachments)
+			end
+			return
+		elseif head.locked then
 			return
 		elseif shared.showing_now() ~= id or taking == head.id or editing:peek() or shared.text:peek() ~= "" or #shared.cargo:peek() > 0 then
 			return
@@ -847,11 +867,9 @@ local function Composer(): Node
 		store.queue_edit(id, head.id):after(function(got: any)
 			local here = shared.showing() == id and shared.text:peek() == "" and #shared.cargo:peek() == 0
 			if here and got then
-				ui.batch(function()
-					shared.text:set(got.text or "")
-					shared.atoms:set({})
-					shared.cargo:set(Asks.chips_of(got.attachments))
-				end)
+				given[id] = true
+				given_back:set_key(id, { text = got.text, attachments = got.attachments })
+				fill(got.text, got.attachments)
 				shared.focus:add(1)
 			end
 			store.queue_finish(id, head.id, if here and got then "discard" else "cancel"):after(function() end, function() end)
@@ -953,6 +971,11 @@ local function Composer(): Node
 					Setup.expect(id, message_id)
 				end
 				store.send(req :: any):after(function()
+					if given_back:peek()[id] then
+						local all = table.clone(given_back:peek())
+						all[id] = nil
+						given_back:set(all)
+					end
 					if not queued and (req.model or req.effort or req.fast ~= nil or req.options) then
 						local all = table.clone(shared.picks:peek())
 						if same_pick(all[id], pick) then
@@ -1336,10 +1359,11 @@ local function Composer(): Node
 			branches_empty = where.branches_empty,
 			work = where.work,
 			branch_fixed = branch_fixed,
-			-- (A Cloud chat's reach is still picked there.)
+			-- (A Cloud chat's reach is still picked there, and the place of a
+			-- chat that has none.)
 			place_said = function(): boolean
 				local f = branch_fixed()
-				return route.header_says_where:get() and not new_chat() and (f == nil or f.project ~= nil and not f.cloud)
+				return route.header_says_where:get() and not new_chat() and not placing() and (f == nil or f.project ~= nil and not f.cloud)
 			end,
 			on_reach = function(r: string)
 				local s = open()
