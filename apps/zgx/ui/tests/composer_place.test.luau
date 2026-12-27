@@ -68,19 +68,19 @@ test("composer place: short of room the branch gives way first, then the project
 	local branch_wide = width(app, "#composer-place-branch")
 	expect(project_wide).to_be(140)
 	expect(branch_wide).to_be(180)
-	app:set_state("test_place_w", 340)
+	app:set_state("test_place_w", 460)
 	rested(app)
 	-- (The checkout's name stays; the project gives way after the branch.)
 	expect(width(app, "#composer-place-project") >= 44).to_be(true)
 	expect(app:text("#composer-place-checkout[1]")).to_be("New worktree")
 	local b = width(app, "#composer-place-branch")
 	expect(b < branch_wide and b >= 36).to_be(true)
-	app:set_state("test_place_w", 250)
+	app:set_state("test_place_w", 400)
 	rested(app)
 	expect(width(app, "#composer-place-branch") <= 48).to_be(true)
 	local p = width(app, "#composer-place-project")
 	expect(p < project_wide and p >= 44).to_be(true)
-	app:set_state("test_place_w", 170)
+	app:set_state("test_place_w", 240)
 	rested(app)
 	expect(showing(app, "#composer-place-project")).to_be(false)
 	expect(app:has("#composer-place-lead >> .place-lead-worktree")).to_be(true)
@@ -121,24 +121,6 @@ test("composer place: the context ring shows only once a window is reported", fu
 	expect(app:error()).to_be(nil)
 end)
 
-test("composer place: said elsewhere, no line stays under the box and the ring stands in its bar", function()
-	local app = mounted()
-	local function under(sel: string): boolean
-		local _, y = string.match(app:tree(sel), " (%-?%d+),(%-?%d+) %d+x%d+")
-		local by, bh = string.match(app:tree("#composer-box"), " %-?%d+,(%-?%d+) %d+x(%d+)")
-		return (tonumber(y) :: number) >= (tonumber(by) :: number) + (tonumber(bh) :: number)
-	end
-	expect(under("#composer-context")).to_be(true)
-	app:set_state("test_place_said", true)
-	settle(app)
-	expect(showing(app, 'role:button "Branch"')).to_be(false)
-	expect(under("#composer-context")).to_be(false)
-	app:set_state("test_place_usage", nil)
-	settle(app)
-	expect(app:has("#composer-context")).to_be(false)
-	expect(app:error()).to_be(nil)
-end)
-
 test("composer place: the footer's chips are one height, the ring one of them", function()
 	local app = mounted()
 	rested(app)
@@ -176,7 +158,7 @@ test("composer place: the context card is framed once, its layer hugging it", fu
 	expect(app:error()).to_be(nil)
 end)
 
-test("composer place: the bar holds + Access and Send, the line under it the place and the ring", function()
+test("composer place: the box holds + Access and Send, the line under it the place, the model and the ring", function()
 	local app = mounted()
 	rested(app)
 	local function box(sel: string): { number }
@@ -186,11 +168,20 @@ test("composer place: the bar holds + Access and Send, the line under it the pla
 	end
 	local plus, send = box('role:button "Attach"'), box('role:button "Send message"')
 	local access, ring = box('role:button "Access"'), box("#composer-context")
-	-- The bar's controls share a middle; where it runs is the line under.
+	local place, model = box('role:button "Branch"'), box('role:button "Model"')
+	-- The bar's controls share a middle; where it runs, on what and how full is the line under.
 	expect(access[2] + access[4] / 2).to_be(plus[2] + plus[4] / 2)
 	expect(access[1]).to_be(plus[1] + plus[3] + 4)
 	expect(ring[1] + ring[3]).to_be(send[1] + send[3])
 	expect(ring[2] > plus[2] + plus[4]).to_be(true)
+	expect(model[2]).to_be(ring[2])
+	expect(place[2]).to_be(ring[2])
+	expect(math.abs(model[1] + model[3] - ring[1]) <= 1).to_be(true)
+	-- With nothing used yet, the model takes the ring's place at the end.
+	app:set_state("test_place_usage", nil)
+	rested(app)
+	model = box('role:button "Model"')
+	expect(math.abs(model[1] + model[3] - send[1] - send[3]) <= 1).to_be(true)
 	expect(app:error()).to_be(nil)
 end)
 
@@ -219,48 +210,56 @@ local function chip_text(app: any, name: string): string
 	return table.concat(out, " ")
 end
 
-test("composer footer: short of room the effort goes first, the model's name last", function()
+test("composer footer: short of room the effort goes before the model's name", function()
 	local app = mount("chat_fixture.luau")
 	app:resize(800, 500)
 	app:frames(60)
 	expect(chip_text(app, "Model")).to_contain("High")
-	local effort_gone, access_folded = nil :: number?, nil :: number?
-	for w = 600, 280, -4 do
+	local seen = false
+	for w = 400, 120, -8 do
 		app:resize(w, 500)
 		app:frames(10)
-		if not effort_gone and not chip_text(app, "Model"):find("High", 1, true) then
-			effort_gone = w
-		end
-		if not access_folded and chip_text(app, "Access") == "" then
-			access_folded = w
-		end
+		local says = chip_text(app, "Model")
+		seen = seen or (says:find("Opus", 1, true) ~= nil and not says:find("High", 1, true))
 	end
-	expect(effort_gone ~= nil and access_folded ~= nil).to_be(true)
-	expect((effort_gone :: number) > (access_folded :: number)).to_be(true)
-	expect(chip_text(app, "Model")).to_contain("Opus")
+	expect(seen).to_be(true)
 	app:resize(800, 500)
 	app:frames(60)
 	expect(chip_text(app, "Model")).to_contain("High")
-	expect(chip_text(app, "Access")).never.to_be("")
 	expect(app:error()).to_be_nil()
 end)
 
-test("composer footer: the model's name goes only after everything else has folded", function()
+test("composer footer: the model's name goes only after the place's words", function()
 	local app = mounted()
+	app:set_state("test_place_w", 240)
+	rested(app)
+	expect(showing(app, "#composer-place-project")).to_be(false)
+	expect(chip_text(app, "Model")).to_contain("Opus")
 	app:set_state("test_place_w", 800)
 	rested(app)
-	expect(chip_text(app, "Model")).to_contain("Opus")
-	app:set_state("test_place_w", 260)
-	rested(app)
+	expect(showing(app, "#composer-place-project")).to_be(true)
+	expect(app:error()).to_be_nil()
+end)
+
+test("composer footer: no width lets the model or the ring run past the box", function()
+	local app = mounted()
+	local function right(sel: string): number
+		local x, w = string.match(string.match(app:tree(sel), "[^\n]+") or "", " (%-?%d+),%-?%d+ (%d+)x")
+		return (tonumber(x) or -1) + (tonumber(w) or -1)
+	end
+	for _, w in { 800, 420, 340, 280, 240, 200, 150 } do
+		app:set_state("test_place_w", w)
+		rested(app)
+		expect(right("#composer-context") <= right("#composer-box")).to_be(true)
+		expect(right('role:button "Branch"') <= right("#composer-box")).to_be(true)
+	end
 	expect(chip_text(app, "Access")).to_be("")
-	expect(chip_text(app, "Model")).to_contain("Opus")
-	app:set_state("test_place_w", 150)
-	rested(app)
 	expect(chip_text(app, "Model")).to_be("")
 	expect(width(app, 'role:button "Model"')).to_be(28)
 	app:set_state("test_place_w", 800)
 	rested(app)
 	expect(chip_text(app, "Model")).to_contain("Opus")
+	expect(chip_text(app, "Access")).never.to_be("")
 	expect(app:error()).to_be_nil()
 end)
 
@@ -448,17 +447,4 @@ test("composer place: Work in submenus keep a slight gap from the parent dropdow
 	local gap = sx - (px + pw)
 	expect(gap >= 1 and gap <= 4).to_be(true)
 	expect(app:error()).to_be(nil)
-end)
-
-test("composer footer: a mode with a shorter name unfolds as soon as it fits", function()
-	local app = mount("chat_fixture.luau")
-	app:resize(400, 500)
-	app:command("go_s2")
-	rested(app)
-	expect(chip_text(app, "Access")).to_be("")
-	app:command("go_s1")
-	rested(app)
-	expect(chip_text(app, "Access")).to_be("Full access")
-	expect(chip_text(app, "Model")).to_contain("Opus")
-	expect(app:error()).to_be_nil()
 end)

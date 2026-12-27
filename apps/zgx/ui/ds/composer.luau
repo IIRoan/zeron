@@ -83,8 +83,6 @@ export type Props = {
 	reach: State<string?>?,
 	reach_default: (() -> string?)?,
 	work: Where.Work?,
-	-- Said elsewhere already (the page's header): no line under the box.
-	place_said: (() -> boolean)?,
 	on_send: ((text: string) -> ...boolean?)?,
 	on_stop: (() -> ())?,
 	-- Whether the box has the keyboard, for what says its keys elsewhere.
@@ -173,10 +171,13 @@ local PROJECT_MIN, PROJECT_MAX, BRANCH_FLOOR = 44, 140, 36
 local DEVICE_KEEP, DEVICE_MIN = 72, 36
 local PLACE_CHEVRON = 14
 local CHIP_H, CHIP_RADIUS = 24, "$radius.md"
-type Folded = { level: number, access_at: { [string]: number }, model_at: { [string]: number }? }
+type Folded = { level: number, model_at: { [string]: number }? }
 local BAR_GAP = 4
 local FOCUS_RING = 3
 local FOOT_SIDES = 8
+local PLACE_FOLDED = 28
+-- Least room for the access mode's name, its widest with Plan beside it.
+local ACCESS_ROOM = 160
 local CONTROL = 28
 local function head_gap(): number
 	local v = ui.theme.get("zeron.composer.chip.below")
@@ -327,12 +328,11 @@ return ui.component(function(props: Props): Node
 	local right_w = kept("right_w", 0)
 	local controls_w = kept("controls_w", 0)
 	local model_w = kept("model_w", 0)
-	local access_w = kept("access_w", 0)
 	local name_w = kept("name_w", 0)
 	local branch_w = kept("branch_w", 0)
 	local device_w = kept("device_w", 0)
 	local place_known = kept("place_known", false)
-	local folded = kept("fold", { level = 0, access_at = {} } :: Folded)
+	local folded = kept("fold", { level = 0 } :: Folded)
 	local function measure(into: State<number>, axis: "w" | "h"): (size: Size, _el: Element) -> ()
 		return function(size: Size, _el: Element)
 			local v = if axis == "w" then size.w else size.h
@@ -628,19 +628,14 @@ return ui.component(function(props: Props): Node
 		local on = if type(below) == "function" then below() else below == true
 		return if on then "bottom" else "top"
 	end
-	-- Said elsewhere, there's no line under the box, and the context ring stands in its bar.
-	local function place_said(): boolean
-		return props.place_said ~= nil and props.place_said()
-	end
 	local function usage_known(): boolean
 		local u = if props.usage then props.usage() else nil
 		return u ~= nil and u.window ~= nil and u.window > 0
 	end
-	local function left_fold(lv: number): number
-		return math.clamp(lv - 1, 0, 3)
-	end
+	-- The line under the box, short of room: the effort goes first, then the place's words, and
+	-- the model's name last.
 	local function model_fold(lv: number): number
-		return if lv == 0 then 0 elseif lv >= 5 then 2 else 1
+		return if lv == 0 then 0 elseif lv >= 3 then 2 else 1
 	end
 	local function where_min(lv: number): number
 		if not place_known:get() then
@@ -652,22 +647,12 @@ return ui.component(function(props: Props): Node
 		end
 		return PLACE_CHROME + math.min(n, PROJECT_MAX) + math.min(b, BRANCH_KEEP) + math.min(d, DEVICE_KEEP + PLACE_CHEVRON)
 	end
-	local function where_folded(): boolean
-		local f, r = footer_w:get(), right_w:get()
-		return f > 0 and place_known:get() and f - r - FOOT_SIDES < where_min(2)
-	end
 	local was = folded:peek()
-	local access_at: { [number]: number } = {}
-	for k, v in was.access_at do
-		access_at[tonumber(k) :: number] = v
-	end
 	local model_at: { [number]: number } = {}
 	for k, v in was.model_at or {} do
 		model_at[tonumber(k) :: number] = v
 	end
 	local model_says: string? = nil
-	local access_mode: string? = nil
-	local rolled = false
 	local level = was.level
 	local tried = ui.use_state(0)
 	local retry = false
@@ -676,12 +661,8 @@ return ui.component(function(props: Props): Node
 	local reset_pending = false
 	local fold = ui.computed(function(): number
 		tried:get()
-		local f, c, m = bar_w:get(), controls_w:get(), model_w:get()
-		if f <= 0 or m <= 0 then
-			return level
-		end
-		local a = if props.access then access_w:get() else 0
-		if props.access and a <= 0 then
+		local f, r, m = footer_w:get(), right_w:get(), model_w:get()
+		if f <= 0 or m <= 0 or r < m - 0.5 then
 			return level
 		end
 		local says = `{props.model:get()}/{props.effort:get()}`
@@ -691,29 +672,17 @@ return ui.component(function(props: Props): Node
 			end
 			model_says = says
 		end
-		-- A mode's name has its own width, so another mode's says nothing of it.
-		local mode = `{if props.access then props.access:get() else ""}/{props.plan ~= nil and props.plan:get() == true}`
-		if mode ~= access_mode then
-			if access_mode ~= nil then
-				table.clear(access_at)
-				rolled = true
-			end
-			access_mode = mode
-		end
-		access_at[math.min(left_fold(level), 2)] = a
 		model_at[model_fold(level)] = m
-		local room = f - CONTROL - c - BAR_GAP * (if props.access then 3 else 2)
+		local room = f - FOOT_SIDES - BAR_GAP - math.max(0, r - m)
 		local function needs(lv: number): number?
-			local left = left_fold(lv)
-			local access_w = access_at[math.min(left, 2)]
 			local chip_w = model_at[model_fold(lv)]
-			if (props.access and access_w == nil) or chip_w == nil then
+			if chip_w == nil then
 				return nil
 			end
-			return (access_w or 0) + chip_w
+			return chip_w + (if not props.branch then 0 elseif lv >= 2 then PLACE_FOLDED else where_min(lv + 1))
 		end
-		local next = 5
-		for lv = 0, 4 do
+		local next = 3
+		for lv = 0, 2 do
 			local need = needs(lv)
 			if need == nil or need + (if lv < level then 8 else 0) <= room then
 				next = lv
@@ -740,16 +709,12 @@ return ui.component(function(props: Props): Node
 	-- rest. (What this follows never comes from the fold itself: it can't go round.)
 	local settling: (() -> ())? = nil
 	ui.effect(function()
-		local _ = bar_w:get(), controls_w:get(), props.model:get(), props.effort:get(), if props.access then props.access:get() else nil, if props.plan then props.plan:get() else nil
+		local _ = footer_w:get(), props.model:get(), props.effort:get()
 		if settling then
 			settling()
 		end
 		settling = ui.after(NAME_ROLLS, function()
 			settling = nil
-			if rolled then
-				rolled = false
-				table.clear(access_at)
-			end
 			burst_steps = 0
 			tried:set(tried:peek() + 1)
 		end)
@@ -777,22 +742,6 @@ return ui.component(function(props: Props): Node
 		local prev = folded:peek()
 		local same = prev.level == now
 		if same then
-			for k, v in access_at do
-				if prev.access_at[tostring(k)] ~= v then
-					same = false
-					break
-				end
-			end
-		end
-		if same then
-			for k in prev.access_at do
-				if access_at[tonumber(k) :: number] == nil then
-					same = false
-					break
-				end
-			end
-		end
-		if same then
 			local pm = prev.model_at or {}
 			for k, v in model_at do
 				if pm[tostring(k)] ~= v then
@@ -812,15 +761,11 @@ return ui.component(function(props: Props): Node
 		if same then
 			return
 		end
-		local at: { [string]: number } = {}
-		for k, v in access_at do
-			at[tostring(k)] = v
-		end
 		local chip_at: { [string]: number } = {}
 		for k, v in model_at do
 			chip_at[tostring(k)] = v
 		end
-		folded:set { level = now, access_at = at, model_at = chip_at }
+		folded:set { level = now, model_at = chip_at }
 	end)
 
 	local model = ui.presence(side, function(at: string): Node
@@ -861,7 +806,8 @@ return ui.component(function(props: Props): Node
 		access = ui.presence(side, function(at: string): Node
 			return Dropdown {
 				fold = function()
-					return math.min(left_fold(fold:get()), 2)
+					local bar = bar_w:get()
+					return if bar > 0 and bar - CONTROL - controls_w:get() - BAR_GAP * 3 < ACCESS_ROOM then 2 else 0
 				end,
 				accent = if plan
 					then function()
@@ -1715,7 +1661,7 @@ return ui.component(function(props: Props): Node
 			end, attach),
 			ui.show(function(): boolean
 				return access ~= nil and not dictating()
-			end, ui.div { on_resize = measure(access_w, "w"), shrink = 0, access }),
+			end, ui.div { shrink = 0, access }),
 			-- Blank room to press for the draft, or the voice track.
 			ui.row {
 				grow = 1,
@@ -1727,9 +1673,6 @@ return ui.component(function(props: Props): Node
 				on_press = to_draft,
 				voice_track(),
 			},
-			ui.show(function(): boolean
-				return not dictating() and not asking()
-			end, ui.div { on_resize = measure(model_w, "w"), shrink = 0, model }),
 			ui.show(function(): boolean
 				return asking() and not narrow()
 			end, ui.text {
@@ -1746,11 +1689,6 @@ return ui.component(function(props: Props): Node
 				shrink = 0,
 				items = "center",
 				gap = "$space.1",
-				ui.show(function(): boolean
-					return place_said() and usage_known() and not asking() and not dictating()
-				end, function(): Node
-					return ring(0, props.usage, side)
-				end),
 				ui.show(function()
 					return not asking()
 				end, if spoken then spoken.mic() else mic),
@@ -1777,7 +1715,7 @@ return ui.component(function(props: Props): Node
 		footer_on_tray = on_tray
 		if props.branch then
 			local function folded(): boolean
-				return where_folded()
+				return fold:get() >= 2
 			end
 			local picker = Where.Picker {
 				project = props.project,
@@ -1814,7 +1752,6 @@ return ui.component(function(props: Props): Node
 		end
 		footer = ui.row {
 			id = props.toolbar_id,
-			hidden = place_said,
 			on_resize = measure(footer_w, "w"),
 			relative = true,
 			h = 24,
@@ -1850,6 +1787,7 @@ return ui.component(function(props: Props): Node
 				on_resize = measure(right_w, "w"),
 				items = "center",
 				shrink = 0,
+				ui.row { on_resize = measure(model_w, "w"), items = "center", shrink = 0, model },
 				if props.usage
 					then ui.show(usage_known, function(): Node
 					return ring(0, props.usage, side)
@@ -1924,7 +1862,7 @@ return ui.component(function(props: Props): Node
 			return if disabled() then (ui.theme.get("zeron.disabled") :: number?) or 0.4 else 1
 		end,
 		ui.presence(function(): string?
-			return if footer_on_tray and footer_on_tray() and not place_said() then "tray" else nil
+			return if footer_on_tray and footer_on_tray() then "tray" else nil
 		end, function(): Node
 			return ui.div {
 				class = "composer-tray",
