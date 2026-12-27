@@ -146,7 +146,7 @@ function M.tasks(session: string?): { any }
 				task.since = c.since
 				task.stops = true
 				if st == "input" then
-					task.state = if asks:get()[c.id] == "approval" then "approval" else "input"
+					task.state = if asks:get()[c.id] == "approval" or asks:get()[c.id] == "plan" then "approval" else "input"
 					task.ask = ask_of(c.id)
 				elseif st == "waiting" then
 					task.state = "waiting"

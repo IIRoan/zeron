@@ -204,7 +204,9 @@ end
 
 local NO_PROJECT = "none"
 local asks = ui.shared("chat.asks", {} :: { [string]: string })
-local ASKED: { [string]: string } = { approval = "approval", question = "input" }
+local ASKED: { [string]: string } = { approval = "approval", question = "input", plan = "plan" }
+-- (The filter has no words of its own for these.)
+local NARROWED: { [string]: string } = { plan = "approval", limited = "failed" }
 local function asked_under(c: sessions.Chat, asked: { [string]: string }): string?
 	if next(asked) == nil then
 		return nil
@@ -212,8 +214,8 @@ local function asked_under(c: sessions.Chat, asked: { [string]: string }): strin
 	local found: string? = nil
 	for _, child in sessions.children(c.id) do
 		local ask = asked[child.id]
-		if child.child_kind == "subagent" and ask then
-			if ask == "approval" then
+		if child.child_kind == "subagent" and ASKED[ask or ""] then
+			if ask ~= "question" then
 				return "approval"
 			elseif c.status == nil or c.status == "done" or c.status == "waiting" then
 				found = "input"
@@ -434,12 +436,12 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			continue
 		end
 		local group = (c.project and by[c.project]) or loose
-		local status = ASKED[asked[c.id] or ""] or asked_under(c, asked) or c.status
+		local status = ASKED[asked[c.id] or ""] or asked_under(c, asked) or if c.status == "failed" and asked[c.id] == "limited" then "limited" else c.status
 		local act = activity.on:get()
 		if act and c.woke and (status == nil or status == "done") then
 			status = "woke"
 		end
-		if only and not only.statuses[status or "idle"] then
+		if only and not only.statuses[NARROWED[status or ""] or status or "idle"] then
 			continue
 		end
 		local on_shelf = activity.shelf(c, status)

@@ -688,7 +688,7 @@ function M.chat_of(id: string): { title: string, mark: string?, status: string?,
 	end
 	local title = string.match(string.gsub(found.title or "", "%s+", " "), "^%s*(.-)%s*$") or ""
 	local status = found.status
-	if status == "input" and chat_asks:get()[id] == "approval" then
+	if status == "input" and (chat_asks:get()[id] == "approval" or chat_asks:get()[id] == "plan") then
 		status = "approval"
 	elseif status == nil and found.parent ~= nil and (found.updated or 0) <= (found.created or 0) then
 		status = "connecting"

@@ -18,6 +18,7 @@ use crate::engine::{
 type Outcome = &'static str;
 
 const STALE_SECONDS: i64 = 45;
+const LIMITED_SECONDS: i64 = 24 * 60 * 60;
 const CHUNK: usize = 680_000;
 
 thread_local! {
@@ -1351,25 +1352,20 @@ impl Chats {
     }
 
     fn follow_asks(self: &Rc<Self>) {
-        let waiting: Vec<String> = {
-            let sessions = self.sessions.borrow();
-            sessions
-                .iter()
-                .filter(|(_, s)| s["status"].as_str() == Some("awaitingInput") && !stale(&s["updatedAt"]))
-                .map(|(id, _)| id.clone())
-                .collect()
-        };
+        // What waits on an answer, and what a run lately ended in failure.
+        let waiting: HashMap<String, bool> =
+            self.sessions.borrow().iter().filter_map(|(id, s)| Some((id.clone(), wants_look(s)?))).collect();
         let mut changed = false;
-        self.asks.borrow_mut().retain(|id, _| {
-            let keep = waiting.contains(id);
+        self.asks.borrow_mut().retain(|id, kind| {
+            let keep = waiting.get(id) == Some(&matches!(*kind, "limited" | "failed"));
             changed |= !keep;
             keep
         });
-        self.ask_looks.borrow_mut().retain(|id, _| waiting.contains(id));
-        self.ask_parts.borrow_mut().retain(|id, _| waiting.contains(id));
-        self.ask_tries.borrow_mut().retain(|id, _| waiting.contains(id));
+        self.ask_looks.borrow_mut().retain(|id, _| waiting.contains_key(id));
+        self.ask_parts.borrow_mut().retain(|id, _| waiting.get(id) == Some(&false));
+        self.ask_tries.borrow_mut().retain(|id, _| waiting.get(id) == Some(&false));
         let rpc = self.rpc.borrow().clone().filter(|r| !r.is_closed());
-        for id in waiting {
+        for (id, failed) in waiting {
             if self.asks.borrow().contains_key(&id) || self.ask_looks.borrow().contains_key(&id) {
                 continue;
             }
@@ -1377,11 +1373,15 @@ impl Chats {
                 let open = v.open.borrow();
                 open.as_ref().filter(|o| o.id == id && o.heard).map(|o| {
                     let newest = || o.entries.iter().rev().filter_map(|e| e.json.as_ref());
-                    (ask_kind(newest()), asked(newest()).cloned())
+                    if failed { (failure_kind(newest()), None) } else { (ask_kind(newest()), asked(newest()).cloned()) }
                 })
             });
             if let Some((kind, part)) = open {
-                self.note_ask(&id, kind, part);
+                if failed {
+                    self.asks.borrow_mut().insert(id, kind);
+                } else {
+                    self.note_ask(&id, kind, part);
+                }
                 changed = true;
                 continue;
             }
@@ -1394,8 +1394,19 @@ impl Chats {
                 move |item| {
                     let Some(me) = weak.upgrade() else { return };
                     let Some(entries) = item["reset"].as_array() else { return };
-                    let part = asked(entries.iter().rev()).cloned();
-                    me.note_ask(&chat, ask_kind(entries.iter().rev()), part);
+                    // (Moved on since it was asked: looked at anew for what it is now.)
+                    if me.sessions.borrow().get(&chat).and_then(wants_look) != Some(failed) {
+                        let done = me.ask_looks.borrow_mut().remove(&chat);
+                        me.follow_asks();
+                        drop(done);
+                        return;
+                    }
+                    if failed {
+                        me.asks.borrow_mut().insert(chat.clone(), failure_kind(entries.iter().rev()));
+                    } else {
+                        let part = asked(entries.iter().rev()).cloned();
+                        me.note_ask(&chat, ask_kind(entries.iter().rev()), part);
+                    }
                     let done = me.ask_looks.borrow_mut().remove(&chat);
                     me.publish_asks();
                     drop(done);
@@ -7323,8 +7334,31 @@ fn asked<'a>(mut newest_first: impl Iterator<Item = &'a Json>) -> Option<&'a Jso
         .find(|p| p["kind"].as_str() == Some("input") && p["resolved"].as_bool() != Some(true))
 }
 
+/// Whether a session's chat is looked into for what its row says: `false`
+/// for what it asks, `true` for why it failed (a day on, a limit has passed).
+fn wants_look(session: &Json) -> Option<bool> {
+    let updated = &session["updatedAt"];
+    match session["status"].as_str()? {
+        "awaitingInput" if !stale(updated) => Some(false),
+        "errored" if seconds(updated).is_some_and(|at| now_seconds() - at < LIMITED_SECONDS) => Some(true),
+        _ => None,
+    }
+}
+
+fn failure_kind<'a>(mut newest_first: impl Iterator<Item = &'a Json>) -> &'static str {
+    let why = newest_first
+        .find(|e| e["role"].as_str() == Some("assistant"))
+        .and_then(|last| last["parts"].as_array()?.iter().rev().find(|p| p["kind"].as_str() == Some("error")))
+        .and_then(|p| p["message"].as_str());
+    match why.and_then(zeron_proto::run_errors::provider_problem) {
+        Some(zeron_proto::run_errors::ProviderProblem::LimitReached) => "limited",
+        _ => "failed",
+    }
+}
+
 fn ask_kind<'a>(newest_first: impl Iterator<Item = &'a Json>) -> &'static str {
     match asked(newest_first).and_then(|p| p["questions"].as_array()) {
+        Some(questions) if asks_for_plan(questions) => "plan",
         Some(questions) if is_approval(questions) => "approval",
         _ => "question",
     }
@@ -9762,6 +9796,24 @@ mod tests {
         assert_eq!((words.as_str(), quotes.len()), ("", 1));
         let plain = "See: Selected from this conversation: is a header";
         assert_eq!(split_quotes(plain), (plain.to_owned(), Vec::new()));
+    }
+
+    #[test]
+    fn a_row_says_a_plan_is_ready_and_a_limit_is_reached() {
+        let said = |part: Json| [json!({ "role": "user", "parts": [] }), json!({ "role": "assistant", "parts": [part] })];
+        let ask = |header: &str| said(json!({ "id": "r", "kind": "input", "questions": [{ "header": header, "question": "?", "options": ["Yes", "No"] }] }));
+        assert_eq!(ask_kind(ask("Approve plan").iter().rev()), "plan");
+        assert_eq!(ask_kind(ask("Approve command").iter().rev()), "approval");
+        let failed = |why: &str| said(json!({ "id": "e", "kind": "error", "message": why }));
+        assert_eq!(failure_kind(failed("You've hit your limit · resets 3pm").iter().rev()), "limited");
+        assert_eq!(failure_kind(failed("the process ended").iter().rev()), "failed");
+        assert_eq!(failure_kind([].iter()), "failed");
+
+        let session = |status: &str, ago: i64| json!({ "status": status, "updatedAt": (now_seconds() - ago) * 1000 });
+        assert_eq!(wants_look(&session("awaitingInput", 0)), Some(false));
+        assert_eq!(wants_look(&session("errored", 60 * 60)), Some(true));
+        assert_eq!(wants_look(&session("errored", LIMITED_SECONDS + 60)), None);
+        assert_eq!(wants_look(&session("working", 0)), None);
     }
 
     #[test]
