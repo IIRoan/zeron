@@ -606,6 +606,8 @@ type View = {
 	-- No reply comes after it: an open ask is its own.
 	newest: (() -> boolean)?,
 	begins: (() -> boolean)?,
+	-- The model of the reply before this one.
+	model_before: (() -> string?)?,
 	agent: (() -> Turn.Agent?)?,
 	-- What stands under it, to the foot of the list.
 	below: (() -> number)?,
@@ -1229,9 +1231,15 @@ local function reply(
 		w_full = true,
 		gap = BLOCK_GAP,
 		if view and view.agent and view.begins then ui.show(view.begins, function(): Node
-			return Turn.Head { agent = view.agent :: () -> Turn.Agent?, model = function(): string?
-				return now().model
-			end }
+			return Turn.Head {
+				agent = view.agent :: () -> Turn.Agent?,
+				model = function(): string?
+					return now().model
+				end,
+				before = view.model_before or function(): string?
+					return nil
+				end,
+			}
 		end) else nil,
 		if m.runs ~= nil or (m.blocks ~= nil and m.streaming)
 			then ui.presence(function(): string
@@ -2275,6 +2283,16 @@ local function Transcript(props: Props): Node
 			local before = if i > 1 then messages:at(i - 1) else nil
 			return before == nil or before.role ~= "assistant"
 		end
+		-- (Only the nearest: looking further would open folded ones.)
+		local function model_before(): string?
+			for i = index:get() - 1, 1, -1 do
+				local before = messages:at(i)
+				if before and before.role == "assistant" then
+					return before.model
+				end
+			end
+			return nil
+		end
 		local function newest(): boolean
 			for i = index:get() + 1, count:get() do
 				local after = messages:at(i)
@@ -2398,6 +2416,7 @@ local function Transcript(props: Props): Node
 						end,
 						newest = newest,
 						begins = begins,
+						model_before = model_before,
 						agent = agent,
 						turn_state = props.turn_state, view = list, offset = offset, at_end = at_end, row = outer, pictures = props.pictures, shown_pictures = props.sent_pictures, open = props.open_link, link_menu = props.link_menu, link_chip = props.link_chip, open_subagent = props.on_open_subagent, chat_of = props.chat_of, open_chat = props.open_sender, find = find_for }),
 			},
