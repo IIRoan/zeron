@@ -110,7 +110,6 @@ end
 local lists = ui.state("worktrees_lists", {} :: { [string]: List })
 -- When a chat's folder was first missed in its project's list.
 local missed: { [string]: number } = {}
-local again: { [string]: boolean } = {}
 local function in_list(list: List?, path: string?): Row?
 	for _, row in if list then list.rows else {} do
 		if row.path == path or (path ~= nil and string.sub(path, 1, #row.path + 1) == `{row.path}/`) then
