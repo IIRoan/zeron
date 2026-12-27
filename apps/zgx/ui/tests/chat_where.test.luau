@@ -343,7 +343,12 @@ test("a chat whose worktree wasn't made says why, gives its message back and ask
 	expect(app:has('~"The branch loose exists already."')).to_be(true)
 	expect(app:state("calls")).to_contain("queue_finish:new1:q1:discard")
 	expect(app:has('role:textbox "Message" >> ~"Queued words"') or string.find(app:tree('role:textbox "Message"'), "Queued words", 1, true) ~= nil).to_be(true)
-	-- Its device and project stay; its checkout is chosen here.
+	expect(app:state("chat_given_back").new1.text).to_be("Queued words")
+	-- Its device and project stay; its checkout is chosen here, though the
+	-- page's header says where other chats work.
+	app:set_state("shell_header_says_where", true)
+	settle(app)
+	expect(showing(app, 'role:button "Branch"')).to_be(true)
 	panel(app)
 	expect(showing(app, 'role:menuitem "Device"')).to_be(false)
 	expect(showing(app, 'role:menuitemradio "Main checkout"')).to_be(true)
@@ -357,6 +362,7 @@ test("a chat whose worktree wasn't made says why, gives its message back and ask
 	local calls = app:state("calls") :: string
 	local _, runs = string.gsub(calls, "run:/tmp/atlas|worktree|main", "")
 	expect(runs).to_be(2)
+	expect(app:state("chat_given_back").new1).to_be_nil()
 	expect(app:error()).to_be_nil()
 end)
 

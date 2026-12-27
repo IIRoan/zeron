@@ -125,7 +125,8 @@ local head = ui.computed(function(): Head
 		title = if chat.title ~= "" then chat.title else locale.s("shell.sidebar.session.new_session"),
 		project = chat.project,
 		cwd = chat.cwd,
-		branch = chat.branch,
+		-- (Without a folder it is on no branch; the message box asks for one.)
+		branch = if chat.unplaced == nil then chat.branch else nil,
 		agent = chat.agent,
 		harness = chat.harness,
 		model = if live and (s :: any).model then (s :: any).model else chat.model,
