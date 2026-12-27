@@ -1151,6 +1151,34 @@ fn shows(app: &mut TestApp, words: &str) -> bool {
     app.texts().iter().any(|t| t.contains(words))
 }
 
+/// The list's keys go down it as it's drawn: this checkout's services, then
+/// the shared databases, wherever the project's settings have them.
+#[test]
+fn the_services_keys_follow_the_list_as_drawn() {
+    let (mut app, _) = mount("project-services", "view", |method, _| match method {
+        "GetProjectTerminals" => json!({
+            "config": {"services": [
+                {"id":"db", "name":"postgres", "command":"podman", "setupPrerequisite": true},
+                {"id":"web", "name":"web", "command":"dev"},
+                {"id":"api", "name":"api", "command":"serve"},
+            ]},
+            "runs": [], "startups": []
+        }),
+        _ => json!([]),
+    });
+    let row = |name: &str| format!("#services-list >> role:tab \"{name}\"");
+    assert!(app.wait_until(|a| a.find(&row("postgres")).is_some()), "{}", app.tree());
+    app.frames(30);
+    let (web, api, db) = (app.bounds(&row("web")).y, app.bounds(&row("api")).y, app.bounds(&row("postgres")).y);
+    assert!(web < api && api < db, "drawn at {web}, {api}, {db}");
+    app.click(&row("web"));
+    for (key, name) in [("arrowdown", "api"), ("arrowdown", "postgres"), ("arrowup", "api"), ("home", "web"), ("end", "postgres")] {
+        app.keys(key);
+        app.frames(10);
+        assert!(app.find(&format!("#service-output-toolbar >> \"{name}\"")).is_some(), "{key} didn't go to {name}: {}", app.tree());
+    }
+}
+
 /// A service's log only watches: its bridge is asked for as one that passes
 /// nothing typed on, and closing it asks nothing of the service.
 #[test]

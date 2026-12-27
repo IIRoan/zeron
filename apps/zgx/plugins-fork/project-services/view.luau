@@ -104,10 +104,21 @@ return function(zeron: any, Model: any)
             end
             return list
         end)
+        local function part(shared: boolean): () -> {any}
+            return function()
+                local out={}
+                for _,service in visible:get() do if Model.database(service)==shared then table.insert(out,service) end end
+                return out
+            end
+        end
+        local apps,shared=ui.computed(part(false)),ui.computed(part(true))
         local rows: {[string]: any}={}
         local function step(e: any): boolean
             if e.cmd or e.ctrl or e.alt then return false end
-            local key=string.lower(e.key);local list=visible:peek();if #list==0 then return false end
+            local key=string.lower(e.key)
+            -- (As drawn: this checkout's, then the shared.)
+            local list=table.clone(apps:peek());for _,service in shared:peek() do table.insert(list,service) end
+            if #list==0 then return false end
             local n=table.find({"arrowdown","arrowup","home","end"},key);if not n then return false end
             local at=1;for i,service in list do if service.id==m.selected:peek() then at=i end end
             at=if key=="home" then 1 elseif key=="end" then #list else math.clamp(at+(if key=="arrowdown" then 1 else -1),1,#list)
@@ -237,14 +248,6 @@ return function(zeron: any, Model: any)
                 column("Service",112),ui.text {"Command",grow=1,min_w=0,text_size="$font.size.sm",color="$text.tertiary"},
                 column("Status",STATUS),column("Port",PORT),column("CPU",CPU,true),column("Memory",MEMORY,true),ui.div {w=MORE,shrink=0}})
         end
-        local function part(shared: boolean): () -> {any}
-            return function()
-                local out={}
-                for _,service in visible:get() do if Model.database(service)==shared then table.insert(out,service) end end
-                return out
-            end
-        end
-        local apps,shared=ui.computed(part(false)),ui.computed(part(true))
         local function heading(title: () -> string,where: string): Node
             return ui.row {w_full=true,h="$zeron.size.row",px="$space.2",gap="$space.2",items="center",
                 ui.text {title,literal=true,shrink=0,text_size="$font.size.sm",weight="$font.weight.medium",color="$text.secondary"},
