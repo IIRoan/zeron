@@ -343,9 +343,12 @@ fn approval_question(
     description: Option<&str>,
     input: &Value,
     access: AccessMode,
+    planned: bool,
 ) -> Option<UserInputQuestion> {
     if tool == "ExitPlanMode" {
-        return (!access.is_full_access()).then(|| {
+        // A plan the person asked for waits for them. One the agent made by itself waits only where
+        // everything does.
+        return (planned || !access.is_full_access()).then(|| {
             approval::question(
                 "Approve plan",
                 "Claude wants to start implementing its plan. Allow it?",
@@ -2265,6 +2268,7 @@ fn handle_control_request(
             body.description.as_deref(),
             &body.input,
             access(config),
+            config.plan,
         );
         let Some(question) = question else {
             let line = control_response_line(&req.request_id, allow(body.input));
@@ -2870,7 +2874,7 @@ mod access_tests {
         let edit = json!({"file_path": "/work/src/lib.rs", "old_string": "a"});
         let notebook = json!({"notebook_path": "/work/a.ipynb"});
         let ask = |tool: &str, input: &Value, access: AccessMode| {
-            approval_question(tool, None, None, input, access).map(|q| q.question)
+            approval_question(tool, None, None, input, access, false).map(|q| q.question)
         };
         for tool in ["Bash", "Edit", "WebFetch", "ExitPlanMode", "mcp__x__y"] {
             assert_eq!(ask(tool, &bash, FullAccess), None, "{tool}");
@@ -2896,6 +2900,7 @@ mod access_tests {
             Some("Find the bug"),
             &json!({}),
             Supervised,
+            false,
         )
         .unwrap();
         assert_eq!(mcp.header, "Approve tool");
@@ -2907,8 +2912,34 @@ mod access_tests {
             ask("ExitPlanMode", &json!({"plan": "p"}), AutoAcceptEdits).as_deref(),
             Some("Claude wants to start implementing its plan. Allow it?")
         );
-        let plan = approval_question("ExitPlanMode", None, None, &json!({}), Supervised).unwrap();
+        let plan = approval_question("ExitPlanMode", None, None, &json!({}), Supervised, false).unwrap();
         assert_eq!(plan.options, vec![approval::ALLOW, approval::DENY]);
+    }
+
+    #[test]
+    fn a_plan_the_person_asked_for_waits_for_them_under_full_access() {
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&asked);
+        // Nobody answers: the agent hears nothing until someone does.
+        let request_input: Arc<RequestInputFn> = Arc::new(Box::new(move |questions| {
+            let (answer, answered) = tokio::sync::oneshot::channel();
+            lock(&seen).push((questions[0].header.clone(), answer));
+            answered
+        }));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let _entered = runtime.enter();
+        let mut ask = |plan: bool, tool: &str| {
+            let frame = json!({ "request_id": "r", "request": { "subtype": "can_use_tool", "tool_name": tool, "input": {} } });
+            let config = request(AccessMode::FullAccess, true, plan);
+            handle_control_request(serde_json::from_value(frame).unwrap(), false, &config, &request_input, &tx);
+            rx.try_recv().is_ok()
+        };
+        assert!(!ask(true, "ExitPlanMode"), "it waits");
+        assert_eq!(lock(&asked).iter().map(|(header, _)| header.as_str()).collect::<Vec<_>>(), ["Approve plan"]);
+        assert!(ask(true, "Bash"), "only the plan waits");
+        assert!(ask(false, "ExitPlanMode"), "a plan the agent made by itself goes on, as before");
+        assert_eq!(lock(&asked).len(), 1);
     }
 }
 
