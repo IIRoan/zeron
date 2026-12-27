@@ -4,8 +4,9 @@ The engine keeps agents and the work they start in separate resource groups
 (`crates/harness/src/process/groups.rs`). Builds, checks and tests get every core
 that agents leave, shared equally between chats, and the newest job is paused when
 memory runs short. That covers every command, with or without this runner. It needs
-`zeron-host-groups.conf`, a drop-in for `zeron-host.service` that the installer
-writes and that takes effect when the service next starts.
+`zeron-host-groups.conf`, a drop-in for `zeron-host.service` that Zeron's installer
+(`scripts/install-linux-fork.py`) and the one below both write, and that takes effect
+when the service next starts.
 
 The installed `~/.local/bin/zeron-check` adds a time limit, complete cleanup and a
 resource summary to finite checks and builds. It preserves arguments, cwd,
