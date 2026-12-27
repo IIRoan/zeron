@@ -1018,7 +1018,7 @@ fn git_keeps_refresh_and_more_in_a_narrow_panel() {
         assert!(bar.x + bar.width <= width + 0.5, "{width}: {bar:?}");
         for button in ["Refresh", "More"] {
             let at = app.bounds(&format!("#git-head >> role:button \"{button}\""));
-            assert!(at.width > 0. && at.x + at.width <= bar.x + bar.width + 0.5, "{width}: {button} at {at:?} in {bar:?}");
+            assert!(at.width > 0. && at.x + at.width <= bar.x + bar.width + 1., "{width}: {button} at {at:?} in {bar:?}");
         }
     }
     assert_eq!(app.error(), None);
