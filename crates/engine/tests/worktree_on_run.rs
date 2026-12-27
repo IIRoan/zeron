@@ -949,7 +949,7 @@ async fn every_way_a_worktree_can_fail_hands_the_message_back_and_leaves_nothing
         ("full", None, "couldn't be made"), // (First: no folder of the project's there yet.)
         ("invalid", Some("not a branch"), "can't be a branch name"),
         ("base gone", None, "invalid reference"),
-        ("create", None, "exited with status 1"),
+        ("create", None, "status 1. It said: no space left here"),
         ("elsewhere", None, "must create a linked worktree"),
     ];
     for (n, (case, branch, said)) in cases.into_iter().enumerate() {

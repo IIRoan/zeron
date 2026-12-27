@@ -1311,6 +1311,8 @@ impl WorktreeSettingsStore {
             root, checkout, settings, command, &log, &token, in_project, refs, false,
         )
         .await;
+        // (Nothing shows the output of a worktree that wasn't made: its last line goes along.)
+        let result = result.map_err(|err| if refs.is_some() { with_last_line(&err, &log) } else { err });
         self.state(
             &key,
             &cwd,
@@ -1339,6 +1341,18 @@ impl WorktreeSettingsStore {
         }
         result
     }
+}
+
+fn with_last_line(err: &EngineError, log: &Path) -> EngineError {
+    let text = err.to_string();
+    let what = text.strip_suffix(" Open its setup output for details.").unwrap_or(&text);
+    let output = std::fs::read(log).unwrap_or_default();
+    let output = zeron_proto::redact::redact_command_output(&String::from_utf8_lossy(&output[output.len().saturating_sub(8192)..]));
+    let last = output.split(['\n', '\r']).map(str::trim).rfind(|line| !line.is_empty());
+    EngineError::Other(match last {
+        Some(last) => format!("{what} It said: {}", last.chars().take(300).collect::<String>()),
+        None => what.to_owned(),
+    })
 }
 
 struct SetupGuard {
