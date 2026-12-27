@@ -8,6 +8,7 @@ local FadeText = require("@self/fade_text")
 local Tile = require("@self/tile")
 local Dropdown = require("@self/dropdown")
 local IconButton = require("@self/icon_button").IconButton
+local Button = require("@self/button")
 local TextField = require("@self/text_field")
 local Menu = require("@self/menu")
 local StatusGlyph = require("@self/status_glyph")
@@ -52,6 +53,8 @@ export type Project = {
 -- What the Work in menu offers beside the choice itself. Each part is shown
 -- only when given: an older engine can't name a worktree before it is made.
 export type Work = {
+	-- A chat's own device and project: only its checkout is to choose.
+	stays: (() -> boolean)?,
 	main: (() -> string?)?,
 	main_warning: (() -> string?)?,
 	main_branch: (() -> string?)?,
@@ -64,6 +67,8 @@ export type Work = {
 	from_note: (() -> string?)?,
 	on_open: (() -> ())?,
 	own_branch: State<string>?,
+	branch_error: (() -> string?)?,
+	branch_use: (() -> { label: string, run: () -> () }?)?,
 	prefix: (() -> string)?,
 	renames: (() -> boolean)?,
 	folder: (() -> string?)?,
@@ -371,6 +376,32 @@ local function new_block(corridor: Menu.Corridor, branch: State<string?>, branch
 					placeholder = function(): string
 						return (if w.prefix then w.prefix() else "") .. w.name:get()
 					end,
+					error = function(): string?
+						return said(w.branch_error)
+					end,
+				})
+				else nil,
+			if w.branch_use
+				then ui.show(function(): boolean
+					return w.branch_use() ~= nil
+				end, ui.row {
+					w_full = true,
+					px = "$space.2",
+					justify = "end",
+					Button {
+						function(): string
+							local use = w.branch_use()
+							return if use then use.label else ""
+						end,
+						size = "sm",
+						tone = "ghost",
+						on_click = function()
+							local use = w.branch_use()
+							if use then
+								use.run()
+							end
+						end,
+					},
 				})
 				else nil,
 			if w.own_branch
@@ -430,8 +461,11 @@ local function work_in(
 	empty: any
 ): Node
 	local w: any = work or {}
+	local function moves(): boolean
+		return w.stays == nil or not w.stays()
+	end
 	local rows: { Node } = {
-		Menu.Heading { locale.t("ds.composer.work_in") },
+		ui.show(moves, Menu.Heading { locale.t("ds.composer.work_in") }),
 	}
 	if device and devices then
 		local choices_state = ui.computed(function(): { Choice }
@@ -456,7 +490,7 @@ local function work_in(
 		table.insert(
 			rows,
 			ui.show(function(): boolean
-				return #(list_of(devices) :: { Device }) > 0
+				return moves() and #(list_of(devices) :: { Device }) > 0
 			end, submenu(corridor, locale.t("ds.composer.device.label"), device, choices, 1, locale.s("ds.composer.device.search")))
 		)
 	end
@@ -485,7 +519,7 @@ local function work_in(
 		local p = project
 		table.insert(
 			rows,
-			submenu(corridor, locale.t("ds.composer.project.label"), project, choices, 1, locale.s("ds.composer.project.search"), {
+			ui.show(moves, submenu(corridor, locale.t("ds.composer.project.label"), project, choices, 1, locale.s("ds.composer.project.search"), {
 				worded({
 					icon = "close",
 					on_click = function()
@@ -498,7 +532,7 @@ local function work_in(
 				worded({ icon = "plus", on_click = on_new_project }, { label = "ds.composer.project.new" }),
 			}, function(): { Choice }
 				return { worded({ value = NO_PROJECT, icon = "folder" }, { label = "ds.composer.project.none" }) }
-			end)
+			end))
 		)
 	end
 	if checkout then
@@ -562,7 +596,7 @@ local function work_in(
 			return choosing() and plain()
 		end, note(locale.t("ds.where.needs_git"))))
 		local checkouts: { Node } = {
-			Menu.Rule(),
+			ui.show(moves, Menu.Rule()),
 			Menu.Heading { locale.t("ds.composer.checkout.label") },
 			choice("local", "folder", "ds.where.main", function(): string?
 				return said(w.main)

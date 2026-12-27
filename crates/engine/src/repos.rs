@@ -115,6 +115,8 @@ struct ReposInner {
     device_id: String,
     worktree_settings: crate::worktree_settings::WorktreeSettingsStore,
     worktrees: crate::worktree_location_settings::WorktreePreferences,
+    /// Whether a chat works, or worked, in this folder.
+    chat_folder: std::sync::OnceLock<Box<dyn Fn(&Path) -> bool + Send + Sync>>,
     http: reqwest::Client,
     github_avatars: std::sync::Mutex<HashMap<String, String>>,
     github_avatar_pages: std::sync::Mutex<HashSet<String>>,
@@ -171,6 +173,7 @@ impl Repos {
                     worktrees_root,
                     environment_override,
                 ),
+                chat_folder: std::sync::OnceLock::new(),
                 http: reqwest::Client::builder()
                     .timeout(GITHUB_AVATAR_TIMEOUT)
                     .user_agent("Comet-Git-History")
@@ -182,6 +185,12 @@ impl Repos {
                 workspace_search: WorkspaceSearch::new(),
             }),
         }
+    }
+
+    /// A folder a chat still points at doesn't lend its name to a new
+    /// worktree, even once it is gone: the old chat would be in the new one.
+    pub(crate) fn set_chat_folders(&self, is_one: impl Fn(&Path) -> bool + Send + Sync + 'static) {
+        let _ = self.inner.chat_folder.set(Box::new(is_one));
     }
 
     pub fn worktree_location_settings(&self) -> zeron_proto::WorktreeLocationSettingsStatus {
@@ -1300,12 +1309,15 @@ impl Repos {
             .into_iter()
             .collect();
         let free = |name: &str| {
-            !base.join(name).exists() && !existing.contains(&format!("{prefix}{name}"))
+            let folder = base.join(name);
+            !folder.exists()
+                && !existing.contains(&format!("{prefix}{name}"))
+                && !self.inner.chat_folder.get().is_some_and(|is_one| is_one(&folder))
         };
         let mut name = wanted
             .filter(|name| valid_worktree_name(name) && free(name))
             .map(str::to_owned);
-        for attempt in 0..50u64 {
+        for attempt in 0..100u64 {
             if name.is_some() {
                 break;
             }
@@ -1314,11 +1326,15 @@ impl Repos {
                 .map(|d| d.subsec_nanos() as u64)
                 .unwrap_or(attempt)
                 .wrapping_add(attempt.wrapping_mul(0x9E37_79B9));
-            let candidate = format!(
+            let mut candidate = format!(
                 "{}-{}",
                 ADJECTIVES[(seed % ADJECTIVES.len() as u64) as usize],
                 NOUNS[((seed / 31) % NOUNS.len() as u64) as usize]
             );
+            // Most of the few hundred are in use.
+            if attempt >= 50 {
+                candidate = format!("{candidate}-{}", seed % 1000);
+            }
             if free(&candidate) {
                 name = Some(candidate);
             }
@@ -1392,15 +1408,21 @@ impl Repos {
         let settings = crate::worktree_settings::normalize(settings)?;
         let prefix = settings.branch_prefix.clone();
         let (base, name) = self.allocate_worktree(repo_path, &prefix, name).await?;
-        std::fs::create_dir_all(&base)?;
+        std::fs::create_dir_all(&base).map_err(|e| {
+            EngineError::Other(format!("The worktrees folder {} couldn't be made: {e}", base.display()))
+        })?;
         let path = base.join(&name);
         let branch_name = match own_branch.map(str::trim).filter(|b| !b.is_empty()) {
             Some(own) => {
-                self.git(&["check-ref-format", "--branch", own], Some(repo_path))
-                    .await
-                    .map_err(|_| EngineError::Other(format!("“{own}” can't be a branch name.")))?;
-                if self.branch_exists(repo_path, own).await {
-                    return Err(EngineError::Other(format!("Branch already exists: {own}")));
+                if let Some(problem) = self.branch_problem(repo_path, own).await {
+                    use zeron_proto::WorktreeBranchProblem as Problem;
+                    return Err(EngineError::Other(match problem {
+                        Problem::Invalid => format!("“{own}” can't be a branch name."),
+                        Problem::Exists { checkout: None } => format!("The branch {own} exists already."),
+                        Problem::Exists { checkout: Some(path) } => {
+                            format!("The branch {own} is checked out in {path} already.")
+                        }
+                    }));
                 }
                 own.to_owned()
             }
@@ -1408,11 +1430,11 @@ impl Repos {
         };
         if settings.create_command.trim().is_empty() {
             #[cfg(windows)]
-            self.add_worktree_in_two_steps(repo_path, &path, &branch_name, branch)
-                .await?;
+            let added = self.add_worktree_in_two_steps(repo_path, &path, &branch_name, branch)
+                .await;
             #[cfg(not(windows))]
             // (--no-track: made from origin/main, it would push to main.)
-            self.git(
+            let added = self.git(
                 &[
                     "worktree",
                     "add",
@@ -1424,7 +1446,15 @@ impl Repos {
                 ],
                 Some(repo_path),
             )
-            .await?;
+            .await;
+            if let Err(error) = added {
+                // Git takes back the folder it couldn't fill, not the branch,
+                // which would refuse the same name the next time.
+                if !path.exists() {
+                    self.drop_unused_branch(repo_path, &branch_name, branch).await;
+                }
+                return Err(error);
+            }
         } else {
             let created = async {
                 self.inner
@@ -1453,10 +1483,17 @@ impl Repos {
                 return Err(error);
             }
         }
-        self.inner
+        let kept = self
+            .inner
             .worktree_settings
-            .remember(repo_path, &path, &branch_name, &prefix)?;
-        let checkout = self.checkout_identity(&path).await?;
+            .remember(repo_path, &path, &branch_name, &prefix);
+        let checkout = match (kept, self.checkout_identity(&path).await) {
+            (Ok(()), Ok(checkout)) => checkout,
+            (Err(error), _) | (_, Err(error)) => {
+                self.rollback_created_worktree(repo_path, &path, &branch_name).await;
+                return Err(error);
+            }
+        };
         Ok(Worktree {
             repo_path: repo_path.to_string_lossy().to_string(),
             path: path.to_string_lossy().to_string(),
@@ -1464,6 +1501,48 @@ impl Repos {
             name,
             checkout_id: Some(checkout.id),
         })
+    }
+
+    /// Why a branch called `own` can't be made here, if it can't.
+    pub(crate) async fn branch_problem(
+        &self,
+        repo_path: &Path,
+        own: &str,
+    ) -> Option<zeron_proto::WorktreeBranchProblem> {
+        use zeron_proto::WorktreeBranchProblem as Problem;
+        if self.git(&["check-ref-format", "--branch", own], Some(repo_path)).await.is_err() {
+            return Some(Problem::Invalid);
+        }
+        if !self.branch_exists(repo_path, own).await {
+            return None;
+        }
+        let list = self
+            .git(&["worktree", "list", "--porcelain", "-z"], Some(repo_path))
+            .await
+            .unwrap_or_default();
+        let (mut at, mut checkout) = (None, None);
+        for field in list.split('\0') {
+            if let Some(path) = field.strip_prefix("worktree ") {
+                at = Some(path.to_owned());
+            } else if field.strip_prefix("branch refs/heads/") == Some(own) {
+                checkout = at.take();
+            }
+        }
+        Some(Problem::Exists { checkout })
+    }
+
+    /// A branch made for a worktree that then failed: gone while it is still
+    /// just where it began. Anything committed to it since keeps it.
+    async fn drop_unused_branch(&self, repo_path: &Path, branch: &str, base: &str) {
+        if let Ok(start) = self
+            .git(&["rev-parse", "--verify", "--quiet", &format!("{base}^{{commit}}")], Some(repo_path))
+            .await
+        {
+            let _ = self.git(&["worktree", "prune"], Some(repo_path)).await;
+            let _ = self
+                .git(&["update-ref", "-d", &format!("refs/heads/{branch}"), &start], Some(repo_path))
+                .await;
+        }
     }
 
     /// Undo a custom create command that failed or produced the wrong result.

@@ -402,12 +402,26 @@ local function Composer(): Node
 			end
 		end
 	end)
+	-- A chat without a folder (its worktree couldn't be made) is given one
+	-- here, as a new chat is. Not while its worktree is on its way.
+	local homeless = ui.computed(function(): checkouts.Homeless?
+		local id = session_id:get()
+		return if id then checkouts.homeless(checkouts.chat(id)) else nil
+	end)
+	local function placing(): boolean
+		return homeless:get() ~= nil and open() ~= nil and not CloudMachine.sending_last(store.messages)
+	end
 	local where = Where.bind {
 		device = device,
 		project = project,
 		checkout = checkout,
 		branch = branch,
-		active = new_chat,
+		active = function(): boolean
+			return new_chat() or placing()
+		end,
+		stays = function(): boolean
+			return not new_chat()
+		end,
 	}
 	local warm = Warm.bind {
 		session = function(): string?
@@ -646,6 +660,13 @@ local function Composer(): Node
 		if why then
 			return { tone = "warning", text = why }
 		end
+		local none = homeless:get()
+		if none and placing() then
+			local why = none.why or ""
+			return if why ~= ""
+				then { tone = "danger", text = ui.t("chat.composer.no_worktree", { why = why }):get() }
+				else { tone = "warning", text = ui.t("chat.composer.no_place"):get() }
+		end
 		local s = open()
 		if s and s.notice then
 			return s.notice
@@ -757,6 +778,33 @@ local function Composer(): Node
 		end,
 	}
 	local end_edit = edits.finish
+	-- What a chat without a folder was sent waits first in its queue: it goes
+	-- back into the box, unless something else is being written there.
+	local taking: string? = nil
+	ui.effect(function()
+		local id, s, head = session_id:get(), open(), queue:get()[1]
+		if not id or not s or s.running or not head or head.locked or not placing() then
+			return
+		elseif shared.showing_now() ~= id or taking == head.id or editing:peek() or shared.text:peek() ~= "" or #shared.cargo:peek() > 0 then
+			return
+		end
+		taking = head.id
+		store.queue_edit(id, head.id):after(function(got: any)
+			local here = shared.showing() == id and shared.text:peek() == "" and #shared.cargo:peek() == 0
+			if here and got then
+				ui.batch(function()
+					shared.text:set(got.text or "")
+					shared.atoms:set({})
+					shared.cargo:set(Asks.chips_of(got.attachments))
+				end)
+				shared.focus:add(1)
+			end
+			store.queue_finish(id, head.id, if here and got then "discard" else "cancel"):after(function() end, function() end)
+			taking = nil
+		end, function()
+			taking = nil
+		end)
+	end)
 	ui.effect(function()
 		local key = session_id:get() or ""
 		if shared.showing() == key then
@@ -805,6 +853,10 @@ local function Composer(): Node
 			ZeronCommands.run(zeron, session_id:peek())
 			return
 		end
+		-- (True: the draft stays.)
+		if where.blocked:peek() then
+			return true
+		end
 		local typed, carried, raw_draft, raw_atoms = shared.take()
 		local pack = Carried.pack(carried, typed, text)
 		local attachments = pack.attachments
@@ -831,6 +883,13 @@ local function Composer(): Node
 					end
 				end
 			end
+			local place = if placing() then where.plan() else nil
+			if place and place.worktree then
+				req.worktree, req.cwd, req.project = true, place.cwd, place.project
+				req.branch, req.worktree_name, req.worktree_branch = place.branch, place.name, place.own_branch
+				where.sent()
+				place = nil
+			end
 			local function deliver(message_id: string?)
 				local queued = message_id == nil
 				req.message_id = message_id
@@ -850,45 +909,60 @@ local function Composer(): Node
 					shared.restore_cargo_of(id, carried)
 				end)
 			end
-			if machine.hold_reason() then
-				Held.add(id, { id = store.new_id(), at = os.time(), text = words, req = req })
-				return
-			end
-			if running:peek() then
-				deliver(nil)
-				return
-			end
-			local mid = store.new_id()
-			local catalog = store.catalog:peek()
-			local from_h = T.session_harness(catalog, store.session:peek())
-			local sw = T.switch_row(catalog, from_h, req.harness, mid)
-			local lane = foot_lane(id)
-			local lists = { store.messages }
-			if lane then
-				table.insert(lists, lanes.view(lane).messages)
-			end
-			T.send(function()
-				for _, list in lists do
-					if list:index_of("id", mid) == nil then
-						if sw and list:len() > 0 then
-							local tail = list:at(list:len())
-							if (not tail or tail.role ~= "switch") and list:index_of("id", sw.id) == nil then
-								list:push(sw)
-								-- (The host says so too, as it hears of it.)
-								ui.shared(if list == store.messages then "chat.switches" else `chat.lane.{lane}.switches`, {} :: { any }):push(sw)
-							end
-						end
-						list:push {
-							id = mid,
-							role = "user",
-							text = words,
-							attachments = Carried.shown(pack),
-							waiting = "sending",
-						}
-					end
+			local function go()
+				if machine.hold_reason() then
+					Held.add(id, { id = store.new_id(), at = os.time(), text = words, req = req })
+					return
 				end
-				deliver(mid)
-			end, mid, if lane then `lane.{lane}` else nil)
+				if running:peek() then
+					deliver(nil)
+					return
+				end
+				local mid = store.new_id()
+				local catalog = store.catalog:peek()
+				local from_h = T.session_harness(catalog, store.session:peek())
+				local sw = T.switch_row(catalog, from_h, req.harness, mid)
+				local lane = foot_lane(id)
+				local lists = { store.messages }
+				if lane then
+					table.insert(lists, lanes.view(lane).messages)
+				end
+				T.send(function()
+					for _, list in lists do
+						if list:index_of("id", mid) == nil then
+							if sw and list:len() > 0 then
+								local tail = list:at(list:len())
+								if (not tail or tail.role ~= "switch") and list:index_of("id", sw.id) == nil then
+									list:push(sw)
+									-- (The host says so too, as it hears of it.)
+									ui.shared(if list == store.messages then "chat.switches" else `chat.lane.{lane}.switches`, {} :: { any }):push(sw)
+								end
+							end
+							list:push {
+								id = mid,
+								role = "user",
+								text = words,
+								attachments = Carried.shown(pack),
+								waiting = "sending",
+							}
+						end
+					end
+					deliver(mid)
+				end, mid, if lane then `lane.{lane}` else nil)
+			end
+			if not place or not place.cwd then
+				go()
+				return
+			end
+			-- Given its folder first: it may run nowhere before that.
+			req.cwd = place.cwd
+			ui.call("sessions.move", { id = id, cwd = place.cwd, branch = place.branch }):after(go, function(e: any)
+				own_notice:set { tone = "danger", text = if type(e) == "table" then tostring(e.message) else tostring(e), dismissable = true }
+				if shared.text:peek() == "" then
+					ComposerAtoms.apply(shared.text, shared.atoms, if #raw_atoms > 0 then raw_draft else text_out, raw_atoms)
+				end
+				shared.restore_cargo_of(id, carried)
+			end)
 			return
 		end
 		local req: store.Request = {
@@ -911,9 +985,6 @@ local function Composer(): Node
 				req.harness = m.harness
 				break
 			end
-		end
-		if where.blocked:peek() then
-			return
 		end
 		local plan = where.plan()
 		local failed = function(why: string?)
@@ -985,6 +1056,7 @@ local function Composer(): Node
 				device = if plan.project then nil else plan.device,
 				branch = plan.branch,
 				cwd = if plan.worktree then nil else plan.cwd,
+				worktree = plan.worktree or nil,
 				cloud = plan.cloud,
 			})
 			:after(function(made: any)
@@ -1059,7 +1131,7 @@ local function Composer(): Node
 	local accounts = shared.model_accounts(run_device)
 	local branch_fixed_state = ui.computed(function(): ds.ComposerFixed?
 		local s = told()
-		if not s then
+		if not s or placing() then
 			return nil
 		end
 		local path: string?, project: string? = nil, nil
@@ -1091,7 +1163,7 @@ local function Composer(): Node
 			name = name,
 			cloud = is_cloud,
 			reach = if machine then machine.reach else nil,
-			worktree = path ~= nil and s.cwd ~= nil and s.cwd ~= path,
+			worktree = homeless:get() ~= nil or (path ~= nil and s.cwd ~= nil and s.cwd ~= path),
 			project = project,
 			hue = if project and s.project then (if look then look.hue else route.hue(s.project)) else nil,
 			src = if look then look.src else nil,

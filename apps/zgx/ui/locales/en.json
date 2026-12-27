@@ -3463,7 +3463,11 @@
         "no_setup": "nothing to set up",
         "on_top": "{n, plural, one {It has # uncommitted change. This chat works on top of it.} other {It has # uncommitted changes. This chat works on top of them.}}",
         "shared": "{n, plural, one {Another chat works here. Agents working at the same time can overwrite each other's edits.} other {# chats work here. Agents working at the same time can overwrite each other's edits.}}",
-        "taken": "That name is taken, or can't name a folder."
+        "taken": "That name is taken, or can't name a folder.",
+        "branch_invalid": "Git can't use that as a branch name.",
+        "branch_exists": "A branch with this name exists.",
+        "branch_out": "Checked out in {name} already.",
+        "branch_use": "Use {name}"
       }
     },
     "composer": {
@@ -3497,7 +3501,9 @@
         "appshot": "Appshot",
         "image": "Image",
         "file": "File"
-      }
+      },
+      "no_worktree": "The worktree wasn't made. {why} Choose where this chat works, then send again.",
+      "no_place": "This chat has no folder yet. Choose where it works, then send."
     },
     "dictation": {
       "failed": "Dictation stopped",
