@@ -1514,6 +1514,34 @@ fn the_vm_tab_shows_a_running_vm_and_runs_a_command_in_it() {
     assert_eq!(sent["command"], "hostname");
 }
 
+/// Its viewer opens from a button too: there may be no picture to press, as
+/// Windows starts or when its screen can't be read.
+#[test]
+fn the_vm_s_viewer_opens_without_a_picture() {
+    for state in ["starting", "running"] {
+        let (mut app, calls) = mount("windows-vm", "view", move |method, params| match method {
+            "GetProjectWindowsVm" => json!({
+                "available": true,
+                "settings": { "root": "/work/atlas", "toVm": [], "fromVm": [], "viewer": true, "startWith": [], "autoPorts": true },
+                "vm": { "state": state, "toVm": [], "fromVm": [] }, "result": null,
+            }),
+            "ControlProjectWindowsVm" if params["action"] == "screenshot" => json!({ "result": null }),
+            _ => json!({}),
+        });
+        assert!(app.wait_until(|a| a.find("role:button \"Open viewer\"").is_some()), "{state}: {}", app.tree());
+        // (Its row fits the panel at its narrowest, fit_policy's 360.)
+        app.ui.scene.borrow_mut().resize(360., 700.);
+        app.frames(30);
+        let last = app.bounds("role:button \"Shut down\"");
+        assert!(last.x + last.width <= 360., "{state}: the row runs out of the panel: {last:?}");
+        app.click("role:button \"Open viewer\"");
+        assert!(
+            app.wait_until(|_| calls.borrow().iter().any(|(m, p)| m == "ControlProjectWindowsVm" && p["action"] == "view")),
+            "{state}: {:?}", calls.borrow()
+        );
+    }
+}
+
 /// Each plugin's records, from the shell's sessions (as the bridge's).
 fn publish(app: &TestApp, items: &[Item]) {
     let sessions = app.host.shared("sessions", zgx_script::Value::Nil).signal().with_untracked(zgx_script::Value::clone);

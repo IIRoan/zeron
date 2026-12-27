@@ -348,6 +348,8 @@ return function(zeron: any, Model: any)
 				px = "$space.2",
 				gap = "$space.2",
 				items = "center",
+				-- (Two lines in a narrow panel.)
+				flex_wrap = true,
 				ui.text {
 					function()
 						local at = m.screen_at:get()
@@ -363,6 +365,16 @@ return function(zeron: any, Model: any)
 					tabular = true,
 					color = "$text.tertiary",
 					text_size = "$font.size.sm",
+				},
+				-- (The picture opens it too, once there is one.)
+				Button {
+					"Open viewer",
+					tone = "ghost",
+					size = "sm",
+					disabled = busy,
+					on_click = function()
+						m.control("view")
+					end,
 				},
 				Button {
 					"Reconnect ports",
