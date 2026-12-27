@@ -97,6 +97,9 @@ function M.list(project: string?): List?
 	return if project then lists:get()[project] else nil
 end
 
+-- Projects asked about again while their list was being read: what it was read
+-- for may have happened after git looked, so it is read once more.
+local again: { [string]: boolean } = {}
 function M.refresh(id: string?)
 	local p = if id then M.project(id) else nil
 	if not p or not p.git then
@@ -104,13 +107,21 @@ function M.refresh(id: string?)
 	end
 	local was = lists:peek()[p.id]
 	if was and was.loading then
+		again[p.id] = true
 		return
+	end
+	local function ended(list: List)
+		lists:set_key(p.id, list)
+		if again[p.id] then
+			again[p.id] = nil
+			M.refresh(p.id)
+		end
 	end
 	lists:set_key(p.id, { rows = if was then was.rows else {}, loading = true, error = nil, at = if was then was.at else 0 })
 	M.ask(p, "list", nil, function(rows: any)
-		lists:set_key(p.id, { rows = rows or {}, loading = false, error = nil, at = os.time() })
+		ended({ rows = rows or {}, loading = false, error = nil, at = os.time() })
 	end, function(text: string)
-		lists:set_key(p.id, { rows = if was then was.rows else {}, loading = false, error = text, at = if was then was.at else 0 })
+		ended({ rows = if was then was.rows else {}, loading = false, error = text, at = if was then was.at else 0 })
 	end)
 end
 
