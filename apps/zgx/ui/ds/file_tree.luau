@@ -1,3 +1,4 @@
+local Tooltip = require("@self/tooltip")
 local control = require("@self/control")
 local token = require("@self/token")
 local motion = require("@self/motion")
@@ -1897,7 +1898,7 @@ local function component(props: Props): Node
 				shrink = 0,
 				items = "center",
 				justify = "center",
-				tooltip = locale.s(HOLDS[r]),
+				tooltip = Tooltip.of(locale.s(HOLDS[r])),
 				ui.div { w = 6, h = 6, rounded = "$radius.full", bg = `$zeron.git.{r}`, opacity = 0.9 },
 			}
 		end
@@ -1907,7 +1908,7 @@ local function component(props: Props): Node
 		end
 		return ui.text {
 			LETTER[st],
-			tooltip = locale.s(SAID[st]),
+			tooltip = Tooltip.of(locale.s(SAID[st])),
 			w = 16,
 			shrink = 0,
 			align = "center",

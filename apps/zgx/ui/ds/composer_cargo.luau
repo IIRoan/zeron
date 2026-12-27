@@ -1,3 +1,4 @@
+local Tooltip = require("@self/tooltip")
 local Icon = require("@self/icon")
 local HoverCard = require("@self/hover_card")
 local Mark = require("@self/mark")
@@ -123,7 +124,7 @@ local function cross(item: Item, lit: () -> boolean, on_remove: (id: string) -> 
 		active = { bg = "$zeron.composer.chip.cross", color = "$text.primary" },
 		focus = control.ring,
 		label = named,
-		tooltip = named(),
+		tooltip = Tooltip.of(named()),
 		opacity = ui.tween(ui.computed(function(): number
 			return if lit() then 1 else 0
 		end), SWAP),
@@ -194,7 +195,7 @@ local function image_chip(item: Item, row: State<Item>, props: Props): Node
 		on_mount = if lifted then lifted.on_mount else nil,
 		on_visible = if lifted then lifted.on_visible else nil,
 		opacity = if lifted then lifted.opacity else nil,
-		tooltip = if item.meta then `{item.name} · {item.meta}` else item.name,
+		tooltip = Tooltip.of(if item.meta then `{item.name} · {item.meta}` else item.name),
 		cursor = if props.on_open then "pointer" else nil,
 		on_click = if props.on_open
 			then function()

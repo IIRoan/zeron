@@ -1,3 +1,4 @@
+local Tooltip = require("@self/tooltip")
 local Icon = require("@self/icon")
 local Mark = require("@self/mark")
 local Lightbox = require("@self/lightbox")
@@ -65,7 +66,7 @@ local function thumb(a: Attachment, source: () -> (string, boolean), group: stri
 		items = images,
 		radius = ui.theme.get("zeron.prose.thumb.radius") :: number,
 		label = locale.t("ds.user_message.open_named", { name = a.name }),
-		tooltip = a.name,
+		tooltip = Tooltip.of(a.name),
 		w = "$zeron.prose.thumb.w",
 		h = "$zeron.prose.thumb.h",
 		shrink = 0,

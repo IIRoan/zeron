@@ -1,3 +1,4 @@
+local Tooltip = require("@self/tooltip")
 local data = require("@self/emoji_data")
 local locale = require("@self/locale")
 local Icon = require("@self/icon")
@@ -347,7 +348,7 @@ return ui.component(function(props: Props): Node
 				return k.id ~= "recent" or #recents:get() > 0
 			end, ui.button {
 				label = locale.t(`ds.emoji_picker.kind.{k.id}`),
-				tooltip = locale.s(`ds.emoji_picker.kind.{k.id}`),
+				tooltip = Tooltip.of(locale.s(`ds.emoji_picker.kind.{k.id}`)),
 				w = 30,
 				h = 28,
 				px = 0,
@@ -385,7 +386,7 @@ return ui.component(function(props: Props): Node
 			tone_choices,
 			ui.button {
 				label = locale.t(`ds.emoji_picker.tone.{tone_names[t + 1]}`),
-				tooltip = locale.s(`ds.emoji_picker.tone.{tone_names[t + 1]}`),
+				tooltip = Tooltip.of(locale.s(`ds.emoji_picker.tone.{tone_names[t + 1]}`)),
 				w = 32,
 				h = 32,
 				px = 0,
@@ -434,7 +435,7 @@ return ui.component(function(props: Props): Node
 			},
 			ui.button {
 				label = locale.t("ds.emoji_picker.tone.title"),
-				tooltip = locale.s("ds.emoji_picker.tone.title"),
+				tooltip = Tooltip.of(locale.s("ds.emoji_picker.tone.title")),
 				w = 32,
 				h = 32,
 				px = 0,

@@ -1,3 +1,4 @@
+local Tooltip = require("@self/tooltip")
 local Avatar = require("@self/avatar")
 local status = require("@self/status")
 local FadeText = require("@self/fade_text")
@@ -135,7 +136,7 @@ function M.AvatarStack(props: StackProps): Node
 		shrink = 0,
 		items = "center",
 		label = props.label or table.concat(names, ", "),
-		tooltip = table.concat(names, ", "),
+		tooltip = Tooltip.of(table.concat(names, ", ")),
 		table.unpack(items),
 	}
 end
@@ -192,7 +193,7 @@ M.Timestamp = ui.component(function(props: TimestampProps): Node
 		tabular = true,
 		text_size = `$font.size.{size}`,
 		color = if props.tone == "secondary" then "$text.secondary" else "$text.tertiary",
-		tooltip = exact(props.at),
+		tooltip = Tooltip.of(exact(props.at)),
 	}
 end)
 
