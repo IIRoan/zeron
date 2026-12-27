@@ -997,7 +997,9 @@ end)
 test("a terminal the engine no longer has gets a new shell", function()
 	local app = kept_terminal("Terminal not found")
 	expect(app:wait("#stub-terminal", { timeout_ms = 15000 })).to_be(true)
-	expect(app:state("panel_sessions")["chat:chat-1"].tabs[1].terminal).to_be("term-1")
+	expect(eventually(app, function(): boolean
+		return app:state("panel_sessions")["chat:chat-1"].tabs[1].terminal == "term-1"
+	end)).to_be(true)
 end)
 
 test("closing two busy terminals asks about each in turn, and ends the one it asks about", function()

@@ -89,7 +89,7 @@ test("a tab's id is its own in the whole window, one an agent opened before too"
 		for _, t in back[key].tabs do
 			expect(seen[t.id]).to_be_nil()
 			expect(string.match(t.id, "^tab%d+$")).never.to_be_nil()
-			expect(tonumber(string.sub(t.id, 4)) :: number < free).to_be(true)
+			expect((tonumber(string.sub(t.id, 4)) or free) < free).to_be(true)
 			seen[t.id] = true
 		end
 	end
