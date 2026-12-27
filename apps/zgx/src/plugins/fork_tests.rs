@@ -1600,17 +1600,19 @@ fn find_in_files_is_the_explorer_s_code_view() {
 fn replace_all_never_acts_on_an_earlier_search() {
     let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
     let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
-    let (searches, writes) = (Calls::default(), Calls::default());
-    let lines = std::rc::Rc::new(std::cell::RefCell::new(vec!["foo one".to_string(), "foo two".to_string(), "foo three".to_string()]));
+    let searches = Calls::default();
+    let file = app.host.shared("fixture.file", zgx_script::Value::Nil);
+    file.set(zgx_script::Value::from("foo one\nfoo two\nfoo three"));
+    let file = file.signal();
+    let text = move || super::value_json(&file.with_untracked(zgx_script::Value::clone)).as_str().unwrap().to_string();
     {
-        let (searches, found) = (searches.clone(), lines.clone());
+        let (searches, text) = (searches.clone(), text.clone());
         app.host.async_action("files.search_content", move |v: zgx_script::Value| {
             let v = super::value_json(&v);
             searches.borrow_mut().push(("search".into(), v.clone()));
             let query = v["query"].as_str().unwrap_or("").to_string();
-            let matches: Vec<_> = found
-                .borrow()
-                .iter()
+            let matches: Vec<_> = text()
+                .lines()
                 .enumerate()
                 .filter_map(|(i, l)| {
                     l.find(&query)
@@ -1623,18 +1625,6 @@ fn replace_all_never_acts_on_an_earlier_search() {
                 }
                 Ok(super::json_value(&json!({ "matches": matches, "truncated": false, "indexing": false })))
             }
-        });
-        let read = lines.clone();
-        app.host.async_action("files.read", move |_| {
-            let text = read.borrow().join("\n");
-            async move { Ok(super::json_value(&json!({ "text": text, "hash": "h", "checkout": "c" }))) }
-        });
-        let (writes, lines) = (writes.clone(), lines.clone());
-        app.host.async_action("files.write", move |v: zgx_script::Value| {
-            let v = super::value_json(&v);
-            *lines.borrow_mut() = v["text"].as_str().unwrap_or("").split('\n').map(str::to_string).collect();
-            writes.borrow_mut().push(("write".into(), v));
-            async move { Ok(super::json_value(&json!({ "status": "written", "hash": "h" }))) }
         });
     }
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
@@ -1653,7 +1643,7 @@ fn replace_all_never_acts_on_an_earlier_search() {
     app.fill(field, "foobar");
     app.keys("ctrl+alt+Enter");
     app.frames(60);
-    assert!(writes.borrow().is_empty(), "replaced an earlier search's matches: {:?}", writes.borrow());
+    assert_eq!(text(), "foo one\nfoo two\nfoo three", "replaced an earlier search's matches");
     // One that fails: its matches before stay listed, and stay as they are.
     app.fill(field, "foo");
     assert!(app.wait_until(|a| shows(a, "3 matching lines in 1 file")), "{}", app.tree());
@@ -1662,7 +1652,7 @@ fn replace_all_never_acts_on_an_earlier_search() {
     assert!(app.wait_until(|a| a.find("fork-code-search-error").is_some()), "{}", app.tree());
     app.keys("ctrl+alt+Enter");
     app.frames(60);
-    assert!(writes.borrow().is_empty(), "{:?}", writes.borrow());
+    assert_eq!(text(), "foo one\nfoo two\nfoo three");
     // The first line skipped, another replaced and the search asked again:
     // Replace all still leaves the first.
     let asked = searches.borrow().len();
@@ -1679,14 +1669,12 @@ fn replace_all_never_acts_on_an_earlier_search() {
     app.hover("#fork-code-search >> role:button \"a.txt:2 foo two\"");
     app.frames(30);
     app.click("#fork-code-search >> role:button \"Replace this\"");
-    assert!(app.wait_until(|_| writes.borrow().len() == 1 && searches.borrow().len() > asked), "{}", app.tree());
-    assert_eq!(*lines.borrow(), ["foo one", "bar two", "foo three"]);
+    assert!(app.wait_until(|_| text() == "foo one\nbar two\nfoo three" && searches.borrow().len() > asked), "{}", app.tree());
     app.frames(60);
     assert!(shows(&mut app, "1 matching line in 1 file"), "a skipped match came back: {}", app.tree());
     app.click(field);
     app.keys("ctrl+alt+Enter");
-    assert!(app.wait_until(|_| writes.borrow().len() == 2), "{}", app.tree());
-    assert_eq!(*lines.borrow(), ["foo one", "bar two", "bar three"]);
+    assert!(app.wait_until(|_| text() == "foo one\nbar two\nbar three"), "{}", app.tree());
     assert_eq!(app.error(), None);
 }
 
