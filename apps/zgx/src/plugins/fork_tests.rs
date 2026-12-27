@@ -1857,21 +1857,33 @@ fn find_in_files_is_the_explorer_s_code_view() {
     app.frames(30);
     assert_eq!(app.error(), None);
     assert!(app.find("#file-tree >> role:treeitem \"README.md\"").is_some(), "{}", app.tree());
+}
+
+/// A file picked in the Explorer's tree opens in a tab of its own, or goes to
+/// the tab that has it; the tree's own tab stays. Asked for, not incidental
+/// (43de5bc39, 8dd76f26a), and lost once in a rewrite (5af699095) whose test
+/// was changed to match (bbd4d047e): don't make this one expect one tab.
+#[test]
+fn a_file_picked_in_the_explorer_opens_in_its_own_tab() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
     let tabs = zgx_script::driver::parse(".file-tab").unwrap();
     let count = |app: &mut TestApp| {
         app.ui.prepare_frame();
         zgx_script::driver::find_all(&app.ui, &app.handle, &tabs).unwrap().len()
     };
-    assert_eq!(count(&mut app), 1);
-    // A file chosen in the tree opens in a tab of its own; the tree's tab
-    // stays, and the same file goes to the tab that has it.
+    // Twice: the second goes to the tab the first opened.
     for _ in 0..2 {
         app.click("#fork-activity >> role:button \"Explorer\"");
-        app.frames(60);
+        // (The panel slides in: settled before it's used.)
+        app.frames(240);
+        assert!(app.shown("file-tree"), "the tree's tab is gone: {}", app.tree());
         app.click("#file-tree >> role:treeitem \"README.md\"");
         app.frames(60);
         assert_eq!(app.error(), None);
-        assert_eq!(count(&mut app), 2, "{}", app.tree());
+        assert_eq!(count(&mut app), 2, "the tree's tab, and the file's: {}", app.tree());
         assert!(app.find("role:tab \"README.md\"").is_some(), "{}", app.tree());
     }
     // (This panel hasn't the room for both: the file has it, and the toggle
