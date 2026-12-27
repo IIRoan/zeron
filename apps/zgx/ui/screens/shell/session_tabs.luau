@@ -96,6 +96,14 @@ ui.effect(function()
 	end
 end)
 
+-- How many strips are drawn. A layout with none (the Linux Workbench's) has the chat list alone: the keys go by that, never by tabs
+-- nobody sees.
+local strips = ui.state("shell_session_tabs_strips", 0)
+local function in_list(): { string }
+	local sidebar: any = boundary.load("@app/screens/shell/sidebar")
+	return if sidebar then sidebar.order:get() else {}
+end
+
 local function on_new(): boolean
 	return route.chat:get().name == "home"
 end
@@ -187,7 +195,10 @@ end
 local function close_many(gone: { string })
 	local list = shown:peek()
 	local now = active()
-	local to = if now and table.find(gone, now) then (if page_of(now) then last_chat(list, gone) else nil) or model.neighbour(list, now, gone) else now
+	local to = now
+	if now and table.find(gone, now) then
+		to = (if page_of(now) then last_chat(list, gone) else nil) or (if strips:peek() > 0 then model.neighbour(list, now, gone) else nil)
+	end
 	if table.find(gone, NEW) and not to then
 		return
 	end
@@ -226,6 +237,13 @@ local function others(id: string, side: string?): { string }
 end
 
 function M.go_at(n: number): boolean
+	if strips:peek() == 0 then
+		local id = in_list()[n]
+		if id then
+			route.open_session(id)
+		end
+		return id ~= nil
+	end
 	local key = model.at(shown:peek(), n)
 	if key then
 		go(key)
@@ -233,8 +251,19 @@ function M.go_at(n: number): boolean
 	return key ~= nil
 end
 
--- The number whose key (⌘1…9) goes to a chat's tab: said on its row while ⌘ is held.
+function M.step_in_list(by: number)
+	local id = model.step(in_list(), route.current:peek().session, by)
+	if id then
+		route.open_session(id)
+	end
+end
+
+-- The number whose key (⌘1…9) goes to a chat: said on its row while ⌘ is held.
 function M.jump_of(chat: string): number?
+	if strips:get() == 0 then
+		local at = table.find(in_list(), chat)
+		return if at and at <= 9 then at else nil
+	end
 	local list = shown:get()
 	for i, key in list do
 		if table.find(splits.panes(key), chat) then
@@ -560,6 +589,10 @@ levels.add("page", {
 		end
 	end,
 	step = function(by: number)
+		if strips:peek() == 0 then
+			M.step_in_list(by)
+			return
+		end
 		local to = model.step(shown:peek(), active(), by)
 		if to then
 			go(to)
@@ -578,6 +611,10 @@ levels.add("page", {
 
 export type Props = { window_x: (() -> number)?, start: (() -> number)?, right: (() -> number)? }
 function M.Strip(props: Props?): Node
+	strips:add(1)
+	ui.on_cleanup(function()
+		strips:add(-1)
+	end)
 	local bar = TabStrip.Bar {
 		key = "session_tab",
 		name = "session-tabs",

@@ -1,14 +1,11 @@
 --!strict
 -- What the tab keys do, for the shell's commands (screens/shell/keys has the keys). They act on the level that has the keys
--- (screens/shell/levels); ⌘1…9 are the chat tabs from anywhere.
+-- (screens/shell/levels); ⌘1…9 are the chats from anywhere, by their tabs or, in a layout without those, by the chat list.
 
-local boundary = require("@app/screens/shell/boundary")
 local levels = require("@app/screens/shell/levels")
-local route = require("@app/screens/shell/route")
 local splits = require("@app/screens/shell/split")
 local session_tabs = require("@app/screens/shell/session_tabs")
 local view = require("@app/screens/shell/view")
-local model = require("@ds/tab_model")
 
 return function(runs: { [string]: () -> ...unknown })
 	runs["shell.close"] = levels.close
@@ -30,17 +27,12 @@ return function(runs: { [string]: () -> ...unknown })
 			session_tabs.go_at(i)
 		end
 	end
-	local function in_list(by: number): () -> ()
-		return function()
-			local sidebar: any = boundary.load("@app/screens/shell/sidebar")
-			local id = model.step(if sidebar then sidebar.order:peek() else {}, route.current:peek().session, by)
-			if id then
-				route.open_session(id)
-			end
-		end
+	runs["shell.next_chat"] = function()
+		session_tabs.step_in_list(1)
 	end
-	runs["shell.next_chat"] = in_list(1)
-	runs["shell.previous_chat"] = in_list(-1)
+	runs["shell.previous_chat"] = function()
+		session_tabs.step_in_list(-1)
+	end
 	runs["shell.next_side"] = function()
 		splits.step_side(1)
 	end
