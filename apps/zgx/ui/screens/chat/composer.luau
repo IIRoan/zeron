@@ -14,6 +14,7 @@ local art = require("@app/screens/shell/art")
 local shared = require("@app/screens/chat/shared")
 local sessions = require("@account/sessions")
 local cloud = require("@account/cloud")
+local checkouts = require("@app/screens/worktrees/data")
 local LinkNotice = require("@app/screens/chat/link_notice")
 local CloudTray = require("@app/screens/chat/cloud_tray")
 local Held = require("@app/screens/chat/held")
@@ -653,13 +654,19 @@ local function Composer(): Node
 			end
 		end
 		local intent = Draft.has_text(shared.text) or #shared.cargo:get() > 0 or #queue:get() > 0
-		return LinkNotice.of {
+		local link = LinkNotice.of {
 			connection = sessions.connection:get(),
 			cloud = machine.cloud_link(intent),
 			host_unreachable = host_unreachable,
 			host = host,
 			intent = intent,
 		}
+		if link then
+			return link
+		end
+		-- Two agents in one checkout can write over each other's edits.
+		local beside = checkouts.shared_work(checkouts.chat(session_id:get()))
+		return if beside then { tone = "warning", text = beside } else nil
 	end)
 
 	local looked_up = ui.state("chat_catalog_asked", false)
@@ -781,7 +788,7 @@ local function Composer(): Node
 	local function send(text: string)
 		if editing:peek() then
 			end_edit("commit")
-			return
+			return true
 		end
 		local zeron = completions.command_of(shared.text:peek())
 		if zeron then
@@ -1339,10 +1346,15 @@ local function Composer(): Node
 			approval = asks.approval,
 			on_approve = asks.on_approve,
 			on_deny = asks.on_deny,
-			on_instead = function(text: string)
+			on_instead = function(text: string): boolean?
+				-- A queued edit saved, or a command of Zeron's, says nothing to the agent.
+				if editing:peek() or completions.command_of(shared.text:peek()) then
+					return send(text)
+				end
 				asks.instead(function()
 					send(text)
 				end)
+				return nil
 			end,
 			notice = notice,
 			on_dismiss_notice = function()

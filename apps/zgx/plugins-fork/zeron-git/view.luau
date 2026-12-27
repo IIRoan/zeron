@@ -10,6 +10,9 @@ local Branches=require("./branches")
 local SyncCounts=require("./sync_counts")
 local fm=require("./fork_motion")
 local Icon = require("@ds/icon")
+local Button = require("@ds/button")
+local HoverCard = require("@ds/hover_card")
+local locale = require("@ds/locale")
 local Menu = require("@ds/menu")
 local GroupedMenu = require("./grouped_menu")
 local Problems = require("./problems")
@@ -25,6 +28,8 @@ return function(zeron: any, Repo: any, words: any)
 	local HistoryView, CommitView
 
 	local taken: { [string]: boolean } = {}
+	-- The last "Review changes" each chat's tab took, whether or not that tab is still there.
+	local answered: { [string]: number } = {}
 
 	-- What Changes is of: the work tree, the branch, the last turn (a chip
 	-- of the panel's scale, the composer's footer's).
@@ -162,6 +167,45 @@ return function(zeron: any, Repo: any, words: any)
 		})
 	end
 
+	-- (Linux fork) Whose changes these are, by the checkout's name, and the way
+	-- to the project's others: the app's Worktrees tab.
+	local function checkout_chip(id: string, panel: any): Node
+		-- (The chat's row can come after the tab, or move to another checkout.)
+		return ui.presence(function(): string
+			local chat = zeron.context_of("session", id)
+			local project = if chat and chat.project then zeron.context_of("project", chat.project) else nil
+			if not chat or not chat.cwd or not project or not project.path then
+				return ""
+			end
+			return `{if chat.cwd == project.path then "folder" else "worktree"}:{chat.cwd}`
+		end, function(at: string): Node
+			local icon, cwd = string.match(at, "^(%a+):(.+)$")
+			if not cwd then
+				return ui.div {}
+			end
+			local name = if icon == "folder" then locale.s("ds.where.main") else string.match(cwd, "([^/\\]+)[/\\]*$") or cwd
+			return Button {
+				id = "git-checkout",
+				label = `Checkout {name}`,
+				size = "xs",
+				tone = "ghost",
+				tooltip = HoverCard.Tip {
+					px = "$space.2",
+					py = "$space.1",
+					max_w = 360,
+					ui.text { cwd, literal = true, wrap = true, font = "$font.mono", text_size = "$font.size.xs", color = "$text.primary" },
+				},
+				on_click = function()
+					if panel then
+						panel.open_tab { kind = "worktrees", title = "Worktrees" }
+					end
+				end,
+				Icon { name = icon :: any, size = 14 },
+				ui.text { name, literal = true, truncate = true, min_w = 0, max_w = 120 },
+			}
+		end, { shrink = 0 })
+	end
+
 	local problems = Problems(zeron, words)
 	return ui.component(function(props: { tab: any, view: string, panel: any? }): Node
 		-- Restored tabs should not start a checkout watcher for a disabled view.
@@ -190,14 +234,13 @@ return function(zeron: any, Repo: any, words: any)
 		end
 		-- "Review changes" on a turn, asked again while this tab is open.
 		local source = ui.shared("zeron.source_control", nil :: any)
-		local answered = ui.use_state(0)
 		local reviewing = false
 		ui.effect(function()
 			local ask = source:get()
-			if view ~= "changes" or type(ask) ~= "table" or ask.chat ~= id or ask.n == answered:peek() then
+			if view ~= "changes" or type(ask) ~= "table" or ask.chat ~= id or ask.n == answered[id] then
 				return
 			end
-			answered:set(ask.n)
+			answered[id] = ask.n
 			reviewing = true
 			m.set_scope(ask.scope, nil)
 		end)
@@ -227,6 +270,7 @@ return function(zeron: any, Repo: any, words: any)
 			shrink = 0,
 			gap = "$space.1",
 			items = "start",
+			checkout_chip(id, props.panel or zeron.context("panel")),
 			if view == "changes"
 				then ui.row {
 					id = "git-scope-group",

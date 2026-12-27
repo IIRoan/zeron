@@ -395,7 +395,15 @@ lanes.visible:set(true)
 
 local session = ui.state("test_lanes_session", { id = "chat-1", cwd = "/proj" } :: any)
 
+local bubbled_escape = ui.state("bubbled_escape", 0)
 return ui.row {
+	-- Where the window would hear an Esc nothing took.
+	on_key = function(e): boolean
+		if e.key == "Escape" then
+			bubbled_escape:add(1)
+		end
+		return false
+	end,
 	w_full = true,
 	h_full = true,
 	gap = "$space.4",

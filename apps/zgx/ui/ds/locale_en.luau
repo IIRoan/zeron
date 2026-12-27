@@ -684,6 +684,7 @@ return {
 	["ds.composer_ask.instead_plan"] = "Or type what to change. Sending it keeps planning and passes your words on.",
 	["ds.composer_ask.own_words"] = "Or type your own answer in the composer.",
 	["ds.composer_ask.own_words_multi"] = "Pick one or more, or type your own answer in the composer.",
+	["ds.composer_ask.plan_cut"] = "This plan is longer than Zeron keeps, so its end isn’t shown here. Ask for the rest before you approve.",
 	["ds.composer_cargo.remove"] = "Remove {name}",
 	["ds.composer_cargo.uploading"] = "Uploading {n}%",
 	["ds.composer_cargo.retry_named"] = "Retry {name}",

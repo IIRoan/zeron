@@ -7,6 +7,8 @@ local T = require("@ds/transcript")
 local Draft = require("@ds/draft_text")
 
 local ENTER_SETTLES = require("@ds/composer_ask").ENTER_SETTLES
+local PASSES = 10000
+
 local M = {}
 
 export type Edits = {
@@ -114,13 +116,19 @@ function M.bind(b: Bind): { [string]: any }
 		local s = b.session()
 		return if s then s.ask else nil
 	end)
+	-- What it says, with whose request it is.
+	local function of(a: any, what: any): any
+		local out = table.clone(what)
+		out.request = a.request
+		return out
+	end
 	local question = ui.computed(function(): any
 		local a = ask:get()
-		return if a and a.kind == "question" then a.question else nil
+		return if a and a.kind == "question" then of(a, a.question) else nil
 	end)
 	local approval = ui.computed(function(): any
 		local a = ask:get()
-		return if a and a.kind == "approval" then a.approval else nil
+		return if a and a.kind == "approval" then of(a, a.approval) else nil
 	end)
 	ui.effect(function()
 		local a = ask:get()
@@ -198,6 +206,12 @@ function M.bind(b: Bind): { [string]: any }
 				known[q.id] = true
 			end
 			passing = known
+			-- (Words that never reach the queue leave nothing to steer in after them.)
+			ui.after(PASSES, function()
+				if passing == known then
+					passing = nil
+				end
+			end)
 			on_ask(store.deny)()
 			deliver()
 		end,
@@ -272,11 +286,14 @@ end
 -- draft too (`typed`).
 function M.view(b: Bind, typed: State<string>): any
 	local asks = M.bind(b)
-	-- An Enter already on its way when the ask came isn't an answer to it.
+	-- An Esc already on its way when the ask came was meant for something else.
+	local request = ui.computed(function(): string?
+		local a = asks.ask:get()
+		return if a then a.request else nil
+	end)
 	local quiet_from = 0
 	ui.effect(function()
-		local _ = asks.ask:get(), typed:get()
-		quiet_from = ui.now() + ENTER_SETTLES
+		quiet_from = if request:get() then ui.now() + ENTER_SETTLES else 0
 	end)
 	return {
 		ask = function(): any

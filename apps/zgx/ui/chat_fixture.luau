@@ -967,6 +967,61 @@ ui.command {
 }
 
 ui.command {
+	id = "ask_scoped",
+	title = "The agent asks, with a scope to allow always",
+	run = function()
+		if opened then
+			publish(opened, { ask = { request = "r1", kind = "approval", approval = { title = "Run this command?", command = "bun add zod", scope = "bun add" } } })
+		end
+	end,
+}
+ui.command {
+	id = "ask_long_change",
+	title = "The agent asks to make a long change",
+	run = function()
+		local lines = {}
+		for i = 1, 60 do
+			table.insert(lines, { kind = "+", new = i, text = `line {i}` })
+		end
+		store.messages:push {
+			id = "long1",
+			role = "assistant",
+			text = "",
+			streaming = true,
+			blocks = { { id = "lg", kind = "tools", live = true, tools = { { id = "le", kind = "edit", verb = "Edited", target = "long.ts", diff = { kind = "diff", path = "long.ts", added = 60, removed = 0, lines = lines } } } } },
+		}
+		if opened then
+			publish(opened, { running = true, ask = { request = "r1", kind = "approval", tool = "le", approval = { title = "Make this change?", detail = "Claude wants to modify long.ts. Allow it?" } } })
+		end
+	end,
+}
+ui.command {
+	id = "ask_long_plan",
+	title = "The agent proposes a plan longer than is kept",
+	run = function()
+		if opened then
+			publish(opened, { ask = { request = "r1", kind = "approval", approval = { title = "Allow this?", detail = "Claude wants to start.", plan = string.rep("word ", 3277) .. "…" } } })
+		end
+	end,
+}
+ui.command {
+	id = "escape_anywhere",
+	title = "Esc nothing else took, as the window hears it",
+	run = function()
+		store.escape()
+	end,
+}
+ui.command {
+	id = "on_known_host",
+	title = "The chat runs on a device that answers for its worktrees",
+	run = function()
+		if opened then
+			publish(opened, { device = "here" })
+		end
+	end,
+}
+
+ui.command {
 	id = "reply_without_time",
 	title = "A reply with no time",
 	run = function()

@@ -33,6 +33,7 @@ local ZeronCommands = require("@app/screens/chat/zeron_commands")
 local look = require("@app/screens/shell/project_look")
 local SessionRow = require("@ds/session_row")
 local lanes_seen = require("@app/screens/panel/lanes_seen")
+local checkouts = require("@app/screens/worktrees/data")
 local Appshots = require("@app/screens/chat/appshots")
 local DropOverlay = require("@ds/drop_overlay")
 
@@ -636,10 +637,14 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 			or (current ~= nil and (current.state == "missing" or current.state == "offline"))
 			or (focused ~= nil and not focused())
 	end, name)
-	local function send(text: string)
+	-- A queued edit saved, or a command of Zeron's: words that aren't for the agent.
+	local function own_words(): boolean
+		return editing:peek() ~= nil or (completions ~= nil and completions.command_of(draft:peek()) ~= nil)
+	end
+	local function send(text: string): boolean?
 		if editing:peek() then
 			edits.finish("commit")
-			return
+			return true
 		end
 		local command = if completions then completions.command_of(draft:peek()) else nil
 		if command then
@@ -780,7 +785,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 			return prefs.send_with:get()
 		end,
 		on_escape = function(): boolean
-			return store.escape_chat(chat, running:peek(), Draft.has_text(draft))
+			return store.escape_chat(chat, session:peek(), Draft.has_text(draft) or #carried:peek() > 0)
 		end,
 		disabled = function(): boolean
 			local s = session:get()
@@ -796,7 +801,11 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 				return mine
 			end
 			local link = machine.cloud_link(Draft.has_text(draft))
-			return if link then LinkNotice.of { cloud = link } else nil
+			if link then
+				return LinkNotice.of { cloud = link }
+			end
+			local beside = checkouts.shared_work(row_of(chat))
+			return if beside then { tone = "warning", text = beside } else nil
 		end),
 		on_dismiss_notice = function()
 			notice:set(nil)
@@ -860,10 +869,14 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		approval = asks.approval,
 		on_approve = asks.on_approve,
 		on_deny = asks.on_deny,
-		on_instead = function(text: string)
+		on_instead = function(text: string): boolean?
+			if own_words() then
+				return send(text)
+			end
 			asks.instead(function()
 				send(text)
 			end)
+			return nil
 		end,
 		queue = asks.queue,
 		can_steer = function(): boolean
@@ -1260,8 +1273,11 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 				table.insert(body, DropOverlay { shown = carrying_session, id = `lane-drop-mention-{slot}`, label = ui.t("chat.composer.drop_to_mention") :: any })
 				body.on_key = function(e: any): boolean
 					if e.key == "Escape" and not e.shift and not e.cmd and not e.alt then
-						local s = view.session:peek()
-						return store.escape_chat(chat, s ~= nil and s.running == true, Draft.has_text(draft))
+						-- (It ends its own run or nothing; the panel around it goes back to the page.)
+						if e["repeat"] then
+							return true
+						end
+						return not e.editing and store.escape_chat(chat, view.session:peek(), Draft.has_text(lane_draft) or #Shared.peek_cargo(chat) > 0)
 					end
 					return false
 				end

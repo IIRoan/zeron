@@ -190,6 +190,12 @@ for name, f in chat_store do
 	end
 end
 chat_store.open = open_store
+-- An Esc the window took for the chat's run.
+local fixture_escapes = ui.shared("fixture_escapes", 0)
+chat_store.escape = function(): boolean
+	fixture_escapes:add(1)
+	return false
+end
 local sent = ui.state("fixture_sent", {} :: { any })
 chat_store.send = function(req: any): any
 	local now = table.clone(sent:peek())
