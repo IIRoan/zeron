@@ -81,6 +81,17 @@ function M.run(title: string,run: any)
     if not route.session:peek() then return end
     open({title=title,run=run});M.set_dock(true);levels.take("dock")
 end
+-- A plugin's tab beside the shells: a service's log. One that's open comes forward.
+function M.show_plugin(tab: any)
+    local key=M.dock_key();if not key then return end
+    local data=tab.data or {};local found: string?=nil
+    for _,t in state.of(key).tabs do
+        if t.kind=="plugin" and t.plugin==tab.plugin and t.plugin_kind==tab.kind and (t.data or {}).key==data.key then found=t.id end
+    end
+    if found then state.choose(key,found)
+    else state.open(key,"plugin",{plugin=tab.plugin,plugin_kind=tab.kind,title=tab.title,icon=tab.icon,data=data}) end
+    M.set_dock(true);levels.take("dock")
+end
 -- A terminal from the panel, and back to it: the same one.
 function M.take_in(from: string,id: string)
     local key=M.dock_key()

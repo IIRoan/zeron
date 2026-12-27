@@ -1001,6 +1001,12 @@ elseif "{view}" == "services" then
 		if route == "services" then return View {{ project = "p1" }} end
 		return ui.button {{ id = "open-services", on_click = function() open:set(true) end, ui.text {{ "Open services" }} }}
 	end, {{ w_full = true, h_full = true }})
+elseif "{view}" == "log" then
+	local Log = require("./log")(zeron, Model)
+	local open = ui.state("test.log.open", true)
+	shown = ui.presence(function() return if open:get() then "log" else "" end, function(which)
+		return if which == "log" then Log.Log {{ service = "web", project = "p1" }} else ui.div {{}}
+	end, {{ w_full = true, h_full = true }})
 else
 	shown = require("./view")(zeron, Model) {{ project = "p1" }}
 end
@@ -1049,6 +1055,58 @@ fn rand_suffix() -> u64 {
 
 fn shows(app: &mut TestApp, words: &str) -> bool {
     app.texts().iter().any(|t| t.contains(words))
+}
+
+/// A service's log only watches: its bridge is asked for as one that passes
+/// nothing typed on, and closing it asks nothing of the service.
+#[test]
+fn a_services_log_watches_and_closing_it_leaves_the_service() {
+    let (mut app, calls) = mount("project-services", "log", |method, _| match method {
+        "GetProjectTerminals" => json!({
+            "config": {"services": [{"id":"web", "name":"Frontend", "command":"dev"}]},
+            "runs": [{"serviceId":"web", "status":"running", "terminal":{"id":"t1"}}],
+            "startups": []
+        }),
+        // (No terminal in a test: what it says instead stands in the log.)
+        "ProjectServiceTerminal" => json!({ "refused": "No terminals here" }),
+        _ => panic!("a log asked for {method}"),
+    });
+    assert!(app.wait_until(|a| shows(a, "Frontend · Running") && shows(a, "No terminals here")), "{}", app.tree());
+    assert!(calls.borrow().iter().any(|(m, p)| m == "ProjectServiceTerminal" && p["serviceId"] == "web" && p["watch"] == true), "{:?}", calls.borrow());
+    app.host.set_state("test.log.open", zgx_script::Value::Bool(false)).unwrap();
+    app.frames(60);
+    assert!(app.find("service-log").is_none(), "{}", app.tree());
+    assert!(calls.borrow().iter().all(|(m, _)| m == "GetProjectTerminals" || m == "ProjectServiceTerminal"));
+    assert_eq!(app.error(), None);
+}
+
+/// A log's tab in the shell dock beside its shells: named after its service,
+/// closed without a question, the shells left as they are.
+#[test]
+fn a_services_log_is_a_tab_of_the_dock() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench"), fork("project-services")], world);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Shell terminal\"");
+    app.frames(60);
+    let (name, sessions) = app.host.states().iter().find(|(name, _)| name.ends_with("panel_sessions")).map(|(n, v)| (n.clone(), super::value_json(v))).unwrap();
+    let mut sessions = sessions;
+    let dock = sessions.as_object().unwrap().keys().find(|k| k.starts_with("dock:")).unwrap().clone();
+    let tab = json!({ "id": "tab90", "kind": "plugin", "plugin": "project-services", "plugin_kind": "service-log", "title": "Frontend", "icon": "document",
+        "data": { "key": "service:web", "service": "web" } });
+    sessions[&dock]["tabs"].as_array_mut().unwrap().push(tab);
+    sessions[&dock]["active"] = json!("tab90");
+    app.host.set_state(&name, super::json_value(&sessions)).unwrap();
+    app.frames(60);
+    assert_eq!(app.error(), None);
+    assert!(app.find("#fork-terminal-toolbar >> role:tab \"Frontend\"").is_some(), "{}", app.tree());
+    assert!(app.find("#dock-plugin >> #service-log").is_some(), "{}", app.tree());
+    app.click("#dock-tab-tab90 >> role:button \"Close tab\"");
+    app.frames(60);
+    assert!(app.find("#fork-terminal-toolbar >> role:tab \"Frontend\"").is_none(), "{}", app.tree());
+    assert!(app.find("#fork-terminal-toolbar >> role:tab \"Terminal 1\"").is_some() && app.find("role:dialog").is_none(), "{}", app.tree());
+    assert_eq!(app.error(), None);
 }
 
 #[test]
