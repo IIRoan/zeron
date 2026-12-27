@@ -34,6 +34,8 @@ export type Doc = {
 	readonly: boolean?,
 	conflict: boolean?,
 	deleted: boolean?,
+	-- The path it had: renamed under what is open, whose edits go with it.
+	was: string?,
 }
 export type Props = {
 	doc: State<Doc?> | () -> Doc?,
@@ -64,6 +66,10 @@ export type Props = {
 	on_add_block: ((line: number) -> ())?,
 	on_block_moved: ((key: string, line: number) -> ())?,
 	drafts: State<{ [string]: { text: string, base: string } }>?,
+	-- False once its edits were let go: nothing of them is kept as it goes.
+	keeps: (() -> boolean)?,
+	-- Preview, or Source.
+	rendered: State<boolean>?,
 	places: State<{ [string]: CodeEditor.Spot }>?,
 	head: Head?,
 	lead: (number | () -> number)?,
@@ -552,7 +558,7 @@ local function component(props: Props): Node
 			end
 		end)
 	end
-	local rendered: State<boolean> = ui.use_state(true)
+	local rendered: State<boolean> = props.rendered or ui.use_state(true)
 	local zoom_label = ui.use_state("100%")
 	local copied = ui.use_state(false)
 	local copied_v = 0
@@ -561,6 +567,8 @@ local function component(props: Props): Node
 	local base = ui.use_state("")
 	local dirty = ui.use_state(false)
 	local stale = ui.use_state(false)
+	-- Saved, and not yet heard back from disk.
+	local landing: string? = nil
 	local readonly = props.readonly == true or props.on_save == nil
 	local editor_commands: { [string]: () -> () } = {}
 	type Draft = { text: string, base: string }
@@ -610,10 +618,10 @@ local function component(props: Props): Node
 		local path = if d then d.path else nil
 		local t = if d and d.state == "ready" then d.text or "" else ""
 		if path ~= opened then
-			if opened and dirty:peek() then
-				keep_draft(opened, { text = text:peek(), base = base:peek() })
+			if opened and (dirty:peek() or stale:peek()) then
+				keep_draft(if d and path and d.was == opened then path else opened, { text = text:peek(), base = base:peek() })
 			end
-			opened = path
+			opened, landing = path, nil
 			local draft = if path then draft_of(path) else nil
 			if path then
 				keep_draft(path, nil)
@@ -628,6 +636,10 @@ local function component(props: Props): Node
 				base:set("")
 			end
 		elseif d and d.state == "ready" and t ~= base:peek() then
+			if landing ~= nil and landing == base:peek() and not d.conflict then
+				return
+			end
+			landing = nil
 			if dirty:peek() or d.conflict then
 				stale:set(true)
 			else
@@ -636,17 +648,30 @@ local function component(props: Props): Node
 					text:set(t)
 				end)
 			end
+		elseif d and d.state == "ready" then
+			landing = nil
+			if stale:peek() and not d.conflict and t == text:peek() then
+				stale:set(false)
+			end
+		end
+	end)
+	-- Edits are the words, not the editor: a preview builds none, and its
+	-- ticked tasks are edits too.
+	ui.effect(function()
+		local on = text:len() ~= base:len() or text:peek() ~= base:peek()
+		if dirty:peek() ~= on then
+			dirty:set(on)
 		end
 	end)
 	ui.effect(function()
-		local on = dirty:get()
+		local on = dirty:get() or stale:get()
 		if props.on_dirty and opened then
 			props.on_dirty(opened, on)
 		end
 	end)
 	if kept_drafts then
 		local function stash()
-			if not opened then
+			if not opened or (props.keeps and not props.keeps()) then
 				return
 			end
 			if dirty:peek() or stale:peek() then
@@ -671,9 +696,18 @@ local function component(props: Props): Node
 			local now = doc()
 			local path = opened
 			local d = if path then all[path] else nil
-			if not d or dirty:peek() then
+			if not d then
 				return
 			end
+			if dirty:peek() then
+				-- (A save that didn't land, typed over since: it is measured from disk again.)
+				if landing ~= nil and d.base ~= base:peek() then
+					landing = nil
+					base:set(d.base)
+				end
+				return
+			end
+			landing = nil
 			if not now or now.path ~= path or now.state ~= "ready" then
 				return
 			end
@@ -987,9 +1021,19 @@ local function component(props: Props): Node
 		end
 	end
 	local function save()
-		if editor_commands.save then
-			editor_commands.save()
+		if editing() then
+			if editor_commands.save then
+				editor_commands.save()
+			end
+			return
 		end
+		local d = doc_peek()
+		if readonly or not d or d.readonly or type(d.text) ~= "string" or not props.on_save then
+			return
+		end
+		landing = text:peek()
+		props.on_save(d.path, landing :: string)
+		base:set(landing :: string)
 	end
 	if props.autosave and not readonly then
 		local delay_of = props.autosave
@@ -1332,11 +1376,7 @@ local function component(props: Props): Node
 			{
 				label = locale.t("common.save") :: any,
 				primary = true,
-				on_click = function()
-					if editor_commands.save then
-						editor_commands.save()
-					end
-				end,
+				on_click = save,
 			},
 		},
 	})
@@ -1406,6 +1446,7 @@ local function component(props: Props): Node
 			on_block_moved = props.on_block_moved,
 			on_save = function(t: string)
 				if not readonly and not file.readonly and props.on_save then
+					landing = t
 					props.on_save(path, t)
 				end
 			end,
@@ -1539,6 +1580,9 @@ local function component(props: Props): Node
 					return SelectionMenu { w_full = true, h_full = true, ui.scroll {
 						w_full = true,
 						h_full = true,
+						-- (Its keys: ⌘S saves the tasks ticked in it.)
+						focusable = true,
+						focus = { outline = 0 },
 						scrollbar = true,
 						items = "center",
 						ui.column {
@@ -1637,11 +1681,25 @@ local function component(props: Props): Node
 
 	local box: { [any]: any } = {}
 	for k, v in props do
-		if k ~= "find_open" and k ~= "doc" and k ~= "root" and k ~= "limit" and k ~= "readonly" and k ~= "blocks" and k ~= "block_view" and k ~= "head" and k ~= "lead" and k ~= "hooks" and k ~= "drafts" and k ~= "places" and k ~= "openable" and k ~= "more_menu" and k ~= "wrap_default" and k ~= "autosave" and k ~= "code_size" and k ~= "picture" and k ~= "reveal_line" and k ~= "escape_hint" and string.sub(tostring(k), 1, 3) ~= "on_" and k ~= "children" then
+		if k ~= "find_open" and k ~= "doc" and k ~= "root" and k ~= "limit" and k ~= "readonly" and k ~= "blocks" and k ~= "block_view" and k ~= "head" and k ~= "lead" and k ~= "hooks" and k ~= "drafts" and k ~= "keeps" and k ~= "rendered" and k ~= "places" and k ~= "openable" and k ~= "more_menu" and k ~= "wrap_default" and k ~= "autosave" and k ~= "code_size" and k ~= "picture" and k ~= "reveal_line" and k ~= "escape_hint" and string.sub(tostring(k), 1, 3) ~= "on_" and k ~= "children" then
 			box[k] = v
 		end
 	end
 	box.ref = focus_ref
+	box.on_key = function(e: any): boolean?
+		if not (e.cmd or e.ctrl) or e.alt then
+			return nil
+		end
+		local key = string.lower(e.key)
+		if key == "s" and not e.shift and not editing() then
+			save()
+			return true
+		elseif key == "v" and e.shift and shows({ "markdown", "svg" })() then
+			rendered:toggle()
+			return true
+		end
+		return nil
+	end
 	box[#box + 1] = header
 	box[#box + 1] = deleted
 	box[#box + 1] = conflict
