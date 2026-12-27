@@ -1010,12 +1010,12 @@ end)
 
 test("a chat's menu ends with Delete, and asks what it says", function()
 	local app = open()
-	app:click(`{SIDE} >> role:button "Tidy the tests"`)
+	app:hover(`{SIDE} >> role:button "Tidy the tests"`)
 	app:frames(20)
-	app:key("shift+F10")
+	app:click(`{SIDE} >> role:button "Session actions"`)
 	app:frames(20)
 	local last = ""
-	for name in app:tree('role:menu "Context menu"'):gmatch('menuitem "([^"]+)"') do
+	for name in app:tree():gmatch('menuitem "([^"]+)"') do
 		last = name
 	end
 	expect(last).to_contain("Delete")
