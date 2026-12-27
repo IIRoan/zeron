@@ -7,6 +7,7 @@ local fm = require("./fork_motion")
 
 return function(zeron: any,Model: any)
     local M={KIND="service-log"}
+    local views=0
     -- (A badge goes by the kind of tab, in letters, digits, - and _: each service's has one of its own.)
     local function badge_kind(id: string): string
         return `{M.KIND}-{(string.gsub(id,"[^%w_-]","-"))}`
@@ -22,25 +23,32 @@ return function(zeron: any,Model: any)
         return if Model.known_up(run) then "running" else nil
     end
     -- Beside the dock's tabs while one of them is a log: how the services go, tabs not in front too.
-    M.Watch=ui.component(function(p: any): Node
-        local context=Model.context(p.session,nil)
-        if not context then return ui.div {hidden=true} end
-        local m=Model.get(context)
+    local Watching=ui.component(function(p: any): Node
+        local m=Model.get(p.context)
         ui.after(0,function() m.refresh() end)
         ui.every(2000,function() if zeron.window(true).shown then m.refresh() end end)
         ui.effect(function()
             local snapshot=m.snapshot:get();if not snapshot then return end
             for _,service in snapshot.config.services do
                 local now=dot(m,service.id)
-                zeron.badge(p.session,badge_kind(service.id),if now then {dot=now} else nil)
+                zeron.badge(p.context.session,badge_kind(service.id),if now then {dot=now} else nil)
             end
         end)
         return ui.div {hidden=true}
     end)
-    M.Log=ui.component(function(p: any): Node
-        local id=p.service
-        local context=Model.context(p.session,p.project)
-        if not context then return EmptyState {icon="document",size="sm",fill=true,title="No project open"} end
+    -- (The chat's project may be told only after this is drawn, as the app starts.)
+    M.Watch=ui.component(function(p: any): Node
+        local context=ui.computed(function() return Model.context(p.session,nil) end)
+        return ui.presence(function(): string
+            local c=context:get()
+            return if c then c.key else ""
+        end,function(key: string): Node
+            local c=context:peek()
+            return if key=="" or not c then ui.div {hidden=true} else Watching {context=c}
+        end)
+    end)
+    M.Log=Project.panel(Model,ui.component(function(p: any): Node
+        local id,context=p.service,p.context
         local m=Model.get(context)
         local box=ui.ref()
         local terminal=ui.use_state(nil :: any)
@@ -76,8 +84,12 @@ return function(zeron: any,Model: any)
                 if which=="gone" then return EmptyState {icon="document",size="sm",fill=true,title="This service is no longer set up"} end
                 local t=terminal:peek()
                 if which~="stopped" and t then
+                    -- (One of its own each time it's shown, let go with it: a kept one would watch until the app quits.)
+                    views+=1
+                    local term=(ui :: any).term(`service-log:{context.key}:{t.id}:{views}`,{command=t.command,cwd="~"})
+                    ui.on_cleanup(function() term:close() end)
                     return ui.column {w_full=true,grow=1,min_h=0,px="$space.2",pt="$space.2",
-                        (ui :: any).terminal {id="service-log-output",term=(ui :: any).term(`service-log:{context.key}:{t.id}`,{command=t.command,cwd="~"}),
+                        (ui :: any).terminal {id="service-log-output",term=term,
                             label="Service output",relative=true,w_full=true,grow=1,min_h=0}}
                 end
                 return EmptyState {icon="document",size="sm",fill=true,
@@ -89,6 +101,6 @@ return function(zeron: any,Model: any)
                     action={label="Start",on_click=function() m.control("start",id) end}}
             end,fm.swap {w_full=true,grow=1,min_h=0}),
         }
-    end)
+    end),"document")
     return M
 end
