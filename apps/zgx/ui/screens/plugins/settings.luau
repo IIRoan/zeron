@@ -116,16 +116,22 @@ local function status_badge(plugin: string, id: string): Node
 		local st = status_of(plugin, id)
 		return if st and st.badge then st.badge else ""
 	end
-	return ui.show(function(): boolean
-		return badge() ~= ""
-	end, ds.Badge {
-		badge,
-		tone = function(): any
-			local st = status_of(plugin, id)
-			local tone = if st then st.tone else nil
-			return if tone and TONES[tone] then tone else "neutral"
-		end,
-	} :: any)
+	-- One badge per tone: a badge takes its tone as a word, not a function.
+	local function drawn(tone: string): Node
+		return ds.Badge { badge, tone = tone } :: any
+	end
+	return ui.switch(function(): string
+		local st = status_of(plugin, id)
+		if badge() == "" then
+			return "none"
+		end
+		return if st and st.tone and TONES[st.tone] then st.tone else "neutral"
+	end, {
+		neutral = drawn("neutral"),
+		success = drawn("success"),
+		warning = drawn("warning"),
+		danger = drawn("danger"),
+	})
 end
 
 local PermissionControl = ui.component(function(props: { permission: string }): Node
