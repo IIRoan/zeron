@@ -928,8 +928,8 @@ async fn a_chat_whose_worktree_was_not_made_runs_nowhere_until_it_has_a_place() 
 
     // Sent again with a free branch, it gets its worktree.
     lab.send(&core, "third", Some(("quiet-harbour", Some("feat/tide-table"))));
-    wait_for(|| lab.ran_in().len() == 1, "the agent").await;
-    assert!(lab.ran_in()[0].ends_with("/quiet-harbour"));
+    wait_for(|| !lab.ran_in().is_empty(), "the agent").await;
+    assert!(lab.ran_in().iter().all(|place| place.ends_with("/quiet-harbour")));
     let chat = core.workspace.chat(CHAT).unwrap().unwrap();
     assert_eq!((chat.unplaced(), chat.branch.as_deref()), (None, Some("feat/tide-table")));
     core.shutdown().await;
@@ -981,7 +981,9 @@ async fn every_way_a_worktree_can_fail_hands_the_message_back_and_leaves_nothing
     // Given the main checkout by the person, it runs there.
     core.workspace.set_chat_cwd(CHAT, &lab.root.to_string_lossy()).unwrap();
     lab.send(&core, "placed", None);
-    wait_for(|| lab.ran_in() == [lab.root.to_string_lossy()], "the chosen place").await;
+    // (Those that came back follow it there, at once.)
+    wait_for(|| !lab.ran_in().is_empty(), "the chosen place").await;
+    assert!(lab.ran_in().iter().all(|place| *place == lab.root.to_string_lossy()));
     core.shutdown().await;
 }
 
