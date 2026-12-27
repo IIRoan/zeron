@@ -1690,7 +1690,7 @@ fn the_frame_puts_the_panel_between_the_page_and_the_chats() {
     // Its menu has the chat's actions and the page's own.
     app.click("#page-more");
     app.frames(30);
-    for item in ["Rename…", "Toggle panel", "Toggle terminal", "Archive"] {
+    for item in ["Rename…", "New side chat", "Fork chat", "Toggle panel", "Toggle terminal", "Archive"] {
         assert!(app.find(&format!("role:menuitem \"{item}\"")).is_some(), "{item}: {}", app.tree());
     }
     app.keys("Escape");
