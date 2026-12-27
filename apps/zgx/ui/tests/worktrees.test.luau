@@ -143,6 +143,18 @@ test("worktrees: a setup shows its steps, and a failed one stays with a way to r
 		expect(app:has(`~"{words}"`)).to_be(true)
 	end
 	expect(app:has('~"one two"')).to_be(false)
+	-- (As a terminal ends up showing it: no colour codes, a line once.)
+	local group = app:tree("#worktree-setup")
+	for _, code in { "[1;36m", "[32m", "]0;", "[2K", "seven 10%" } do
+		expect(string.find(group, code, 1, true)).to_be_nil()
+	end
+	expect(group).to_contain("five⏎six⏎seven 100%")
+	press(app, 'role:button "Full log"')
+	local full = app:tree('role:dialog "Setup log"')
+	expect(full).to_contain("seven 100%")
+	expect(string.find(full, "[32m", 1, true)).to_be_nil()
+	app:key("Escape")
+	app:frames(40)
 	press(app, 'role:button "Start the agent now"')
 	expect(calls(app)).to_contain("CancelWorktreeSetup:/trees/keen-falcon")
 	phase("failed", "Setup needs attention", "exit 1")

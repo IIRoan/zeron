@@ -86,7 +86,7 @@ data.host.call = function(name: string, arg: any): any
 		answer = table.clone(snapshot:peek())
 		answer.defaults = defaults:peek()
 	elseif what == "GetWorktreeSetupLog" then
-		answer = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n"
+		answer = "one\ntwo\nthree\nfour\nfive\n\27[1;36msix\27[0m\n\27]0;title\7\27[32mseven\27[39m 10%\r\27[2K\27[32mseven\27[39m 100%\r\n"
 	elseif what == "GetProjectTerminals" then
 		-- (A database is the project's: it says nothing of a checkout.)
 		local runs: { any } = { { serviceId = "db", status = "failed" } }
