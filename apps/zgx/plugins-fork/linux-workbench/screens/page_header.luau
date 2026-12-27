@@ -28,9 +28,9 @@ local CheckoutCard = require("@app/screens/worktrees/card")
 -- folder's says least), the model, then the agent's name.
 local MAIN_FROM, CHECKOUT_FROM, MODEL_FROM, FULL_FROM = 860, 700, 600, 520
 -- And of what is left, who is cut first when it doesn't fit, each to an
--- ellipsis: the checkout, the branch, the project, and only then the title.
+-- ellipsis: the device, the checkout, the branch, the project, and only then the title.
 -- (Shares of the shortfall, far enough apart to read as an order.)
-local CUT = { checkout = 1e6, branch = 1e4, project = 1e2, title = 1 }
+local CUT = { device = 1e6, checkout = 1e6, branch = 1e4, project = 1e2, title = 1 }
 local GLYPH_ONLY = 28
 
 type Head = {
@@ -65,6 +65,7 @@ end)
 
 local pages = ui.shared("plugins.pages", {} :: { any })
 local plugins = ui.shared("plugins", { list = {} } :: any)
+local pull_requests = ui.shared("plugin.github.github", {} :: { [string]: any })
 
 -- A model as the picker names it: its own name, its agent's and its mark. (A
 -- chat with none chosen runs on its agent's default.)
@@ -389,6 +390,55 @@ return function(props: { width: () -> number }): Node
 		local at = checkout:get()
 		return if not at then "" elseif at.main then ui.t("ds.where.main"):get() else at.name or ""
 	end
+	-- Where it runs, when that isn't this device.
+	local device = ui.computed(function(): sessions.Device?
+		local chat = open_chat:get()
+		if head:get().kind ~= "session" or not chat then
+			return nil
+		end
+		for _, d in sessions.devices:get() do
+			if d.id == chat.device then
+				return if d.here then nil else d
+			end
+		end
+		-- (One no longer listed.)
+		local here = sessions.here:get()
+		return if chat.device and here and chat.device ~= here then { id = chat.device, name = locale.s("chat.where.project.elsewhere"), platform = "", here = false } else nil
+	end)
+	local function reached(): boolean
+		local d = device:get()
+		return d == nil or d.online ~= false
+	end
+	local function device_name(): string
+		local d = device:get()
+		return if not d then "" elseif reached() then d.name else `{d.name} · {locale.s("chat.where.device.offline")}`
+	end
+	local device_chip = shows(function(): boolean
+		return device:get() ~= nil
+	end, ui.row {
+		id = "page-device",
+		h = "$zeron.size.button_sm",
+		shrink = CUT.device,
+		min_w = GLYPH_ONLY,
+		px = "$zeron.space.tight",
+		gap = "$zeron.space.tight",
+		items = "center",
+		color = "$text.secondary",
+		role = "img",
+		label = device_name,
+		tooltip = Tooltip { device_name },
+		tooltip_placement = { side = "bottom", align = "center", offset = 6 },
+		ui.presence(function(): string
+			local d = device:get()
+			return if not reached() then "wifi-off" elseif d and d.cloud then "cloud" else "remote-server"
+		end, function(name: string): Node
+			return ds.Icon { name = name :: any, size = 16 }
+		end),
+		ui.show(function(): boolean
+			local w = props.width()
+			return w <= 0 or w >= CHECKOUT_FROM
+		end, ui.text { device_name, literal = true, truncate = true, min_w = 0, max_w = 160, text_size = "$font.size.sm" }),
+	})
 	local worktree_chip = shows(function(): boolean
 		return head:get().kind == "session" and checkout:get() ~= nil
 	end, function(): Node
@@ -476,6 +526,33 @@ return function(props: { width: () -> number }): Node
 			}
 		end, { shrink = CUT.branch, min_w = GLYPH_ONLY })
 	end)
+	-- Its pull request, as the host's GitHub watch last heard it (what the chat
+	-- list's tag reads): asked for nowhere here.
+	local pull_request = ui.computed(function(): any
+		local h = head:get()
+		local pr = if h.id then pull_requests:get()[h.id] else nil
+		return if type(pr) == "table" and pr.number and pr.url then pr else nil
+	end)
+	local pull_request_chip = ui.presence(function(): string?
+		local pr = pull_request:get()
+		return if pr then `{pr.number}:{pr.state}` else nil
+	end, function(): Node
+		local pr = pull_request:peek()
+		return ui.button {
+			id = "page-pull-request",
+			shrink = 0,
+			px = 0,
+			bg = "#00000000",
+			border = 0,
+			rounded = "$radius.sm",
+			focus = control.ring,
+			label = `#{pr.number} {pr.title or ""}`,
+			on_click = function()
+				ui.open_url(pr.url)
+			end,
+			ds.PullRequestBadge { state = pr.state or "open", number = pr.number, title = pr.title },
+		}
+	end, { shrink = 0 })
 	local agent_chip = shows(function(): boolean
 		local h = head:get()
 		return h.kind ~= "plugin" and (h.model ~= nil or h.harness ~= nil)
@@ -573,9 +650,11 @@ return function(props: { width: () -> number }): Node
 			color = "$text.tertiary",
 		}),
 		ui.div { w = "$space.1", shrink = 0 },
+		device_chip,
 		project_chip,
 		worktree_chip,
 		branch_chip,
+		pull_request_chip,
 		ui.div { grow = 1, min_w = 0 },
 		ui.slot("linux-workbench.page-header", { direction = "row", items = "center", gap = "$space.1", shrink = 0 }),
 		agent_chip,
