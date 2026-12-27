@@ -279,6 +279,12 @@ return function(): Node
 	local function in_settings(): boolean
 		return route.current:get().name == "settings"
 	end
+	-- Toasts, the app's own (src/plugins/host_bar.rs) with them, stand in the
+	-- sheet's corner: clear of the chat list, 10 in from the edge.
+	local toast_side = ui.shared("toast_side", 16)
+	ui.effect(function()
+		toast_side:set(math.max(if in_settings() then 0 else view.sidebar_shown:get(), 6) + 10)
+	end)
 	local was_settings = in_settings()
 	ui.effect(function()
 		local now = in_settings()
@@ -480,6 +486,11 @@ return function(): Node
 					ui.div {
 						ref = card,
 						absolute = true,
+						-- (Linux fork) It has buttons: it stays while the pointer is on it.
+						pointer_events = "auto",
+						on_hover = function(inside: boolean)
+							sidebar.card_over:set(inside)
+						end,
 						-- (Linux fork) Left of the row when the right has no room:
 						-- the chat list is at the window's right.
 						left = function(): number
@@ -495,6 +506,15 @@ return function(): Node
 						-- (Linux fork) The usage card, for ds.SessionCard.
 						require("./chat_usage") {
 							id = id,
+							needs = function(): boolean
+								local c = chat()
+								return c ~= nil and c.status == "input"
+							end,
+							open = function()
+								sidebar.card_over:set(false)
+								sidebar.card:set(nil)
+								route.open_session(id)
+							end,
 							project = function(): string?
 								local c = chat()
 								return if c then c.project else nil
@@ -547,11 +567,9 @@ return function(): Node
 				exit = motion.transition({ opacity = 0, duration = 100 }),
 			}),
 		},
-		-- (In the sheet's corner: clear of the chat list, 10 in from the edge.)
 		ds.toast.Host {
 			right = function(): number
-				local list = if in_settings() then 0 else view.sidebar_shown:get()
-				return ui.raw(math.max(list, 6) + 10, "past the chat list, inside the sheet")
+				return ui.raw(toast_side:get(), "past the chat list, inside the sheet")
 			end,
 		},
 		MenuAt.Host {},

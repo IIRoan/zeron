@@ -29,7 +29,7 @@ export type Bind = {
 local source = ui.shared("zeron.source_control", nil :: any)
 local GIT = { "zeron-git", "git" }
 local plugins = ui.shared("plugins", { list = {} } :: any)
-local function git_plugin(): string?
+function M.git_plugin(): string?
 	for _, id in GIT do
 		for _, p in (plugins:get() or {}).list or {} do
 			if p.id == id and p.status == "on" then
@@ -41,20 +41,21 @@ local function git_plugin(): string?
 end
 
 local asked = 0
-function M.review(chat: string)
-	local plugin = git_plugin()
+-- What a turn changed ("turn"), or all that isn't committed ("working").
+function M.review(chat: string, scope: string?)
+	local plugin = M.git_plugin()
 	local panel: any = boundary.load("@app/screens/panel")
 	if not plugin or not panel then
 		return
 	end
 	asked += 1
-	source:set { chat = chat, scope = "turn", n = asked }
+	source:set { chat = chat, scope = scope or "turn", n = asked }
 	panel.open_plugin_tab(chat, {
 		plugin = plugin,
 		kind = "git-changes",
 		title = "Source control",
-		icon = "file-diff",
-		data = { session = chat, scope = "turn", opened = `turn:{asked}` },
+		icon = "git-branch",
+		data = { session = chat, scope = scope or "turn", opened = `{scope or "turn"}:{asked}` },
 	})
 end
 
@@ -137,7 +138,7 @@ function M.bind(b: Bind): any
 			return if mode and ACCESS[mode] then locale.s(`ds.composer.access.{mode}`) else nil
 		end,
 		can_review = function(): boolean
-			return git_plugin() ~= nil and b.id() ~= nil
+			return M.git_plugin() ~= nil and b.id() ~= nil
 		end,
 		on_review = function(_message: string)
 			local id = b.home()

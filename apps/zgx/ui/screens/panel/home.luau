@@ -452,6 +452,18 @@ local function actions(props: Props, sid: string): Node
 				truncate = true,
 				text_size = "$font.size.md",
 			},
+			ui.text {
+				function(): string
+					return a:get().command or ""
+				end,
+				literal = true,
+				min_w = 0,
+				max_w = 200,
+				truncate = true,
+				font = "$font.mono",
+				text_size = "$font.size.sm",
+				color = "$text.tertiary",
+			},
 			ds.IconButton {
 				class = "panel-home-edit-action",
 				icon = "settings-minimalistic",
@@ -554,7 +566,7 @@ local function actions(props: Props, sid: string): Node
 			class = "panel-home-icon-choice",
 			role = "radio",
 			label = locale.t(`panel.home.editor.icon_{n}`),
-			tooltip = locale.s(`panel.home.editor.icon_{n}`),
+			tooltip = Tooltip.of(locale.s(`panel.home.editor.icon_{n}`)),
 			checked = on,
 			w = 34,
 			h = 34,
@@ -1090,18 +1102,18 @@ type Choice = { id: string, icon: Icon.Name, label: string, key: string, run: ()
 M.Page = ui.component(function(props: Props): Node
 	local sid = props.session
 	local choices: { Choice } = {
-		{ id = "panel-open-browser", icon = "global", label = "panel.empty.browser", key = "B", run = function()
-			props.open_kind("browser")
-		end },
 		{ id = "panel-open-files", icon = "folder-with-files", label = "panel.empty.files", key = "F", run = function()
 			props.open_kind("files")
+		end },
+		{ id = "panel-open-browser", icon = "global", label = "panel.empty.browser", key = "B", run = function()
+			props.open_kind("browser")
 		end },
 		{ id = "panel-open-terminal", icon = "terminal", label = "panel.empty.terminal", key = "T", run = function()
 			props.open_kind("terminal")
 		end },
 	}
 	if props.key == "no-project" then
-		table.remove(choices, 2)
+		table.remove(choices, 1)
 	end
 	if sid and props.new_side_chat and props.fork then
 		local new_side, fork = props.new_side_chat, props.fork
@@ -1123,10 +1135,11 @@ M.Page = ui.component(function(props: Props): Node
 	local claims = ui.state(`panel_home_letters.{props.key}`, own)
 	claims:set(own)
 	local letters: { [string]: () -> () } = {}
-	local rows: { Node } = {}
+	-- What a chat starts comes last, after the plugins' own rows.
+	local rows: { Node }, chat_rows: { Node } = {}, {}
 	for _, c in choices do
 		letters[c.key] = c.run
-		table.insert(rows, PanelHome.Choice { id = c.id, icon = c.icon, label = locale.t(c.label), key = c.key, kind = if c.key == "F" then "files" else nil, on_click = c.run })
+		table.insert(if c.key == "A" or c.key == "K" then chat_rows else rows, PanelHome.Choice { id = c.id, icon = c.icon, label = locale.t(c.label), key = c.key, kind = if c.key == "F" then "files" else nil, on_click = c.run })
 	end
 	local mine: Live = {
 		letters = letters,
@@ -1145,7 +1158,6 @@ M.Page = ui.component(function(props: Props): Node
 	local parts: { Node } = {}
 	if sid then
 		table.insert(parts, info(sid))
-		table.insert(parts, actions(props, sid))
 	end
 	table.insert(
 		parts,
@@ -1160,9 +1172,17 @@ M.Page = ui.component(function(props: Props): Node
 				gap = "$zeron.list.gap",
 				table.unpack(rows),
 			},
+			if #chat_rows > 0
+				then ui.column {
+					w_full = true,
+					gap = "$zeron.list.gap",
+					table.unpack(chat_rows),
+				}
+				else nil,
 		}
 	)
 	if sid then
+		table.insert(parts, actions(props, sid))
 		table.insert(parts, lanes(props, sid))
 	end
 

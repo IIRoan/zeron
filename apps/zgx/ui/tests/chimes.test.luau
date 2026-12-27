@@ -121,3 +121,36 @@ test("chat notices: one toast a chat you aren't looking at, replaced as it chang
 	app:frames(30)
 	expect(app:has('role:status >> "open needs you"')).to_be(false)
 end)
+
+test("a chat asked to keep to itself neither rings nor toasts about that, and does about the rest", function()
+	local app = open({ chat("open", nil, "t1"), chat("a", "working", "t1"), chat("b", "working", "t1") })
+	app:set_state("settings_quiet_chats", { a = { "needs" } })
+	publish(app, { chat("open", nil, "t1"), chat("a", "input", "t1"), chat("b", "working", "t1") })
+	app:frames(30)
+	expect(#played(app)).to_be(0)
+	expect(app:has('role:button "Open"')).to_be(false)
+	publish(app, { chat("open", nil, "t1"), chat("a", "input", "t1"), chat("b", "input", "t1") })
+	app:frames(30)
+	expect(table.concat(played(app), ",")).to_be("request")
+	expect(app:has('role:status >> "b needs you"')).to_be(true)
+	expect(app:count('role:button "Open"')).to_be(1)
+end)
+
+test("a chat that needs you keeps its toast as others come after it", function()
+	local function all(status: string): { any }
+		local chats = { chat("open", nil, "t1"), chat("a", "input", "t1") }
+		for _, id in { "b", "c", "d", "e" } do
+			table.insert(chats, chat(id, status, "t1"))
+		end
+		return chats
+	end
+	local app = open({ chat("open", nil, "t1"), chat("a", "working", "t1") })
+	publish(app, { chat("open", nil, "t1"), chat("a", "input", "t1") })
+	app:frames(30)
+	publish(app, all("working"))
+	publish(app, all("failed"))
+	app:frames(30)
+	expect(app:count('role:button "Open"')).to_be(3)
+	expect(app:has('role:status >> "a needs you"')).to_be(true)
+	expect(app:has('role:alert >> "b failed"')).to_be(false)
+end)

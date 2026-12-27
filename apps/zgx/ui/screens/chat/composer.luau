@@ -53,20 +53,7 @@ local plugin_default_seen = ui.persist("chat_new_defaults_plugin", 0)
 local FIELDS = { "model", "effort", "fast", "options", "access", "plan" }
 local WHERE = { "checkout", "device", "project", "branch" }
 local DRAFTED: { [string]: boolean } = { model = true, effort = true, fast = true, options = true }
-local function default_of(models: { any }, harness: string?): any
-	local first = nil
-	for _, m in models do
-		local h = harness or m.harness
-		harness = h
-		if m.harness == h then
-			if m.default then
-				return m
-			end
-			first = first or m
-		end
-	end
-	return first
-end
+local default_of = shared.default_of
 local function equal(a: any, b: any): boolean
 	if type(a) == "table" or type(b) == "table" then
 		local x: { [string]: any } = if type(a) == "table" then a else {}
@@ -1133,6 +1120,7 @@ local function Composer(): Node
 				if math.abs(shared.dock_h:peek() - sizes.presented) > 0.01 then
 					shared.dock_h:set(sizes.presented)
 				end
+				shared.dock_foot:set(sizes.foot)
 				if math.abs(shared.dock_target:peek() - sizes.target) > 0.01 then
 					shared.dock_target:set(sizes.target)
 				end
@@ -1216,7 +1204,7 @@ local function Composer(): Node
 			-- (A Cloud chat's reach is still picked there.)
 			place_said = function(): boolean
 				local f = branch_fixed()
-				return route.header_says_where:get() and f ~= nil and f.project ~= nil and not f.cloud
+				return route.header_says_where:get() and not new_chat() and (f == nil or f.project ~= nil and not f.cloud)
 			end,
 			on_reach = function(r: string)
 				local s = open()

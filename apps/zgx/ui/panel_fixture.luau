@@ -444,6 +444,29 @@ ui.command {
 	end,
 }
 ui.command {
+	id = "test.open_source_control",
+	title = "Open Git's Changes, as the tools rail does",
+	run = function()
+		local id = session:peek().id
+		Panel.open_plugin_tab(id, { plugin = "git", kind = "git-changes", title = "Source control", icon = "git-branch", data = { session = id, project = "p1" } })
+	end,
+}
+ui.command {
+	id = "test.make_worktree",
+	title = "The chat's worktree is being made",
+	run = function()
+		require("@account/sessions").now:set({ state = "ready", chats = { { id = "chat-1", title = "Chat", project = "p1", cwd = "/proj", updated = 1, created = 1 } }, projects = { { id = "p1", name = "proj", path = "/proj" } }, archived = {}, children = {}, devices = {} } :: any)
+		require("@app/screens/chat/store").making:set({ ["chat-1"] = "/proj" })
+	end,
+}
+ui.command {
+	id = "test.worktree_made",
+	title = "The chat's worktree is there",
+	run = function()
+		require("@account/sessions").now:set({ state = "ready", chats = { { id = "chat-1", title = "Chat", project = "p1", cwd = "/trees/one", updated = 1, created = 1 } }, projects = { { id = "p1", name = "proj", path = "/proj" } }, archived = {}, children = {}, devices = {} } :: any)
+	end,
+}
+ui.command {
 	id = "test.open_git_history",
 	title = "Open Git's History",
 	run = function()

@@ -9,6 +9,8 @@ original.open_dock = function(_session: any)
 end
 original.run_in_dock = fork_layout.run
 original.to_dock = fork_layout.take_in
+original.maximise = true
+original.plugin_in_dock = fork_layout.show_plugin
 
 -- Each terminal starts in the size chosen (its session's `font_size`, which zgx's reset goes back to), and those open follow a change.
 -- Their font is the theme's code font.

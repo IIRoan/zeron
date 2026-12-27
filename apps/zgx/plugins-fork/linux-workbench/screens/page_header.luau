@@ -24,12 +24,21 @@ local worktree_actions = require("@app/screens/worktrees/actions")
 local checkouts = require("@app/screens/worktrees/pane")
 local CheckoutCard = require("@app/screens/worktrees/card")
 
--- What gives way first as the page narrows: the model, then the project's
--- name, a long branch and the agent's name; the title last.
-local MODEL_FROM, FULL_FROM = 600, 520
--- With a checkout's name beside them, the project's and the branch's go
--- sooner: the checkout's is the last to.
-local NAMES_FROM = 860
+-- What gives way first as the page narrows: the checkout's name (the main
+-- folder's says least), the model, then the agent's name.
+local MAIN_FROM, CHECKOUT_FROM, MODEL_FROM, FULL_FROM = 860, 700, 600, 520
+-- And of what is left, who is cut first when it doesn't fit, each to an
+-- ellipsis: the device, the checkout, the branch, the project, and only then the title.
+-- (Shares of the shortfall, far enough apart to read as an order.)
+local CUT = { device = 1e6, checkout = 1e6, branch = 1e4, project = 1e2, title = 1 }
+local GLYPH_ONLY = 28
+
+-- A text that ends in an ellipsis, with 2 of air that go first: the sliver
+-- that falls to it while another part is being cut costs it no letter.
+local function cut(text: { [any]: any }): Node
+	text.literal, text.truncate, text.min_w = true, true, 0
+	return ui.row { min_w = 0, ui.text(text), ui.div { w = ui.raw(2, "air, not a gap"), shrink = 1e6 } }
+end
 
 type Head = {
 	kind: "session" | "home" | "plugin",
@@ -63,6 +72,7 @@ end)
 
 local pages = ui.shared("plugins.pages", {} :: { any })
 local plugins = ui.shared("plugins", { list = {} } :: any)
+local pull_requests = ui.shared("plugin.github.github", {} :: { [string]: any })
 
 -- A model as the picker names it: its own name, its agent's and its mark. (A
 -- chat with none chosen runs on its agent's default.)
@@ -191,6 +201,13 @@ local function switches(): { any }
 		})
 		table.insert(out, { separator = true })
 	end
+	if chat and rail.details.any() then
+		table.insert(out, {
+			label = locale.s(if rail.details.shown:peek() then "shell.title_bar.hide_details" else "shell.title_bar.show_details"),
+			icon = "side-chat",
+			on_select = rail.details.toggle,
+		})
+	end
 	table.insert(out, { label = keys.title(keys.get("shell.toggle_files") :: any), icon = "split-columns", shortcut = keys.combo("shell.toggle_files"), on_select = fit.toggle_panel })
 	if chat then
 		table.insert(out, { label = keys.title(keys.get("shell.toggle_terminal") :: any), icon = "terminal", shortcut = keys.combo("shell.toggle_terminal"), on_select = fork_layout.toggle_terminal })
@@ -270,7 +287,7 @@ local function title(): Node
 		ui.div {
 			id = "page-title",
 			min_w = 0,
-			shrink = 1,
+			shrink = CUT.title,
 			role = "heading",
 			on_press = function(e: any)
 				local h = head:peek()
@@ -281,11 +298,10 @@ local function title(): Node
 					end)
 				end
 			end,
-			ds.FadeText {
+			cut {
 				function(): string
 					return head:get().title
 				end,
-				min_w = 0,
 				text_size = "$font.size.lg",
 				line_height = 20,
 				weight = "$font.weight.semibold",
@@ -299,10 +315,6 @@ return function(props: { width: () -> number }): Node
 	local function full(): boolean
 		local w = props.width()
 		return w <= 0 or w >= FULL_FROM
-	end
-	local function roomy(): boolean
-		local w = props.width()
-		return w <= 0 or w >= (if head:get().kind == "session" then NAMES_FROM else FULL_FROM)
 	end
 	local project_box, more_box = ui.ref(), ui.ref()
 	local function shows(what: () -> boolean, node: () -> Node): Node
@@ -318,6 +330,8 @@ return function(props: { width: () -> number }): Node
 		return chip {
 			id = "page-project",
 			ref = project_box,
+			shrink = CUT.project,
+			min_w = GLYPH_ONLY,
 			label = function(): string
 				local p = project:get()
 				return locale.s("shell.header.project", { name = if p then p.name else "" })
@@ -348,13 +362,11 @@ return function(props: { width: () -> number }): Node
 					return if p then p.id else nil
 				end,
 			},
-			ui.show(roomy, ui.text {
+			ui.show(full, cut {
 				function(): string
 					local p = project:get()
 					return if p then p.name else ""
 				end,
-				literal = true,
-				truncate = true,
 				max_w = 160,
 				text_size = "$font.size.sm",
 			}),
@@ -386,12 +398,63 @@ return function(props: { width: () -> number }): Node
 		local at = checkout:get()
 		return if not at then "" elseif at.main then ui.t("ds.where.main"):get() else at.name or ""
 	end
+	-- Where it runs, when that isn't this device.
+	local device = ui.computed(function(): sessions.Device?
+		local chat = open_chat:get()
+		if head:get().kind ~= "session" or not chat then
+			return nil
+		end
+		for _, d in sessions.devices:get() do
+			if d.id == chat.device then
+				return if d.here then nil else d
+			end
+		end
+		-- (One no longer listed.)
+		local here = sessions.here:get()
+		return if chat.device and here and chat.device ~= here then { id = chat.device, name = locale.s("chat.where.project.elsewhere"), platform = "", here = false } else nil
+	end)
+	local function reached(): boolean
+		local d = device:get()
+		return d == nil or d.online ~= false
+	end
+	local function device_name(): string
+		local d = device:get()
+		return if not d then "" elseif reached() then d.name else `{d.name} · {locale.s("chat.where.device.offline")}`
+	end
+	local device_chip = shows(function(): boolean
+		return device:get() ~= nil
+	end, ui.row {
+		id = "page-device",
+		h = "$zeron.size.button_sm",
+		shrink = CUT.device,
+		min_w = GLYPH_ONLY,
+		px = "$zeron.space.tight",
+		gap = "$zeron.space.tight",
+		items = "center",
+		color = "$text.secondary",
+		role = "img",
+		label = device_name,
+		tooltip = Tooltip { device_name },
+		tooltip_placement = { side = "bottom", align = "center", offset = 6 },
+		ui.presence(function(): string
+			local d = device:get()
+			return if not reached() then "wifi-off" elseif d and d.cloud then "cloud" else "remote-server"
+		end, function(name: string): Node
+			return ds.Icon { name = name :: any, size = 16 }
+		end),
+		ui.show(function(): boolean
+			local w = props.width()
+			return w <= 0 or w >= CHECKOUT_FROM
+		end, ui.text { device_name, literal = true, truncate = true, min_w = 0, max_w = 160, text_size = "$font.size.sm" }),
+	})
 	local worktree_chip = shows(function(): boolean
 		return head:get().kind == "session" and checkout:get() ~= nil
 	end, function(): Node
 		return chip {
 			id = "page-worktree",
 			ref = checkout_box,
+			shrink = CUT.checkout,
+			min_w = GLYPH_ONLY,
 			label = function(): string
 				return locale.s("shell.header.checkout", { name = checkout_name() })
 			end,
@@ -411,10 +474,13 @@ return function(props: { width: () -> number }): Node
 			end, function(kind: string): Node
 				return if kind == "folder" or kind == "worktree" then ds.Icon { name = kind :: any, size = 16 } else StatusGlyph { kind = kind :: any }
 			end),
-			ui.show(full, ui.text { checkout_name, literal = true, truncate = true, max_w = 160, text_size = "$font.size.sm" }),
+			ui.show(function(): boolean
+				local w, at = props.width(), checkout:get()
+				return w <= 0 or w >= (if at ~= nil and at.main then MAIN_FROM else CHECKOUT_FROM)
+			end, ui.text { checkout_name, literal = true, truncate = true, min_w = 0, max_w = 160, text_size = "$font.size.sm" }),
 			ui.show(function(): boolean
 				local at = checkout:get()
-				return full() and at ~= nil and not at.main and #worktrees.chats_in(at.project.device, at.path) > 1
+				return props.width() >= MAIN_FROM and at ~= nil and not at.main and #worktrees.chats_in(at.project.device, at.path) > 1
 			end, ui.text {
 				function(): string
 					local at = checkout:get()
@@ -436,39 +502,63 @@ return function(props: { width: () -> number }): Node
 		end
 		local function inside(): (Node, Node)
 			return ds.Icon { name = "git-branch", size = 16 },
-				ui.show(function(): boolean
-					-- (Narrower, its glyph and the tooltip: the title comes first.)
-					local w = props.width()
-					return w <= 0 or w >= 440
-				end, ui.text {
+				cut {
 					name,
-					literal = true,
-					truncate = true,
 					max_w = function(): number
-						return if roomy() then 240 else 100
+						return if full() then 240 else 104
 					end,
 					text_size = "$font.size.sm",
 					font = "$font.mono",
-				})
+				}
 		end
 		-- (A new chat has no checkout yet: its branch is only said.)
 		return ui.presence(function(): string
 			return if head:get().kind == "session" and rail.enabled("zeron-git") then "opens" else "says"
 		end, function(kind: string): Node
 			if kind == "says" then
-				return ui.row { id = "page-branch", px = "$zeron.space.tight", gap = "$zeron.space.tight", items = "center", color = "$text.secondary", inside() }
+				return ui.row { id = "page-branch", min_w = 0, px = "$zeron.space.tight", gap = "$zeron.space.tight", items = "center", color = "$text.secondary", inside() }
 			end
 			return chip {
 				id = "page-branch",
 				label = name,
+				shrink = 1,
+				min_w = 0,
 				tooltip = locale.s("shell.header.branch_tip"),
 				on_click = function()
 					rail.run("git")
 				end,
 				inside(),
 			}
-		end, { shrink = 0 })
+		end, { shrink = CUT.branch, min_w = GLYPH_ONLY })
 	end)
+	-- Its pull request, as the host's GitHub watch last heard it (what the chat
+	-- list's tag reads): asked for nowhere here.
+	local pull_request = ui.computed(function(): any
+		local h = head:get()
+		local pr = if h.id then pull_requests:get()[h.id] else nil
+		return if type(pr) == "table" and pr.number and pr.url then pr else nil
+	end)
+	local pull_request_chip = ui.presence(function(): string?
+		local pr = pull_request:get()
+		return if pr then `{pr.number}:{pr.state}` else nil
+	end, function(): Node
+		local pr = pull_request:peek()
+		return ui.button {
+			id = "page-pull-request",
+			h = "$zeron.size.button_sm",
+			shrink = 0,
+			px = 0,
+			bg = "#00000000",
+			border = 0,
+			rounded = "$radius.sm",
+			focus = control.ring,
+			label = `#{pr.number} {pr.title or ""}`,
+			on_click = function()
+				ui.open_url(pr.url)
+			end,
+			ds.PullRequestBadge { state = pr.state or "open", number = pr.number, title = pr.title },
+		}
+	end, { shrink = 0 })
 	local agent_chip = shows(function(): boolean
 		local h = head:get()
 		return h.kind ~= "plugin" and (h.model ~= nil or h.harness ~= nil)
@@ -507,6 +597,7 @@ return function(props: { width: () -> number }): Node
 					return (said())
 				end,
 				literal = true,
+				shrink = 0,
 				text_size = "$font.size.sm",
 			}),
 			ui.show(function(): boolean
@@ -519,6 +610,7 @@ return function(props: { width: () -> number }): Node
 				end,
 				literal = true,
 				truncate = true,
+				shrink = 0,
 				max_w = 200,
 				text_size = "$font.size.sm",
 				color = "$text.tertiary",
@@ -564,9 +656,11 @@ return function(props: { width: () -> number }): Node
 			color = "$text.tertiary",
 		}),
 		ui.div { w = "$space.1", shrink = 0 },
+		device_chip,
 		project_chip,
 		worktree_chip,
 		branch_chip,
+		pull_request_chip,
 		ui.div { grow = 1, min_w = 0 },
 		ui.slot("linux-workbench.page-header", { direction = "row", items = "center", gap = "$space.1", shrink = 0 }),
 		agent_chip,

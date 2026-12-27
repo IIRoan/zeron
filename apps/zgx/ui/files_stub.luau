@@ -113,6 +113,8 @@ local function root_of(target: api.Target): string
 end
 
 local stub = api :: any
+local written = ui.state("test_files_written", "")
+local refuse_writes = ui.state("test_files_refuse", false)
 local away = ui.state("test_files_away", false)
 stub.list = function(target: api.Target, dir: string): any
 	note(`list:{dir}`)
@@ -184,6 +186,9 @@ stub.image = function(_target: api.Target, path: string, checkout: string): any
 end
 stub.write = function(target: api.Target, request: api.Write): any
 	note(`write:{request.path}`)
+	if refuse_writes:peek() then
+		return settle(nil, "offline")
+	end
 	local full = root_of(target) .. request.path
 	local now = disk[full]
 	if not now then
@@ -193,6 +198,7 @@ stub.write = function(target: api.Target, request: api.Write): any
 		return settle({ status = "conflict", reason = "changed", hash = hash(now) })
 	end
 	disk[full] = request.text
+	written:set(request.text)
 	return settle({ status = "written", hash = hash(request.text), size = #request.text })
 end
 stub.move = function(_target: api.Target, request: api.Move): any
@@ -331,6 +337,22 @@ ui.command {
 	run = function()
 		disk["long.txt"] = nil
 		tell({ { kind = "removed", path = "long.txt" } })
+	end,
+}
+ui.command {
+	id = "disk_md_edit",
+	title = "docs/guide.md changed on disk",
+	run = function()
+		disk["docs/guide.md"] = "# Elsewhere\n\n- [ ] Write it\n"
+		tell({ { kind = "modified", path = "docs/guide.md" } })
+	end,
+}
+ui.command {
+	id = "disk_md_rename",
+	title = "docs/guide.md renamed on disk",
+	run = function()
+		disk["docs/manual.md"], disk["docs/guide.md"] = disk["docs/guide.md"], nil
+		tell({ { kind = "renamed", old_path = "docs/guide.md", path = "docs/manual.md" } })
 	end,
 }
 ui.command {

@@ -138,6 +138,16 @@ stub_sessions.fork = function(source: string, _parent: string?, id: string?): an
 	end
 	return settled(true, id)
 end
+ui.command { id = "parent_no_model", title = "The parent runs on its agent's default", run = function()
+	local parent = table.clone(store.session:peek() :: any)
+	parent.model = nil
+	store.session:set(parent)
+	local catalog = table.clone(store.catalog:peek()) :: any
+	catalog.models = table.clone(catalog.models)
+	catalog.models[2] = table.clone(catalog.models[2])
+	catalog.models[2].default = true
+	store.catalog:set(catalog)
+end }
 ui.command { id = "side_on_registry", title = "A side chat on Factory Droid", run = function()
 	ui.shared("agent_icons", {} :: { [string]: string }):set({
 		["acp.factory-droid"] = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="currentColor" d="M8 1l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/></svg>',

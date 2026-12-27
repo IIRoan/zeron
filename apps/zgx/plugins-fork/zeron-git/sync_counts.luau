@@ -5,7 +5,10 @@ local Button = require("@ds/button")
 local Icon = require("@ds/icon")
 local Tooltip = require("@ds/tooltip")
 
-return function(m: any): Node
+-- (`tight`: no room for words, the glyph and the counts alone.)
+return function(m: any, tight: (() -> boolean)?): Node
+    local function roomy(): boolean return tight==nil or not tight() end
+    local function words(said: string): Node return ui.show(roomy,ui.text { said, text_size = "$font.size.xs" }) end
     local w = m.workbench
     local function status(): any
         local r = w.repo()
@@ -86,15 +89,15 @@ return function(m: any): Node
                 else w.action({ kind = "sync" }) end
             end,
             Icon { name = if kind == "publish" then "upload-minimalistic" else "refresh", size = 14 },
-            if kind == "publish" then ui.text { "Publish Branch", text_size = "$font.size.xs" }
+            if kind == "publish" then words("Publish Branch")
             elseif kind == "sync" then ui.presence(counts_known, function(known: boolean): Node
                 return if known then ui.row {
                     id = "git-sync-counts", items = "center", gap = "$space.1",
                     counter("git-incoming-count", "behind", "arrow-down"),
                     counter("git-outgoing-count", "ahead", "arrow-up"),
-                } else ui.text { "Sync Changes", text_size = "$font.size.xs" }
+                } else words("Sync Changes")
             end)
-            else ui.text { "Sync Changes", text_size = "$font.size.xs" },
+            else words("Sync Changes"),
         }
     end, { shrink = 0 })
 end

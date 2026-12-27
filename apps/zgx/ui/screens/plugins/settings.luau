@@ -439,10 +439,6 @@ local WallpaperRows = ui.component(function(props: { plugin: string, setting: Se
 end)
 
 local function view(plugin: string): Node
-	local function name(): string
-		local e = M.of(plugin)
-		return if e then e.name else plugin
-	end
 	local function item(): any
 		for _, p in require("@app/screens/plugins/state").now:get().list or {} do
 			if p.id == plugin then
@@ -450,6 +446,11 @@ local function view(plugin: string): Node
 			end
 		end
 		return nil
+	end
+	local function name(): string
+		local e = M.of(plugin)
+		local it = if e then nil else item()
+		return if e then e.name elseif it then it.name else plugin
 	end
 	return ds.Settings.Page {
 		title = name,
@@ -556,7 +557,14 @@ local function icon_of(plugin: string): string?
 end
 local function pages(): { shell.Page }
 	local out: { shell.Page } = {}
-	for _, e in M.list:get() do
+	-- (One without settings has its page too: what it can do.)
+	local list: { { plugin: string, name: string } } = table.clone(M.list:get() :: any)
+	for _, p in require("@app/screens/plugins/state").now:get().list or {} do
+		if p.status == "on" and not M.of(p.id) then
+			table.insert(list, { plugin = p.id, name = p.name })
+		end
+	end
+	for _, e in list do
 		local plugin = e.plugin
 		table.insert(out, {
 			id = M.page_id(plugin),

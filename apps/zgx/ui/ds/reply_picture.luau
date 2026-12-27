@@ -1,4 +1,5 @@
 local Icon = require("@self/icon")
+local Tooltip = require("@self/tooltip")
 local IconButton = require("@self/icon_button").IconButton
 local Lightbox = require("@self/lightbox")
 local ContextMenu = require("@self/context_menu")
@@ -698,7 +699,7 @@ function M.Line(props: LineProps): Node
 		gap = "$space.2",
 		items = "center",
 		color = "$text.tertiary",
-		tooltip = props.reason,
+		tooltip = Tooltip.of(props.reason),
 		role = if click then "link" else nil,
 		label = if type(words) == "string" then words else nil,
 		cursor = if click then "pointer" else nil,

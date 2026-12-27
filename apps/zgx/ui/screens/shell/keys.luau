@@ -22,6 +22,7 @@ M.LIST = {
 	{ id = "shell.focus_composer", title = "Focus composer", key = "cmd+l", group = "Sessions", menu = "View" },
 	{ id = "shell.toggle_sidebar", title = "Toggle sidebar", key = "cmd+b", group = "Panels", menu = "View", reserved = true },
 	{ id = "shell.toggle_files", title = "Toggle panel", key = "cmd+r", group = "Panels", menu = "View", reserved = true },
+	{ id = "shell.maximise_panel", title = "Maximise panel", key = "", group = "Panels", menu = "View" },
 	{ id = "shell.toggle_files_tab", title = "Toggle files", key = "cmd+e", group = "Panels", menu = "View", reserved = true },
 	{ id = "shell.toggle_terminal", title = "Toggle terminal", key = "cmd+j", group = "Panels", menu = "View", reserved = true },
 	{ id = "shell.find_in_files", title = "Find in Files", key = "cmd+shift+f", group = "Panels", menu = "View", elsewhere = true },

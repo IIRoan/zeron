@@ -55,6 +55,7 @@ fn reads_only_while_shown(plugin: &str, view: &str, method: &str, action: Option
             json!({ "result": { "src": "host:none", "width": 1280, "height": 800 } })
         }
         "ControlProjectWindowsVm" => json!({ "result": { "os": "Windows 11 Pro" } }),
+        "ListActiveProjectServices" => json!([]),
         _ => vm_running(),
     });
     let asked = || count(&calls, method, action);
@@ -117,25 +118,23 @@ fn a_hidden_vm_tab_takes_no_pictures() {
     );
 }
 
+/// One place for them all: a page, opened from the tab's toolbar, which reads
+/// nothing of the others itself.
 #[test]
-fn the_running_services_sheet_reads_only_while_open() {
-    let (mut app, calls) = mount("project-services", "view", |method, _| match method {
-        "ListActiveProjectServices" => json!([]),
-        _ => json!({ "config": { "services": [] }, "runs": [], "startups": [] }),
-    });
-    let asked = || count(&calls, "ListActiveProjectServices", None);
-    run_for(&app, Duration::from_millis(3_500));
-    assert_eq!(asked(), 0, "nobody opened it");
-    app.click("role:button \"Running services\"");
-    assert!(
-        app.wait_until(|a| shows(a, "Nothing is running")),
-        "{}",
-        app.tree()
-    );
-    let opened = asked();
-    run_for(&app, Duration::from_millis(3_500));
-    assert!(asked() > opened, "it follows what runs while it's open");
+fn all_running_opens_the_page() {
+    let (mut app, calls) = mount("project-services", "view", |_, _| json!({ "config": { "services": [] }, "runs": [], "startups": [] }));
+    app.ui.scene.borrow_mut().resize(900., 650.);
+    run_for(&app, Duration::from_millis(500));
+    app.click("role:button \"All running\"");
+    assert!(app.wait_until(|_| calls.borrow().iter().any(|(m, _)| m == "open")), "{}", app.tree());
+    assert_eq!(calls.borrow().iter().find(|(m, _)| m == "open").unwrap().1, json!({ "page": "project-services/running-services" }));
+    assert_eq!(count(&calls, "ListActiveProjectServices", None), 0);
     assert_eq!(app.error(), None);
+}
+
+#[test]
+fn the_running_services_page_reads_only_while_shown() {
+    reads_only_while_shown("project-services", "running", "ListActiveProjectServices", None, 3_500);
 }
 
 /// The same command again, ending the same way: its new output shows, as
@@ -353,6 +352,10 @@ fn a_problem_opens_for_a_press_not_a_poll_and_leaves_the_page_in_place() {
         }
         let mut sandbox = sandbox_on();
         sandbox["build"]["running"] = json!(busy.get());
+        if busy.get() {
+            sandbox["build"]["step"] = json!(4);
+            sandbox["build"]["since"] = json!(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - 61);
+        }
         sandbox
     });
     // (Closed, the panel stays built, hidden.)
@@ -364,8 +367,9 @@ fn a_problem_opens_for_a_press_not_a_poll_and_leaves_the_page_in_place() {
         let b = app.ui.scene.borrow().bounds(node);
         (b.x, b.y, b.width, b.height)
     };
-    let row = "role:text \"zeron-sandbox-atlas\"";
-    assert!(app.wait_until(|a| shows(a, "zeron-sandbox-atlas")), "{}", app.tree());
+    // While it builds: which step, and its log, open by itself.
+    let row = "role:text \"Build log\"";
+    assert!(app.wait_until(|a| shows(a, "Ready") && shows(a, "step 4 · 1:0") && shows(a, "Building the image")), "{}", app.tree());
     app.frames(30);
     let (at, settings) = (place(&mut app, row), place(&mut app, "role:button \"Settings\""));
 

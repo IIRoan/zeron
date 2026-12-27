@@ -148,11 +148,13 @@ impl ViewportFocus {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Prefs {
     enabled: bool,
     background_only: bool,
     agent_updates: bool,
+    /// What a chat is asked to keep to itself: "done", "needs".
+    quiet: HashMap<String, Vec<String>>,
 }
 
 impl Prefs {
@@ -174,7 +176,16 @@ impl Prefs {
             enabled: flag("notificationsEnabled"),
             background_only: flag("notificationsBackgroundOnly"),
             agent_updates: flag("agentUpdateNotifications"),
+            quiet: value
+                .and_then(|v| v.get("notificationsQuietChats"))
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default(),
         }
+    }
+
+    fn tells(&self, chat: &str, ping: Ping) -> bool {
+        let kind = if ping == Ping::Done { "done" } else { "needs" };
+        !self.quiet.get(chat).is_some_and(|kinds| kinds.iter().any(|k| k == kind))
     }
 }
 
@@ -365,10 +376,14 @@ impl Notifier {
     }
 
     fn post_due(&mut self, due: Vec<(String, Ping, String)>) {
-        if due.is_empty() || self.allowed().is_none() {
+        if due.is_empty() {
             return;
         }
+        let Some(prefs) = self.allowed() else { return };
         for (title, ping, chat_id) in due {
+            if !prefs.tells(&chat_id, ping) {
+                continue;
+            }
             let body = match ping {
                 Ping::Done => "Run finished",
                 Ping::Request => "Waiting on your input",
@@ -701,20 +716,25 @@ mod tests {
             Prefs {
                 enabled: true,
                 background_only: true,
-                agent_updates: true
+                agent_updates: true,
+                quiet: HashMap::new(),
             }
         );
         let value = serde_json::json!({
             "notificationsEnabled": false,
             "notificationsBackgroundOnly": false,
+            "notificationsQuietChats": { "a": ["done"] },
             "theme": "dark",
         });
+        let read = Prefs::from_value(Some(&value));
+        assert!(!read.tells("a", Ping::Done) && read.tells("a", Ping::Request) && read.tells("b", Ping::Done));
         assert_eq!(
             Prefs::from_value(Some(&value)),
             Prefs {
                 enabled: false,
                 background_only: false,
-                agent_updates: true
+                agent_updates: true,
+                quiet: HashMap::from([("a".into(), vec!["done".into()])]),
             }
         );
     }

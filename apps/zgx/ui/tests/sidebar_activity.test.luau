@@ -223,3 +223,21 @@ test("Activity: a subagent's approval is its parent's, out of the shelf", functi
 	expect(shows(app, "Write the docs")).to_be(true)
 	expect(app:error()).to_be(nil)
 end)
+
+test("Activity: pins that come after the list push it down, no title over another", function()
+	local app = open()
+	local now = table.clone(app:state("sessions"))
+	now.places = { pinned = { "a3" }, sections = {} }
+	app:set_state("sessions", now)
+	local came = false
+	for _ = 1, 30 do
+		app:frames(1)
+		-- (Opening, it has the height the list under it leaves: none, no row.)
+		if shows(app, "Pinned") then
+			came = true
+			expect(top(app, "Activity") > top(app, "Pinned")).to_be(true)
+		end
+	end
+	expect(came).to_be(true)
+	expect(top(app, "Activity") - top(app, "Pinned") >= 56).to_be(true)
+end)

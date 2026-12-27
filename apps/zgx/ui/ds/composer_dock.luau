@@ -1,3 +1,4 @@
+local Tooltip = require("@self/tooltip")
 local Icon = require("@self/icon")
 local IconButtonModule = require("@self/icon_button")
 local IconButton = IconButtonModule.IconButton
@@ -402,7 +403,7 @@ local function thumbs(items: { cargo.Item }, narrow: () -> boolean): Node?
 				items = "center",
 				justify = "center",
 				label = it.name,
-				tooltip = it.name,
+				tooltip = Tooltip.of(it.name),
 				if it.kind == "image" and it.src
 					then ui.image {
 						src = it.src,
@@ -428,7 +429,7 @@ local function thumbs(items: { cargo.Item }, narrow: () -> boolean): Node?
 			text_size = "$font.size.xs",
 			weight = "$font.weight.medium",
 			color = "$text.tertiary",
-			tooltip = locale.s("ds.composer_dock.rest", { n = rest, names = table.concat(names, " · ") }),
+			tooltip = Tooltip.of(locale.s("ds.composer_dock.rest", { n = rest, names = table.concat(names, " · ") })),
 		})
 	end
 	return ui.row { gap = "$space.1", items = "center", shrink = 0, table.unpack(shown) }

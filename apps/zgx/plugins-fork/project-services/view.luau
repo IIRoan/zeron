@@ -9,14 +9,16 @@ local Project = require("./fork_project")
 local ContextMenu = require("./ui/context_menu")
 local TextField = require("@ds/text_field")
 local fm = require("./fork_motion")
-local Dialog = require("@ds/dialog")
 local Notice = require("./fork_notice")
 local Banner = require("@ds/banner")
 local Icon = require("@ds/icon")
+local Tooltip = require("@ds/tooltip")
 
-return function(zeron: any, Model: any, Running: any?)
-    Running = Running or require("./running")(zeron,Model)
+-- The rows' columns after the command, and what makes room as the pane narrows.
+local STATUS,PORT,CPU,MEMORY,MORE=88,56,48,64,24
+return function(zeron: any, Model: any)
     local editors = require("./editor")(zeron,Model)
+    local Log = require("./log")(zeron,Model)
     local Pane = ui.component(function(p: any): Node
         local m = Model.get(p.context)
         local box = ui.ref()
@@ -28,9 +30,10 @@ return function(zeron: any, Model: any, Running: any?)
         -- The actions menu, opened by its button as upstream's ⋯ menus are
         -- (the menu's `open`): under it, its first item lit for the keys.
         local actions_open=ui.use_state(false)
-        local running_open=ui.use_state(false)
         ui.after(0,function() m.refresh() end)
-        ui.every(2000,function() if Project.showing(zeron,box) then m.refresh() end end)
+        ui.every(2000,function() if Project.showing(zeron,box) then m.refresh();m.measure() end end)
+        local function wide(): boolean return (box.width or 0)>=560 end
+        local function roomy(): boolean return (box.width or 0)>=440 end
         local function selected_run(): any?
             return m.run(m.selected:get())
         end
@@ -44,7 +47,7 @@ return function(zeron: any, Model: any, Running: any?)
             local busy=m.busy(id)
             -- (Its own start still under way: Stop cancels it.)
             local stoppable=m.can_stop(id)
-            return {
+            local items={
                 {label="Start",icon="action-play",disabled=busy or running,on_select=function() m.control("start",id) end},
                 {label="Stop",icon="stop",disabled=not stoppable and (busy or not running),on_select=function() m.control("stop",id) end},
                 {label="Restart",icon="refresh",disabled=busy,on_select=function() m.control("restart",id) end},
@@ -54,6 +57,10 @@ return function(zeron: any, Model: any, Running: any?)
                     m.selected:set(id);edit(if Model.database(service) then "databases" else "services")
                 end},
             }
+            if p.panel and p.context.session then
+                table.insert(items,6,{label="Open log in the dock",icon="document",on_select=function() Log.open(p.panel,p.context,service) end})
+            end
+            return items
         end
         local function ink(id: string): string
             local run=m.run(id)
@@ -109,11 +116,7 @@ return function(zeron: any, Model: any, Running: any?)
             return true
         end
         local function reason(service: any): string
-            local run=m.run(service.id)
-            if not run or m.service_busy(service.id) or not (run.status=="failed" or run.readiness=="notReady") then return "" end
-            local code=if run.exitCode~=nil then `exited {run.exitCode}` else ""
-            local why=(string.gsub(run.message or "","%s+"," "))
-            return if code~="" and why~="" then `{code} · {why}` elseif why~="" then why elseif code~="" then code else m.service_label(service.id)
+            return if m.service_busy(service.id) then "" else Model.reason(m.run(service.id))
         end
         -- A draft in the chat's message box: read, changed and sent by the person.
         local asking=ui.use_state("")
@@ -176,24 +179,63 @@ return function(zeron: any, Model: any, Running: any?)
                     end)
                 end}}
         end
+        local function column(text: string | () -> string,w: number,right: boolean?,ink: any?,mono: boolean?): Node
+            return ui.text {text,literal=true,w=w,shrink=0,truncate=true,tabular=true,align=if right then "end" else nil,
+                font=if mono then "$font.mono" else nil,text_size="$font.size.sm",color=ink or "$text.tertiary"}
+        end
+        -- A web server's port opens it in the panel's browser. (Another
+        -- device's isn't this one's localhost: only said.)
+        local function here(): boolean
+            for _,d in zeron.devices():get() or {} do if d.id==p.context.scope.device then return d.here~=false end end
+            return true
+        end
+        local function port(id: string): Node
+            return ui.div {w=PORT,shrink=0,ui.presence(function(): string
+                local run=m.run(id);return if run and Model.active(run) and run.ports and run.ports[1] then tostring(run.ports[1]) else ""
+            end,function(number: string): Node
+                if number=="" then return column("–",PORT) end
+                if not p.panel or not here() then return column(`:{number}`,PORT,false,"$text.secondary",true) end
+                return ui.button {label=`Open localhost:{number}`,h=20,px=0,border=0,bg="#00000000",justify="start",color="$accent",hover={color="$accent.hover"},
+                    font="$font.mono",text_size="$font.size.sm",tooltip=`Open localhost:{number}`,
+                    on_click=function() p.panel.open_tab {kind="browser",title=`:{number}`,data={url=`http://localhost:{number}`}} end,
+                    ui.text {`:{number}`,literal=true}}
+            end)}
+        end
+        local function usage(id: string,key: string): any
+            local run=m.run(id);local now=m.usage:get()[id]
+            return if now and Model.active(run) then now[key] else nil
+        end
         local function service_row(service: any): Node
             local id=service.id
+            local more=ui.use_state(false)
+            local function failed(): boolean return reason(service)~="" end
             return ui.column {w_full=true,
-                ContextMenu {w_full=true,items=function() return service_menu(service) end,
+                ContextMenu {w_full=true,open=more,items=function() return service_menu(service) end,
+                    ui.div {w_full=true,rounded="$radius.md",bg=function() return if failed() then "$zeron.tone.danger.wash" else "#00000000" end,
                     Project.choice(function() return m.selected:get()==id end,{label=service.name,min_w=0,h="$zeron.size.row",
-                        px="$space.2",gap="$space.2",
+                        pl="$space.2",pr=0,gap="$space.2",
                         on_mount=function(el: any) rows[id]=el end,
                         on_click=function() m.selected:set(id) end,
                         glyph(id),
-                        ui.text {service.name,literal=true,shrink=0,max_w=200,truncate=true,color="$text.primary",text_size="$font.size.md"},
-                        FadeText {service.command,literal=true,grow=1,font="$font.mono",text_size="$font.size.sm",color="$text.tertiary"},
-                        ui.text {function() return m.service_label(id) end,shrink=0,color=function() return label_ink(id) end,text_size="$font.size.sm"}})},
+                        ui.text {service.name,literal=true,shrink=0,w=function() return if wide() then 112 else nil end,max_w=200,truncate=true,color="$text.primary",text_size="$font.size.md"},
+                        FadeText {service.command,literal=true,grow=1,min_w=0,font="$font.mono",text_size="$font.size.sm",color="$text.tertiary"},
+                        column(function() return m.service_label(id) end,STATUS,false,function() return label_ink(id) end),
+                        ui.show(roomy,port(id)),
+                        ui.show(wide,column(function() local n=usage(id,"cpu");return if n then `{math.floor(n+0.5)}%` else "–" end,CPU,true)),
+                        ui.show(wide,column(function() return Model.bytes(usage(id,"memory")) end,MEMORY,true)),
+                        IconButton {icon="more-horizontal",label=`Actions for {service.name}`,size="sm",on_click=function() m.selected:set(id);more:set(not more:peek()) end}})}},
                 -- (Why it failed, always in sight, with what helps.)
-                ui.show(function() return reason(service)~="" end,ui.row {class="service-reason",w_full=true,h="$zeron.size.row",pl=ui.raw(32,"under the service's name"),pr="$space.1",gap="$space.2",items="center",
-                    FadeText {function() return reason(service) end,literal=true,grow=1,font="$font.mono",text_size="$font.size.sm",color="$danger"},
+                ui.show(failed,ui.row {class="service-reason",w_full=true,h="$zeron.size.row",pl=ui.raw(32,"under the service's name"),pr="$space.1",gap="$space.2",items="center",
+                    FadeText {function() return reason(service) end,literal=true,grow=1,font="$font.mono",text_size="$font.size.sm",color="$danger",
+                        tooltip=Tooltip {function() return reason(service) end}},
                     if p.context.session then Button {"Ask the agent",tone="ghost",size="sm",busy=function() return asking:get()==id end,on_click=function() ask(service) end} else nil,
                     Button {"Restart",label=`Restart {service.name}`,tone="secondary",size="sm",disabled=function() return m.busy(id) end,on_click=function() m.control("restart",id) end}}),
             }
+        end
+        local function columns(): Node
+            return ui.show(wide,ui.row {id="services-columns",w_full=true,h="$zeron.size.row",pl=ui.raw(32,"over the services' names"),gap="$space.2",items="center",
+                column("Service",112),ui.text {"Command",grow=1,min_w=0,text_size="$font.size.sm",color="$text.tertiary"},
+                column("Status",STATUS),column("Port",PORT),column("CPU",CPU,true),column("Memory",MEMORY,true),ui.div {w=MORE,shrink=0}})
         end
         local function part(shared: boolean): () -> {any}
             return function()
@@ -213,11 +255,13 @@ return function(zeron: any, Model: any, Running: any?)
                 local failed=0
                 for _,service in visible:get() do if reason(service)~="" then failed+=1 end end
                 local lines=#visible:get()+failed+(if #apps:get()>0 then 1 else 0)+(if #shared:get()>0 then 1 else 0)
+                    +(if wide() then 1 else 0)
                     +(if #others:get()>0 then 1+(if others_open:get() then #others:get() else 0) else 0)
                 return math.min(math.max(lines,1)*28+8,math.max(120,(box.height or 600)*0.5))
             end
             return ui.scroll {id="services-list",w_full=true,shrink=0,h=height,on_key=step,border_sides={0,0,1,0},border_color="$border",
                 ui.column {w_full=true,p="$space.1",
+                    columns(),
                     ui.show(function() return #apps:get()>0 end,heading(function() return `This checkout · {checkout_name()}` end,p.context.scope.cwd)),
                     -- (Services added, removed or filtered slide into place.)
                     fm.each(apps,function(service: any): string return service.id end,service_row),
@@ -253,6 +297,8 @@ return function(zeron: any, Model: any, Running: any?)
                         busy=function() local id=m.selected:get();return m.pending:get()["*"]~=nil or (m.pending:get()[id]~=nil and not m.can_stop(id)) end,
                         disabled=function() local id=m.selected:get();return id=="" or (m.busy(id) and not m.can_stop(id)) end,
                         on_click=function() local id=m.selected:peek();m.control(if m.going(id) then "stop" else "start",id) end},
+                    if p.panel and p.context.session then IconButton {icon="document",label="Open log in the dock",size="sm",disabled=function() return m.selected:get()=="" end,
+                        on_click=function() local s=m.selected_service();if s then Log.open(p.panel,p.context,s) end end} else nil,
                     IconButton {icon="refresh",label="Restart service",size="sm",disabled=function() return m.selected:get()=="" or m.busy(m.selected:get()) end,
                         on_click=function() m.control("restart",m.selected:peek()) end},
                     IconButton {icon="settings",label="Selected service settings",size="sm",disabled=function() return m.selected:get()=="" end,
@@ -295,14 +341,16 @@ return function(zeron: any, Model: any, Running: any?)
             }
         end
         local filtering=ui.use_state(false)
+        local function all_running() zeron.open {page="project-services/running-services"} end
+        -- A project of databases alone has nothing else to stop.
+        local function stop_all() m.control(if #apps:peek()>0 then "stop-worktree" else "stop",nil) end
         local moved=Model.moved(p.context)
         return ui.column {ref=box,id="project-services",w_full=true,h_full=true,min_h=0,
             PaneChrome.Toolbar {
                 ui.text {checkout_name,literal=true,shrink=1,min_w=0,truncate=true,text_size="$font.size.sm",weight="$font.weight.medium",color="$text.primary"},
-                ui.show(function() return (box.width or 0)>=520 end,PaneChrome.Meta {function()
-                    local snapshot=m.snapshot:get();if not snapshot or #snapshot.config.services==0 then return "" end
-                    local active=0;for _,run in snapshot.runs do if Model.active(run) then active+=1 end end
-                    return `{active}/{#snapshot.config.services} running`
+                ui.show(roomy,PaneChrome.Meta {function()
+                    local all,up,failed=m.counts();if all==0 then return "" end
+                    return `{all} {if all==1 then "service" else "services"} · {up} running` .. (if failed>0 then ` · {failed} failed` else "")
                 end}),
                 PaneChrome.Space(),
                 Notice {id="services-problem",items=function()
@@ -318,8 +366,15 @@ return function(zeron: any, Model: any, Running: any?)
                     filtering:toggle();if not filtering:peek() then filter:set("") end
                 end},
                 ui.show(function() return (box.width or 0)>=560 end,Button {"Edit services",tone="ghost",size="sm",on_click=function() edit("services") end}),
-                Button {"Running services",tone="ghost",size="sm",on_click=function() running_open:set(true) end},
-                ui.show(function() return (box.width or 0)>=440 end,Button {"Start all",tone="secondary",size="sm",disabled=function() return m.busy(nil) end,on_click=function() m.control("start",nil) end}),
+                ui.show(function() return (box.width or 0)>=560 end,Button {"All running",tone="ghost",size="sm",on_click=all_running}),
+                -- (Everything up: there's nothing to start.)
+                ui.presence(function(): string
+                    local all,up=m.counts()
+                    return if not roomy() or all==0 then "" elseif up==all then "stop" else "start"
+                end,function(kind: string): Node
+                    if kind=="stop" then return Button {"Stop all",tone="secondary",size="sm",disabled=function() return m.busy(nil) end,tooltip="Shared databases keep running",on_click=stop_all} end
+                    return if kind=="start" then Button {"Start all",tone="secondary",size="sm",disabled=function() return m.busy(nil) end,on_click=function() m.control("start",nil) end} else ui.div {}
+                end,{shrink=0}),
                 ContextMenu {open=actions_open,label="Service actions",items=function() return {
                     {label="Start all",icon="action-play",disabled=m.busy(nil),on_select=function() m.control("start",nil) end},
                     {label="Stop app services",icon="stop",disabled=m.busy(nil),on_select=function() m.control("stop-worktree",nil) end},
@@ -327,6 +382,7 @@ return function(zeron: any, Model: any, Running: any?)
                     {label="Restart all",icon="refresh",disabled=m.busy(nil),on_select=function() m.control("restart",nil) end},
                     {separator=true},
                     {label="Edit services…",icon="settings",on_select=function() edit("services") end},
+                    {label="All running services",icon="widget",on_select=all_running},
                     {label="Shared databases",icon="remote-server",on_select=function() edit("databases") end},
                     -- (From a linked checkout, opened on that checkout's page: worktrees.luau.)
                     {label="Project settings…",icon="worktree",on_select=function()
@@ -349,7 +405,6 @@ return function(zeron: any, Model: any, Running: any?)
             ui.show(function() local s=m.snapshot:get();return s~=nil and #s.config.services>0 end,service_list()),
             ui.column {w_full=true,grow=1,min_h=0,output()},
             editors.Editor {model=m,kind=function() return editor_kind:get() end},
-            Dialog.Sheet {open=running_open,size=640,title="Running services",Running {open=running_open}},
         }
     end)
     local View = ui.component(function(p: any): Node
@@ -371,7 +426,7 @@ return function(zeron: any, Model: any, Running: any?)
                 return if c then c.key else ""
             end,function(key: string): Node
                 if key=="" then return EmptyState {icon="terminal",size="sm",fill=true,title="No project open",body="Choose a project to manage its services."} end
-                return Pane {context=context:peek()}
+                return Pane {context=context:peek(),panel=p.panel}
             end,fm.swap {w_full=true,grow=1,min_h=0}),
         }
     end)

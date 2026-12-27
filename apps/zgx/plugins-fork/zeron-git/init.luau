@@ -19,9 +19,28 @@ zeron.tab("git", function(tab: any): Node
 	return View { tab = tab, view = if tab.data and tab.data.view == "history" then "history" else "changes", panel = zeron.context("panel") }
 end)
 
+-- The Explorer asks for a changed file as last committed (Linux Workbench's
+-- screens/files): the bars beside its changed lines are what differs from it.
+do
+	local wanted = ui.shared("files.head_wanted", nil :: any)
+	local heads = ui.shared("files.heads", {} :: { [string]: string })
+	ui.effect(function()
+		local want = wanted:get()
+		if not want then
+			return
+		end
+		zeron.service(want.device):call("head_text", { cwd = want.cwd, path = want.path }, { timeout = 30 }):after(function(r: any)
+			heads:set_key(want.key, r and r.text or nil)
+		end, function(err: any)
+			print(`git: a file as last committed wasn't read: {err}`)
+		end)
+	end)
+end
+
 zeron.place {
+	-- (First: what most open it for.)
 	at = "hook:panel.empty",
-	after = function(): Node
+	before = function(): Node
 		local session = zeron.context("session")
 		local panel = zeron.context("panel")
 		if not session or not panel then
@@ -43,7 +62,7 @@ zeron.place {
 			id = "git-empty-rows",
 			w_full = true,
 			gap = "$zeron.list.gap",
-			row("git-open-changes", "file-diff", zeron.t("empty_page.changes"), "changes", "C"),
+			row("git-open-changes", "git-branch", zeron.t("empty_page.changes"), "changes", "C"),
 			if Repo.HISTORY then row("git-open-history", "git-commit", zeron.t("empty_page.history"), "history", "H") else nil,
 		}
 	end,

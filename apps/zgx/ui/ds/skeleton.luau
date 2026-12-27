@@ -3,7 +3,7 @@
 local motion = require("@self/motion")
 
 local M = {}
-M.WAIT = 140
+M.WAIT = 300
 
 export type Props = { w: any?, h: number?, w_full: boolean?, grow: number?, rounded: string? }
 

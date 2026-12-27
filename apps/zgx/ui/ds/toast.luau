@@ -17,6 +17,8 @@ export type Toast = {
 	action: { label: string | Message, run: string | (any) -> (), value: any?, keep: boolean? }?,
 	duration: number?,
 	key: string?,
+	-- Never pushed out of sight by later ones (a chat that needs you).
+	stays: boolean?,
 }
 
 local MAX = 3
@@ -118,6 +120,7 @@ function M.show(given: Toast): number
 		id = id,
 		key = t.key,
 		group = t.group,
+		stays = t.stays == true or nil,
 		title = t.title,
 		body = t.body,
 		tone = tone,
@@ -252,9 +255,21 @@ local function Stack(up: () -> boolean, right: (() -> number)?): Node
 				table.insert(list, t)
 			end
 		end
+		-- The last MAX: those that stay first, then the newest.
+		local room, up_now = MAX, {} :: { [number]: boolean }
+		for _, stays in { true, false } do
+			for i = #list, 1, -1 do
+				if (list[i].stays == true) == stays and (room > 0 or stays) then
+					up_now[i] = true
+					room -= 1
+				end
+			end
+		end
 		local out = {}
-		for i = math.max(1, #list - MAX + 1), #list do
-			table.insert(out, list[i])
+		for i, t in list do
+			if up_now[i] then
+				table.insert(out, t)
+			end
 		end
 		return out
 	end)

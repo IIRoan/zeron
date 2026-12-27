@@ -5,14 +5,14 @@
     "unknown": "this chat's device"
   },
   "tab": {
-    "changes": "Changes",
+    "changes": "Source control",
     "history": "History",
     "asking": "Asking git…",
     "no_session_title": "No chat here",
     "no_session_body": "Git shows a chat's checkout. Open it from a chat's panel."
   },
   "empty_page": {
-    "changes": "Changes",
+    "changes": "Source control",
     "history": "History"
   },
   "scope": {

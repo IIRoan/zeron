@@ -19,18 +19,27 @@ function M.head(): number
 	return (ui.theme.get("zeron.files.head") :: number?) or 40
 end
 
-function M.page_pad(): any
+-- `foot`: the line under the composer's box, as tall as it is now (FOOTER unless it's told).
+function M.page_pad(foot: (() -> number)?): any
+	if foot then
+		return function(): any
+			return ui.raw(foot() + M.GAP, "the docked composer's footer line and its gap to the foot")
+		end
+	end
 	return ui.raw(M.FOOTER + M.GAP, "the docked composer's footer line and its gap to the foot")
 end
 
-function M.room(height: () -> number, target: (() -> number)?): { foot: () -> number, foot_target: (() -> number)? }
+function M.room(height: () -> number, target: (() -> number)?, foot: (() -> number)?): { foot: () -> number, foot_target: (() -> number)? }
+	local function line(): number
+		return if foot then foot() else M.FOOTER
+	end
 	return {
 		foot = function(): number
-			return height() - M.FOOTER
+			return height() - line()
 		end,
 		foot_target = if target
 			then function(): number
-				return target() - M.FOOTER
+				return target() - line()
 			end
 			else nil,
 	}

@@ -206,6 +206,11 @@ local function theme_items(): { Item }
 	return out
 end
 
+local plugin_pages = ui.shared("plugins.pages", {} :: { any })
+local function key_of(id: string): string?
+	local combo = keys.combo(id)
+	return if combo ~= "" then combo else nil
+end
 local menu_commands = ui.shared("app.menu_commands", {} :: { any })
 local LISTED: { [string]: boolean } = {
 	["shell.new_chat"] = true,
@@ -423,6 +428,20 @@ local function root(): { Item }
 	local open = route.current:get()
 	if open.name == "session" and open.session then
 		local id = open.session :: string
+		local turns: any = boundary.load("@app/screens/chat/turn_actions")
+		if turns and turns.git_plugin() then
+			table.insert(out, {
+				id = "a-commit",
+				label = locale.s("shell.palette.commit"),
+				section = locale.s("shell.palette.actions"),
+				icon = "git-commit",
+				shortcut = key_of("shell.source_control"),
+				keywords = "git source control changes stage push",
+				run = function()
+					turns.review(id, "working")
+				end,
+			})
+		end
 		for _, c in sessions.now:get().chats do
 			if c.id == id and c.status ~= "working" then
 				table.insert(out, {
@@ -441,10 +460,6 @@ local function root(): { Item }
 				})
 			end
 		end
-	end
-	local function key_of(id: string): string?
-		local combo = keys.combo(id)
-		return if combo ~= "" then combo else nil
 	end
 	table.insert(out, {
 		id = "a-reload",
@@ -468,6 +483,20 @@ local function root(): { Item }
 			host.invoke("app.reload_interface")
 		end,
 	})
+	-- Plugins' pages: Running services, Pull requests.
+	for _, p in plugin_pages:get() do
+		table.insert(out, {
+			id = `g-page-{p.plugin}/{p.id}`,
+			label = p.title,
+			section = locale.s("shell.palette.go_to"),
+			icon = p.icon or "widget",
+			keywords = `{p.plugin} {p.name or ""}`,
+			verb = locale.s("shell.palette.open"),
+			run = function()
+				route.plugin_page(p.plugin, p.id)
+			end,
+		})
+	end
 	for _, id in settings.pages:get() do
 		local page = settings.page(id)
 		if page then

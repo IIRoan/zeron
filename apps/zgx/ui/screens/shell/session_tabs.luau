@@ -1,5 +1,6 @@
 -- The chats open, as tabs in the title bar (`splits` keeps them): pinned ones, those kept, and last the preview, which the next chat opened
--- replaces; a split is one tab. A new chat stands in the preview's place. How a tab looks and moves: ds/tab_strip.
+-- replaces; a split is one tab. A new chat stands in the preview's place. After the chats, a tab for each plugin's page opened (never
+-- pinned, split, dragged or in the closed tabs: its plugin's button opens it again). How a tab looks and moves: ds/tab_strip.
 
 local ds = require("@ds")
 local SessionRow = require("@ds/session_row")
@@ -65,6 +66,36 @@ splits.sweeps.recent = function(gone: (id: string) -> boolean)
 end
 splits.sweeps.panels = view.sweep
 
+-- The plugins' pages open, by tab: their plugin's while it lists them (off, its tab waits for it).
+local PAGE = "page:"
+local pages = ui.persist("shell_page_tabs", {} :: { string })
+local listed = ui.shared("plugins.pages", {} :: { any })
+-- (What a page's tab says while something is open in it, by `plugin/page`, if its plugin says so; else the page's title.)
+local page_titles = ui.shared("plugins.page_titles", {} :: { [string]: string })
+local function page_of(key: string): any
+	if string.sub(key, 1, #PAGE) ~= PAGE then
+		return nil
+	end
+	for _, p in listed:get() or {} do
+		if `{PAGE}{p.plugin}/{p.id}` == key then
+			return p
+		end
+	end
+	return nil
+end
+local function current_page(): string?
+	local p = route.page:get()
+	return if p then `{PAGE}{p.plugin}/{p.id}` else nil
+end
+ui.effect(function()
+	local key = current_page()
+	if key and not table.find(pages:peek(), key) then
+		local out = table.clone(pages:peek())
+		table.insert(out, key)
+		pages:set(out)
+	end
+end)
+
 local function on_new(): boolean
 	return route.chat:get().name == "home"
 end
@@ -78,6 +109,11 @@ local shown = ui.computed(function(): { string }
 			end
 		end
 	end
+	for _, key in pages:get() do
+		if page_of(key) then
+			table.insert(out, key)
+		end
+	end
 	if on_new() then
 		table.insert(out, NEW)
 	end
@@ -89,7 +125,7 @@ local function active(): string?
 	if on_new() then
 		return NEW
 	end
-	return if route.session:get() then splits.current_key() else nil
+	return current_page() or (if route.session:get() then splits.current_key() else nil)
 end
 
 -- A tab's chats, the one used last first: the one it opens on, and is named after.
@@ -126,19 +162,43 @@ local function tab_status(key: string): string?
 end
 
 local function go(key: string)
+	local page = page_of(key)
 	if key == NEW then
 		route.new_chat()
+	elseif page then
+		route.plugin_page(page.plugin, page.id)
 	else
 		route.open_session(face(key))
 	end
 end
 
+-- Where a page's tab closed goes: the chat used last, as its Back would.
+local function last_chat(list: { string }, gone: { string }): string?
+	for _, id in recent:peek() do
+		for _, key in list do
+			if not table.find(gone, key) and table.find(splits.panes(key), id) then
+				return key
+			end
+		end
+	end
+	return nil
+end
+
 local function close_many(gone: { string })
 	local list = shown:peek()
 	local now = active()
-	local to = if now and table.find(gone, now) then model.neighbour(list, now, gone) else now
+	local to = if now and table.find(gone, now) then (if page_of(now) then last_chat(list, gone) else nil) or model.neighbour(list, now, gone) else now
 	if table.find(gone, NEW) and not to then
 		return
+	end
+	local left: { string } = {}
+	for _, key in pages:peek() do
+		if not table.find(gone, key) then
+			table.insert(left, key)
+		end
+	end
+	if #left ~= #pages:peek() then
+		pages:set(left)
 	end
 	splits.close_tabs(gone, face)
 	if to ~= now or to == nil then
@@ -222,6 +282,7 @@ local function menu(id: string): { any }
 		e.on_select = on_select
 		return e
 	end
+	local page = page_of(id) ~= nil
 	local pinned = splits.pinned(id)
 	local out: { any } = {}
 	if splits.preview(id) then
@@ -229,14 +290,16 @@ local function menu(id: string): { any }
 			splits.keep(id)
 		end, { icon = "check-circle" }))
 	end
-	table.insert(out, entry(if pinned then "shell.tabs.unpin" else "shell.tabs.pin", function()
-		toggle_pin(id)
-	end, { icon = "pin", shortcut = shortcut("shell.pin") }))
-	table.insert(out, entry("shell.tabs.split_right", function()
-		go(id)
-		M.split_right()
-	end, { icon = "split-columns", shortcut = shortcut("shell.split_right") }))
-	table.insert(out, { separator = true })
+	if not page then
+		table.insert(out, entry(if pinned then "shell.tabs.unpin" else "shell.tabs.pin", function()
+			toggle_pin(id)
+		end, { icon = "pin", shortcut = shortcut("shell.pin") }))
+		table.insert(out, entry("shell.tabs.split_right", function()
+			go(id)
+			M.split_right()
+		end, { icon = "split-columns", shortcut = shortcut("shell.split_right") }))
+		table.insert(out, { separator = true })
+	end
 	table.insert(out, entry("panel.tab.close", function()
 		close(id)
 	end, { icon = "close-thin", shortcut = shortcut("shell.close") }))
@@ -251,6 +314,9 @@ local function menu(id: string): { any }
 	end))
 	table.insert(out, { separator = true })
 	table.insert(out, entry("panel.tab.reopen", splits.reopen, { icon = "restart", shortcut = shortcut("shell.reopen_tab"), disabled = #splits.closed:peek() == 0 }))
+	if page then
+		return out
+	end
 	table.insert(out, entry("shell.tabs.show_in_list", function()
 		go(id)
 		if view.collapsed:peek() or not fit.current:peek().sidebar then
@@ -313,6 +379,10 @@ local function lead(key: string): Node
 	if key == NEW then
 		return ds.Icon { name = "plus", size = 16 }
 	end
+	local page = page_of(key)
+	if page then
+		return ds.Icon { name = page.icon or "widget", size = 16 }
+	end
 	local function side(n: number): () -> string?
 		return function(): string?
 			return model.by_urgency(sides(key), rank)[n]
@@ -333,6 +403,10 @@ local function title(key: string): string
 	if key == NEW then
 		return locale.s("shell.tabs.new_chat")
 	end
+	local page = page_of(key)
+	if page then
+		return page_titles:get()[`{page.plugin}/{page.id}`] or page.title
+	end
 	local c = chat_of(face(key))
 	return if c then c.title else ""
 end
@@ -343,8 +417,15 @@ local function where(id: string): string
 end
 
 local function card(key: string): Node
-	if key == NEW then
-		return ui.text { locale.t("shell.tabs.new_chat"), p = "$space.2", text_size = "$font.size.sm" }
+	if key == NEW or page_of(key) then
+		return ui.text {
+			function(): string
+				return title(key)
+			end,
+			literal = true,
+			p = "$space.2",
+			text_size = "$font.size.sm",
+		}
 	end
 	local list = ui.computed(function(): { string }
 		return sides(key)
@@ -467,9 +548,6 @@ levels.add("page", {
 		if name == "settings" then
 			route.leave_settings()
 			return
-		elseif name == "plugin" then
-			route.back()
-			return
 		end
 		local focused = splits.focused:peek()
 		if focused and splits.shown:peek() ~= nil then
@@ -521,7 +599,8 @@ function M.Strip(props: Props?): Node
 		status = tab_status,
 		detail = function(key: string): string
 			local kind = tab_status(key)
-			return if kind then status.KINDS[kind :: any].label else where(face(key))
+			local page = page_of(key)
+			return if kind then status.KINDS[kind :: any].label elseif page then page.plugin_name or "" else where(face(key))
 		end,
 		pinned = function(key: string): boolean
 			return splits.pinned(key)
@@ -548,7 +627,7 @@ function M.Strip(props: Props?): Node
 			splits.move_tab(key, after, before)
 		end,
 		payload = function(key: string): any
-			return if key == NEW then nil else { session = face(key) }
+			return if key == NEW or page_of(key) then nil else { session = face(key) }
 		end,
 		on_away = function(away: boolean)
 			splits.dragging:set(away)
@@ -568,7 +647,7 @@ function M.Strip(props: Props?): Node
 				end
 			end,
 			spring = function(payload: any, key: string): boolean
-				if payload.split_pane or active() == key then
+				if payload.split_pane or active() == key or page_of(key) then
 					return false
 				end
 				go(key)

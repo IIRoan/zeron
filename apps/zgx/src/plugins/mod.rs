@@ -3407,7 +3407,8 @@ impl Bridge {
                     // (The session list: projects and chats, as the records are
                     // made from it; `Sources::sessions` is no longer filled.)
                     let records = value_json(&bridge.sources(false).1);
-                    let request = workbench::prepare(&item, &records, &value_json(&asked))?;
+                    let mut request = workbench::prepare(&item, &records, &value_json(&asked))?;
+                    let watch = request.params.as_object_mut().and_then(|p| p.remove("watch")).is_some_and(|w| w == true);
                     let screenshot = request.kind == workbench::Kind::WindowsVm && request.params["action"] == "screenshot";
                     let space = request.params["spaceId"].as_str().unwrap_or_default().to_owned();
                     let mut reply = if request.method == "HighlightGitDiff" {
@@ -3433,10 +3434,17 @@ impl Bridge {
                     if !bridge.item(&plugin).is_some_and(|now| now.status()=="on" && now.hash()==item.hash()) {
                         return Err("This plugin changed while the request was running".into());
                     }
+                    if request.kind == workbench::Kind::ServiceUsage {
+                        // (Another device's processes aren't here to measure.)
+                        if crate::files::route_to(Some(request.device)).await.is_some() {
+                            return Ok(Value::Nil);
+                        }
+                        return crate::chat_usage::services(reply).await;
+                    }
                     if request.kind == workbench::Kind::ServiceTerminal {
                         let terminal = workbench::terminal(&reply, request.service.as_deref().unwrap_or_default())?;
                         let device = crate::files::route_to(Some(request.device)).await;
-                        let command = crate::terminal::command(json_value(&json!({"id":terminal})), device)?;
+                        let command = crate::terminal::command(json_value(&json!({"id":terminal,"watch":watch})), device)?;
                         Ok(Value::record([("id", Value::from(terminal.as_str())), ("command", command)]))
                     } else { Ok(json_value(&reply)) }
                 }
