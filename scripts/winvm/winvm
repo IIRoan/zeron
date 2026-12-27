@@ -8,7 +8,7 @@ The guest never sees this machine's localhost. Ports cross only through `--to-vm
 that the guest reaches on its own localhost) and `--from-vm` (a guest port this machine reaches on its
 localhost), carried by one SSH connection.
 """
-import argparse, base64, contextlib, hashlib, json, os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
+import argparse, base64, contextlib, fcntl, hashlib, json, os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -37,11 +37,15 @@ def config():
 
 
 # ---- processes ------------------------------------------------------------------------------------------------------
+WORDS = {'qemu': 'qemu-system', 'tunnel': '_tunnel', 'commands': 'commands.sock'}
+
+
 def pid_of(name):
-    """The live process recorded in RUN/<name>.pid, or None."""
+    """The live process recorded in RUN/<name>.pid, or None: also when it ended (a zombie has no words) or its number is another's by now."""
     try:
-        pid = int((RUN / f'{name}.pid').read_text().split()[0]); os.kill(pid, 0); return pid
-    except (FileNotFoundError, ValueError, IndexError, ProcessLookupError, PermissionError):
+        pid = int((RUN / f'{name}.pid').read_text().split()[0])
+        return pid if WORDS.get(name, name).encode() in Path(f'/proc/{pid}/cmdline').read_bytes() else None
+    except (OSError, ValueError, IndexError):
         return None
 
 
@@ -425,7 +429,9 @@ def set_ports(to_vm, from_vm, owner=''):
     # Windows' SSH server has about 250 sockets per connection: two per port into the VM, one per open connection.
     if max(len(ports['toVm']), len(ports['fromVm'])) > MAX_PORTS: die(f'at most {MAX_PORTS} ports can be connected per direction; no ports were changed', 2)
     old = ports_file(); (RUN / 'ports.json').write_text(json.dumps(ports))
-    if tunnel_error() in (None, refused_ports(tunnel_said(), old)) and change_ports(old, ports): return tunnel_error()
+    error, said = tunnel_error(), [line.strip() for line in tunnel_said().splitlines()]
+    known = {key: [p for p in old[key] if not any(l.endswith(REFUSED[key == 'toVm'].format(p)) for l in said)] for key in ('toVm', 'fromVm')}   # a refused port is asked for again
+    if error in (None, refused_ports(tunnel_said(), old)) and change_ports(known, ports): return tunnel_error()
     stop('tunnel', group=True)
     (RUN / 'tunnel.log').write_text('')
     spawn('tunnel', [sys.executable, str(Path(__file__).resolve()), '_tunnel'], 'tunnel.log')
@@ -534,7 +540,7 @@ FEED = r'''
 $cpu = New-Object Diagnostics.PerformanceCounter 'Processor', '% Processor Time', '_Total'; [void]$cpu.NextValue()
 $free = New-Object Diagnostics.PerformanceCounter 'Memory', 'Available MBytes'
 $os = Get-CimInstance Win32_OperatingSystem; $total = [int]($os.TotalVisibleMemorySize / 1KB); $booted = $os.LastBootUpTime
-$out = [Console]::OpenStandardOutput(); $out = New-Object IO.FileStream $out.GetType().GetField('_handle', 'NonPublic,Instance').GetValue($out), 'Write', 1   # (the console's own stream says nothing when the reader is gone)
+$reader = [Console]::OpenStandardInput(); $buffer = New-Object byte[] 64; $answer = $reader.ReadAsync($buffer, 0, 64); $heard = Get-Date   # each line is answered; when none was for a while, nobody reads
 $drive = [IO.DriveInfo]'C'; $asked = [DateTime]::MinValue
 while ($true) {
   $in = [bool](Get-Process explorer -ErrorAction SilentlyContinue); $apps = '[]'
@@ -550,7 +556,9 @@ while ($true) {
   }
   $line = '{"signedIn":' + "$in".ToLower() + ',"uptimeSeconds":' + [int]((Get-Date) - $booted).TotalSeconds + ',"cpuLoadPercent":' + [int]$cpu.NextValue() +
     ',"memoryMB":{"total":' + $total + ',"free":' + [int]$free.NextValue() + '},"diskGB":{"total":' + [int]($drive.TotalSize / 1GB) + ',"free":' + [int]($drive.AvailableFreeSpace / 1GB) + '},"apps":' + $apps + '}'
-  $line = [Text.Encoding]::UTF8.GetBytes($line + "`n"); try { $out.Write($line, 0, $line.Length); $out.Flush() } catch { exit }
+  [Console]::Out.WriteLine($line)
+  if ($answer.IsCompleted) { if ($answer.Result -eq 0) { exit }; $heard = Get-Date; $answer = $reader.ReadAsync($buffer, 0, 64) }
+  if ($heard -lt (Get-Date).AddSeconds(-15)) { exit }
   Start-Sleep 2
 }
 '''
@@ -563,7 +571,7 @@ class Feed:
         body = FEED.replace('DESK\'', base64.b64encode(DESK.encode()).decode() + "'").replace('USER', config()['user'])
         body = "$ErrorActionPreference='SilentlyContinue'; [Console]::OutputEncoding=New-Object Text.UTF8Encoding $false; " + body
         self.health, self.at = None, time.monotonic()
-        self.process = subprocess.Popen(ssh_args('-n', *shared()) + [in_login_shell(body)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.process = subprocess.Popen(ssh_args(*shared()) + [in_login_shell(body)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         threading.Thread(target=self.read, daemon=True).start()
 
     def read(self):
@@ -571,6 +579,7 @@ class Feed:
             try: self.health = json.loads(line)
             except ValueError: continue
             self.at = time.monotonic()
+            with contextlib.suppress(OSError): self.process.stdin.write(b'\n'); self.process.stdin.flush()
 
     def alive(self): return self.process.poll() is None and time.monotonic() - self.at < QUIET
     def close(self): self.process.kill()
@@ -637,7 +646,12 @@ def cmd_clipboard(a):
 
 def cmd_up(a):
     begun = None
-    if not running(): begun = time.time(); start_vm()
+    RUN.mkdir(parents=True, exist_ok=True)
+    with open(RUN / 'start.lock', 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)                          # two at once would take each other's network and TPM
+        deadline = time.time() + a.wait
+        while running() and (RUN / 'stopping').exists() and time.time() < deadline: time.sleep(0.2)     # it is going off: then start it
+        if not running(): begun = time.time(); start_vm()
     if not wait_ssh(a.wait): die(f'Windows did not answer within {a.wait} s; it may still be starting (winvm status)', 4)
     if begun: settled(); usual_start(time.time() - begun)
     prepare_guest()
@@ -658,13 +672,13 @@ def cmd_down(a):
     if running(): (RUN / 'stopping').touch()
     stop('viewer'); stop('tunnel', group=True)
     if running():
-        if ssh_ready(): powershell('shutdown /s /f /t 0', timeout=30)
-        else:
-            try: qmp('system_powerdown')
-            except (OSError, RuntimeError): pass
+        try: asked = ssh_ready() and powershell('shutdown /s /f /t 0', timeout=30).returncode == 0
+        except subprocess.TimeoutExpired: asked = False
+        if not asked:
+            with contextlib.suppress(OSError, RuntimeError, ValueError): qmp('system_powerdown')
         deadline = time.time() + a.wait       # Windows can take minutes; killing it mid-way costs a long recovery boot
         while running() and time.time() < deadline: time.sleep(0.2)
-        if running(): print(f'winvm: Windows did not shut down in {a.wait} s, powering off', file=sys.stderr)
+        if running(): (RUN / 'stopping').unlink(missing_ok=True); die(f'Windows did not shut down in {a.wait} s and still runs; a forced stop (winvm kill) switches it off')
     cmd_kill(a)
 
 
@@ -737,7 +751,7 @@ def cmd_copy(a):
     if a.from_vm: Path(a.paths[-1]).mkdir(parents=True, exist_ok=True)
     scp = ['scp', '-q', '-r', '-o', f'ControlPath={shared()[1]}', '-i', str(HOME / 'id_ed25519'), '-o', 'IdentitiesOnly=yes', '-P', str(c['ssh_port']),
            '-o', 'StrictHostKeyChecking=no', '-o', f'UserKnownHostsFile={HOME / "known_hosts"}', '-o', 'LogLevel=ERROR']
-    sys.exit(subprocess.run(scp + paths).returncode)
+    done = subprocess.run(scp + paths, stderr=subprocess.PIPE, text=True); sys.stderr.write(re.sub(r'(?m)^scp: ', '', done.stderr)); sys.exit(done.returncode)
 
 
 def cmd_media(a):
