@@ -2,13 +2,11 @@
 local zeron = require("./fork_sdk")(require("./zeron")("project-services"), "project-services")
 local Model = require("./model")(zeron)
 local Running = require("./running")(zeron, Model)
-local View, Setup = require("./view")(zeron, Model, Running)
+local View, Setup = require("./view")(zeron, Model)
 local PanelHome = require("@ds/panel_home")
 
 zeron.page {id="running-services",title="Running services",icon="widget",build=function(): Node
-    return ui.scroll {w_full=true,h_full=true,
-        ui.column {w_full=true,p="$space.4",max_w=900,gap="$space.3",
-            Running {}}}
+    return Running {}
 end}
 
 -- Foreground chat selection owns the checkout handoff. Polling and opening
@@ -87,7 +85,7 @@ zeron.place {at="slot:linux-workbench.project-settings",after=function(): Node
 end}
 
 zeron.tab("services", function(tab: any): Node
-    return View { session = tab.data and tab.data.session, project = tab.data and tab.data.project }
+    return View { session = tab.data and tab.data.session, project = tab.data and tab.data.project, panel = zeron.context("panel") }
 end)
 
 local function open(panel: any, session: string?, project: string?)

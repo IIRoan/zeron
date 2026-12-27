@@ -425,6 +425,11 @@ impl Catalog {
                 started_at: listener.started_at,
                 zeron_owned: listener.zeron_owned,
                 chat_id: listener.chat_id.clone(),
+                terminal_id: listener
+                    .origin
+                    .as_deref()
+                    .and_then(|origin| origin.strip_prefix("terminal:"))
+                    .map(str::to_owned),
                 process: process_label(&listener.args),
             };
             next.insert(id, LocalRoute { service, listener });

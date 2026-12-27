@@ -30,6 +30,9 @@ pub struct PreviewService {
     pub zeron_owned: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_id: Option<String>,
+    /// The Zeron terminal whose process listens, when one does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_id: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub process: String,
 }

@@ -550,6 +550,14 @@ function M.open_plugin_tab(session: any, tab: { [string]: any })
 		M.open_dock(session)
 		return
 	end
+	-- (A service's port: a page of the browser's.)
+	if tab.plugin == "project-services" and tab.kind == "browser" then
+		local url = type(tab.data) == "table" and tab.data.url
+		if type(url) == "string" and string.match(url, "^http://localhost:%d+$") then
+			M.open_url(session, url, nil, tab.page)
+		end
+		return
+	end
 	-- (Source control's checkout chip: the app's own tab.)
 	if tab.plugin == "zeron-git" and tab.kind == "worktrees" then
 		local chat = if type(session) == "table" then session else (require :: any)("@app/screens/worktrees/data").chat(session)

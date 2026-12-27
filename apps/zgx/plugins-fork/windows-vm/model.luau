@@ -77,6 +77,7 @@ return function(zeron: any)
 			-- "view", "exec", "launch"), or "".
 			busy = ui.state(`windows-vm.{key}.busy`, ""),
 			screen = ui.state(`windows-vm.{key}.screen`, nil :: any),
+			screen_at = ui.state(`windows-vm.{key}.screen-at`, 0),
 			screen_error = ui.state(`windows-vm.{key}.screen-error`, ""),
 			health = ui.state(`windows-vm.{key}.health`, nil :: any),
 			health_at = ui.state(`windows-vm.{key}.health-at`, 0),
@@ -211,6 +212,7 @@ return function(zeron: any)
 				m.screen_error:set("")
 				if reply.result and reply.result.src then
 					m.screen:set(reply.result)
+					m.screen_at:set(os.time())
 				end
 			end, function(err: any)
 				m.capturing = false

@@ -3433,6 +3433,13 @@ impl Bridge {
                     if !bridge.item(&plugin).is_some_and(|now| now.status()=="on" && now.hash()==item.hash()) {
                         return Err("This plugin changed while the request was running".into());
                     }
+                    if request.kind == workbench::Kind::ServiceUsage {
+                        // (Another device's processes aren't here to measure.)
+                        if crate::files::route_to(Some(request.device)).await.is_some() {
+                            return Ok(Value::Nil);
+                        }
+                        return crate::chat_usage::services(reply).await;
+                    }
                     if request.kind == workbench::Kind::ServiceTerminal {
                         let terminal = workbench::terminal(&reply, request.service.as_deref().unwrap_or_default())?;
                         let device = crate::files::route_to(Some(request.device)).await;
