@@ -106,11 +106,14 @@ local function Session(id: Id?): Node
 		end)
 	end)
 	local offset = shared.offset
+	local function line(): number
+		return shared.dock_foot:get()
+	end
 	local room = Dock.room(function(): number
 		return shared.dock_h:get()
 	end, function(): number
 		return shared.dock_target:get()
-	end)
+	end, line)
 	local entering: { id: string, at_end: boolean }? = nil
 	ui.effect(function()
 		local s = which()
@@ -244,7 +247,7 @@ local function Session(id: Id?): Node
 				w_full = true,
 				h_full = true,
 				min_h = 0,
-				pb = Dock.page_pad(),
+				pb = Dock.page_pad(line),
 				ui.column {
 					w_full = true,
 					grow = 1,

@@ -122,6 +122,24 @@ test("composer place: the context ring shows only once a window is reported", fu
 	expect(app:error()).to_be(nil)
 end)
 
+test("composer place: said elsewhere, no line stays under the box and the ring stands in its bar", function()
+	local app = mounted()
+	local function under(sel: string): boolean
+		local _, y = string.match(app:tree(sel), " (%-?%d+),(%-?%d+) %d+x%d+")
+		local by, bh = string.match(app:tree("#composer-box"), " %-?%d+,(%-?%d+) %d+x(%d+)")
+		return (tonumber(y) :: number) >= (tonumber(by) :: number) + (tonumber(bh) :: number)
+	end
+	expect(under("#composer-context")).to_be(true)
+	app:set_state("test_place_said", true)
+	settle(app)
+	expect(showing(app, 'role:button "Branch"')).to_be(false)
+	expect(under("#composer-context")).to_be(false)
+	app:set_state("test_place_usage", nil)
+	settle(app)
+	expect(app:has("#composer-context")).to_be(false)
+	expect(app:error()).to_be(nil)
+end)
+
 test("composer place: the footer's chips are one height, the ring one of them", function()
 	local app = mounted()
 	rested(app)

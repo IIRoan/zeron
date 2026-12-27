@@ -14,6 +14,7 @@ local card = ui.state("test_place_card", false)
 local menu_specimen = ui.state("test_place_menu_specimen", false)
 local bare = ui.state("test_place_bare", false)
 local picture = ui.state("test_place_picture", "plate-1-night")
+local said = ui.state("test_place_said", false)
 local usage = ui.state("test_place_usage", { tokens = 408389, window = 1000000 } :: Composer.Usage?)
 local reach_default = ui.state("test_place_reach_default", "devices" :: string?)
 local fixed = ui.state("test_place_fixed", nil :: Composer.Fixed?)
@@ -157,6 +158,9 @@ return ui.column {
 			end,
 			usage = function(): Composer.Usage?
 				return usage:get()
+			end,
+			place_said = function(): boolean
+				return said:get()
 			end,
 			over_art = function(): boolean
 				return art:get()

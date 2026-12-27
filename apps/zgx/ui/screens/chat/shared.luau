@@ -83,6 +83,7 @@ local here = ui.shared("chat.composer.here", "")
 M.focus = ui.state("chat_focus", 0)
 M.dock_h = ui.state("chat_dock_h", 52)
 M.dock_target = ui.state("chat_dock_target", 52)
+M.dock_foot = ui.state("chat_dock_foot", 28)
 local made = ui.shared("chat.composer.chips_made", 0)
 local function chip_id(kind: string): string
 	local n = made:peek() + 1

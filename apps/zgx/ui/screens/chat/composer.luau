@@ -1112,6 +1112,7 @@ local function Composer(): Node
 				if math.abs(shared.dock_h:peek() - sizes.presented) > 0.01 then
 					shared.dock_h:set(sizes.presented)
 				end
+				shared.dock_foot:set(sizes.foot)
 				if math.abs(shared.dock_target:peek() - sizes.target) > 0.01 then
 					shared.dock_target:set(sizes.target)
 				end
@@ -1194,7 +1195,7 @@ local function Composer(): Node
 			-- (A Cloud chat's reach is still picked there.)
 			place_said = function(): boolean
 				local f = branch_fixed()
-				return route.header_says_where:get() and f ~= nil and f.project ~= nil and not f.cloud
+				return route.header_says_where:get() and not new_chat() and (f == nil or f.project ~= nil and not f.cloud)
 			end,
 			on_reach = function(r: string)
 				local s = open()

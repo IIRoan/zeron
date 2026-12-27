@@ -43,7 +43,7 @@ export type Notice = {
 }
 export type Answer = { values: { string }, text: string }
 export type Fixed = Where.Fixed
-export type Sizes = { rest: number, target: number, presented: number, active: boolean, ready: boolean, settling: boolean, context: number }
+export type Sizes = { rest: number, target: number, presented: number, active: boolean, ready: boolean, settling: boolean, context: number, foot: number }
 export type Props = {
 	on_sizes: ((sizes: Sizes) -> ())?,
 	value: State<string>,
@@ -629,6 +629,14 @@ return ui.component(function(props: Props): Node
 		local below = props.menus_below
 		local on = if type(below) == "function" then below() else below == true
 		return if on then "bottom" else "top"
+	end
+	-- Said elsewhere, there's no line under the box, and the context ring stands in its bar.
+	local function place_said(): boolean
+		return props.place_said ~= nil and props.place_said()
+	end
+	local function usage_known(): boolean
+		local u = if props.usage then props.usage() else nil
+		return u ~= nil and u.window ~= nil and u.window > 0
 	end
 	local function left_fold(lv: number): number
 		return math.clamp(lv - 1, 0, 3)
@@ -1711,6 +1719,11 @@ return ui.component(function(props: Props): Node
 				shrink = 0,
 				items = "center",
 				gap = "$space.1",
+				ui.show(function(): boolean
+					return place_said() and usage_known() and not asking() and not dictating()
+				end, function(): Node
+					return ring(0, props.usage, side)
+				end),
 				ui.show(function()
 					return not asking()
 				end, if spoken then spoken.mic() else mic),
@@ -1763,9 +1776,6 @@ return ui.component(function(props: Props): Node
 				left,
 				ui.row {
 					min_w = 0,
-					hidden = function(): boolean
-						return props.place_said ~= nil and props.place_said()
-					end,
 					if static
 						then ui.show(function(): boolean
 							return (fixed :: any)() ~= nil
@@ -1776,6 +1786,7 @@ return ui.component(function(props: Props): Node
 		end
 		footer = ui.row {
 			id = props.toolbar_id,
+			hidden = place_said,
 			on_resize = measure(footer_w, "w"),
 			relative = true,
 			h = 24,
@@ -1812,10 +1823,7 @@ return ui.component(function(props: Props): Node
 				items = "center",
 				shrink = 0,
 				if props.usage
-					then ui.show(function(): boolean
-						local u = (props.usage :: () -> Usage?)()
-						return u ~= nil and u.window ~= nil and u.window > 0
-					end, function(): Node
+					then ui.show(usage_known, function(): Node
 					return ring(0, props.usage, side)
 				end)
 					elseif props.context then ring(props.context, nil, side)
@@ -1888,7 +1896,7 @@ return ui.component(function(props: Props): Node
 			return if disabled() then (ui.theme.get("zeron.disabled") :: number?) or 0.4 else 1
 		end,
 		ui.presence(function(): string?
-			return if footer_on_tray and footer_on_tray() then "tray" else nil
+			return if footer_on_tray and footer_on_tray() and not place_said() then "tray" else nil
 		end, function(): Node
 			return ui.div {
 				class = "composer-tray",
@@ -1980,11 +1988,11 @@ return ui.component(function(props: Props): Node
 			end
 			local sizes: Sizes = { rest = rest:get() + footer_h + deck_h, target = target_h:get() + footer_h + deck_h,
 				presented = actual, active = transition.active:get(), ready = ready:get(),
-				settling = transition.settling:get(), context = context }
+				settling = transition.settling:get(), context = context, foot = footer_h }
 			local was = last
 			if was and was.rest == sizes.rest and was.target == sizes.target and was.presented == sizes.presented
 				and was.active == sizes.active and was.ready == sizes.ready and was.settling == sizes.settling
-				and was.context == sizes.context then
+				and was.context == sizes.context and was.foot == sizes.foot then
 				return
 			end
 			last = sizes
