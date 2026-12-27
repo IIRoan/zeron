@@ -33,6 +33,7 @@ local ZeronCommands = require("@app/screens/chat/zeron_commands")
 local look = require("@app/screens/shell/project_look")
 local SessionRow = require("@ds/session_row")
 local lanes_seen = require("@app/screens/panel/lanes_seen")
+local checkouts = require("@app/screens/worktrees/data")
 local Appshots = require("@app/screens/chat/appshots")
 local DropOverlay = require("@ds/drop_overlay")
 
@@ -800,7 +801,11 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 				return mine
 			end
 			local link = machine.cloud_link(Draft.has_text(draft))
-			return if link then LinkNotice.of { cloud = link } else nil
+			if link then
+				return LinkNotice.of { cloud = link }
+			end
+			local beside = checkouts.shared_work(row_of(chat))
+			return if beside then { tone = "warning", text = beside } else nil
 		end),
 		on_dismiss_notice = function()
 			notice:set(nil)

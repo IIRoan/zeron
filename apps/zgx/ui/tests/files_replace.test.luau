@@ -63,3 +63,28 @@ test("replace: files with unsaved edits are left alone, and one undo puts the re
 	-- Changed again since: the undo leaves it, and says so.
 	expect(table.concat(Replace.undo(api, {}, done.written, edited), ",")).to_be("a")
 end)
+
+test("replace: a match that starts in the indentation, or a line cut short, leaves the file as it is", function()
+	-- (The engine answers `    foo` as the text after the indentation, from its start.)
+	local inside = hit("a", 1, "foo", { 0, 3 })
+	inside.column = 1
+	expect((Replace.apply("    foo\n", { inside }, "    bar", false))).to_be_nil()
+	inside.column = 5
+	expect((Replace.apply("    foo\n", { inside }, "bar", false))).to_be("    bar\n")
+	local line = `foo {string.rep("x", 505)} foo and foo`
+	local cut = string.sub(line, 1, 512)
+	expect((Replace.apply(line, { hit("a", 1, cut, { 0, 3 }) }, "bar", false))).to_be_nil()
+	expect((Replace.apply("foo  ", { hit("a", 1, "foo", { 0, 3 }) }, "bar", false))).to_be_nil()
+	local api = {
+		read = function()
+			return settled({ text = line, hash = "1", checkout = "c" })
+		end,
+		write = function()
+			error("written")
+		end,
+	}
+	local done = Replace.run(api, {}, { hit("long.js", 1, cut, { 0, 3 }) }, "bar", false, function()
+		return false
+	end)
+	expect(table.concat(done.skipped, ",")).to_be("long.js")
+end)

@@ -5,14 +5,44 @@ local ds = require("@ds")
 
 local M = {}
 
-export type Ask = { title: string, why: "unsaved" | "running", yes: () -> () }
+-- A dialog's way out, before the next comes in.
+local NEXT_MS = 200
+
+-- `tab`: whose question it is, one a tab at a time; `still` whether it's still worth asking as its turn comes.
+export type Ask = { tab: string, title: string, why: "unsaved" | "running", yes: () -> (), still: (() -> boolean)? }
 export type Dialogs = { ask: (ask: Ask) -> (), rename: (title: string, done: (title: string) -> ()) -> (), node: Node }
 
 function M.new(): Dialogs
 	local asking, naming = ui.use_state(false), ui.use_state(false)
-	-- (What to do on yes stays out of the state, which holds no functions.)
 	local asked = ui.use_state({ title = "", why = "running" })
-	local yes: (() -> ())? = nil
+	-- (Asked one after the other. What to do on yes stays out of the state, which holds no functions.)
+	local queue: { Ask } = {}
+	local now: Ask? = nil
+	local gone = false
+	local function show()
+		while now == nil and #queue > 0 do
+			local next = table.remove(queue, 1) :: Ask
+			if next.still == nil or next.still() then
+				now = next
+				asked:set({ title = next.title, why = next.why })
+				asking:set(true)
+			end
+		end
+	end
+	ui.effect(function()
+		if not asking:get() and now then
+			-- (Answered or let go: the next, once this one has left.)
+			ui.after(NEXT_MS, function()
+				now = nil
+				if not gone then
+					show()
+				end
+			end)
+		end
+	end)
+	ui.on_cleanup(function()
+		gone = true
+	end)
 	local name = ui.use_state("")
 	local named: ((title: string) -> ())? = nil
 	local function save()
@@ -23,9 +53,19 @@ function M.new(): Dialogs
 	end
 	return {
 		ask = function(ask: Ask)
-			asked:set({ title = ask.title, why = ask.why })
-			yes = ask.yes
-			asking:set(true)
+			if now and now.tab == ask.tab and asking:peek() then
+				now = ask
+				asked:set({ title = ask.title, why = ask.why })
+				return
+			end
+			for i, other in queue do
+				if other.tab == ask.tab then
+					queue[i] = ask
+					return
+				end
+			end
+			table.insert(queue, ask)
+			show()
 		end,
 		rename = function(title: string, done: (title: string) -> ())
 			named = done
@@ -44,8 +84,8 @@ function M.new(): Dialogs
 				confirm = {
 					label = ui.t("panel.tab.close") :: any,
 					on_click = function()
-						if yes then
-							yes()
+						if now then
+							now.yes()
 						end
 					end,
 				},

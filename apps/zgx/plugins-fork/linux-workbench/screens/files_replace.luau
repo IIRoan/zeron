@@ -1,10 +1,12 @@
 -- Find in Files' replace: what each match becomes, written file by file, and
 -- the one undo for the lot. A match is what the search answered: its line, the
 -- line's text past its indentation, and where in that text it matched (0-based
--- bytes). A file is written only if those lines are still as they were found.
+-- bytes). A file is written only if those lines are still as they were found,
+-- and were seen whole: the engine cuts a long line short, and a match in the
+-- indentation has lost its start.
 local M = {}
 
-export type Hit = { path: string, line: number, text: string, ranges: { { from: number, to: number } } }
+export type Hit = { path: string, line: number, column: number?, text: string, ranges: { { from: number, to: number } } }
 export type Written = { path: string, before: any, hash: string }
 
 -- `with`, its case taken from what it replaces: ALL CAPS, Capitalised, or as
@@ -22,6 +24,7 @@ function M.cased(was: string, with: string, keep: boolean): string
 end
 
 -- The text with every hit replaced; nil when a line isn't as it was found.
+-- (`column`: the first match's in the whole line, a byte from 1.)
 function M.apply(text: string, hits: { Hit }, with: string, keep: boolean): (string?, number)
 	local by: { [number]: Hit } = {}
 	for _, hit in hits do
@@ -36,8 +39,7 @@ function M.apply(text: string, hits: { Hit }, with: string, keep: boolean): (str
 			by[line] = nil
 			local indent = #(string.match(whole, "^%s*") :: string)
 			local body = string.sub(whole, indent + 1)
-			local seen = string.match(hit.text, "^(.-)%s*$") :: string
-			if string.sub(body, 1, #seen) ~= seen then
+			if string.gsub(body, "\r$", "") ~= string.gsub(hit.text, "\r$", "") or (hit.column or math.huge) - 1 < indent then
 				return nil, 0
 			end
 			local parts, from = { string.sub(whole, 1, indent) }, 1

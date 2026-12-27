@@ -1,5 +1,6 @@
 local material = require("@self/material")
 local locale = require("@self/locale")
+local palettes = require("@self/palettes")
 
 local M = {}
 
@@ -47,7 +48,12 @@ function M.theme(value: string?): { [string]: any }?
 	if not a.preset then
 		return nil
 	end
-	return { accent = `$zeron.accents.{a.value}` }
+	local kind = ui.theme.kind()
+	local c = ui.theme.get(`zeron.accents.{a.value}`)
+	if type(c) ~= "string" then
+		return { accent = M.ink(a) }
+	end
+	return palettes.accent(c, not (kind == "light" or kind == "high-contrast-light"))
 end
 
 M.TEXT_SIZES = { 12, 13, 14, 15, 16 }

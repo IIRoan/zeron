@@ -923,6 +923,18 @@ fn git_says_what_went_wrong_and_when_nothing_changed() {
     assert!(app.find("role:button \"Try again\"").is_some() && app.find("#git-problem").is_none(), "{}", app.tree());
 }
 
+/// Its toolbar names the checkout, which opens the app's Worktrees tab.
+#[test]
+fn git_names_the_checkout_and_opens_the_worktrees() {
+    let mut app = working_tree("clean");
+    assert!(app.wait_until(|a| a.find("#git-checkout >> \"keen-falcon\"").is_some()), "{}", app.tree());
+    app.click("#git-checkout");
+    app.frames(5);
+    let opened = app.host.states().iter().find(|(name, _)| name.ends_with("working.opened")).map(|(_, v)| super::value_json(v));
+    assert_eq!(opened, Some(json!("worktrees")));
+    assert_eq!(app.error(), None);
+}
+
 #[test]
 fn git_walks_a_large_selection_once_not_once_a_row() {
     let mut app = working_tree("many");
@@ -1053,6 +1065,13 @@ fn service_rows_follow_the_checkout_after_the_creating_effect_ends() {
             ],
             "startups": []
         }),
+        // (One of this checkout's, a database, and another checkout's.)
+        "ListActiveProjectServices" => json!([
+            {"name":"Frontend","checkoutPath":"/work/atlas","shared":false,"run":{"serviceId":"web","status":"running","terminal":{"id":"t1"}}},
+            {"name":"Postgres","checkoutPath":"/work/atlas","shared":true,"run":{"serviceId":"db","status":"running","terminal":{"id":"t2"}}},
+            {"name":"Frontend","checkoutPath":"/trees/keen-falcon","shared":false,"run":{"serviceId":"web","status":"running","terminal":{"id":"t3"}}}
+        ]),
+        "StopActiveProjectService" => json!([]),
         _ => panic!("unexpected service request: {method}"),
     });
     app.ui.scene.borrow_mut().resize(900., 650.);
@@ -1064,7 +1083,14 @@ fn service_rows_follow_the_checkout_after_the_creating_effect_ends() {
     // (Why it failed is under its row from the start.)
     assert!(shows(&mut app, "Build failed"));
     assert!(app.wait_until(|a| a.find("role:button \"Start\"").is_some()), "{}", app.tree());
-    assert!(calls.borrow().iter().all(|(m, _)| m == "GetProjectTerminals"));
+    assert!(calls.borrow().iter().all(|(m, _)| m == "GetProjectTerminals" || m == "ListActiveProjectServices"));
+    // What runs in the other checkouts is folded under them, and stops there.
+    assert!(app.wait_until(|a| shows(a, "Other checkouts") && a.texts().iter().any(|t| t == "1 running")), "{}", app.tree());
+    assert!(!shows(&mut app, "keen-falcon"));
+    app.click("role:button \"Other checkouts\"");
+    app.frames(30);
+    app.click("role:button \"Stop Frontend in keen-falcon\"");
+    assert!(app.wait_until(|_| calls.borrow().iter().any(|(m, p)| m == "StopActiveProjectService" && p["terminalId"] == "t3")), "{}", app.tree());
     assert_eq!(app.error(), None);
 }
 
@@ -1324,7 +1350,7 @@ fn a_project_s_settings_page_holds_each_fork_plugin_s_section() {
     // A plugin's link (the sandbox tab's Set up): Atlas's page.
     app.host.shared("app.link", zgx_script::Value::Nil).set(super::json_value(&json!({ "seq": 1, "settings": "project:atlas" })));
     assert!(app.wait_until(|a| a.find("project-settings").is_some() && shows(a, "Worktrees and services")), "{}", app.tree());
-    assert!(app.wait_until(|a| shows(a, "Branch names") && shows(a, "Off · agents run on this machine.")), "{}", app.tree());
+    assert!(app.wait_until(|a| shows(a, "Shared databases") && shows(a, "Off · agents run on this machine.")), "{}", app.tree());
     for words in ["/work/atlas", "Sandbox", "Windows VM", "Devcontainer config", "More ports into the VM", "Project defaults"] {
         assert!(shows(&mut app, words), "{words}: {}", app.tree());
     }
@@ -1590,6 +1616,91 @@ fn find_in_files_is_the_explorer_s_code_view() {
     app.click("#files-pane >> role:button \"Toggle file tree\"");
     app.frames(60);
     assert!(app.shown("file-tree"), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+/// Replace all acts on what the search in the field found, never on an
+/// earlier one's matches while a new one runs or its pattern fails; a match
+/// skipped stays skipped as the same search answers again.
+#[test]
+fn replace_all_never_acts_on_an_earlier_search() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    let searches = Calls::default();
+    let file = app.host.shared("fixture.file", zgx_script::Value::Nil);
+    file.set(zgx_script::Value::from("foo one\nfoo two\nfoo three"));
+    let file = file.signal();
+    let text = move || super::value_json(&file.with_untracked(zgx_script::Value::clone)).as_str().unwrap().to_string();
+    {
+        let (searches, text) = (searches.clone(), text.clone());
+        app.host.async_action("files.search_content", move |v: zgx_script::Value| {
+            let v = super::value_json(&v);
+            searches.borrow_mut().push(("search".into(), v.clone()));
+            let query = v["query"].as_str().unwrap_or("").to_string();
+            let matches: Vec<_> = text()
+                .lines()
+                .enumerate()
+                .filter_map(|(i, l)| {
+                    l.find(&query)
+                        .map(|at| json!({ "path": "a.txt", "line": i + 1, "column": at + 1, "text": l, "ranges": [{ "from": at, "to": at + query.len() }] }))
+                })
+                .collect();
+            async move {
+                if query == "foo(" {
+                    return Err("bad params: Invalid regular expression".into());
+                }
+                Ok(super::json_value(&json!({ "matches": matches, "truncated": false, "indexing": false })))
+            }
+        });
+    }
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Find in Files\"");
+    assert!(app.wait_until(|a| a.find("fork-code-search").is_some()), "{}", app.tree());
+    app.frames(240);
+    let field = "#fork-code-search >> role:textbox \"Search code\"";
+    app.fill(field, "foo");
+    assert!(app.wait_until(|a| shows(a, "3 matching lines in 1 file")), "{}", app.tree());
+    app.click("#fork-code-search >> role:button \"Replace\"");
+    app.frames(30);
+    app.fill("#fork-code-search >> role:textbox \"Replace with\"", "bar");
+    app.frames(30);
+    // Another query, and at once the key.
+    app.fill(field, "foobar");
+    app.keys("ctrl+alt+Enter");
+    app.frames(60);
+    assert_eq!(text(), "foo one\nfoo two\nfoo three", "replaced an earlier search's matches");
+    // One that fails: its matches before stay listed, and stay as they are.
+    app.fill(field, "foo");
+    assert!(app.wait_until(|a| shows(a, "3 matching lines in 1 file")), "{}", app.tree());
+    app.frames(60);
+    app.fill(field, "foo(");
+    assert!(app.wait_until(|a| a.find("fork-code-search-error").is_some()), "{}", app.tree());
+    app.keys("ctrl+alt+Enter");
+    app.frames(60);
+    assert_eq!(text(), "foo one\nfoo two\nfoo three");
+    // The first line skipped, another replaced and the search asked again:
+    // Replace all still leaves the first.
+    let asked = searches.borrow().len();
+    app.fill(field, "foo");
+    // (The lines from before are listed until it answers.)
+    assert!(app.wait_until(|_| searches.borrow().len() > asked), "{}", app.tree());
+    app.frames(30);
+    app.hover("#fork-code-search >> role:button \"a.txt:1 foo one\"");
+    app.frames(30);
+    app.click("#fork-code-search >> role:button \"Skip\"");
+    assert!(app.wait_until(|a| shows(a, "2 matching lines in 1 file")), "{}", app.tree());
+    app.frames(30);
+    let asked = searches.borrow().len();
+    app.hover("#fork-code-search >> role:button \"a.txt:2 foo two\"");
+    app.frames(30);
+    app.click("#fork-code-search >> role:button \"Replace this\"");
+    assert!(app.wait_until(|_| text() == "foo one\nbar two\nfoo three" && searches.borrow().len() > asked), "{}", app.tree());
+    app.frames(60);
+    assert!(shows(&mut app, "1 matching line in 1 file"), "a skipped match came back: {}", app.tree());
+    app.click(field);
+    app.keys("ctrl+alt+Enter");
+    assert!(app.wait_until(|_| text() == "foo one\nbar two\nbar three"), "{}", app.tree());
     assert_eq!(app.error(), None);
 }
 
@@ -1936,4 +2047,52 @@ fn worktree_database_edits_save_the_selected_fields() {
     ]));
     assert_eq!(sent["databases"][0]["setupPrerequisite"], json!({"command":"check-db","timeoutSeconds":45}));
     assert_eq!(app.error(), None);
+}
+
+/// What the page's own rows or the Services tab saved while this form was open
+/// stays: Save sends what was changed in it, over the settings as they are.
+#[test]
+fn worktree_settings_save_only_what_the_form_changed() {
+    let elsewhere = std::rc::Rc::new(std::cell::Cell::new(false));
+    let later = elsewhere.clone();
+    let (mut app, calls) = mount("project-services", "setup", move |method, _| match method {
+        "GetProjectTerminals" => json!({"config":{"services":[]}, "runs":[], "startups":[]}),
+        _ => json!({
+            "settings": {
+                "branchPrefix": if later.get() { "team/" } else { "zeron/" },
+                "serviceMode": if later.get() { "parallel" } else { "followActive" },
+                "installCommand": "npm ci", "dependencies": "install", "envFiles": [], "variables": {},
+            },
+            "databases": [], "worktrees": []
+        }),
+    });
+    app.ui.scene.borrow_mut().resize(800., 1200.);
+    assert!(app.wait_until(|a| shows(a, "Project defaults apply")), "{}", app.tree());
+    assert!(!shows(&mut app, "Branch names"), "the prefix has its own row on the page");
+    app.click("role:tab \"Dependencies\"");
+    app.frames(30);
+    app.fill("role:textbox \"Install command\"", "make deps");
+    elsewhere.set(true);
+    app.click("role:button \"Save\"");
+    assert!(app.wait_until(|_| calls.borrow().iter().any(|(m, _)| m == "SaveWorktreeSettings")), "{}", app.tree());
+    let sent = calls.borrow().iter().find(|(m, _)| m == "SaveWorktreeSettings").unwrap().1.clone();
+    assert_eq!(sent["changes"], json!({ "installCommand": "make deps" }), "{sent}");
+    assert_eq!(sent["settings"]["branchPrefix"], "team/");
+    assert_eq!(sent["settings"]["serviceMode"], "parallel");
+    assert_eq!(sent["settings"]["installCommand"], "make deps");
+    assert_eq!(app.error(), None);
+}
+
+#[test]
+fn a_service_s_last_lines_are_plain_words() {
+    run_luau("service-log", &[
+        ("project-services/model.luau", "model.luau"),
+        ("fork_project.luau", "fork_project.luau"),
+    ], r#"
+local last = require("./model")({}).last_lines
+local shown = last("\27]0;title\7\27[2J\27[1;31mError:\27[0m no REDIS_URL\r\n10%\r50%\r100%\r\nbye  \r\n\r\n", 40)
+assert(shown == "Error: no REDIS_URL\n100%\nbye", shown)
+assert(last("a\nb\nc", 2) == "b\nc")
+assert(last("", 40) == "" and last("\n\n", 40) == "")
+"#);
 }

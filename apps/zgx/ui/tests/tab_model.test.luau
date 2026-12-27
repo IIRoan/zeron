@@ -151,3 +151,14 @@ test("a split's side closed comes back beside the others, or on its own once the
 	expect(keys(back)).to_be("b")
 	expect(show).to_be("b")
 end)
+
+test("a chat that's gone takes its tab, and leaves a split its other sides", function()
+	local tabs = { list.leaf("a"), row("b", "c"), row("d", "e") }
+	local function gone(id: string): boolean
+		return id == "a" or id == "c" or id == "d" or id == "e"
+	end
+	local left = list.pruned(tabs, gone)
+	expect(keys(left)).to_be("b")
+	expect(list.key_of(left[1])).to_be(list.key_of(tabs[2]))
+	expect(list.pruned(left, gone)).to_be(left)
+end)

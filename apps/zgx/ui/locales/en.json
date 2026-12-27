@@ -289,11 +289,6 @@
         "light": "Light",
         "dark": "Dark"
       },
-      "window": "Window",
-      "frosted": "Frosted",
-      "opaque": "Opaque",
-      "frosted_hint": "The desktop shows through, softly.",
-      "opaque_hint": "Solid surfaces throughout.",
       "accent": "Accent"
     },
     "look": {
@@ -3673,7 +3668,8 @@
       "offline": "Zeron can't reach this session's device right now.",
       "update": "Update Zeron to use terminals here.",
       "failed": "The terminal didn't open",
-      "label": "Terminal"
+      "label": "Terminal",
+      "retry": "Try again"
     },
     "browser": {
       "command": {
@@ -3855,7 +3851,9 @@
       "maximise": "Maximise terminals",
       "restore": "Restore terminals",
       "empty": "No terminal open",
-      "resize": "Resize the dock"
+      "resize": "Resize the dock",
+      "waiting": "Setting up the worktree",
+      "waiting_hint": "A terminal opens in it as soon as it's ready."
     }
   },
   "files": {
@@ -3953,7 +3951,7 @@
         "skip": "Skip",
         "undo": "Undo",
         "done": "Replaced {n} in {files, plural, one {# file} other {# files}}",
-        "skipped": "Left alone (unsaved edits, or changed since): {files}",
+        "skipped": "Left alone (unsaved edits, changed since, or a match not seen whole): {files}",
         "none": "Nothing was replaced",
         "undone": "Replacement undone",
         "not_undone": "Changed since, so not undone: {files}"
@@ -4706,6 +4704,28 @@
     "untitled": "New chat",
     "update_from": "Update from {base}",
     "updated": "{name} is up to date with {base}",
-    "what_happens": "What happens to the worktree"
+    "what_happens": "What happens to the worktree",
+    "shared_work": "Another agent is working in {name}. They can write over each other's changes.",
+    "archived_one": "Archived “{title}”",
+    "archived_some": "{n, plural, one {# chat} other {# chats}} archived",
+    "undo_archive": "Undo",
+    "services": "Services",
+    "services_running": "Running",
+    "services_failed": "One failed",
+    "services_running_in": "Services are running in {name}",
+    "services_failed_in": "A service failed in {name}",
+    "last_used": "Last used",
+    "other_projects": "Other projects",
+    "in_use": "{n, plural, one {# checkout in use} other {# checkouts in use}}",
+    "known": "{n, plural, one {# checkout} other {# checkouts}}",
+    "no_changes": "Nothing uncommitted",
+    "some_changes": "{n, plural, one {# uncommitted change} other {# uncommitted changes}}",
+    "changes": "Changes",
+    "archived_kept": "Archived, but {name} was kept",
+    "adrift": "{n, plural, one {This worktree isn't on a branch. Create one for its # commit first.} other {This worktree isn't on a branch. Create one for its # commits first.}}",
+    "delete_adrift": "{n, plural, one {{names} has commits but isn't on a branch, so the worktree is kept} other {{names} have commits but aren't on a branch, so the worktrees are kept}}",
+    "delete_away": "{n, plural, one {Its worktree {names} stays on {device}.} other {Their worktrees {names} stay on {device}.}}",
+    "abort_title": "Abort the merge in {name}?",
+    "abort_body": "{name} goes back to how it was before the merge. Conflicts already resolved there are lost."
   }
 }

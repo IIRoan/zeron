@@ -10,6 +10,7 @@ local Terminal = require("@app/screens/panel/terminal")
 local TabDialogs = require("@app/screens/panel/tab_dialogs")
 local TabMenu = require("@app/screens/panel/tab_menu")
 local TermTab = require("@app/screens/panel/terminal_tab")
+local worktrees = require("@app/screens/worktrees/data")
 local fork_layout = require("./fork_layout")
 local fm = require("../ui/fork_motion")
 
@@ -44,7 +45,7 @@ return ui.component(function(_: any): Node
 		fork_layout.set_dock(false)
 	end
 	local function add()
-		state.open(key(), "terminal")
+		fork_layout.open_shell()
 		levels.take("dock")
 	end
 	-- Asks before it ends something running; `last` once it's gone.
@@ -63,9 +64,12 @@ return ui.component(function(_: any): Node
 				hide()
 			end
 		end
+		local function still(): boolean
+			return state.find(k, id) ~= nil
+		end
 		Terminal.closing(tab, function(busy: boolean)
 			if busy then
-				dialogs.ask { title = TermTab.title(tab), why = "running", yes = go }
+				dialogs.ask { tab = id, title = TermTab.title(tab), why = "running", yes = go, still = still }
 			else
 				go()
 			end
@@ -170,7 +174,9 @@ return ui.component(function(_: any): Node
 					end
 					Terminal.closing(tab, function(busy: boolean)
 						if busy then
-							dialogs.ask { title = TermTab.title(tab), why = "running", yes = again }
+							dialogs.ask { tab = id, title = TermTab.title(tab), why = "running", yes = again, still = function(): boolean
+								return state.find(k, id) ~= nil
+							end }
 						else
 							again()
 						end
@@ -215,10 +221,14 @@ return ui.component(function(_: any): Node
 	-- Whose dock: the checkout its tabs belong to.
 	local function checkout(): string
 		local chat = route.session:get()
-		if not chat then
+		if not chat or fork_layout.waiting() then
 			return ""
 		end
 		local project = route.project:get()
+		local name = worktrees.checkout_name(worktrees.chat(chat.id))
+		if name then
+			return name
+		end
 		local cwd = chat.cwd or (if project then project.path else nil) or ""
 		return string.match(cwd, "[^/]+$") or cwd
 	end
@@ -284,10 +294,12 @@ return ui.component(function(_: any): Node
 		},
 		ui.presence(function(): string
 			local id = active()
-			return if id and find(id) then `{key()}\0{id}` else ""
+			return if id and find(id) then `{key()}\0{id}` elseif fork_layout.waiting() then "waiting" else ""
 		end, function(which: string): Node
 			local k, id = string.match(which, "^([^%z]*)%z(.*)$")
-			if not k then
+			if which == "waiting" then
+				return ds.EmptyState { title = ui.t("panel.dock.waiting") :: any, body = ui.t("panel.dock.waiting_hint") :: any, size = "sm", fill = true }
+			elseif not k then
 				return ds.EmptyState { title = ui.t("panel.dock.empty") :: any, size = "sm", fill = true, action = { label = ui.t("panel.dock.new") :: any, on_click = add } }
 			end
 			return Terminal.Terminal { key = k, tab = id, session = route.session, project = route.project }

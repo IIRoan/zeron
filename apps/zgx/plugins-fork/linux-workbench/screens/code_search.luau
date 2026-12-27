@@ -159,8 +159,10 @@ return ui.component(function(props: { head: number?, lead: number?, open: ((path
 		return last
 	end
 	local skipped = ui.use_state({} :: { [string]: boolean })
+	-- (Skipped until something else is searched for: the same search answers
+	-- again after each replacement.)
 	ui.effect(function()
-		result.data:get()
+		local _ = { S.query:get(), S.match_case:get(), S.whole:get(), S.regex:get(), S.include:get(), S.exclude:get(), S.folder:get(), S.ignored:get(), route.session:get() } :: { any }
 		skipped:set({})
 	end)
 	local function id_of(m: any): string
@@ -222,6 +224,19 @@ return ui.component(function(props: { head: number?, lead: number?, open: ((path
 		local r = result.data:get()
 		return S.query:get() ~= "" and not failure() and (result.loading:get() or (r ~= nil and r.indexing == true) or S.query:get() ~= delayed:get())
 	end
+	-- The matches listed are an earlier search's while a new one runs, or fails.
+	local function stale(): boolean
+		return searching() or failure() ~= nil
+	end
+	-- (What it answers while it still indexes isn't all of it: asked again.)
+	ui.effect(function()
+		local r = result.data:get()
+		if r and r.indexing == true then
+			ui.on_cleanup(ui.after(700, function()
+				again:set(again:peek() + 1)
+			end))
+		end
+	end)
 	local function status(): string
 		local r = answer()
 		if searching() and (not r or #(r.matches or {}) == 0) then
@@ -279,7 +294,7 @@ return ui.component(function(props: { head: number?, lead: number?, open: ((path
 	end
 	local function replace(hits: { any })
 		local target = target_of()
-		if busy:peek() or #hits == 0 or not target then
+		if busy:peek() or stale() or #hits == 0 or not target then
 			return
 		end
 		busy:set(true)
@@ -538,7 +553,7 @@ return ui.component(function(props: { head: number?, lead: number?, open: ((path
 			table.insert(base, FadeText { string.match(path, "^(.*)/[^/]*$") or "", grow = 1, min_w = 0, font = "$font.mono", text_size = "$font.size.sm", color = "$text.tertiary" })
 			table.insert(base, Badge.Count { n = row.count })
 			tools = {
-				IconButton { icon = "pen", label = ui.t("files.search.replace.file"), size = "sm", tone = "quiet", on_click = function()
+				IconButton { icon = "pen", label = ui.t("files.search.replace.file"), size = "sm", tone = "quiet", disabled = stale, on_click = function()
 					replace(in_file(path))
 				end },
 			}
@@ -549,7 +564,7 @@ return ui.component(function(props: { head: number?, lead: number?, open: ((path
 			table.insert(base, ui.text { tostring(hit.line), w = 28, shrink = 0, align = "right", font = "$font.mono", text_size = "$font.size.sm", color = "$text.tertiary", tabular = true })
 			table.insert(base, ui.row { grow = 1, min_w = 0, overflow = "hidden", fade_x = { 0, 12 }, preview(hit, row.with, row.keep) })
 			tools = {
-				IconButton { icon = "pen", label = ui.t("files.search.replace.this"), size = "sm", tone = "quiet", on_click = function()
+				IconButton { icon = "pen", label = ui.t("files.search.replace.this"), size = "sm", tone = "quiet", disabled = stale, on_click = function()
 					replace({ hit })
 				end },
 				IconButton { icon = "close", label = ui.t("files.search.replace.skip"), size = "sm", tone = "quiet", on_click = function()
@@ -750,6 +765,7 @@ return ui.component(function(props: { head: number?, lead: number?, open: ((path
 				busy = function(): boolean
 					return busy:get()
 				end,
+				disabled = stale,
 				on_click = function()
 					replace(matches())
 				end,

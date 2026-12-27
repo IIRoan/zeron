@@ -278,7 +278,7 @@ function M.setup()
 				glass_hover = "{zeron.field.hover}",
 				line = 20,
 			},
-			check = { bg = "{zeron.field.bg}", edge = "{border.strong}", on = "{zeron.accent.fill}", mark = "#ffffff" },
+			check = { bg = "{zeron.field.bg}", edge = "{border.strong}", on = "{zeron.accent.fill}", mark = "{zeron.primary.text}" },
 			tone = {
 				neutral = { ink = "{text.secondary}", wash = "{zeron.secondary.bg}", edge = "{border}" },
 				accent = { ink = "{accent}", wash = "alpha({accent}, 0.14)", edge = "alpha({accent}, 0.3)" },

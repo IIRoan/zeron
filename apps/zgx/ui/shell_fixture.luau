@@ -134,6 +134,9 @@ ui.command {
 local files_api = require("@app/screens/files/api") :: any
 local function settle(value: any): any
 	return {
+		await = function(_): any
+			return value
+		end,
 		after = function(_, ok: (any) -> ())
 			ui.after(0, function()
 				ok(value)
@@ -152,8 +155,15 @@ end
 files_api.list = function(): any
 	return settle({ checkout = "c1", can_move = false, can_delete = false, truncated = false, entries = { README } })
 end
+-- (What every file holds: a test that writes sets its own.)
+local file_text = ui.shared("fixture.file", nil :: string?)
 files_api.read = function(): any
-	return settle({ text = "# Atlas", rev = "r1", kind = "text" })
+	local own = file_text:peek()
+	return settle({ text = own or "# Atlas", rev = "r1", kind = "text", hash = if own then "h1" else nil, checkout = if own then "c1" else nil })
+end
+files_api.write = function(_target: any, request: any): any
+	file_text:set(request.text)
+	return settle({ status = "written", hash = "h1" })
 end
 files_api.watch = function(): any
 	return settle(nil)
@@ -1218,6 +1228,20 @@ ui.command {
 		table.insert(model.projects, { id = "atlas-clone", name = "atlas-clone", device = "box", path = "/srv/atlas-clone", git = true, repository = "commit:atlas", created = 200 })
 		table.insert(model.chats, { id = "cl1", title = "On the clone", project = "atlas-clone", device = "box", updated = NOW - 30 * HOUR, created = NOW - 30 * HOUR })
 		publish()
+	end,
+}
+ui.command {
+	id = "archive_a1",
+	title = "Archive a chat",
+	run = function()
+		stub.archive("a1")
+	end,
+}
+ui.command {
+	id = "unarchive_a1",
+	title = "Bring the archived chat back",
+	run = function()
+		stub.unarchive("a1")
 	end,
 }
 ui.command {

@@ -223,6 +223,25 @@ function M.one_preview(list: { Node }, focused: string?): { Node }
 	return out
 end
 
+-- Without the chats that are gone: a split keeps its other sides, a tab left with none goes.
+function M.pruned(list: { Node }, gone: (id: string) -> boolean): { Node }
+	local out: { Node } = {}
+	local changed = false
+	for _, t in list do
+		local rest: Node? = t
+		for _, id in leaves(t) do
+			if gone(id) then
+				rest = without(rest, id)
+				changed = true
+			end
+		end
+		if rest then
+			table.insert(out, if rest == t then t else keyed(rest, key_of(t)))
+		end
+	end
+	return if changed then out else list
+end
+
 -- As the strip has them: pinned first, the preview last.
 function M.ordered(list: { Node }, pinned: (id: string) -> boolean): { Node }
 	local first: { Node }, rest: { Node }, last: { Node } = {}, {}, {}

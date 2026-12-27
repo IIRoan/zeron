@@ -129,10 +129,25 @@ end
 
 -- (Who sent last, `<chat>#<n>`: its tab is kept, screens/shell/split.)
 local sent, sends = ui.shared("chat.sent", ""), 0
+-- Chats whose worktree is still being made, by the folder they stand in until then (the project's own): what would run in the chat's
+-- folder waits. The engine makes it after the send is answered, and says so by the chat's cwd alone.
+-- ponytail: one that couldn't be made is given up on after a while; the engine's refusal isn't told apart from a slow one.
+local MAKING_MS = 120000
+M.making = ui.state("chat.making_worktree", {} :: { [string]: string })
 function M.send(req: Request): any
 	sends += 1
 	sent:set(`{req.session or ""}#{sends}`)
-	return ui.call("chat.send", req)
+	local out = ui.call("chat.send", req)
+	local id = req.session
+	if id and req.worktree then
+		local function done()
+			M.making:set_key(id, nil)
+		end
+		M.making:set_key(id, req.cwd or "")
+		ui.after(MAKING_MS, done)
+		out:after(function() end, done)
+	end
+	return out
 end
 
 function M.warm(id: string, req: Request, typed: boolean): any

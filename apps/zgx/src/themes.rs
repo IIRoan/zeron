@@ -323,7 +323,7 @@ mod tests {
                 for under in [window, sheet, menu] {
                     check("text.primary", under, 4.5);
                     check("text.secondary", under, 4.5);
-                    check("text.tertiary", under, 3.0);
+                    check("text.tertiary", under, 4.5);
                 }
                 check("accent", sheet, 3.0);
                 for role in [
@@ -362,6 +362,85 @@ mod tests {
         if let Some(path) = std::env::var_os("ZGX_THEME_FIXES") {
             let _ = std::fs::write(path, fixes.join("\n"));
         }
+        assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
+    }
+
+    fn over(top: Color, under: Color, alpha: f32) -> Color {
+        let mix = |t: u8, u: u8| (t as f32 * alpha + u as f32 * (1. - alpha)).round() as u8;
+        Color { r: mix(top.r, under.r), g: mix(top.g, under.g), b: mix(top.b, under.b), a: 0xff }
+    }
+
+    /// Every word on every surface it stands on, 4.5:1 or better: the quieter
+    /// ones on a selected row too, a tone's on its own wash, and a filled
+    /// button's at rest, under the pointer and pressed. Disabled words aside.
+    #[test]
+    fn words_read_on_every_surface_in_every_theme() {
+        const SURFACES: [&str; 6] = ["background", "surface.base", "surface.sunken", "surface.raised", "surface.overlay", "zeron.menu.solid"];
+        const INKS: &[&str] = &[
+            "zeron.status.input", "zeron.status.approval", "zeron.status.done", "zeron.status.failed", "zeron.status.working", "zeron.git.modified",
+            "zeron.git.added", "zeron.git.deleted", "zeron.git.conflict", "zeron.pr.open", "zeron.pr.merged", "zeron.pr.closed", "zeron.pr.draft",
+            "zeron.review.approved", "zeron.review.changes", "zeron.review.pending", "zeron.checks.passing", "zeron.checks.failing", "zeron.diff.added",
+            "zeron.diff.removed",
+        ];
+        const TONES: [&str; 5] = ["accent", "info", "success", "warning", "danger"];
+        const FILLED: [(&str, &[&str]); 2] = [
+            ("zeron.primary.text", &["zeron.accent.fill", "zeron.primary.bg", "zeron.primary.hover", "zeron.primary.active"]),
+            ("zeron.destructive.text", &["zeron.destructive.bg", "zeron.destructive.hover", "zeron.destructive.active"]),
+        ];
+        let rig = Rig::new();
+        let mut keys: Vec<String> = SURFACES.iter().chain(INKS).map(|k| k.to_string()).collect();
+        keys.extend(["text.primary", "text.secondary", "text.tertiary", "selection.item", "zeron.check.on", "zeron.check.mark"].map(String::from));
+        keys.extend(TONES.iter().flat_map(|t| [format!("zeron.tone.{t}.ink"), format!("zeron.tone.{t}.wash")]));
+        keys.extend(FILLED.iter().flat_map(|(text, fills)| std::iter::once(text).chain(*fills)).map(|k| k.to_string()));
+        rig.app.host.shared("theme_check.keys", Value::Nil).set(json_value(&json!(keys)));
+        let mut failures = Vec::new();
+        let mut accents = 0;
+        for theme in builtin() {
+            for v in &theme.variants {
+                let kind = if v.appearance.is_dark() { "dark" } else { "light" };
+                let slots = if theme.id == "zeron" { json!({}) } else { slots_of(&theme) };
+                for accent in ["default", "zeron", "orange", "amber", "green", "cyan", "blue", "pink"] {
+                    rig.app.host.shared("theme_check.accent", Value::Nil).set(Value::from(accent));
+                    let report = rig.wear(&slots, kind);
+                    let of = |role: &str| color(&report["asked"][role]);
+                    let mut check = |ink: &str, under: Color, on: &str| {
+                        let c = of(ink).contrast(under);
+                        if c < 4.5 - 0.02 {
+                            failures.push(format!("{} ({kind}, accent {accent}): {ink} on {on} reads {c:.2}:1", v.name));
+                        }
+                    };
+                    for (text, fills) in FILLED {
+                        for fill in fills {
+                            check(text, of(fill), fill);
+                        }
+                    }
+                    if accent != "default" {
+                        accents += 1;
+                        assert_ne!(of("zeron.accent.fill").to_string(), "#6e56cf", "{accent} fills what the accent does");
+                        continue;
+                    }
+                    check("zeron.check.mark", of("zeron.check.on"), "zeron.check.on");
+                    let selected = of("selection.item");
+                    for s in SURFACES {
+                        let under = of(s);
+                        check("text.primary", under, s);
+                        for ink in ["text.secondary", "text.tertiary"] {
+                            check(ink, under, s);
+                            check(ink, over(selected, under, selected.a as f32 / 255.), &format!("a selected row on {s}"));
+                        }
+                        for ink in INKS {
+                            check(ink, under, s);
+                        }
+                        for tone in TONES {
+                            let (ink, wash) = (format!("zeron.tone.{tone}.ink"), of(&format!("zeron.tone.{tone}.wash")));
+                            check(&ink, under, s);
+                            check(&ink, over(wash, under, wash.a as f32 / 255.), &format!("its wash on {s}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(accents > 0);
         assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
     }
 

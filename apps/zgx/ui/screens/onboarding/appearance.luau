@@ -25,7 +25,6 @@ return function(props: Props): Node
 			body = ui.t("onboarding.appearance.body") :: any,
 			ds.AppearancePicker {
 				scheme = state.appearance :: any,
-				frosted = ds.material.frosted,
 				accent = ds.look.accent,
 			},
 		},

@@ -535,7 +535,7 @@ return function(): Node
 							end,
 							branch = function(): string?
 								local c = chat()
-								return if c then c.branch else nil
+								return require("@app/screens/worktrees/data").where_line(c)
 							end,
 						},
 					},
