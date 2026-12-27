@@ -601,10 +601,40 @@ return function(props: Props): Node
 		end
 		resplit()
 	end)
+	-- The Explorer's tree, or Find in Files, beside a file: the panel is up
+	-- to WIDE while it shows, the page keeping PAGE_KEEPS. A width of its own
+	-- (`wide_w`, 0 until its edge is dragged then): the panel's width without
+	-- them (`files_w`) is never touched by it, nor adds up from it.
+	local WIDE, PAGE_KEEPS = 840, 480
+	local wide_w = Prefs.persist("shell_files_wide_width", 0)
+	local tree_shown = Prefs.persist("files_tree", true)
+	local panels = require("@app/screens/panel/state")
+	local function widened(): number?
+		if not tree_shown:get() or fit.page_floor:get() > fit.CHAT_PANEL_MIN then
+			return nil
+		end
+		local key = panels.key(route.session:get(), route.project:get(), route.page:get())
+		local front = if key then panels.of(key) else nil
+		local files = false
+		for _, t in if front then front.tabs else {} do
+			files = files or (t.id == front.active and t.kind == "files")
+		end
+		if not files then
+			return nil
+		end
+		local side = sidebar_settled()
+		local room = less_gaps(fit.viewport:get(), side) - side
+		local own = wide_w:get()
+		if own > 0 then
+			return math.max(math.min(own, room - fit.CHAT_PANEL_MIN), FILES_MIN)
+		end
+		local wide = math.min(WIDE, room - PAGE_KEEPS)
+		return if wide > tree_part() + right_w:get() then wide else nil
+	end
 	local held_rest: number? = nil
 	local rest_w = ui.computed(function(): number
 		if shown:get() then
-			local r = tree_part() + right_w:get()
+			local r = widened() or tree_part() + right_w:get()
 			held_rest = r
 			return r
 		end
@@ -784,6 +814,10 @@ return function(props: Props): Node
 	local function set_width(want: number)
 		local tree = if fit.current:peek().files then TREE else 0
 		local w = math.clamp(want, FILES_MIN, most_w())
+		if widened() ~= nil then
+			wide_w:set(w)
+			return
+		end
 		files_w:set(reserve() + w - tree)
 		if not chosen:peek() then
 			chosen:set(true)
@@ -899,6 +933,10 @@ return function(props: Props): Node
 					return
 				end
 				if e.clicks == 2 then
+					if wide_w:peek() > 0 and widened() ~= nil then
+						wide_w:set(0)
+						return
+					end
 					if chosen:peek() then
 						chosen:set(false)
 					end

@@ -17,6 +17,9 @@ local Syntax = require("@ds/syntax")
 local SelectionMenu = require("@ds/selection_menu")
 local Motion = require("@ds/motion")
 local locale = require("@ds/locale")
+local Dialog = require("@ds/dialog")
+local Git = require("@ds/git")
+local LineDiff = require("@ds/line_diff")
 
 export type Status = "modified" | "added" | "untracked" | "renamed" | "deleted" | "conflict" | "ignored"
 export type Head = "line" | "stack" | "path" | "none"
@@ -68,6 +71,10 @@ export type Props = {
 	drafts: State<{ [string]: { text: string, base: string } }>?,
 	-- False once its edits were let go: nothing of them is kept as it goes.
 	keeps: (() -> boolean)?,
+	-- A file as it was at its last commit.
+	base_text: ((path: string) -> string?)?,
+	-- Filled with what the editor can be asked: `selected`.
+	commands: { [string]: any }?,
 	-- Preview, or Source.
 	rendered: State<boolean>?,
 	places: State<{ [string]: CodeEditor.Spot }>?,
@@ -226,9 +233,42 @@ local function loading(): Node
 	return ui.column(bars)
 end
 
-local function image_view(doc: Doc, zoom_label: State<string>, commands: { [string]: () -> () }): Node
+-- A drawing's own size, from its width and height or its viewBox; and its words, with the viewBox it needs to be drawn whole at any size.
+local PX: { [string]: number } = { [""] = 1, px = 1, pt = 4 / 3, pc = 16, mm = 96 / 25.4, cm = 96 / 2.54, ["in"] = 96 }
+local function svg_size(text: string): (number?, number?, string)
+	local from, to = string.find(text, "<svg%f[%s>/][^>]*>")
+	if not from or not to then
+		return nil, nil, text
+	end
+	local tag = string.sub(text, from, to)
+	local function length(name: string): number?
+		local n, unit = string.match(tag, `%s{name}%s*=%s*["']%s*([%d%.]+)%s*([%a%%]*)`)
+		local v = if n and PX[unit] then tonumber(n) else nil
+		return if v and v > 0 then v * PX[unit] else nil
+	end
+	local w, h = length("width"), length("height")
+	local box = string.match(tag, `%sviewBox%s*=%s*["']([^"']*)`)
+	if box then
+		local parts = {}
+		for v in string.gmatch(box, "[^%s,]+") do
+			table.insert(parts, tonumber(v) or 0)
+		end
+		local bw, bh = parts[3] or 0, parts[4] or 0
+		if bw > 0 and bh > 0 then
+			w, h = w or (if h then h * bw / bh else bw), h or (if w then w * bh / bw else bh)
+		end
+	elseif w and h then
+		text = `{string.sub(text, 1, from + 3)} viewBox="0 0 {w} {h}"{string.sub(text, from + 4)}`
+	end
+	return w, h, text
+end
+
+local function image_view(doc: Doc, zoom_label: State<string>, commands: { [string]: () -> () }, size_now: State<{ w: number, h: number }>): Node
 	local frame = ui.ref()
-	local natural = ui.use_state({ w = doc.width or 0, h = doc.height or 0 })
+	local natural = size_now
+	if natural:peek().w ~= (doc.width or 0) or natural:peek().h ~= (doc.height or 0) then
+		natural:set({ w = doc.width or 0, h = doc.height or 0 })
+	end
 	local fitted = ui.use_state(true)
 	local view = { s = 1, x = 0, y = 0 }
 	local tick = ui.use_state(0)
@@ -560,6 +600,7 @@ local function component(props: Props): Node
 	end
 	local rendered: State<boolean> = props.rendered or ui.use_state(true)
 	local zoom_label = ui.use_state("100%")
+	local picture_size = ui.use_state({ w = 0, h = 0 })
 	local copied = ui.use_state(false)
 	local copied_v = 0
 	local image_commands: { [string]: () -> () } = {}
@@ -570,7 +611,7 @@ local function component(props: Props): Node
 	-- Saved, and not yet heard back from disk.
 	local landing: string? = nil
 	local readonly = props.readonly == true or props.on_save == nil
-	local editor_commands: { [string]: () -> () } = {}
+	local editor_commands: { [string]: any } = props.commands or {}
 	type Draft = { text: string, base: string }
 	local own_drafts: { [string]: Draft } = {}
 	local kept_drafts = props.drafts
@@ -1381,34 +1422,65 @@ local function component(props: Props): Node
 		},
 	})
 
+	local comparing = ui.use_state(false)
+	local function keep_mine()
+		base:set(disk())
+		stale:set(false)
+	end
+	local function reload()
+		local t = disk()
+		ui.batch(function()
+			base:set(t)
+			text:set(t)
+			stale:set(false)
+		end)
+	end
 	local conflict = ui.show(stale, banner.Banner {
 		edge = true,
 		tone = "warning",
 		title = function(): string
 			return locale.s("ds.file_viewer.changed_on_disk")
 		end,
+		body = locale.t("ds.file_viewer.edits_kept") :: any,
 		actions = {
 			{
-				label = locale.t("ds.file_viewer.keep_mine") :: any,
+				label = locale.t("ds.file_viewer.compare") :: any,
 				on_click = function()
-					base:set(disk())
-					stale:set(false)
+					comparing:set(true)
 				end,
 			},
-			{
-				label = locale.t("common.reload") :: any,
-				primary = true,
-				on_click = function()
-					local t = disk()
-					ui.batch(function()
-						base:set(t)
-						text:set(t)
-						stale:set(false)
-					end)
-				end,
-			},
+			{ label = locale.t("ds.file_viewer.keep_mine") :: any, on_click = keep_mine },
+			{ label = locale.t("common.reload") :: any, primary = true, on_click = reload },
 		},
 	})
+	local compare = Dialog.Dialog {
+		open = comparing,
+		size = "lg",
+		title = function(): string
+			local d = doc()
+			return locale.s("ds.file_viewer.compare_title", { name = if d then base_name(d.path) else "" })
+		end,
+		body = locale.t("ds.file_viewer.compare_body") :: any,
+		aside = { label = locale.t("common.reload") :: any, on_click = reload },
+		confirm = { label = locale.t("ds.file_viewer.keep_mine") :: any, on_click = keep_mine },
+		build = function(): Node
+			local theirs, mine = LineDiff.split(disk()), LineDiff.split(text:peek())
+			local hunks = LineDiff.hunks(theirs, mine)
+			local add, del = 0, 0
+			for _, h in hunks do
+				add += h.news
+				del += h.olds
+			end
+			local d = doc_peek()
+			return ui.scroll {
+				id = "file-compare",
+				w_full = true,
+				max_h = 460,
+				scrollbar = true,
+				Git.diff({ path = if d then d.path else "", status = "modified", add = add, del = del }, Git.parse(LineDiff.patch(theirs, mine, hunks), 2000)),
+			}
+		end,
+	}
 
 	local function code(language: string?, file: Doc): Node
 		local path = file.path
@@ -1433,6 +1505,11 @@ local function component(props: Props): Node
 		return CodeEditor {
 			value = text,
 			saved = base,
+			base_text = if props.base_text
+				then function(): string?
+					return (props.base_text :: any)(path)
+				end
+				else nil,
 			dirty = dirty,
 			commands = editor_commands,
 			language = language,
@@ -1558,7 +1635,7 @@ local function component(props: Props): Node
 				}
 			)
 		elseif k == "image" then
-			return image_view(doc_, zoom_label, image_commands)
+			return image_view(doc_, zoom_label, image_commands, picture_size)
 		end
 		local language = Syntax.language(doc_.path)
 		if (readonly or doc_.readonly) and (doc_.text or "") == "" then
@@ -1572,9 +1649,11 @@ local function component(props: Props): Node
 			return ui.presence(rendered, function(on: boolean): Node
 				if on and k == "svg" then
 					-- The words as they are now, unsaved edits included.
-					local drawn = table.clone(doc_) :: any
-					drawn.svg = text:peek()
-					return image_view(drawn, zoom_label, image_commands)
+					return ui.presence(text :: any, function(now: string): Node
+						local drawn = table.clone(doc_) :: any
+						drawn.width, drawn.height, drawn.svg = svg_size(now)
+						return image_view(drawn, zoom_label, image_commands, picture_size)
+					end, { w_full = true, h_full = true })
 				end
 				if on then
 					return SelectionMenu { w_full = true, h_full = true, ui.scroll {
@@ -1651,8 +1730,9 @@ local function component(props: Props): Node
 				local parts: { string } = {}
 				if picture() then
 					zoom_label:get()
-					if d.width and d.height then
-						table.insert(parts, `{d.width} × {d.height}`)
+					local size = picture_size:get()
+					if size.w > 0 and size.h > 0 then
+						table.insert(parts, `{math.floor(size.w + 0.5)} × {math.floor(size.h + 0.5)}`)
 					end
 					table.insert(parts, string.upper(ext(d.path)))
 				elseif k == "code" or k == "markdown" or k == "svg" then
@@ -1681,7 +1761,7 @@ local function component(props: Props): Node
 
 	local box: { [any]: any } = {}
 	for k, v in props do
-		if k ~= "find_open" and k ~= "doc" and k ~= "root" and k ~= "limit" and k ~= "readonly" and k ~= "blocks" and k ~= "block_view" and k ~= "head" and k ~= "lead" and k ~= "hooks" and k ~= "drafts" and k ~= "keeps" and k ~= "rendered" and k ~= "places" and k ~= "openable" and k ~= "more_menu" and k ~= "wrap_default" and k ~= "autosave" and k ~= "code_size" and k ~= "picture" and k ~= "reveal_line" and k ~= "escape_hint" and string.sub(tostring(k), 1, 3) ~= "on_" and k ~= "children" then
+		if k ~= "find_open" and k ~= "doc" and k ~= "root" and k ~= "limit" and k ~= "readonly" and k ~= "blocks" and k ~= "block_view" and k ~= "head" and k ~= "lead" and k ~= "hooks" and k ~= "drafts" and k ~= "keeps" and k ~= "rendered" and k ~= "base_text" and k ~= "commands" and k ~= "places" and k ~= "openable" and k ~= "more_menu" and k ~= "wrap_default" and k ~= "autosave" and k ~= "code_size" and k ~= "picture" and k ~= "reveal_line" and k ~= "escape_hint" and string.sub(tostring(k), 1, 3) ~= "on_" and k ~= "children" then
 			box[k] = v
 		end
 	end
@@ -1703,6 +1783,7 @@ local function component(props: Props): Node
 	box[#box + 1] = header
 	box[#box + 1] = deleted
 	box[#box + 1] = conflict
+	box[#box + 1] = ui.div { compare }
 	box[#box + 1] = body
 	box[#box + 1] = ui.show(function(): boolean
 		local k = kind()

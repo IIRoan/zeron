@@ -480,6 +480,11 @@ return function(): Node
 					ui.div {
 						ref = card,
 						absolute = true,
+						-- (Linux fork) It has buttons: it stays while the pointer is on it.
+						pointer_events = "auto",
+						on_hover = function(inside: boolean)
+							sidebar.card_over:set(inside)
+						end,
 						-- (Linux fork) Left of the row when the right has no room:
 						-- the chat list is at the window's right.
 						left = function(): number
@@ -495,6 +500,15 @@ return function(): Node
 						-- (Linux fork) The usage card, for ds.SessionCard.
 						require("./chat_usage") {
 							id = id,
+							needs = function(): boolean
+								local c = chat()
+								return c ~= nil and c.status == "input"
+							end,
+							open = function()
+								sidebar.card_over:set(false)
+								sidebar.card:set(nil)
+								route.open_session(id)
+							end,
 							project = function(): string?
 								local c = chat()
 								return if c then c.project else nil

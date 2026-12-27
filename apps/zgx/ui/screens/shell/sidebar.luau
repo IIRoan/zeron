@@ -869,6 +869,8 @@ ui.effect(function()
 end)
 export type Card = { id: string, x: number, y: number, w: number, h: number }
 M.card = ui.state("shell_session_card", nil :: Card?)
+-- The pointer is on the card itself (it has buttons).
+M.card_over = ui.state("shell_session_card_over", false)
 fit.sidebar_width(function(): number
 	return shared.width:get()
 end)
@@ -1091,6 +1093,30 @@ local function ask_delete(ids: { string })
 	end
 end
 
+local function notify_menu(ids: { string }): { any }
+	local notices = require("@app/screens/settings/chat_notices")
+	local out: { any } = {}
+	for _, about in { "done", "needs" } :: { "done" | "needs" } do
+		local function on(): boolean
+			for _, id in ids do
+				if not notices.tells(id, about) then
+					return false
+				end
+			end
+			return true
+		end
+		table.insert(out, {
+			label = locale.s(`shell.sidebar.menu.notify_{about}`),
+			checked = on,
+			keep_open = true,
+			on_select = function()
+				notices.set_tells(ids, about, not on())
+			end,
+		})
+	end
+	return out
+end
+
 local function menu_of(wanted: { string }): { any }?
 	local ids: { string } = {}
 	local chats: { sessions.Chat } = {}
@@ -1138,6 +1164,13 @@ local function menu_of(wanted: { string }): { any }?
 		not side and activity.on:peek() and sleep_entry(chats),
 		stop_waiting_entry(chats),
 		stop_delegated_entry(chats),
+		not side and {
+			label = locale.s("shell.sidebar.menu.notify"),
+			icon = "bell",
+			submenu = notify_menu(ids),
+		},
+		-- (Plugins' own go here: Delete ends the menu.)
+		{ tail = true },
 		{ separator = true },
 		{
 			label = locale.s("common.archive"),
@@ -1162,16 +1195,20 @@ local function menu_of(wanted: { string }): { any }?
 		},
 	}
 	local entries: { any } = {}
-	for _, e in all do
-		if e then
-			table.insert(entries, e)
-		end
-	end
 	local menus: { extend: ((entries: { any }, kind: string, context: { [string]: any }) -> { any })? }? =
 		boundary.load("@app/screens/plugins/menus")
 	local extend = menus and menus.extend
-	if extend and one then
-		return extend(entries, "session", { id = one.id })
+	local function own_entries()
+		if extend and one then
+			entries = extend(entries, "session", { id = one.id })
+		end
+	end
+	for _, e in all do
+		if e and e.tail then
+			own_entries()
+		elseif e then
+			table.insert(entries, e)
+		end
 	end
 	return entries
 end
@@ -1548,6 +1585,7 @@ M.Sidebar = ui.component(function(props: Props): Node
 			return require("@app/screens/shell/session_tabs").jump_of(id)
 		end,
 		renaming_session = if props.island then nil else renaming_row,
+		card_over = if props.island then nil else M.card_over,
 		on_card = if props.island
 			then nil
 			else function(c: Card?)

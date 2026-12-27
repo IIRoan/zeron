@@ -57,7 +57,9 @@ ui.effect(function()
 		end
 		if was ~= nil then
 			if was.status ~= status and SOUND[status] then
-				ring = louder(ring, SOUND[status])
+				if notices.tells(c.id, "needs") then
+					ring = louder(ring, SOUND[status])
+				end
 				notices.say(c.id, SOUND[status] :: any)
 			end
 			if c.turn ~= nil and c.turn ~= was.turn and c.turn_fresh ~= false and not busy(status) then
@@ -87,7 +89,9 @@ local function stand(upto: number)
 		if w.at <= upto then
 			local now = seen:peek()[id]
 			if now and now.turn == w.turn and not busy(now.status) then
-				ring = louder(ring, "done")
+				if notices.tells(id, "done") then
+					ring = louder(ring, "done")
+				end
 				notices.say(id, "done")
 			end
 		else

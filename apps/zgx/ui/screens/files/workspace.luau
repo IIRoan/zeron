@@ -5,8 +5,9 @@ local FileViewer = require("@ds/file_viewer")
 local api = require("@app/screens/files/api")
 local prefs = require("@app/screens/settings/prefs")
 
-local function shown(e: api.Entry): boolean
-	return prefs.show_all_files:peek() or (string.sub(e.name, 1, 1) ~= "." and not e.ignored)
+-- (`all`: hidden and ignored ones too, by the tree's eye, which starts as Settings → Files has it.)
+local function shown(e: api.Entry, all: State<boolean>): boolean
+	return all:peek() or (string.sub(e.name, 1, 1) ~= "." and not e.ignored)
 end
 
 type Doc = FileViewer.Doc
@@ -31,6 +32,7 @@ export type Workspace = {
 	drafts: State<{ [string]: { text: string, base: string } }>,
 	places: State<{ [string]: { offset: number, anchor: number, focus: number } }>,
 	filter: State<string>,
+	all: State<boolean>,
 	problem: State<Problem?>,
 	confirm: State<{ string }?>,
 	can_move: boolean,
@@ -129,6 +131,7 @@ type Slot = {
 	folds: State<{ string }>,
 	pane_room: State<number>,
 	drawer: State<boolean>,
+	all: State<boolean>,
 	filter: State<string>,
 	problem: State<Problem?>,
 	confirm: State<{ string }?>,
@@ -158,6 +161,7 @@ for i = 1, SLOTS do
 		pane_room = ui.state(`slot{i}.pane_room`, 0),
 		drawer = ui.state(`slot{i}.drawer`, false),
 		filter = ui.state(`slot{i}.filter`, ""),
+		all = ui.state(`slot{i}.all`, prefs.show_all_files:peek()),
 		problem = ui.state(`slot{i}.problem`, nil :: Problem?),
 		confirm = ui.state(`slot{i}.confirm`, nil :: { string }?),
 		here = ui.state(`slot{i}.here`, false),
@@ -200,6 +204,7 @@ local function clear(slot: Slot)
 		slot.folds:set({})
 		slot.drawer:set(false)
 		slot.filter:set("")
+		slot.all:set(prefs.show_all_files:peek())
 		slot.problem:set(nil)
 		slot.confirm:set(nil)
 		slot.here:set(false)
@@ -283,6 +288,7 @@ function M.get(key: string, target: Target, name: string): Workspace
 		pane_room = slot.pane_room,
 		drawer = slot.drawer,
 		filter = slot.filter,
+		all = slot.all,
 		problem = slot.problem,
 		confirm = slot.confirm,
 		drafts = slot.drafts,
@@ -340,7 +346,7 @@ function M.get(key: string, target: Target, name: string): Workspace
 	for _, d in dirs do
 		local listed: { FileTree.Listed } = {}
 		for _, e in kept.listings[d] do
-			if shown(e) then
+			if shown(e, slot.all) then
 				table.insert(listed, { name = e.name, dir = e.dir, size = e.size, ignored = e.ignored })
 			end
 			made.info[e.path] = { rev = e.rev, kind = e.kind }
@@ -617,7 +623,7 @@ function M.load(w: Workspace, dir: string)
 		end
 		local entries: { FileTree.Listed } = {}
 		for _, e in listing.entries do
-			if shown(e) then
+			if shown(e, w.all) then
 				table.insert(entries, { name = e.name, dir = e.dir, size = e.size, ignored = e.ignored })
 			end
 			w.info[e.path] = { rev = e.rev, kind = e.kind }
@@ -1211,24 +1217,41 @@ function M.forget()
 	view_cache = {}
 end
 
+local function relist(w: Workspace)
+	for d, entries in (w.kept:peek().listings or {}) :: { [string]: { any } } do
+		local listed: { FileTree.Listed } = {}
+		for _, e in entries do
+			if shown(e, w.all) then
+				table.insert(listed, { name = e.name, dir = e.dir, size = e.size, ignored = e.ignored })
+			end
+		end
+		FileTree.sync(w.model, if d == "." then "" else d, listed)
+	end
+	bump(w)
+end
+for i, slot in slots do
+	local was = slot.all:peek()
+	ui.effect(function()
+		local all = slot.all:get()
+		if all == was then
+			return
+		end
+		was = all
+		for key, n in assigned:peek() do
+			if n == i and cache[key] then
+				relist(cache[key])
+			end
+		end
+	end)
+end
 local showing_all = prefs.show_all_files:peek()
 ui.effect(function()
 	local all = prefs.show_all_files:get()
-	if all == showing_all then
-		return
-	end
-	showing_all = all
-	for _, w in cache do
-		for d, entries in (w.kept:peek().listings or {}) :: { [string]: { any } } do
-			local listed: { FileTree.Listed } = {}
-			for _, e in entries do
-				if shown(e) then
-					table.insert(listed, { name = e.name, dir = e.dir, size = e.size, ignored = e.ignored })
-				end
-			end
-			FileTree.sync(w.model, if d == "." then "" else d, listed)
+	if all ~= showing_all then
+		showing_all = all
+		for _, slot in slots do
+			slot.all:set(all)
 		end
-		bump(w)
 	end
 end)
 

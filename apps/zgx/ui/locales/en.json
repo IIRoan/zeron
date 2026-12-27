@@ -249,7 +249,11 @@
         "body": "There's nothing in it yet."
       },
       "lines": "{n, plural, one {# line} other {# lines}}",
-      "toggle_fit": "Double-click to toggle fit"
+      "toggle_fit": "Double-click to toggle fit",
+      "compare": "Compare",
+      "compare_title": "{name}: on disk and yours",
+      "compare_body": "Red lines are on disk, green ones are yours.",
+      "edits_kept": "Your edits are kept."
     },
     "dropdown": {
       "placeholder": "Choose…",
@@ -2808,7 +2812,10 @@
         "delete": "Delete…",
         "rename": "Rename…",
         "remove": "Remove…",
-        "edit_project": "Edit project…"
+        "edit_project": "Edit project…",
+        "notify": "Notify me",
+        "notify_done": "When it's done",
+        "notify_needs": "When it needs me"
       },
       "project": {
         "rename_title": "Rename project",
@@ -2885,6 +2892,9 @@
         "rename_title": "Rename session",
         "name": "Name",
         "name_placeholder": "Session name"
+      },
+      "card": {
+        "allow": "Allow"
       }
     },
     "boundary": {
@@ -3011,7 +3021,8 @@
       "commands": "Commands",
       "run": "Run",
       "default_interface": "Use Zeron v3",
-      "open_files": "Open files"
+      "open_files": "Open files",
+      "commit": "Commit changes…"
     },
     "add_project": {
       "something_went_wrong": "Something went wrong",
@@ -3866,7 +3877,9 @@
     "comment": {
       "placeholder": "Leave a comment",
       "submit": "Comment",
-      "you": "You"
+      "you": "You",
+      "goes_with": "Goes with your next message",
+      "line": "Line {n} · Goes with your next message"
     },
     "unreachable": {
       "title": "Can't reach these files",
