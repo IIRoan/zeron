@@ -198,15 +198,6 @@ function M.setup()
 					thumb = { w = 240, h = 160 },
 				},
 			},
-			effort = {
-				none = "#8b8b93",
-				minimal = "#8a9fa5",
-				low = "#7d9bb8",
-				medium = "#8d86d8",
-				high = "#b47ec2",
-				xhigh = "#cda34d",
-				max = "#d9845a",
-			},
 			pr = { open = "{success}", merged = "{accent}", closed = "{danger}", draft = "{text.tertiary}" },
 			git = {
 				modified = "{info}",

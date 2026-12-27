@@ -537,21 +537,14 @@ local function listed(app: any): boolean
 	return false
 end
 
-test("the model picker opens folded, the list a press away", function()
+test("the model picker opens with its list and search, and Escape closes it", function()
 	local app = mount("chat_fixture.luau")
 	app:resize(900, 700)
 	open(app, "s2")
 	app:click('role:button "Model"')
 	settle(app)
 	expect(listed(app)).to_be(true)
-	expect(searching(app)).to_be(false)
-	app:click(".folded")
-	settle(app)
 	expect(searching(app)).to_be(true)
-	app:key("Escape")
-	settle(app)
-	expect(listed(app)).to_be(true)
-	expect(searching(app)).to_be(false)
 	app:key("Escape")
 	settle(app)
 	expect(listed(app)).to_be(false)

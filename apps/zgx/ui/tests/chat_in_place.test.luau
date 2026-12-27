@@ -757,8 +757,6 @@ test("switching provider shows its seam immediately on send and frames it inside
 	open(app, "s1")
 	app:click('role:button "Model"')
 	settle(app)
-	app:click(".folded")
-	settle(app)
 	app:click('role:tab "Codex"')
 	settle(app)
 	app:click('role:option ~"GPT-5.5"')
