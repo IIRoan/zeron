@@ -98,7 +98,9 @@ pub fn command_output_end(
     max_lines: usize,
     max_bytes: usize,
 ) -> Option<CommandTail> {
-    let bytes = text.len() as u64;
+    let cut = zeron_proto::cut_command_output(text);
+    let text = cut.map_or(text, |cut| cut.text);
+    let bytes = cut.map_or(text.len() as u64, |cut| cut.bytes);
     if text.trim().is_empty() {
         return None;
     }
@@ -116,6 +118,7 @@ pub fn command_output_end(
         return None;
     }
     let lines = body.bytes().filter(|b| *b == b'\n').count() as u64 + 1;
+    let lines = cut.map_or(lines, |cut| cut.lines.max(lines));
     let mut start = 0;
     let mut newlines = 0;
     for (i, b) in body.bytes().enumerate().rev() {
@@ -141,7 +144,7 @@ pub fn command_output_end(
         text: body[start..].to_owned(),
         bytes,
         lines,
-        truncated: start > 0,
+        truncated: start > 0 || cut.is_some(),
     })
 }
 
@@ -2005,6 +2008,17 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_cut_output_s_tail_counts_all_there_was() {
+        let long: String = (1..=5000).map(|i| format!("row {i}\n")).collect();
+        let kept = zeron_proto::command_output_cap(&long).unwrap();
+        let tail = command_output_tail("make", &kept).unwrap();
+        assert_eq!((tail.lines, tail.bytes, tail.truncated), (5000, long.len() as u64, true));
+        assert!(tail.text.ends_with("row 5000"));
+        let whole = command_output_end("make", &kept, usize::MAX, usize::MAX).unwrap();
+        assert!(whole.truncated && whole.text.starts_with("row ") && !whole.text.contains("Zeron kept"));
     }
 
     #[test]

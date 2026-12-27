@@ -747,15 +747,42 @@ pub const LIVE_PLAN_TOOL_ID: &str = "acp-plan";
 
 pub const COMMAND_OUTPUT_CAP: usize = 32 * 1024;
 
+/// The end of a command's output. One longer than the cap says so in its first line
+/// (`cut_command_output` reads it), and starts on a whole line.
 pub fn command_output_cap(text: &str) -> Option<String> {
     if text.is_empty() {
         return None;
     }
-    let mut start = text.len().saturating_sub(COMMAND_OUTPUT_CAP);
+    if text.len() <= COMMAND_OUTPUT_CAP {
+        return Some(text.to_owned());
+    }
+    let mut start = text.len() - COMMAND_OUTPUT_CAP;
     while !text.is_char_boundary(start) {
         start += 1;
     }
-    Some(text[start..].to_owned())
+    let kept = match text[start..].split_once('\n') {
+        Some((_, rest)) if !rest.trim().is_empty() => rest,
+        _ => &text[start..],
+    };
+    Some(format!("{CUT_OUTPUT}{} bytes in {} lines]\n{kept}", text.len(), text.trim_end().lines().count()))
+}
+
+const CUT_OUTPUT: &str = "[Zeron kept only the end of this output, of ";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CutOutput<'a> {
+    /// What was kept.
+    pub text: &'a str,
+    /// All there was.
+    pub bytes: u64,
+    pub lines: u64,
+}
+
+/// What `command_output_cap` left of an output it had to cut; none for a whole one.
+pub fn cut_command_output(text: &str) -> Option<CutOutput<'_>> {
+    let (said, text) = text.strip_prefix(CUT_OUTPUT)?.split_once("]\n")?;
+    let (bytes, lines) = said.strip_suffix(" lines")?.split_once(" bytes in ")?;
+    Some(CutOutput { text, bytes: bytes.parse().ok()?, lines: lines.parse().ok()? })
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1156,6 +1183,23 @@ pub enum AgentEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_output_cut_to_its_end_says_how_much_there_was() {
+        let whole = "x".repeat(COMMAND_OUTPUT_CAP);
+        assert_eq!(command_output_cap(&whole), Some(whole.clone()));
+        assert_eq!(cut_command_output(&whole), None);
+        let long: String = (1..=2140).map(|i| format!("é line {i} of the build output\n")).collect();
+        let kept = command_output_cap(&long).unwrap();
+        let cut = cut_command_output(&kept).expect("it says so");
+        assert_eq!((cut.bytes, cut.lines), (long.len() as u64, 2140));
+        assert!(cut.text.starts_with("é line ") && long.ends_with(cut.text), "a whole line first");
+        assert!(cut.text.len() <= COMMAND_OUTPUT_CAP && cut.text.len() > COMMAND_OUTPUT_CAP - 64);
+        let one = "é".repeat(COMMAND_OUTPUT_CAP);
+        let kept = command_output_cap(&one).unwrap();
+        assert_eq!(cut_command_output(&kept).unwrap().text.len(), COMMAND_OUTPUT_CAP);
+        assert_eq!(cut_command_output("[Zeron kept only the end of this output, of x bytes in 1 lines]\n"), None);
+    }
 
     fn run_request(harness: Option<HarnessId>, model: Option<&str>) -> RunRequest {
         serde_json::from_value(serde_json::json!({
