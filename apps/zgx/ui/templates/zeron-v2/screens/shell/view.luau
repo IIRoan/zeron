@@ -8,6 +8,14 @@ M.collapsed = ui.persist("shell_collapsed", false)
 -- (Kept too, with the panel's tabs: screens/panel/state.)
 M.panels = ui.persist("shell_panel_open", {} :: { [string]: boolean })
 M.expanded_panels = ui.state("shell_panel_expanded", {} :: { [string]: boolean })
+-- (By chat, but for a page's or a new chat's: they go with their chats.)
+function M.sweep(gone: (id: string) -> boolean)
+	for id in M.panels:peek() do
+		if id ~= "home" and not string.find(id, ":", 1, true) and gone(id) then
+			M.panels:set_key(id, nil)
+		end
+	end
+end
 local function owner(c: any): string?
 	if c.name == "plugin" and c.plugin and c.page then
 		return `page:{c.plugin}/{c.page}`
