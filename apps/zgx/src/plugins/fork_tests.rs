@@ -1064,6 +1064,7 @@ local fake = {{
 	window = function() return {{ shown = true, active = true }} end,
 	toast = function(text) ui.invoke("test.toast", text) end,
 	open = function(to) ui.invoke("test.open", to) end,
+	devices = function() return ui.state("test.devices", {{ {{ id = "d1", name = "Workstation", here = true }} }}) end,
 }}
 -- (The app's own, @ds/tokens: without them a row has no height to click, a
 -- toolbar's button no size and a dialog no width.)
