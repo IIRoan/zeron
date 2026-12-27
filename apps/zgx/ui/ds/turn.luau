@@ -163,6 +163,11 @@ end
 
 local function Summary(props: { message: string, changed: () -> Changed?, now: () -> Said, actions: Actions }): Node
 	local actions = props.actions
+	-- (Narrow, beside another chat: the time and model go first, then the lines, so the button stays whole.)
+	local card = ui.ref()
+	local function room(least: number): boolean
+		return (card.width or least) >= least
+	end
 	local function c(): Changed
 		return props.changed() or { files = 0 }
 	end
@@ -171,7 +176,7 @@ local function Summary(props: { message: string, changed: () -> Changed?, now: (
 	end
 	local function meta(text: () -> string?): Node
 		return ui.show(function(): boolean
-			return text() ~= nil
+			return text() ~= nil and room(420)
 		end, function(): Node
 			return ui.row {
 				gap = "$space.2",
@@ -185,6 +190,7 @@ local function Summary(props: { message: string, changed: () -> Changed?, now: (
 		end)
 	end
 	return ui.row {
+		ref = card,
 		class = "turn-summary",
 		w_full = true,
 		h = 40,
@@ -210,12 +216,13 @@ local function Summary(props: { message: string, changed: () -> Changed?, now: (
 			function(): string
 				return locale.s("ds.turn.files", { n = c().files })
 			end,
-			shrink = 0,
+			truncate = true,
+			min_w = 0,
 			weight = "$font.weight.medium",
 			color = "$text.primary",
 		},
 		ui.show(function(): boolean
-			return c().added ~= nil
+			return c().added ~= nil and room(330)
 		end, function(): Node
 			return ui.row {
 				gap = "$space.2",
