@@ -1603,12 +1603,12 @@ fn replace_all_never_acts_on_an_earlier_search() {
     let (searches, writes) = (Calls::default(), Calls::default());
     let lines = std::rc::Rc::new(std::cell::RefCell::new(vec!["foo one".to_string(), "foo two".to_string()]));
     {
-        let (searches, lines) = (searches.clone(), lines.clone());
+        let (searches, found) = (searches.clone(), lines.clone());
         app.host.async_action("files.search_content", move |v: zgx_script::Value| {
             let v = super::value_json(&v);
             searches.borrow_mut().push(("search".into(), v.clone()));
             let query = v["query"].as_str().unwrap_or("").to_string();
-            let matches: Vec<_> = lines
+            let matches: Vec<_> = found
                 .borrow()
                 .iter()
                 .enumerate()
