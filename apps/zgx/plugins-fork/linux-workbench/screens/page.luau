@@ -1547,11 +1547,7 @@ return function(props: Props): Node
 				-- under its composer where it works, as before 2.0.)
 				ui.show(function(): boolean
 					return on_plugin() and not own_header()
-				end, require("./page_header").Header {
-					width = function(): number
-						return conversation_box.width or 0
-					end,
-				}),
+				end, require("./page_header").Header),
 				split_area,
 				require("./fork_layout").Dock({ room = conversation_box }),
 			},

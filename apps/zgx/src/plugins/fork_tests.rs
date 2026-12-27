@@ -1254,6 +1254,9 @@ fn a_services_log_is_a_tab_of_the_dock() {
     assert!(app.find("service-log").is_none() && shows(&mut app, "No project open"), "{}", app.tree());
     publish(&app, &items);
     assert!(app.wait_until(|a| a.find("#dock-plugin >> #service-log").is_some() && shows(a, "Frontend · Stopped")), "{}", app.tree());
+    // (A tab's cross stands in its icon's place under the pointer.)
+    app.hover("#dock-tab-tab90");
+    app.frames(30);
     app.click("#dock-tab-tab90 >> role:button \"Close tab\"");
     app.frames(60);
     assert!(app.find("#fork-terminal-toolbar >> role:tab \"Frontend\"").is_none(), "{}", app.tree());
@@ -1772,13 +1775,18 @@ fn find_in_files_is_the_explorer_s_code_view() {
 }
 
 /// A file picked in the Explorer's tree opens in a tab of its own, or goes to
-/// the tab that has it; the tree's own tab stays. Asked for, not incidental
+/// the tab that has it. The tree's own tab is the tree, across the whole pane;
+/// a file's tab is the file, across the whole pane, its tree hidden until the
+/// toggle asks for it, however wide the panel. Asked for, not incidental
 /// (43de5bc39, 8dd76f26a), and lost once in a rewrite (5af699095) whose test
-/// was changed to match (bbd4d047e): don't make this one expect one tab.
+/// was changed to match (bbd4d047e): don't make this one expect one tab, or
+/// the tree beside the file.
 #[test]
 fn a_file_picked_in_the_explorer_opens_in_its_own_tab() {
     let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
     let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    // (Room for the tree beside a file: the file has it all the same.)
+    app.ui.scene.borrow_mut().resize(2400., 900.);
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
     app.frames(30);
     let tabs = zgx_script::driver::parse(".file-tab").unwrap();
@@ -1792,18 +1800,57 @@ fn a_file_picked_in_the_explorer_opens_in_its_own_tab() {
         // (The panel slides in: settled before it's used.)
         app.frames(240);
         assert!(app.shown("file-tree"), "the tree's tab is gone: {}", app.tree());
+        let (tree, pane) = (app.bounds("file-tree"), app.bounds("files-pane"));
+        assert!(pane.width > 700., "no room for both: {pane:?}");
+        assert!((tree.width - pane.width).abs() < 2., "the tree's tab isn't the tree across the pane: {tree:?} in {pane:?}");
+        assert!(app.find("#files-pane >> role:button \"Toggle file tree\"").is_none(), "a toggle with nothing to toggle: {}", app.tree());
         app.click("#file-tree >> role:treeitem \"README.md\"");
         app.frames(60);
         assert_eq!(app.error(), None);
         assert_eq!(count(&mut app), 2, "the tree's tab, and the file's: {}", app.tree());
-        assert!(app.find("role:tab \"README.md\"").is_some(), "{}", app.tree());
+        assert!(app.find("role:tab \"README.md\"").is_some() && app.find("role:tab \"Files\"").is_some(), "{}", app.tree());
+        // The file has the pane; the toggle brings the tree beside it.
+        assert!(app.shown("file-viewer-head") && !app.shown("file-tree"), "{}", app.tree());
     }
-    // (This panel hasn't the room for both: the file has it, and the toggle
-    // brings the tree back over it.)
-    assert!(app.shown("file-viewer-head") && !app.shown("file-tree"), "{}", app.tree());
     app.click("#files-pane >> role:button \"Toggle file tree\"");
     app.frames(60);
-    assert!(app.shown("file-tree"), "{}", app.tree());
+    assert!(app.shown("file-tree") && app.shown("file-viewer-head"), "{}", app.tree());
+    app.click("#files-pane >> role:button \"Toggle file tree\"");
+    app.frames(60);
+    assert!(!app.shown("file-tree"), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+/// The panel's Files tab saved with a file, as 2.0's first builds left it (a
+/// file took the tree's place): it is the tree's again, and the file picked
+/// there opens in its own tab.
+#[test]
+fn a_files_tab_saved_with_a_file_is_the_tree_s_again() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Explorer\"");
+    app.frames(240);
+    let (name, mut panels) = app
+        .host
+        .states()
+        .iter()
+        .map(|(n, v)| (n.clone(), super::value_json(v)))
+        .find(|(_, v)| v.as_object().is_some_and(|m| m.values().any(|s| s["tabs"][0]["kind"] == "files")))
+        .expect("the panel's tabs");
+    for panel in panels.as_object_mut().unwrap().values_mut() {
+        if panel["tabs"][0]["kind"] == "files" {
+            panel["tabs"][0]["file"] = json!("README.md");
+        }
+    }
+    app.host.set_state(&name, super::json_value(&panels)).unwrap();
+    app.frames(60);
+    assert!(app.find("role:tab \"Files\"").is_some(), "{}", app.tree());
+    assert!(app.find("role:tab \"README.md\"").is_none(), "{}", app.tree());
+    app.click("#file-tree >> role:treeitem \"README.md\"");
+    app.frames(60);
+    assert!(app.find("role:tab \"Files\"").is_some() && app.find("role:tab \"README.md\"").is_some(), "{}", app.tree());
     assert_eq!(app.error(), None);
 }
 
@@ -1944,11 +1991,11 @@ fn replace_all_never_acts_on_an_earlier_search() {
     assert_eq!(app.error(), None);
 }
 
-/// The panel is up to 840 wide while the Explorer's tree shows, the page
-/// keeping 480, and is what it was without the tree: the tree's room is
-/// never kept as the person's width, however often it comes and goes.
+/// The panel is up to 840 wide while the Explorer is in front, the page
+/// keeping 480, and is what it was without it: the Explorer's room is never
+/// kept as the person's width, however often it comes and goes.
 #[test]
-fn the_panel_widens_beside_the_tree_and_goes_back() {
+fn the_panel_widens_for_the_explorer_and_goes_back() {
     let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
     let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
     app.ui.scene.borrow_mut().resize(1700., 900.);
@@ -1956,22 +2003,25 @@ fn the_panel_widens_beside_the_tree_and_goes_back() {
     app.frames(30);
     app.click("#fork-activity >> role:button \"Explorer\"");
     app.frames(120);
-    let toggle = "#files-pane >> role:button \"Toggle file tree\"";
     let wide = app.bounds("#shell-files").width;
     let page = app.bounds("#fork-conversation-column").width;
     assert!(wide <= 840.5 && page >= 479.5, "the panel is {wide}, the page {page}");
-    app.click(toggle);
-    app.frames(120);
-    let own = app.bounds("#shell-files").width;
-    assert!(own < wide - 40., "no wider beside the tree: {own} → {wide}");
+    let new_tab = |app: &mut TestApp| {
+        app.click("#panel-head >> role:button \"New tab\"");
+        app.frames(120);
+        app.bounds("#shell-files").width
+    };
+    let own = new_tab(&mut app);
+    assert!(own < wide - 40., "no wider for the Explorer: {own} → {wide}");
     for round in 0..3 {
-        app.click(toggle);
+        app.click("#panel-head >> role:tab \"Files\"");
         app.frames(120);
         assert!((app.bounds("#shell-files").width - wide).abs() < 1., "round {round}: {}", app.bounds("#shell-files").width);
-        app.click(toggle);
-        app.frames(120);
-        assert!((app.bounds("#shell-files").width - own).abs() < 1., "round {round}: it added up, {own} → {}", app.bounds("#shell-files").width);
+        let back = new_tab(&mut app);
+        assert!((back - own).abs() < 1., "round {round}: it added up, {own} → {back}");
     }
+    app.click("#panel-head >> role:tab \"Files\"");
+    app.frames(120);
     // Back from settings it stands as it was left, not opened again: the
     // composer slid out from over it.
     let composer = app.bounds("#chat-composer").x;
@@ -2035,9 +2085,9 @@ fn the_rail_and_the_shell_dock_say_what_is_in_front() {
     assert_eq!(app.error(), None);
 }
 
-/// The frame: the rail, one title bar, then the panel, the page at its
-/// right and the chat list; the page's header names the chat, and the
-/// search field folds to a button in a narrow window.
+/// The frame: the rail, the panel, the page at its right and the chat list,
+/// with the window's controls over the list. No bar and no header over a chat:
+/// the page and the panel start at the window's edge.
 #[test]
 fn the_frame_puts_the_page_between_the_panel_and_the_chats() {
     let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
@@ -2049,21 +2099,11 @@ fn the_frame_puts_the_page_between_the_panel_and_the_chats() {
     app.frames(90);
     let (rail, bar) = (app.bounds("#fork-activity"), app.bounds("#titlebar"));
     let (page, panel, list) = (app.bounds("#fork-conversation-column"), app.bounds("#shell-files"), app.bounds("#shell-sidebar"));
-    assert_eq!((rail.x, rail.width, bar.x, bar.height), (0., 44., 44., 36.), "{}", app.tree());
-    assert!((panel.x - 44.).abs() <= 1. && (panel.x + panel.width - page.x).abs() <= 1. && (page.x + page.width - list.x).abs() <= 1., "page {page:?}, panel {panel:?}, list {list:?}");
-    assert!(page.width >= 300. && panel.width >= 360. && page.y == 36., "page {page:?}, panel {panel:?}");
-    let header = app.bounds("#session-header");
-    assert_eq!((header.y, header.height), (36., 40.));
-    app.target("#session-header >> \"Fix the build\"").unwrap_or_else(|e| panic!("{e}: {}", app.tree()));
-    assert_eq!(app.bounds("#titlebar-search").width, 240.);
-    // Its title, double-clicked, is changed in place.
-    app.double_click("#page-title");
-    app.frames(10);
-    assert!(app.find("page-title-input").is_some(), "{}", app.tree());
-    app.keys("Escape");
-    app.frames(10);
-    assert!(app.find("page-title-input").is_none(), "{}", app.tree());
-    app.frames(60);
+    assert_eq!((rail.x, rail.width, bar.height, bar.x + bar.width), (0., 44., 36., 1500.), "{}", app.tree());
+    assert!((panel.x - 44.).abs() <= 1. && (panel.x + panel.width - page.x).abs() <= 1. && list.x >= page.x + page.width - 1., "page {page:?}, panel {panel:?}, list {list:?}");
+    assert!(page.width >= 300. && panel.width >= 360. && page.y < 12. && panel.y == page.y, "page {page:?}, panel {panel:?}");
+    assert!(bar.x >= list.x - 8., "the controls reach over the page: {bar:?}, list {list:?}");
+    assert!(app.find("session-header").is_none(), "{}", app.tree());
     // Its menu has the chat's actions and the page's own.
     app.click("#page-more");
     app.frames(30);
@@ -2072,41 +2112,11 @@ fn the_frame_puts_the_page_between_the_panel_and_the_chats() {
     }
     app.keys("Escape");
     app.frames(30);
-    app.ui.scene.borrow_mut().resize(1100., 900.);
-    app.frames(60);
-    assert_eq!(app.bounds("#titlebar-search").width, 28., "{}", app.tree());
-    assert_eq!(app.error(), None);
-}
-
-/// The page header says where a chat works: its device when that isn't this
-/// one, and its branch's pull request once the host has heard of it. Short of
-/// room the title is cut last, after every chip.
-#[test]
-fn the_page_header_names_the_device_and_the_pull_request_and_cuts_the_title_last() {
-    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
-    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
-    app.ui.scene.borrow_mut().resize(1500., 900.);
-    app.click("#shell-sidebar >> role:button \"Fix the build\"");
-    app.frames(30);
-    assert!(app.find("#page-device").is_none() && app.find("#page-pull-request").is_none(), "{}", app.tree());
-    let whole = app.bounds("#page-title").width;
-    let heard = json!({ "a1": { "number": 128, "title": "Build", "url": "https://github.com/o/r/pull/128", "state": "open" } });
-    app.host.shared("plugin.github.github", super::json_value(&json!({}))).set(super::json_value(&heard));
-    app.frames(30);
-    assert!(app.find("#page-pull-request >> \"128\"").is_some(), "{}", app.tree());
-    app.click("#fork-activity >> role:button \"Explorer\"");
-    app.ui.scene.borrow_mut().resize(1000., 900.);
+    // Without the list they have a bar of their own, over the page.
+    app.click("#titlebar-list");
     app.frames(90);
-    let (title, project, header) = (app.bounds("#page-title"), app.bounds("#page-project"), app.bounds("#session-header"));
-    assert!(title.width >= whole - 0.5, "the title was cut before its chips: {title:?} of {whole}");
-    assert!(project.width >= 28. && app.bounds("#page-more").x + 28. <= header.x + header.width, "{}", app.tree());
-
-    app.ui.scene.borrow_mut().resize(1500., 900.);
-    app.click("#shell-sidebar >> role:button \"Ship the release\"");
-    app.frames(60);
-    let (device, project) = (app.bounds("#page-device"), app.bounds("#page-project"));
-    assert!(device.x < project.x, "the device comes first: {}", app.tree());
-    assert!(app.find("#page-pull-request").is_none(), "another chat's: {}", app.tree());
+    let (page, bar) = (app.bounds("#fork-conversation-column"), app.bounds("#titlebar"));
+    assert!(page.y >= bar.height, "the bar covers the page: {page:?}, {bar:?}");
     assert_eq!(app.error(), None);
 }
 
@@ -2166,10 +2176,6 @@ fn esc_in_a_text_field_never_ends_the_run() {
         app.settle();
         app.frames(4);
     };
-    app.double_click("#page-title");
-    app.frames(10);
-    assert!(app.find("page-title-input").is_some(), "{}", app.tree());
-    esc(&mut app, false);
     app.click("#fork-activity >> role:button \"Find in Files\"");
     assert!(app.wait_until(|a| a.find("fork-code-search").is_some()), "{}", app.tree());
     app.frames(240);

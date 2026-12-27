@@ -123,8 +123,10 @@ fn a_running_vm_says_what_is_open_connected_and_used() {
         { "id": "s2", "at": now() - 30, "who": "agent", "agent": "codex", "chat": "chat-2", "chatTitle": "Tray icon", "kind": "launch", "command": "atlas" },
         { "id": "s1", "at": now() - 3000, "who": "you", "kind": "view" },
     ]);
-    let (mut app, calls) = panel(reply(running(), steps));
-    for words in ["Windows is running", "Atlas Desktop, File Explorer", "3000", "CPU 12%, memory 11 of 16 GB", "60 GB free", "You opened the desktop", "Codex is using Windows"] {
+    let mut state = reply(running(), steps);
+    state["link"] = json!({ "chat": "chat-2", "title": "Tray icon", "agent": "codex", "kept": false, "working": true });
+    let (mut app, calls) = panel(state);
+    for words in ["Windows is running", "used by Tray icon", "Atlas Desktop, File Explorer", "None set up", "CPU 12%, memory 11 of 16 GB", "60 GB free", "You opened the desktop", "Codex is using Windows"] {
         see(&mut app, words);
     }
     // An agent's steps are a line; it opens to them, and a step to all it printed.
@@ -140,7 +142,7 @@ fn a_running_vm_says_what_is_open_connected_and_used() {
     see(&mut app, "Problems 1");
     // Shutting down says who and what it cuts off, and waits for a yes.
     press(&mut app, "Shut down…");
-    see(&mut app, "Codex is using it now");
+    see(&mut app, "Tray icon is working in it now and loses what it is doing there.");
     see(&mut app, "Atlas Desktop and File Explorer will close.");
     assert_eq!(asked(&calls), Vec::<String>::new());
     press(&mut app, "Shut down");
@@ -193,10 +195,10 @@ fn a_command_shows_what_it_printed() {
 /// While it's off: started with its desktop, or by a command.
 #[test]
 fn an_off_vm_starts_with_its_desktop_or_for_a_command() {
-    let off = || reply(json!({ "state": "stopped", "usualStart": 26, "wouldConnect": [3000, 5173] }), json!([]));
+    let off = || reply(json!({ "state": "stopped", "usualStart": 26 }), json!([]));
     let (mut app, calls) = panel(off());
     see(&mut app, "Windows is off");
-    see(&mut app, "Takes about 25 seconds to start. Then it connects 2 ports.");
+    see(&mut app, "Takes about 25 seconds to start.");
     press(&mut app, "Start and open desktop");
     assert!(app.wait_until(|_| asked(&calls) == ["start", "view"]), "{:?}", asked(&calls));
     let (mut app, calls) = panel(off());
@@ -227,32 +229,38 @@ fn a_start_that_takes_too_long_says_where_it_is_stuck() {
     assert_eq!(app.error(), None);
 }
 
-/// A service Windows had and that stopped here: a line that starts it. An
-/// action that failed: a line that can be put away.
+/// Services by name: off, a line in passing that starts them; one that broke, a
+/// problem. An action that failed: a line that can be put away.
 #[test]
-fn what_is_wrong_has_its_way_out() {
-    let up = Rc::new(Cell::new(true));
-    let seen = up.clone();
+fn services_are_named_and_only_a_broken_one_is_a_problem() {
+    let web = Rc::new(RefCell::new("running"));
+    let seen = web.clone();
     let (mut app, calls) = mount("windows-vm", "view", move |method, params| {
-        let mut vm = running();
-        if !seen.get() {
-            vm["answering"] = json!([]);
-        }
+        let status = *seen.borrow();
         match (method, params["action"].as_str()) {
-            ("GetProjectWindowsVm", _) => reply(vm, json!([])),
+            ("GetProjectWindowsVm", _) => {
+                let mut vm = running();
+                vm["answering"] = if status == "running" { json!([3000]) } else { json!([]) };
+                reply(vm, json!([]))
+            }
             ("GetProjectTerminals", _) => json!({ "config": { "services": [{ "id": "w", "name": "web", "command": "dev" }] }, "startups": [],
-                "runs": [{ "serviceId": "w", "status": if seen.get() { "running" } else { "stopped" }, "ports": if seen.get() { json!([3000]) } else { json!([]) } }] }),
+                "runs": [{ "serviceId": "w", "status": status, "ports": if status == "running" { json!([3000]) } else { json!([]) } }] }),
+            ("ListActiveProjectServices", _) => json!([]),
             ("ControlProjectWindowsVm", Some("exec")) => json!({ "refused": "The VM hung up" }),
             ("ControlProjectWindowsVm", _) => json!({ "result": {} }),
             _ => json!({}),
         }
     });
-    // (Its port has the service's name.)
     see(&mut app, "web");
-    assert!(app.find("role:button \"Start web\"").is_none(), "{}", app.tree());
-    up.set(false);
+    assert!(!shows(&mut app, "3000") && app.find("role:button \"Start web\"").is_none(), "{}", app.tree());
+    *web.borrow_mut() = "stopped";
     run_for(&app, Duration::from_secs(7));
-    see(&mut app, "web is not running, so Windows can't reach it");
+    see(&mut app, "Services are off");
+    assert!(!shows(&mut app, "Problems 1"), "off isn't broken: {}", app.tree());
+    *web.borrow_mut() = "failed";
+    run_for(&app, Duration::from_secs(7));
+    see(&mut app, "web stopped with an error, so Windows can't reach it");
+    assert!(!shows(&mut app, "Services are off"), "{}", app.tree());
     press(&mut app, "Start web");
     let sent = calls.borrow().iter().find(|(m, _)| m == "ControlProjectTerminals").unwrap().1.clone();
     assert_eq!(sent, json!({ "serviceId": "w", "action": "start" }));
@@ -261,6 +269,41 @@ fn what_is_wrong_has_its_way_out() {
     see(&mut app, "The VM hung up");
     press(&mut app, "Dismiss");
     assert!(app.wait_until(|a| !shows(a, "The VM hung up")), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+/// One chat has Windows at a time: another's is taken after a yes while that
+/// chat works in it, and given back from the menu.
+#[test]
+fn one_chat_at_a_time_has_windows() {
+    let link = Rc::new(RefCell::new(json!({ "chat": "chat-2", "title": "Tray icon", "agent": "codex", "kept": false, "working": true })));
+    let held = link.clone();
+    let (mut app, calls) = mount("windows-vm", "view", move |method, params| match method {
+        "GetProjectWindowsVm" | "SetProjectWindowsVm" => {
+            if let Some(to) = params["link"].as_str() {
+                *held.borrow_mut() = if to.is_empty() { Value::Null } else { json!({ "chat": to, "title": "This one", "kept": true, "working": false }) };
+            }
+            let mut state = reply(running(), json!([]));
+            state["link"] = held.borrow().clone();
+            state
+        }
+        "ControlProjectWindowsVm" => json!({ "result": {} }),
+        _ => json!({ "config": { "services": [] }, "runs": [], "startups": [] }),
+    });
+    app.ui.scene.borrow_mut().resize(720., 900.);
+    let given = |calls: &Calls| calls.borrow().iter().filter(|(m, _)| m == "SetProjectWindowsVm").map(|(_, p)| p["link"].clone()).collect::<Vec<_>>();
+    see(&mut app, "used by Tray icon");
+    press(&mut app, "Use it in this chat");
+    see(&mut app, "Tray icon is working in Windows now and loses it.");
+    assert!(given(&calls).is_empty(), "taken without a yes");
+    app.click("role:dialog >> role:button \"Use it in this chat\"");
+    see(&mut app, "used by this chat");
+    assert_eq!(given(&calls), [json!("chat-1")]);
+    app.frames(60);
+    press(&mut app, "More");
+    app.click("role:menuitem \"Release\"");
+    assert!(app.wait_until(|a| !shows(a, "used by")), "{}", app.tree());
+    assert_eq!(given(&calls), [json!("chat-1"), json!("")]);
     assert_eq!(app.error(), None);
 }
 
