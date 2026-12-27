@@ -1018,6 +1018,7 @@ ui.command {
 local LONG_COMMAND = `cd build && {string.rep("make check && ", 20)}rm -rf ~/work`
 for id, asked in {
 	ask_long_command = { request = "r1", command = LONG_COMMAND },
+	ask_tall_command = { request = "r1", command = string.rep("make check\n", 40) .. "rm -rf ~/work" },
 	ask_two_lines = { request = "r1", command = "make check\nrm -rf ~/work" },
 	ask_flagged = { request = "r1", command = "git push", detail = "Auto review flagged this: it force-pushes" },
 	ask_next = { request = "r2", command = "rm -rf ~/work" },

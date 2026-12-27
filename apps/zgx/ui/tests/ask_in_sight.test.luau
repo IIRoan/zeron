@@ -66,3 +66,29 @@ test("a short command is allowed from the line over the box, wherever the transc
 	settle(app)
 	expect(calls(app)).to_contain("approve:s1:r1:once")
 end)
+
+test("the card shows a long command to its end, on as many lines as it takes", function()
+	local app = chat()
+	app:command("ask_long_command")
+	past(app)
+	local card = app:tree(".ask-card")
+	local right = tonumber((app:tree(".ask-card"):match(" (%-?%d+),%-?%d+ %d+x%d+"))) + 680
+	for x, w in card:gmatch(" (%-?%d+),%-?%d+ (%d+)x%d+") do
+		expect(tonumber(x) + tonumber(w) <= right).to_be(true)
+	end
+end)
+
+test("a command taller than its card is allowed once its end was in sight", function()
+	local app = chat()
+	app:command("ask_tall_command")
+	past(app)
+	for i = 1, 2 do
+		app:click('.ask-card >> role:button "Allow"')
+		settle(app)
+		if i == 1 then
+			expect(calls(app)).never.to_contain("approve:")
+			past(app)
+		end
+	end
+	expect(calls(app)).to_contain("approve:s1:r1:once")
+end)

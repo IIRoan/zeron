@@ -459,6 +459,7 @@ local function highlighted_node(
 		color: string?,
 		line_height: any?,
 		shrink: number?,
+		wrap: boolean?,
 	}
 ): Node
 	local base_color = opts.color or "$zeron.title"
@@ -473,6 +474,10 @@ local function highlighted_node(
 			line_height = opts.line_height,
 			color = base_color,
 			literal = true,
+			wrap = opts.wrap,
+			grow = if opts.wrap then 1 else nil,
+			basis = if opts.wrap then 0 else nil,
+			min_w = if opts.wrap then 0 else nil,
 		}
 		for i, line in Syntax.lines(text, lang) do
 			if i > 1 then
@@ -495,6 +500,10 @@ local function highlighted_node(
 		text_size = "$font.size.sm",
 		line_height = opts.line_height,
 		color = base_color,
+		wrap = opts.wrap,
+		grow = if opts.wrap then 1 else nil,
+		basis = if opts.wrap then 0 else nil,
+		min_w = if opts.wrap then 0 else nil,
 	}
 end
 

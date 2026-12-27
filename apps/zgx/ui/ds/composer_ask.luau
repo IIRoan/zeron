@@ -111,7 +111,8 @@ function M.plain(text: string): boolean
 end
 
 -- The cards in sight, by their ask: the row of answers, right under what is asked.
-local cards: { [string]: { on: boolean, el: Element } } = {}
+type Shown = { on: boolean, el: Element, unread: () -> boolean }
+local cards: { [string]: Shown } = {}
 
 -- Whether what is asked can be read in its card, above `below` (the box floats over the transcript's end).
 function M.card_in_sight(a: any, below: Element?): boolean
@@ -266,10 +267,13 @@ function M.Strip(props: StripProps): Node
 		local function may(): boolean
 			if ui.now() < settles then
 				return false
-			elseif (whole and fits.now and fits.now()) or M.card_in_sight(a, strip:peek()) then
+			elseif whole and fits.now and fits.now() then
 				return true
 			end
 			settles = ui.now() + M.ENTER_SETTLES
+			if M.card_in_sight(a, strip:peek()) then
+				return not cards[M.whose(a)].unread()
+			end
 			M.show_card(a, props.on_show, strip:peek())
 			return false
 		end
@@ -454,6 +458,17 @@ local PLAN_TALL, COMMAND_TALL, DIFF_TALL = 248, 200, 340
 local PLAN_KEPT = 16 * 1024 - 8
 
 local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Node }
+	-- A command taller than its well isn't read before its end was in sight: the first yes goes there.
+	local command, at, ended = ui.ref(), ui.use_state(0), 0
+	local function unread(): boolean
+		local below = (command.height or 0) - COMMAND_TALL
+		if below > 1 and at:peek() < below - 8 and ended == 0 then
+			at:set(below)
+			ended = ui.now() + M.ENTER_SETTLES
+			return true
+		end
+		return ui.now() < ended
+	end
 	local t = if tool then tool() else nil
 	local asked = view.ask()
 	local wanted = if asked and asked.change then table.clone(asked.change) :: any else nil
@@ -510,29 +525,29 @@ local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Nod
 				w_full = true,
 				max_h = ui.raw(COMMAND_TALL, "then it scrolls"),
 				overscroll = "contain",
+				offset = at,
+				fade = { 12, 24 },
+				fade_overflow = true,
 				SelectionMenu {
 					w_full = true,
-					ui.scroll_x {
+					ui.row {
+						ref = command,
 						w_full = true,
-						fade_x = { 12, 24 },
-						fade_overflow = true,
-						ui.row {
-							px = "$space.3",
-							py = "$zeron.space.tight",
-							gap = "$space.2",
-							items = "start",
-							ui.text {
-								"$",
-								literal = true,
-								shrink = 0,
-								selectable = false,
-								font = "$font.mono",
-								text_size = "$font.size.sm",
-								line_height = "$font.line.md",
-								color = "$text.tertiary",
-							},
-							ToolDetail.highlighted_node(a.command, "shell", { shrink = 0, line_height = "$font.line.md", color = "$text.primary" }),
+						px = "$space.3",
+						py = "$zeron.space.tight",
+						gap = "$space.2",
+						items = "start",
+						ui.text {
+							"$",
+							literal = true,
+							shrink = 0,
+							selectable = false,
+							font = "$font.mono",
+							text_size = "$font.size.sm",
+							line_height = "$font.line.md",
+							color = "$text.tertiary",
 						},
+						ToolDetail.highlighted_node(a.command, "shell", { wrap = true, line_height = "$font.line.md", color = "$text.primary" }),
 					},
 				},
 			}, COMMAND_TALL))
@@ -557,7 +572,9 @@ local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Nod
 			label = locale.t(if a.plan then "ds.composer_ask.approve_plan" else "ds.composer.allow"),
 			focus_on_press = false,
 			on_click = function()
-				view.on_approve("once", asked)
+				if not unread() then
+					view.on_approve("once", asked)
+				end
 			end,
 		},
 		Button {
@@ -576,7 +593,9 @@ local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Nod
 				locale.t("ds.composer_ask.always_allow", { scope = a.scope }),
 				tone = "ghost",
 				on_click = function()
-					view.on_approve("always", asked)
+					if not unread() then
+						view.on_approve("always", asked)
+					end
 				end,
 			}
 			else nil,
@@ -590,11 +609,11 @@ local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Nod
 			}
 			else nil
 	)
-	local mine: { on: boolean, el: Element }? = nil
+	local mine: Shown? = nil
 	table.insert(out, ui.div {
 		w_full = true,
 		on_visible = function(on: boolean, el: Element)
-			mine = { on = on, el = el }
+			mine = { on = on, el = el, unread = unread }
 			cards[key] = mine :: any
 		end,
 		row,
