@@ -34,7 +34,7 @@ return function(zeron: any)
 		save = "Saving…",
 		disconnect = "Disconnecting…",
 		clipboard = "Saving clipboard sharing…",
-		start = "Connecting this project's ports (starting the VM first if it is stopped)…",
+		start = "Connecting this project's services (starting Windows first if it is off)…",
 		stop = "Shutting Windows down…",
 		restart = "Restarting Windows…",
 		force_stop = "Forcing Windows off…",
@@ -63,9 +63,9 @@ return function(zeron: any)
 		end
 		return {
 			tone = "warning",
-			title = "Some ports aren't connected",
+			title = "Some services aren't connected",
 			body = tostring(said),
-			action = if m.busy:get() == "" then { label = "Reconnect ports", on_click = function() m.control("start") end } else nil,
+			action = if m.busy:get() == "" then { label = "Reconnect services", on_click = function() m.control("start") end } else nil,
 		}
 	end
 
@@ -431,7 +431,7 @@ return function(zeron: any)
 			local v, now, _ = vm(), clock:get(), changed:get()
 			-- (Lost for a moment, they come back by themselves.)
 			if (v.tunnelError or "") ~= "" and cut_since and now - cut_since > 8 then
-				table.insert(out, { id = "tunnel", text = `Some ports aren't connected: {named(v.tunnelError)}`, action = { label = "Reconnect ports", run = function() m.control("start") end } })
+				table.insert(out, { id = "tunnel", text = `Some services aren't connected: {named(v.tunnelError)}`, action = { label = "Reconnect services", run = function() m.control("start") end } })
 			end
 			-- (What broke is a problem; what is merely off is said in passing.)
 			for _, r in runs do
