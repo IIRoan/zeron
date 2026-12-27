@@ -196,6 +196,8 @@ local finders: { [string]: any } = {}
 local pickers: { [string]: State<number> } = {}
 local focusers: { [string]: State<number> } = {}
 local composing: { [State<number>]: {} } = {}
+-- What each tab's composer sends with.
+local sends_with: { [string]: () -> { [string]: any } } = {}
 
 function M.open_find(tab: any): boolean
 	local find = finders[tab.id]
@@ -589,6 +591,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		end
 		return out
 	end
+	sends_with[name] = picks
 	local function place(): { [string]: any }?
 		local was = seed:peek()
 		if
@@ -1033,6 +1036,7 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 	ui.on_cleanup(function()
 		if finders[slot] == find then
 			finders[slot], pickers[slot], focusers[slot] = nil, nil, nil
+			sends_with[`lane.{slot}`] = nil
 		end
 	end)
 	local lane_draft = ui.state(`chat_lane_draft_{chat}`, "")
@@ -1194,6 +1198,18 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 		home = home_session,
 		name = `lane.{slot}`,
 		allows = if ask then ask.allows else nil,
+		-- (A split pane is under the page's composer once it's clicked.)
+		picks = if split
+			then nil
+			else function(): { [string]: any }?
+				local picks = sends_with[`lane.{slot}`]
+				return if picks then picks() else nil
+			end,
+		open_model = if split
+			then nil
+			else function()
+				open_model:add(1)
+			end,
 	}
 	-- A subagent's transcript is only read: nothing in it acts.
 	local turn = if tab.kind == "subagent" then { more = nil } else whole

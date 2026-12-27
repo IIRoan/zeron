@@ -23,6 +23,9 @@ export type Bind = {
 	home: () -> string?,
 	-- Its transcript's name, when it isn't the page's.
 	name: string?,
+	-- What its own composer sends with and its model picker, when it isn't the page's.
+	picks: (() -> { [string]: any }?)?,
+	open_model: (() -> ())?,
 }
 
 -- Source control asked for at a scope; its plugin reads it (zeron-git's view).
@@ -60,6 +63,21 @@ function M.review(chat: string, scope: string?, side: string?)
 	})
 end
 
+-- What was picked on the page for a chat since it last ran, as its composer sends it.
+local function page_picks(id: string): { [string]: any }
+	local out: { [string]: any } = table.clone(shared.picks:peek()[id] or {})
+	if out.model then
+		for _, m in store.catalog:peek().models do
+			if m.value == out.model then
+				out.harness = m.harness
+				break
+			end
+		end
+		out.harness = out.harness or string.match(out.model, "^([^/]+)/")
+	end
+	return out
+end
+
 -- The prompt a reply answers.
 local function prompt_before(messages: any, message: string): any
 	local at = messages:index_of("id", message)
@@ -80,7 +98,8 @@ function M.bind(b: Bind): any
 			return
 		end
 		local s = b.session()
-		local req: { [string]: any } = { session = id, text = text }
+		local req: { [string]: any } = table.clone(if b.picks then b.picks() or {} else page_picks(id))
+		req.session, req.text = id, text
 		if s and s.running then
 			store.send(req :: any):after(function() end, function() end)
 			return
