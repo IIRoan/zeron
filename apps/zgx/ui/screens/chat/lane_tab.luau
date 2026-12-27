@@ -297,7 +297,11 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		end
 	end)
 	local tray = ui.state(`chat_split_tray_{chat}`, nil :: any)
-	local session = view.session
+	-- (A tab's slot still holds the chat it showed before, until this one's session is here.)
+	local session = ui.computed(function(): any
+		local s = view.session:get()
+		return if s and s.id == chat then s else nil
+	end)
 	local machine = CloudTray.bind {
 		chat = function(): string?
 			return chat
@@ -371,6 +375,17 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 	local function unsent(): boolean
 		return lanes.unsent:get()[chat] ~= nil
 	end
+	-- (What it runs as is its session's to say, or was picked here before its first words went out.)
+	local known = ui.state(`chat_lane_known_{chat}`, false)
+	local unknown = ui.computed(function(): boolean
+		local s = session:get()
+		return not known:get() and not unsent() and not (s ~= nil and (s.state == "ready" or (s :: any).agent ~= nil))
+	end)
+	ui.effect(function()
+		if not unknown:get() then
+			known:set(true)
+		end
+	end)
 	local function project_path(id: string): string?
 		for _, p in sessions.projects:peek() do
 			if p.id == id then
@@ -413,6 +428,9 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 	end
 	local seeded = ui.state(`chat_lane_seeded_{chat}`, {} :: { [string]: any })
 	ui.effect(function()
+		if unknown:get() then
+			return
+		end
 		local harness, want, eff, acc = as_made()
 		if not want and harness then
 			for _, m in store.catalog:get().models do
@@ -787,6 +805,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		on_escape = function(): boolean
 			return store.escape_chat(chat, session:peek(), Draft.has_text(draft) or #carried:peek() > 0)
 		end,
+		unknown = unknown,
 		disabled = function(): boolean
 			local s = session:get()
 			return s ~= nil and (s.state == "missing" or s.state == "offline")
