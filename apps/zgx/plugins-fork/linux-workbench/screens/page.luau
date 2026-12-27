@@ -864,10 +864,10 @@ return function(props: Props): Node
 						content = {
 							id = "shell-files-content",
 							w = inner_w,
-							-- (At its right, the side it's attached to, out of its flow:
+							-- (At its left, the side it's attached to, out of its flow:
 							-- laid out at its width while its edge sweeps over it.)
 							absolute = true,
-							right = 0,
+							left = 0,
 							top = 0,
 							bottom = 0,
 							on_mount = function(el: any)
@@ -879,14 +879,13 @@ return function(props: Props): Node
 				end)
 				else ui.column {
 					w = inner_w,
-					self = "end",
 					h_full = true,
 					boundary.screen(boundary.named("shell.boundary.screen.files"), "@app/screens/files", function(files): Node
 						return files.Pane { project = route.project, session = route.session }
 					end),
 				},
 		},
-		ui.div { absolute = true, left = 0, top = 0, bottom = 0, w = 1, pointer_events = "none", bg = "$border" },
+		ui.div { absolute = true, right = 0, top = 0, bottom = 0, w = 1, pointer_events = "none", bg = "$border" },
 	}
 	panel_open = function(): boolean
 		return shown:get()
@@ -896,8 +895,8 @@ return function(props: Props): Node
 	end
 	local panel_edge = ui.div {
 			absolute = true,
-			-- (Its left edge, between it and the conversation.)
-			right = function(): number
+			-- (Its right edge, between it and the conversation.)
+			left = function(): number
 				return ui.raw(open_w:get() - seam.REACH, "the seam's reach either side of the hairline")
 			end,
 			top = 0,
@@ -932,7 +931,7 @@ return function(props: Props): Node
 				if e.key ~= "ArrowLeft" and e.key ~= "ArrowRight" then
 					return false
 				end
-				local by = (if e.shift then 64 else 16) * (if e.key == "ArrowLeft" then 1 else -1)
+				local by = (if e.shift then 64 else 16) * (if e.key == "ArrowRight" then 1 else -1)
 				set_width(open_w:peek() + by)
 				return true
 			end,
@@ -956,7 +955,7 @@ return function(props: Props): Node
 			end,
 			on_pointer_move = function(e)
 				if resizing then
-					local want = from_w - (e.x - from_x)
+					local want = from_w + (e.x - from_x)
 					edge_drag.at(want, FILES_MIN, most_w())
 					set_width(want)
 				end
@@ -1444,7 +1443,8 @@ return function(props: Props): Node
 		ui.div {
 			id = "shell-page-room",
 			absolute = true,
-			left = 0,
+			-- (Held against its right as the panel sweeps over it from the left.)
+			right = 0,
 			top = 0,
 			bottom = 0,
 			w = function(): any
@@ -1513,8 +1513,8 @@ return function(props: Props): Node
 		},
 	}
 
-	-- The sheet: the page (its header, the conversation, the shell dock under
-	-- it), then the panel at its right. Settings take the sheet over.
+	-- The sheet: the panel, then the page (its header, the conversation, the
+	-- shell dock under it), beside the chat list. Settings take the sheet over.
 	return ui.div {
 		grow = 1,
 		min_w = 0,
@@ -1534,6 +1534,7 @@ return function(props: Props): Node
 			overflow = "hidden",
 			rounded = "$radius.xl",
 			bg = "$zeron.sheet",
+			beside,
 			ui.column {
 				id = "fork-conversation-column",
 				ref = conversation_box,
@@ -1554,7 +1555,6 @@ return function(props: Props): Node
 				split_area,
 				require("./fork_layout").Dock({ room = conversation_box }),
 			},
-			beside,
 			panel_edge,
 			if props.settings
 				then ui.column {

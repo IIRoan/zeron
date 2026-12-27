@@ -1981,11 +1981,11 @@ fn the_rail_and_the_shell_dock_say_what_is_in_front() {
     assert_eq!(app.error(), None);
 }
 
-/// The frame: the rail, one title bar, then the page, the panel at its
+/// The frame: the rail, one title bar, then the panel, the page at its
 /// right and the chat list; the page's header names the chat, and the
 /// search field folds to a button in a narrow window.
 #[test]
-fn the_frame_puts_the_panel_between_the_page_and_the_chats() {
+fn the_frame_puts_the_page_between_the_panel_and_the_chats() {
     let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
     let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
     app.ui.scene.borrow_mut().resize(1500., 900.);
@@ -1996,10 +1996,10 @@ fn the_frame_puts_the_panel_between_the_page_and_the_chats() {
     let (rail, bar) = (app.bounds("#fork-activity"), app.bounds("#titlebar"));
     let (page, panel, list) = (app.bounds("#fork-conversation-column"), app.bounds("#shell-files"), app.bounds("#shell-sidebar"));
     assert_eq!((rail.x, rail.width, bar.x, bar.height), (0., 44., 44., 36.), "{}", app.tree());
-    assert!((page.x + page.width - panel.x).abs() <= 1. && (panel.x + panel.width - list.x).abs() <= 1., "page {page:?}, panel {panel:?}, list {list:?}");
+    assert!((panel.x - 44.).abs() <= 1. && (panel.x + panel.width - page.x).abs() <= 1. && (page.x + page.width - list.x).abs() <= 1., "page {page:?}, panel {panel:?}, list {list:?}");
     assert!(page.width >= 300. && panel.width >= 360. && page.y == 36., "page {page:?}, panel {panel:?}");
     let header = app.bounds("#session-header");
-    assert_eq!((header.y, header.height), (36., 36.));
+    assert_eq!((header.y, header.height), (36., 40.));
     app.target("#session-header >> \"Fix the build\"").unwrap_or_else(|e| panic!("{e}: {}", app.tree()));
     assert_eq!(app.bounds("#titlebar-search").width, 240.);
     // Its title, double-clicked, is changed in place.

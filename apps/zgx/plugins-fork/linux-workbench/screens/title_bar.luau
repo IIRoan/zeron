@@ -23,7 +23,7 @@ export type Props = {
 local SEARCH_FOLDS = 1200
 local BAR = 36
 
--- The window with a column at its right: the panel's, the chat list's.
+-- The window with a column: the panel's at its left, the chat list's at its right.
 local function columns_glyph(column: string, lit: State<boolean>): Node
 	return ui.svg {
 		src = `code:<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/>{column}</svg>`,
@@ -227,7 +227,7 @@ return function(props: Props): Node
 					end
 					fit.toggle_panel()
 				end,
-				columns_glyph('<path d="M14.5 4v16"/>', panel_shown),
+				columns_glyph('<path d="M9.5 4v16"/>', panel_shown),
 			}),
 			toggle {
 				id = "titlebar-list",
