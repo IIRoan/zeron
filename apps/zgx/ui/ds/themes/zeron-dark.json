@@ -30,7 +30,7 @@
 			"primary": "#e8e9ed",
 			// Fixed greys, readable (4.5:1 or better) on every surface here.
 			"secondary": "#a6a9b3",
-			"tertiary": "#7d808a",
+			"tertiary": "#94979f",
 			"disabled": "alpha({text.tertiary}, 0.5)"
 		},
 		"border": "#ffffff12",

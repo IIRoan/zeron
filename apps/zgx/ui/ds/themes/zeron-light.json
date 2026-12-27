@@ -29,7 +29,7 @@
 			// Muted text is the primary at less opacity, not a grey: it takes
 			// the colour of whatever is behind it, glass or opaque.
 			"secondary": "#525766",
-			"tertiary": "#646a77",
+			"tertiary": "#5b606c",
 			"disabled": "alpha({text.tertiary}, 0.5)"
 		},
 		"border": "#11182717",
@@ -39,10 +39,10 @@
 		"accent": "#5f48c2",
 		"accent.hover": "#523cb0",
 		"accent.text": "#ffffff",
-		"success": "#13804e",
-		"warning": "#9a6010",
-		"danger": "#c8303b",
-		"info": "#2a6fcf",
+		"success": "#117044",
+		"warning": "#8d580f",
+		"danger": "#b72c36",
+		"info": "#245fb2",
 		"hover": "#1118270a",
 		"pressed": "#11182712",
 		"selection.item": "#11182712",

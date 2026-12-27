@@ -696,7 +696,7 @@ local function chip(s: Spec): Node
 		border = 1,
 		border_over = true,
 		border_color = function()
-			return if on() then "$zeron.composer.option.ring" else "#00000000"
+			return if on() then "$accent" else "#00000000"
 		end,
 		color = function()
 			return if on() then "$text.primary" else "$text.secondary"

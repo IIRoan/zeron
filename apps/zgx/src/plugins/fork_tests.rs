@@ -1593,6 +1593,96 @@ fn find_in_files_is_the_explorer_s_code_view() {
     assert_eq!(app.error(), None);
 }
 
+/// Replace all acts on what the search in the field found, never on an
+/// earlier one's matches while a new one runs or its pattern fails; a match
+/// skipped stays skipped as the same search answers again.
+#[test]
+fn replace_all_never_acts_on_an_earlier_search() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    let (searches, writes) = (Calls::default(), Calls::default());
+    let lines = std::rc::Rc::new(std::cell::RefCell::new(vec!["foo one".to_string(), "foo two".to_string()]));
+    {
+        let (searches, lines) = (searches.clone(), lines.clone());
+        app.host.async_action("files.search_content", move |v: zgx_script::Value| {
+            let v = super::value_json(&v);
+            searches.borrow_mut().push(("search".into(), v.clone()));
+            let query = v["query"].as_str().unwrap_or("").to_string();
+            let matches: Vec<_> = lines
+                .borrow()
+                .iter()
+                .enumerate()
+                .filter_map(|(i, l)| {
+                    l.find(&query)
+                        .map(|at| json!({ "path": "a.txt", "line": i + 1, "column": at + 1, "text": l, "ranges": [{ "from": at, "to": at + query.len() }] }))
+                })
+                .collect();
+            async move {
+                if query == "foo(" {
+                    return Err("bad params: Invalid regular expression".into());
+                }
+                Ok(super::json_value(&json!({ "matches": matches, "truncated": false, "indexing": false })))
+            }
+        });
+        let read = lines.clone();
+        app.host.async_action("files.read", move |_| {
+            let text = read.borrow().join("\n");
+            async move { Ok(super::json_value(&json!({ "text": text, "hash": "h", "checkout": "c" }))) }
+        });
+        let (writes, lines) = (writes.clone(), lines.clone());
+        app.host.async_action("files.write", move |v: zgx_script::Value| {
+            let v = super::value_json(&v);
+            *lines.borrow_mut() = v["text"].as_str().unwrap_or("").split('\n').map(str::to_string).collect();
+            writes.borrow_mut().push(("write".into(), v));
+            async move { Ok(super::json_value(&json!({ "status": "written", "hash": "h" }))) }
+        });
+    }
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Find in Files\"");
+    assert!(app.wait_until(|a| a.find("fork-code-search").is_some()), "{}", app.tree());
+    app.frames(240);
+    let field = "#fork-code-search >> role:textbox \"Search code\"";
+    let all = "#fork-code-search >> role:button \"Replace all\"";
+    app.fill(field, "foo");
+    assert!(app.wait_until(|a| shows(a, "2 matching lines in 1 file")), "{}", app.tree());
+    app.click("#fork-code-search >> role:button \"Replace\"");
+    app.frames(30);
+    app.fill("#fork-code-search >> role:textbox \"Replace with\"", "bar");
+    app.frames(30);
+    // Another query, and at once the key.
+    app.fill(field, "foobar");
+    app.keys("ctrl+alt+Enter");
+    app.frames(60);
+    assert!(writes.borrow().is_empty(), "replaced an earlier search's matches: {:?}", writes.borrow());
+    // One that fails: its matches before stay listed, and stay as they are.
+    app.fill(field, "foo");
+    assert!(app.wait_until(|a| shows(a, "2 matching lines in 1 file")), "{}", app.tree());
+    app.fill(field, "foo(");
+    assert!(app.wait_until(|a| a.find("fork-code-search-error").is_some()), "{}", app.tree());
+    app.keys("ctrl+alt+Enter");
+    app.frames(60);
+    assert!(writes.borrow().is_empty(), "{:?}", writes.borrow());
+    // The first line skipped, the search asked again: only the other is replaced.
+    app.fill(field, "foo");
+    assert!(app.wait_until(|a| shows(a, "2 matching lines in 1 file")), "{}", app.tree());
+    app.hover("#fork-code-search >> role:button \"a.txt:1 foo one\"");
+    app.frames(30);
+    app.click("#fork-code-search >> role:button \"Skip\"");
+    assert!(app.wait_until(|a| shows(a, "1 matching line in 1 file")), "{}", app.tree());
+    let asked = searches.borrow().len();
+    app.click("#fork-code-search >> role:button \"More\"");
+    app.frames(30);
+    app.click("\"Refresh search\"");
+    assert!(app.wait_until(|_| searches.borrow().len() > asked));
+    app.frames(60);
+    assert!(shows(&mut app, "1 matching line in 1 file"), "a skipped match came back: {}", app.tree());
+    app.click(all);
+    assert!(app.wait_until(|_| !writes.borrow().is_empty()));
+    assert_eq!(*lines.borrow(), ["foo one", "bar two"]);
+    assert_eq!(app.error(), None);
+}
+
 /// The tools rail says which tool is in front, and the shell dock which
 /// terminal: one of its tabs selected, moved by click and by arrow, its
 /// height by its edge's keys.

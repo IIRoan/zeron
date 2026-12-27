@@ -3951,7 +3951,7 @@
         "skip": "跳过",
         "undo": "撤销",
         "done": "已在 {files, plural, other {# 个文件}}中替换 {n} 处",
-        "skipped": "未改动（有未保存的编辑或已变化）：{files}",
+        "skipped": "未改动（有未保存的编辑、已变化，或匹配未完整显示）：{files}",
         "none": "没有替换任何内容",
         "undone": "已撤销替换",
         "not_undone": "已有改动，未撤销：{files}"

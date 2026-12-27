@@ -324,8 +324,8 @@ fn ensure(c: &str, unders: &[String], min: f64) -> String {
     }
     let (black, white) = ("#000000", "#ffffff");
     let target = if contrast(black, &unders[0]) >= contrast(white, &unders[0]) { black } else { white };
-    for step in 1..=20 {
-        let candidate = Ink::parse(c).mix(Ink::parse(target), step as f64 / 20.0);
+    for step in 1..=100 {
+        let candidate = Ink::parse(c).mix(Ink::parse(target), step as f64 / 100.0);
         if least(&candidate, unders) >= min {
             return candidate;
         }
@@ -348,17 +348,28 @@ pub fn legibility(palette: &Palette, scheme: &str) -> Vec<Fix> {
     let shell = palette.shell.map(hex).unwrap_or_else(|| bg.clone());
     let card = palette.card.map(hex).unwrap_or_else(|| bg.clone());
     let menu = Ink::parse(&card).mix(Ink::of(palette.raised), if dark { 0.34 } else { 0.02 });
-    let surfaces = [bg.clone(), shell, card.clone(), menu];
+    let terminal = [bg.clone(), shell, card.clone(), menu];
+    // As the window lays them (ds/palettes.luau): what stands on the sheet and wells cut into it too.
+    let said = hex(palette.text);
+    let mut surfaces = terminal.to_vec();
+    surfaces.push(Ink::parse(&card).mix(Ink::parse(&said), if dark { 0.035 } else { 0.0 }));
+    surfaces.push(Ink::parse(&card).mix(Ink::parse(if dark { "#000000" } else { &said }), if dark { 0.2 } else { 0.045 }));
+    let washed = |ink: &str, t: f64| -> Vec<String> {
+        let mut unders = surfaces.clone();
+        unders.extend(surfaces.iter().map(|s| Ink::parse(s).mix(Ink::parse(ink), t)));
+        unders
+    };
     let code = [bg.clone(), card];
     let window = [bg.clone()];
-    fix("text.primary", &hex(palette.text), &surfaces, 4.5);
-    fix("text.secondary", &hex(palette.muted), &surfaces, 4.5);
-    fix("text.tertiary", &hex(palette.faint), &surfaces, 3.0);
+    let text = fix("text.primary", &said, &surfaces, 4.5);
+    let rows = washed(&text, if dark { 0.1 } else { 0.07 });
+    fix("text.secondary", &hex(palette.muted), &rows, 4.5);
+    fix("text.tertiary", &hex(palette.faint), &rows, 4.5);
     let ansi = palette.ansi;
     let info = ansi.map(|a| a[if dark { 12 } else { 4 }]).unwrap_or(palette.accent);
     for (tone, c) in [("accent", palette.accent), ("danger", palette.danger), ("warning", palette.warning), ("success", palette.success), ("info", info)] {
         let filled = fix(tone, &hex(c), &window, 3.0);
-        fix(&format!("{tone} ink"), &filled, &surfaces, 4.5);
+        fix(&format!("{tone} ink"), &filled, &washed(&filled, if dark { 0.14 } else { 0.1 }), 4.5);
     }
     const FIRST: [&str; 11] = ["comment", "keyword", "string", "number", "type", "function", "property", "variable", "punctuation", "tag", "attribute"];
     for (i, name) in FIRST.iter().enumerate() {
@@ -372,7 +383,7 @@ pub fn legibility(palette: &Palette, scheme: &str) -> Vec<Fix> {
         }
         for (n, c) in ansi.iter().enumerate() {
             let dim = if dark { n == 0 || n == 8 } else { n == 7 || n == 15 };
-            fix(&format!("terminal.ansi.{n}"), &hex(*c), &surfaces, if dim { 3.0 } else { 4.5 });
+            fix(&format!("terminal.ansi.{n}"), &hex(*c), &terminal, if dim { 3.0 } else { 4.5 });
         }
     }
     fixes
