@@ -103,6 +103,7 @@ impl Repos {
         &self,
         root: &Path,
         name: Option<&str>,
+        branch: Option<&str>,
     ) -> Result<WorktreeProposal, EngineError> {
         let prefix = self.worktree_settings().defaults(root)?.branch_prefix;
         let (folder, free) = self.allocate_worktree(root, &prefix, name).await?;
@@ -112,6 +113,10 @@ impl Repos {
             name: free,
             prefix,
             base: self.base_branch(root).await?,
+            branch_problem: match branch.map(str::trim).filter(|b| !b.is_empty()) {
+                Some(branch) => self.branch_problem(root, branch).await,
+                None => None,
+            },
         })
     }
 

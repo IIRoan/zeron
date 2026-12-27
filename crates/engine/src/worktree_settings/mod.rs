@@ -589,6 +589,19 @@ impl WorktreeSettingsStore {
         })
     }
 
+    /// The checkouts whose setup the last stop cut short.
+    pub(crate) fn interrupted(&self) -> HashSet<PathBuf> {
+        self.with(false, |projects| {
+            Ok(projects
+                .values()
+                .flat_map(|p| &p.checkouts)
+                .filter(|(_, c)| c.state.phase == WorktreeSetupPhase::Interrupted)
+                .map(|(path, _)| PathBuf::from(path))
+                .collect())
+        })
+        .unwrap_or_default()
+    }
+
     fn log_path(&self, root: &str, checkout: &str) -> PathBuf {
         self.inner
             .directory

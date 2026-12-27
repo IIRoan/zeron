@@ -148,10 +148,24 @@ function M.chats_in(device: string, path: string, archived: boolean?): { session
 end
 
 function M.chat(id: string?): sessions.Chat?
-	for _, c in if id then sessions.now:get().chats else {} do
-		if c.id == id then
-			return c
+	for _, archived in { false, true } do
+		for _, c in if not id then {} elseif archived then sessions.archived:get() else sessions.now:get().chats do
+			if c.id == id then
+				return c
+			end
 		end
+	end
+	return nil
+end
+
+-- Why a chat has no folder to work in: its worktree couldn't be made (`why`;
+-- empty while none was chosen), or is gone from the disk. Nil when it has one.
+export type Homeless = { why: string?, gone: boolean, name: string?, path: string?, branch: string? }
+function M.homeless(chat: any?): Homeless?
+	if not chat then
+		return nil
+	elseif chat.unplaced ~= nil then
+		return { why = chat.unplaced, gone = false }
 	end
 	return nil
 end

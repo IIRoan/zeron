@@ -7,6 +7,7 @@ export type Chat = {
 	device: string,
 	branch: string?,
 	cwd: string?,
+	unplaced: string?,
 	status: string?,
 	updated: number,
 	created: number,

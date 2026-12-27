@@ -96,6 +96,7 @@ fn host_rows(now: chrono::DateTime<Utc>) -> (Device, Space, Chat) {
         parent_chat_id: None,
         child_kind: None,
         sleep: None,
+        unplaced: None,
     };
     (device, space, chat)
 }
