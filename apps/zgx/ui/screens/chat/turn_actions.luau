@@ -8,6 +8,7 @@ local prefs = require("@app/screens/settings/prefs")
 local shared = require("@app/screens/chat/shared")
 local store = require("@app/screens/chat/store")
 local boundary = require("@app/screens/shell/boundary")
+local Worktrees = require("@app/screens/worktrees/data")
 
 local M = {}
 
@@ -141,7 +142,11 @@ function M.bind(b: Bind): any
 				lanes.fork(id, if last then nil else message)
 			end
 		end,
-		forks_anywhere = true,
+		-- (An older engine takes no end for a copy, and would copy it all.)
+		forks_anywhere = function(): boolean
+			local s = b.session()
+			return s ~= nil and Worktrees.supports(s.device)
+		end,
 		more = function(message: string): { any }
 			local at = b.messages:index_of("id", message)
 			local m = if at then b.messages:at(at) else nil

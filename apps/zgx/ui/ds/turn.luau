@@ -37,7 +37,7 @@ export type Actions = {
 	on_again: ((message: string) -> ())?,
 	on_fork: ((message: string, last: boolean) -> ())?,
 	-- Whether a fork can end at a reply that isn't the last.
-	forks_anywhere: boolean?,
+	forks_anywhere: (() -> boolean)?,
 	more: ((message: string) -> { MenuAt.Entry })?,
 	on_account: (() -> ())?,
 }
@@ -332,7 +332,8 @@ M.Foot = ui.component(function(props: FootProps): Node
 		end
 		if actions.on_fork then
 			table.insert(row, ui.show(function(): boolean
-				return last() or actions.forks_anywhere == true
+				-- (A stopped reply is no place a copy can end.)
+				return not now().stopped and (last() or (actions.forks_anywhere ~= nil and actions.forks_anywhere()))
 			end, function(): Node
 				return held {
 					icon = "git-branch",

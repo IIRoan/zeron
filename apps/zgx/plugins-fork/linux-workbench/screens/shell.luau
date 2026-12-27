@@ -365,7 +365,8 @@ return function(): Node
 				levels.cycle(if e.shift then -1 else 1)
 				return true
 			end
-			if e.key == "Escape" and not (e.shift or e.cmd or e.alt or e.ctrl) then
+			-- (From a text field Esc is that field's; held down, it stops nothing.)
+			if e.key == "Escape" and not (e.editing or e["repeat"] or e.shift or e.cmd or e.alt or e.ctrl) then
 				local store: any = boundary.load("@app/screens/chat/store")
 				return store ~= nil and store.escape ~= nil and (store.escape :: any)() == true
 			end

@@ -295,6 +295,8 @@ local function actions(...: Node?): Node
 end
 
 local PLAN_TALL, COMMAND_TALL, DIFF_TALL = 248, 200, 340
+-- A plan longer than the engine keeps (16 KB) ends there, in "…".
+local PLAN_KEPT = 16 * 1024 - 8
 
 local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Node }
 	local t = if tool then tool() else nil
@@ -317,6 +319,9 @@ local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Nod
 			overscroll = "contain",
 			ui.div { w_full = true, px = "$space.3", py = "$space.2", Markdown { text = a.plan, small = true } },
 		}, PLAN_TALL))
+		if #a.plan >= PLAN_KEPT and string.sub(a.plan, -#"…") == "…" then
+			table.insert(out, words(locale.s("ds.composer_ask.plan_cut"), "$warning"))
+		end
 	else
 		if a.detail and not (a.command and short) then
 			table.insert(out, words(a.detail, "$text.secondary"))
@@ -354,7 +359,13 @@ local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Nod
 			}, COMMAND_TALL))
 		end
 		if diff then
-			table.insert(out, well(ToolDetail.diff_view(diff, true), DIFF_TALL))
+			table.insert(out, well(ui.scroll {
+				class = "ask-diff",
+				w_full = true,
+				max_h = ui.raw(DIFF_TALL, "then it scrolls"),
+				overscroll = "contain",
+				ToolDetail.diff_view(diff, true),
+			}, DIFF_TALL))
 		end
 	end
 	table.insert(out, actions(

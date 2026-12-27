@@ -6392,7 +6392,8 @@ fn asking_step<'a>(parts: &[&'a Json], at: usize, taken: &[&str]) -> Option<&'a 
         .find(|p| wanted(p) && (!open || p["resolved"].as_bool() != Some(true)))
         .or_else(|| near().find(|p| wanted(p)))
         .or_else(|| near().find(|p| open && p["resolved"].as_bool() != Some(true)))
-        .or_else(|| before.first().copied())
+        // (Still open, its step may be yet to come: a finished one isn't it, and has its own diff.)
+        .or_else(|| before.first().copied().filter(|_| !open))
 }
 
 /// What came of each ask, by the step it was about: a tag, and the words of
@@ -9807,6 +9808,10 @@ mod tests {
         let still = [read("r1"), change(Json::Null), waiting];
         let still: Vec<&Json> = still.iter().collect();
         assert_eq!(asking_step(&still, 1, &[]).and_then(|p| p["id"].as_str()), Some("e3"));
+        let done = edit("e0");
+        let first = [done, ask("Approve", "Claude wants to use search. Allow it?", yes_no(), Json::Null)];
+        let first: Vec<&Json> = first.iter().collect();
+        assert!(asking_step(&first, 1, &[]).is_none(), "its step isn't here yet: not the one before, whose diff would show");
 
         let plan = step("p", json!({ "kind": "unknown", "name": "ExitPlanMode", "input": { "plan": "1. Look" } }));
         let approve = ask("Approve plan", "Claude wants to start. Allow it?", yes_no(), Json::Null);
