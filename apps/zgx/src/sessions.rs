@@ -1293,7 +1293,7 @@ impl Sessions {
 
     async fn create_on_cloud(&self, args: Value) -> Result<Value, String> {
         let field = |key: &str| args.field(key).map(text).filter(|s| !s.is_empty());
-        let project = field("project").ok_or("Cloud sessions run in a project.")?;
+        let project = field("project").ok_or("Cloud chats run in a project.")?;
         let id = field("id").filter(|id| plain_id(id)).unwrap_or_else(new_id);
         let mut params = json!({ "op": "createChat", "chatId": id, "spaceId": project, "cloud": true });
         if let Some(branch) = field("branch") {

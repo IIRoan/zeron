@@ -1,6 +1,6 @@
 local PAGE = "#settings-page"
-local DELETE_ALL = `role:dialog "Delete all archived sessions?"`
-local DELETE_ONE = `role:dialog "Delete session?"`
+local DELETE_ALL = `role:dialog "Delete all archived chats?"`
+local DELETE_ONE = `role:dialog "Delete chat?"`
 
 local function open(command: string?): any
 	local app = mount("shell_fixture.luau")
@@ -58,27 +58,27 @@ test("sessions group by when they last moved, today first", function()
 	expect(app:has(`{PAGE} >> "Borealis · devbox"`)).to_be(true)
 	expect(app:tree(row("Investigate memory spike"))).to_contain('"Atlas"')
 	expect(app:tree(row("Investigate memory spike"))).never.to_contain("cloud-")
-	expect(app:has(`{PAGE} >> "37 sessions, hidden from the sidebar until restored."`)).to_be(true)
+	expect(app:has(`{PAGE} >> "37 chats, hidden from the sidebar until restored."`)).to_be(true)
 end)
 
 test("the search narrows the rows, and says when nothing matches", function()
 	local app = open()
-	app:type(`{PAGE} >> role:textbox "Search archived sessions"`, "scroll")
+	app:type(`{PAGE} >> role:textbox "Search archived chats"`, "scroll")
 	app:frames(30)
 	local kept = id_of(app, row("Bisect the scroll bug"))
 	expect(app:has(row("Bisect the scroll bug"))).to_be(true)
 	expect(app:has(row("Port the sidebar fold"))).to_be(false)
-	app:fill(`{PAGE} >> role:textbox "Search archived sessions"`, "devbox")
+	app:fill(`{PAGE} >> role:textbox "Search archived chats"`, "devbox")
 	app:frames(30)
 	expect(app:has(row("Draft release notes"))).to_be(true)
 	expect(app:has(row("Port the sidebar fold"))).to_be(false)
-	app:fill(`{PAGE} >> role:textbox "Search archived sessions"`, "")
+	app:fill(`{PAGE} >> role:textbox "Search archived chats"`, "")
 	app:frames(30)
 	expect(app:has(row("Port the sidebar fold"))).to_be(true)
 	expect(id_of(app, row("Bisect the scroll bug"))).to_be(kept)
-	app:fill(`{PAGE} >> role:textbox "Search archived sessions"`, "zzz")
+	app:fill(`{PAGE} >> role:textbox "Search archived chats"`, "zzz")
 	app:frames(30)
-	expect(app:has(`#archived-none-match >> "No archived sessions match “zzz”"`)).to_be(true)
+	expect(app:has(`#archived-none-match >> "No archived chats match “zzz”"`)).to_be(true)
 	expect(app:has(row("Bisect the scroll bug"))).to_be(false)
 end)
 
@@ -95,7 +95,7 @@ test("a row's corner restores it; the rest stay the same nodes", function()
 	expect(calls(app)).to_contain("unarchive:ar1")
 	expect(app:has(row("Port the sidebar fold"))).to_be(false)
 	expect(id_of(app, row("Fix flaky login test"))).to_be(other)
-	expect(app:has(`{PAGE} >> "36 sessions, hidden from the sidebar until restored."`)).to_be(true)
+	expect(app:has(`{PAGE} >> "36 chats, hidden from the sidebar until restored."`)).to_be(true)
 end)
 
 test("its menu opens it, restores it, or deletes it once asked", function()
@@ -123,7 +123,7 @@ test("Delete all names how many and their Cloud machines, and deletes those stil
 	local app = open()
 	app:click("#archived-delete-all")
 	app:frames(30)
-	expect(app:has(`{DELETE_ALL} >> "37 archived sessions, and 2 Cloud machines, will be permanently deleted. This can’t be undone."`)).to_be(
+	expect(app:has(`{DELETE_ALL} >> "37 archived chats, and 2 Cloud machines, will be permanently deleted. This can’t be undone."`)).to_be(
 		true
 	)
 	app:command("archived_restored_elsewhere")
@@ -145,7 +145,7 @@ test("Delete all's line for one session on Cloud", function()
 	local app = open("archived_one_cloud")
 	app:click("#archived-delete-all")
 	app:frames(30)
-	expect(app:has(`{DELETE_ALL} >> "1 archived session and its Cloud machine will be permanently deleted. This can’t be undone."`)).to_be(
+	expect(app:has(`{DELETE_ALL} >> "1 archived chat and its Cloud machine will be permanently deleted. This can’t be undone."`)).to_be(
 		true
 	)
 end)
@@ -157,7 +157,7 @@ test("Delete all says how many it couldn't delete", function()
 	app:frames(30)
 	app:click(`{DELETE_ALL} >> role:button "Delete all"`)
 	app:frames(40)
-	expect(app:has('"Couldn’t delete 2 archived sessions. Try again."')).to_be(true)
+	expect(app:has('"Couldn’t delete 2 archived chats. Try again."')).to_be(true)
 	expect(app:has(row("Fix flaky login test"))).to_be(true)
 	expect(app:has(row("Draft release notes"))).to_be(true)
 	expect(app:has(row("Port the sidebar fold"))).to_be(false)
@@ -227,7 +227,7 @@ end
 
 test("thousands archived: only the rows the page shows are built, to the very last", function()
 	local app = thousands()
-	expect(app:has(`{PAGE} >> "2,037 sessions, hidden from the sidebar until restored."`)).to_be(true)
+	expect(app:has(`{PAGE} >> "2,037 chats, hidden from the sidebar until restored."`)).to_be(true)
 	local most = 0
 	local y = 2000
 	while y < 60000 do
@@ -260,7 +260,7 @@ end)
 
 test("the search finds a row far down the thousands, and only it is built", function()
 	local app = thousands()
-	app:type(`{PAGE} >> role:textbox "Search archived sessions"`, "Chat 1234")
+	app:type(`{PAGE} >> role:textbox "Search archived chats"`, "Chat 1234")
 	app:frames(30)
 	expect(app:has(row("Chat 1234"))).to_be(true)
 	expect(#chats(app)).to_be(1)

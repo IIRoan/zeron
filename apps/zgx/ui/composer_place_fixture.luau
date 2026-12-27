@@ -142,8 +142,14 @@ return ui.column {
 			checkout = ui.state("test_place_checkout", "worktree" :: string?),
 			branch = ui.state("test_place_branch", "zeron/create-readme-update-for-onboarding" :: string?),
 			branches = BRANCHES,
-			-- (Its line shows once it has a name.)
-			work = { name = ui.state("test_place_name", "") },
+			-- (Its line shows once an engine named one: with the name comes its folder.)
+			work = {
+				name = ui.state("test_place_name", ""),
+				folder = function(): string?
+					local name = ui.state("test_place_name", ""):get()
+					return if name ~= "" then `…/zeron/{name}` else nil
+				end,
+			},
 			reach = ui.state("test_place_reach", nil :: string?),
 			reach_default = function(): string?
 				return reach_default:get()

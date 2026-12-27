@@ -40,7 +40,7 @@ test("a turn that changed files ends with what it changed; one that didn't has n
 	local app = chat("s10")
 	expect(app:count(".turn-summary")).to_be(1)
 	local card = app:tree(".turn-summary")
-	for _, words in { "2 files", "+42", "−3", "1m 12s", "Opus" } do
+	for _, words in { "2 files edited", "+42", "−3", "1m 12s", "Opus" } do
 		expect(card).to_contain(words)
 	end
 	local other = chat("s6")

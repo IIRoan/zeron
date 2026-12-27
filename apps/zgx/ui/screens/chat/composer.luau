@@ -119,6 +119,8 @@ local function Composer(): Node
 	end
 	-- Whose model, access and place the controls hold: "" for a new chat's.
 	local values_of = ui.state("chat_composer_values_of", "")
+	-- The chat just made here, and what it was sent with: the engine lists it before it knows of that.
+	local made_with = ui.state("chat_composer_made_with", nil :: { id: string, access: string?, plan: boolean }?)
 	local unknown = ui.computed(function(): boolean
 		local id = session_id:get()
 		return id ~= nil and values_of:get() ~= id
@@ -139,6 +141,22 @@ local function Composer(): Node
 		{ model = model, effort = effort, fast = fast, options = options, access = access, plan = plan }
 
 	local applied: { [string]: any } = {}
+	local function made_as(id: string, req: any)
+		local now = { id = id, access = req.access, plan = req.plan == true }
+		for _, k in FIELDS do
+			applied[k] = locals[k]:peek()
+		end
+		ui.batch(function()
+			values_of:set(id)
+			made_with:set(now)
+		end)
+		-- (Whatever it says by then is so.)
+		ui.after(5000, function()
+			if made_with:peek() == now then
+				made_with:set(nil)
+			end
+		end)
+	end
 	local was = ui.state("chat_composer_was", "?" :: string?)
 	-- (A base picked for one worktree isn't the next one's: From begins at
 	-- the project's own.)
@@ -155,6 +173,10 @@ local function Composer(): Node
 	ui.effect(function()
 		local id = session_id:get()
 		local s = open() or (if unknown:get() then told() else nil)
+		local made = made_with:get()
+		if s and made and made.id == id and (s.access ~= made.access or (s.plan == true) ~= made.plan) then
+			return
+		end
 		ui.batch(function()
 			if id == nil or s then
 				values_of:set(id or "")
@@ -1023,7 +1045,7 @@ local function Composer(): Node
 							list:push {
 								id = mid,
 								role = "user",
-								text = words,
+								text = Carried.says(words, pack),
 								attachments = Carried.shown(pack),
 								waiting = "sending",
 							}
@@ -1100,7 +1122,7 @@ local function Composer(): Node
 			store.creating(req)
 			store.open(chat_id)
 			slide_to = chat_id
-			values_of:set(chat_id)
+			made_as(chat_id, req)
 			route.open_session(chat_id)
 			sessions
 				.create({ id = chat_id, project = plan.project, branch = plan.branch, cloud = true, reach = reach:peek() })
@@ -1168,7 +1190,7 @@ local function Composer(): Node
 				own_notice:set(nil)
 				store.open(id)
 				slide_to = id
-				values_of:set(id)
+				made_as(id, req)
 				route.open_session(id)
 				store.send(req):after(function() end, function(e: any)
 					first_send_failed(id, e)
@@ -1548,6 +1570,7 @@ local function Composer(): Node
 				local id = session_id:get()
 				return id ~= nil and s ~= nil and s.id == id and (s.state == "missing" or s.state == "offline")
 			end,
+			blocked = where.blocked,
 			focus = shared.focus,
 			mentions = completions.lists,
 			on_mention = completions.on_mention,

@@ -4,7 +4,7 @@ use zgx::{
 };
 use zgx_script::{ScriptHost, Value, testing::TestApp};
 
-const FIELD: &str = "#chat-composer >> role:textbox";
+const FIELD: &str = "#chat-composer >> role:textbox \"Message\"";
 const BUILD: &str = "#shell-sidebar >> role:button \"Fix the build\"";
 const DOCS: &str = "#shell-sidebar >> role:button \"Write the docs\"";
 const NEW: &str = "#shell-sidebar >> role:button \"New chat\"";

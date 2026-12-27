@@ -2071,12 +2071,12 @@ fn a_chat_with_side_chats_has_its_session_details() {
     assert_eq!(app.text("#titlebar-session-count"), "1", "{}", app.tree());
     app.click("#page-more");
     app.frames(30);
-    app.click("role:menuitem \"Show session details\"");
+    app.click("role:menuitem \"Show chat details\"");
     app.frames(90);
     assert!(app.find("#shell-files").is_some(), "{}", app.tree());
     app.click("#titlebar-session-details");
     app.frames(90);
-    assert!(app.find("role:button \"Show session details\"").is_some(), "{}", app.tree());
+    assert!(app.find("role:button \"Show chat details\"").is_some(), "{}", app.tree());
     assert_eq!(app.error(), None);
 }
 

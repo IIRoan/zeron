@@ -468,6 +468,10 @@ end
 stub.warm_taken = function(id: string)
 	note(`warm_taken:{id}`)
 end
+local CONFIG_LATE = ui.state("fixture_config_late", false)
+ui.command { id = "config_late", title = "A new chat is heard of before what it was sent with", run = function()
+	CONFIG_LATE:set(true)
+end }
 stub.send = function(req: any)
 	note(`send:{req.session or "new"}:{req.text}`)
 	if req.at or req.issued_at or req.sent_at or req.expires_at then
@@ -504,6 +508,12 @@ stub.send = function(req: any)
 	end
 	if req.fresh or req.worktree then
 		note(`run:{req.cwd or "-"}|{if req.worktree then "worktree" else "local"}|{req.branch or "-"}`)
+	end
+	if req.fresh and CONFIG_LATE:peek() then
+		publish(req.session, { model = "", access = "full" })
+		ui.after(1500, function()
+			publish(req.session, { model = req.model, effort = req.effort, access = req.access })
+		end)
 	end
 	if req.fresh then
 		local m = META[req.session]

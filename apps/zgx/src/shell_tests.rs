@@ -62,8 +62,8 @@ const BAR: &[&str] = &[
     "role:button \"Panel\"",
     "#session-tabs >> role:tab",
     "role:button \"Expand panel\"",
-    "role:button \"Show session details\"",
-    "role:button \"Hide session details\"",
+    "role:button \"Show chat details\"",
+    "role:button \"Hide chat details\"",
     "role:button \"Collapse panel\"",
     "\"Resize sidebar\"",
     "\"Resize files\"",
@@ -307,7 +307,7 @@ fn a_session_is_renamed_in_its_row() {
                 _ => String::new(),
             })
     };
-    let field = "#sidebar >> role:textbox \"Session name\"";
+    let field = "#sidebar >> role:textbox \"Chat name\"";
     app.double_click("#sidebar >> role:button \"Write the docs\"");
     app.wait_until(|app| app.find(field).is_some());
     assert!(app.find(field).is_some(), "a double click opens the field");
@@ -332,7 +332,7 @@ fn a_session_is_renamed_in_its_row() {
     app.click("role:menuitem \"Rename\"");
     app.wait_until(|app| app.find(field).is_some());
     assert!(app.find(field).is_some(), "the menu's Rename opens the field in the row");
-    assert!(app.find("role:dialog \"Rename session\"").is_none(), "not the dialog");
+    assert!(app.find("role:dialog \"Rename chat\"").is_none(), "not the dialog");
 }
 
 fn shift_click(app: &mut TestApp, target: &str) {
@@ -454,7 +454,7 @@ fn shift_clicked_sessions_are_acted_on_together() {
     assert_eq!(marks(&app), ["a3", "b1", "b2"]);
     menu_on(&mut app, TESTS, "role:menuitem \"Delete…\"");
     app.click("role:menuitem \"Delete…\"");
-    let dialog = "role:dialog \"Delete 3 sessions?\"";
+    let dialog = "role:dialog \"Delete 3 chats?\"";
     assert!(app.wait_until(|app| app.find(dialog).is_some()), "{}", app.tree());
     app.frames(30);
     app.click(&format!("{dialog} >> role:button \"Delete\""));
@@ -616,12 +616,12 @@ fn deleting_a_session_asks_first() {
     };
     ask(&mut app);
     assert!(app.find("\"“Tidy the tests” will be permanently deleted. This can’t be undone.\"").is_some(), "its title in it:\n{}", app.tree());
-    app.click("role:dialog \"Delete session?\" >> role:button \"Cancel\"");
+    app.click("role:dialog \"Delete chat?\" >> role:button \"Cancel\"");
     app.frames(30);
     assert!(!calls(&app).contains("delete:a3"), "Cancel keeps it");
     let mut app = mount();
     ask(&mut app);
-    app.click("role:dialog \"Delete session?\" >> role:button \"Delete\"");
+    app.click("role:dialog \"Delete chat?\" >> role:button \"Delete\"");
     assert!(app.wait_until(|app| calls(app).contains("delete:a3")), "Delete deletes it: {}", calls(&app));
 }
 
@@ -720,7 +720,7 @@ fn removing_a_project_asks_first() {
     app.frames(60);
     app.ui.prepare_frame();
     assert!(
-        app.find("\"Removing “Borealis” permanently deletes its 2 sessions on devbox. This can’t be undone.\"").is_some(),
+        app.find("\"Removing “Borealis” permanently deletes its 2 chats on devbox. This can’t be undone.\"").is_some(),
         "what goes with it:\n{}",
         app.tree()
     );

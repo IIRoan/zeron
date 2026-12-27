@@ -752,7 +752,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 						ui.shared(`chat.{name}.switches`, {} :: { any }):push(sw)
 					end
 				end
-				view.messages:push { id = mid, role = "user", text = typed, attachments = Carried.shown(pack), waiting = "sending" }
+				view.messages:push { id = mid, role = "user", text = Carried.says(typed, pack), attachments = Carried.shown(pack), waiting = "sending" }
 			end
 		end, mid, name)
 		if is_unsent then
