@@ -2,7 +2,7 @@
   "id": "linux-workbench",
   "name": "Linux Workbench",
   "version": "2.0.0",
-  "description": "Zeron's workbench: tools at the left, the page, its panel and the project chats at the right, directory navigation, workspace search, and an optional shell terminal dock.",
+  "description": "Zeron's workbench: tools and their panel at the left, the chat, and the project chats at the right, directory navigation, workspace search, and an optional shell terminal dock.",
   "icon": "icon.svg",
   "entry": "init.luau",
   "permissions": [

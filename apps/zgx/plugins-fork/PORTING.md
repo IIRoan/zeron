@@ -13,9 +13,8 @@ Git and GitHub plugins remain disabled. Stock zgx UI and built-in plugin
 source directories are unchanged.
 
 The latest layout choice supersedes the original bottom Services bar:
-the tools' rail is at the left; since 2.0 their panel is at the page's right,
-beside the chats, with **Services** among its tabs.
-Projects/chats stay on the right. Services has a vertical filterable list
+the tools' rail is at the left with their panel beside it, **Services** among
+its tabs, then the chat. Projects/chats stay on the right. Services has a vertical filterable list
 and adjacent output, stacking vertically in narrow panels. Ordinary shell
 terminals have their own optional dock; Services never occupies that dock.
 

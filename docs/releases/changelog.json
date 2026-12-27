@@ -11,15 +11,15 @@
       "notes_source": "github_release",
       "upstream_notes": "## What's Changed\n* Sync: the idle-traffic test allows the one ping more a wall-clock beat adds by @wingleeio in https://github.com/zeronsh/zeron/pull/1912\n* zgx: no abort on macOS when an app reads selectable rich text by accessibility by @wingleeio in https://github.com/zeronsh/zeron/pull/1913\n* Zeron 0.3.39 by @wingleeio in https://github.com/zeronsh/zeron/pull/1914\n\n\n**Full Changelog**: https://github.com/zeronsh/zeron/compare/v0.3.38...v0.3.39",
       "fork_changes": [
-        "**A new look, Graphite.** Every surface is opaque, with one row height, one tab, one menu and one set of status colours across the app and its plugins. Your colour theme still applies.",
-        "**The window.** Tools at the left, then the page, its panel and the chats at the right. A header shows each chat's title, project, checkout, branch and model.",
-        "**Tabs.** Chats, panel tools and terminals use the same tabs, kept across launches. Pin a chat tab, reopen a closed one with Ctrl+Shift+T, and find the rest in the overflow menu. Ctrl+W, Ctrl+Tab and Ctrl+1–9 act on the tabs you see.",
-        "**Chats.** Approvals and questions sit at the step that asked. A turn ends with a summary that opens its changes in one click. Esc stops a run when the message box is empty; Settings → General turns that off.",
+        "**A new look, Graphite.** Every surface is opaque, with one row height, one tab, one menu and one set of status colours across the app and its plugins. Messages are set a little smaller. Your colour theme still applies.",
+        "**The window.** Tools at the left, then their panel, the chat, and the chat list at the right, as before. The line under the message box says where a chat works and with which model.",
+        "**Tabs.** Panel tools, files, terminals and service logs use the same tabs, kept across launches. A tool is an icon until you open it, and a file picked in the Explorer opens in a tab of its own. Ctrl+Shift+T reopens a closed tab, and an overflow menu has the ones that don't fit.",
+        "**Chats.** Approvals and questions sit at the step that asked. A plan you asked for waits for your approval, under Full access too. A turn that changed files ends with a summary that opens them. Esc stops a run when the message box is empty; Settings → General turns that off.",
         "**Worktrees.** Choose the worktree's name, branch and base before you send, and see its setup in the chat. The Worktrees tab lists every checkout, and merges a finished one into its base branch or opens a pull request.",
-        "**Your work is kept.** Deleting a chat keeps its worktree while it has uncommitted changes, unless you choose to discard them. Archiving the last chat in a worktree asks what to do with it.",
-        "**Services, Sandbox and Windows VM** share one panel layout. A failed service says why, and marks its tool in the rail.",
+        "**What happens to a worktree.** Deleting a chat keeps its worktree while it has uncommitted changes, unless you choose to discard them. Archiving the last chat in a worktree asks what to do with it. A worktree that is removed takes the files Git ignores with it, such as .env.",
+        "**Services, Sandbox and Windows VM** share one panel layout. A failed service says why, and marks its tool at the left. The Windows VM's screen, open apps, services and problems are on one page.",
         "**Find in Files** can replace across files, with a preview and one undo.",
-        "**Keys.** Ctrl+Shift+F, G and S open Find in Files, Source control and Services. Ctrl+` moves between the page, the panel and the terminal."
+        "**Keys.** Ctrl+Shift+F, G and S open Find in Files, Source control and Services. Ctrl+T opens a new tab where the focus is; press B next for a browser tab. Ctrl+` moves between the chat, the panel and the terminal."
       ],
       "fork_through_commit": "9863ec905150d8cc476af7b593da5f738cd03e67"
     },
