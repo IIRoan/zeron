@@ -125,12 +125,14 @@ local PHRASES: { { kind: string, key: string } } = {
 -- Counted by the file, not the call.
 local BY_FILE: { [string]: boolean } = { read = true, edit = true, write = true }
 
+type Phrase = { kind: string, text: string }
+
 local function phrase_kind(t: Tool): string
 	return if t.kind == "exec" and t.verb == "Used" then "used" else t.kind
 end
 
 -- (`pending`: whether a step still runs or waits for an answer: it's no work done yet.)
-local function summary(tools: { Tool }, pending: (Tool) -> boolean): (string, number)
+local function summary(tools: { Tool }, pending: (Tool) -> boolean): ({ Phrase }, number)
 	local counts: { [string]: number } = {}
 	local seen: { [string]: boolean } = {}
 	local failed = 0
@@ -151,14 +153,14 @@ local function summary(tools: { Tool }, pending: (Tool) -> boolean): (string, nu
 			failed += 1
 		end
 	end
-	local parts: { string } = {}
+	local parts: { Phrase } = {}
 	for _, p in PHRASES do
 		local n = counts[p.kind]
 		if n then
-			table.insert(parts, locale.s(p.key, { n = n }))
+			table.insert(parts, { kind = p.kind, text = locale.s(p.key, { n = n }) })
 		end
 	end
-	return table.concat(parts, " · "), failed
+	return parts, failed
 end
 
 local function line_of(t: Tool): string
@@ -1502,7 +1504,7 @@ return ui.component(function(props: Props): Node
 		local first = tools:get()[1]
 		return first ~= nil and (first.kind == "cloud" or first.kind == "git")
 	end
-	local counted = ui.computed(function(): { said: string, failed: number }
+	local counted = ui.computed(function(): { said: { Phrase }, failed: number }
 		local going = live()
 		local a = if ask then ask.ask() else nil
 		local said, failed = summary(raw_tools:get(), function(t: Tool): boolean
@@ -1532,8 +1534,8 @@ return ui.component(function(props: Props): Node
 		local secs = if props.worked then props.worked() else nil
 		return if secs then locale.s("ds.activity.worked_for", { time = status.elapsed(secs) }) else locale.s("ds.activity.worked")
 	end
-	local function rest(): string
-		return if setup() or alone:get() then "" else counted:get().said
+	local function rest(): { Phrase }
+		return if setup() or alone:get() then {} else counted:get().said
 	end
 	local function failures(): string?
 		local n = counted:get().failed
@@ -1541,9 +1543,9 @@ return ui.component(function(props: Props): Node
 	end
 	local title = ui.computed(function(): string
 		local parts = { lead() }
-		local said, bad = rest(), failures()
-		if said ~= "" then
-			table.insert(parts, said)
+		local bad = failures()
+		for _, p in rest() do
+			table.insert(parts, p.text)
 		end
 		if bad then
 			table.insert(parts, bad)
@@ -1793,9 +1795,38 @@ return ui.component(function(props: Props): Node
 					end,
 				},
 				ui.show(function(): boolean
-					return rest() ~= ""
+					return #rest() > 0
 				end, function(): Node
-					return FadeText { rest, roll = begun, glide = false, shrink = 1, min_w = 0, text_size = "$font.size.sm", color = "$text.tertiary" }
+					-- One line of whole phrases: one that doesn't fit wraps out of sight.
+					return ui.row {
+						flex_wrap = true,
+						items = "center",
+						h = "$font.line.sm",
+						overflow = "hidden",
+						shrink = 1,
+						min_w = 0,
+						ui.each(ui.computed(rest), function(_p: Phrase, _i: number, phrase: State<Phrase>): Node
+							return FadeText {
+								function(): string
+									local p = phrase:get()
+									local first = rest()[1]
+									return if first and first.kind == p.kind then p.text else ` · {p.text}`
+								end,
+								roll = begun,
+								glide = false,
+								shrink = 1,
+								min_w = 0,
+								max_w = "100%",
+								text_size = "$font.size.sm",
+								line_height = "$font.line.sm",
+								color = "$text.tertiary",
+							}
+						end, {
+							key = function(p: Phrase): string
+								return p.kind
+							end,
+						}),
+					}
 				end),
 				ui.show(function(): boolean
 					return failures() ~= nil

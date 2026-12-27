@@ -452,8 +452,11 @@ local function marked(text: string, at: { number }?, style: TextStyle): Node
 			table.insert(rich, ui.span {
 				piece,
 				literal = true,
-				color = "$accent",
+				color = "$zeron.match.ink",
 				weight = "$font.weight.semibold" :: any,
+				bg = "$zeron.match.wash",
+				radius = 3,
+				padding = { 0, 1 },
 			})
 		else
 			table.insert(rich, ui.span { piece, literal = true })

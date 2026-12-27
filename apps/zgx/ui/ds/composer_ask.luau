@@ -1,6 +1,7 @@
 -- What an agent asks before it goes on: an approval, a question, a plan. The
 -- card sits in the transcript, at the step that asked; the strip is its
 -- mirror in the composer, with the same keys.
+local ask_file = require("@self/ask_file")
 local Button = require("@self/button")
 local Dropdown = require("@self/dropdown")
 local Icon = require("@self/icon")
@@ -204,12 +205,16 @@ function M.Strip(props: StripProps): Node
 		})
 	elseif a then
 		say(M.title(a))
+		local name, folder = ask_file(a)
+		if name then
+			table.insert(row, ui.text { name, literal = true, truncate = true, min_w = 0, shrink = 1, font = "$font.mono", text_size = "$font.size.sm", color = "$text.primary" })
+		end
 		table.insert(row, FadeText {
-			(string.gsub(a.command or a.detail or "", "%s+", " ")),
+			if name then folder or "" else (string.gsub(a.command or a.detail or "", "%s+", " ")),
 			literal = true,
 			grow = 1,
 			basis = 0,
-			font = if a.command then "$font.mono" else nil,
+			font = if a.command or name then "$font.mono" else nil,
 			text_size = "$font.size.sm",
 			color = "$text.secondary",
 		})

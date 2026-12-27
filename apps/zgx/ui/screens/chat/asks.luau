@@ -137,7 +137,12 @@ function M.bind(b: Bind): { [string]: any }
 	end)
 	local approval = ui.computed(function(): any
 		local a = ask:get()
-		return if a and a.kind == "approval" then of(a, a.approval) else nil
+		if not a or a.kind ~= "approval" then
+			return nil
+		end
+		local out, s = of(a, a.approval), b.session()
+		out.cwd = out.cwd or (s and s.cwd)
+		return out
 	end)
 	-- What is picked is one page's: the next question starts with nothing picked.
 	local function page_of(a: any): number?

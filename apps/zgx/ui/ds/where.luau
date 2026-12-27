@@ -793,7 +793,7 @@ function M.line(p: Place): { Child }
 	end
 	local function ink(): string
 		local c = checkout()
-		return if c and c.gone then "$warning" elseif c and c.new then "$accent" else "$text.secondary"
+		return if c and c.gone then "$warning" elseif c and c.new then "$zeron.tone.accent.ink" else "$text.secondary"
 	end
 	return {
 		ui.text {

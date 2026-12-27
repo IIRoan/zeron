@@ -208,7 +208,6 @@ local TRIGGER = {
 		gap = "$zeron.space.tight",
 		rounded = "$radius.md",
 		text_size = "$font.size.sm",
-		lift = "$zeron.space.hair",
 		bg = "#00000000",
 		color = "$zeron.dropdown.chip.ink",
 		hover = { bg = "$hover", color = "$zeron.dropdown.chip.ink_hover" },
@@ -767,7 +766,6 @@ return ui.component(function(props: Props): Node
 			return said() ~= "" and (fold == nil or fold() < 1)
 		end, FadeText {
 			said,
-			mb = TRIGGER[tone].lift,
 			roll = true,
 			rolls = rolls,
 			color = TRIGGER[tone].detail,
@@ -778,7 +776,6 @@ return ui.component(function(props: Props): Node
 		local clip, text = ui.ref(), ui.ref()
 		label_node = ui.row {
 			ref = clip,
-			mb = TRIGGER[tone].lift,
 			min_w = 0,
 			items = "center",
 			max_w = CHIP_LABEL,
