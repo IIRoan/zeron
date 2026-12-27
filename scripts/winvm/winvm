@@ -259,6 +259,7 @@ def start_vm(extra=()):
             '-qmp', f"unix:{RUN / 'qmp.sock'},server=on,wait=off", '-display', 'dbus,p2p=yes', *extra]
     if c['pin']: qemu = ['taskset', '-c', str(c['pin'])] + qemu
     process = spawn('qemu', qemu, 'qemu.log', env)
+    protect_processes([pid for helper in ('passt', 'swtpm') if (pid := pid_of(helper))])   # else they end with whatever started the VM, and Windows has no network
     for _ in range(300):                    # up once its monitor answers
         if process.poll() is not None: break
         try: qmp('query-status', timeout=2); break
@@ -726,8 +727,7 @@ def cmd_media(a):
     qmp('human-monitor-command', {'command-line': f'drive_add 0 file={iso},if=none,id={name},media=cdrom,readonly=on,format=raw'})
     try: qmp('device_add', {'driver': 'usb-storage', 'drive': name, 'id': name + 'dev'})
     except RuntimeError as e:
-        if 'Duplicate' not in str(e) and 'already' not in str(e): raise
-        before = 0
+        die('this disc is attached already' if 'Duplicate' in str(e) else str(e))
     p = powershell(f"for ($i = 0; $i -lt 60 -and {discs}.Count -le {before}; $i++) {{ Start-Sleep -Milliseconds 250 }}; ({discs} | Select-Object -Last 1).DriveLetter", timeout=60)
     letter = p.stdout.decode().strip()
     if not letter: die('Windows did not read the disc')
@@ -823,11 +823,15 @@ def open_viewer():
 
 def cmd_view(a):
     if not running(): die('the VM is not running (winvm up)', 3)
-    p = open_viewer()
-    # A viewer that can't open its window exits within a second; say so instead of reporting success.
-    try:
-        if p: p.wait(timeout=3); die(f'the viewer closed straight away: see {RUN / "viewer.log"}')
-    except subprocess.TimeoutExpired: pass
+    log = RUN / 'viewer.log'; before = log.stat().st_size if log.exists() else 0
+    p = open_viewer(); deadline = time.time() + 5
+    # Done as its window stands and shows Windows; one that can't open ends within a second, and says so.
+    while p and time.time() < deadline:
+        if p.poll() is not None: die(f'the viewer closed straight away: see {log}')
+        with open(log, 'rb') as f:
+            f.seek(before)
+            if b' connected' in f.read(): return
+        time.sleep(0.05)
 
 
 def cmd_snapshot(a):
