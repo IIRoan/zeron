@@ -2139,7 +2139,11 @@ local function component(props: Props): Node
 			relative = true,
 			focusable = true,
 			role = "treeitem",
-			label = n.name,
+			-- (Read again as a rename ends.)
+			label = function(): string
+				renaming:get()
+				return n.name
+			end,
 			class = "file-row",
 			provide = { file = token.file(n.path) },
 			focus = { border = 0 },
