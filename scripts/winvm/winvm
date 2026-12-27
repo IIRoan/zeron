@@ -720,14 +720,18 @@ def cmd_media(a):
     """Attach an ISO to the running VM as a USB disc (until the VM stops); prints its drive letter."""
     need_running(); iso = Path(a.iso).resolve()
     if not iso.is_file(): die(f'{iso} is not a file')
-    name = 'media' + str(abs(hash(str(iso))) % 100000)
+    name = 'media' + hashlib.sha256(str(iso).encode()).hexdigest()[:10]
+    discs = "@(Get-Volume | Where-Object { $_.DriveType -eq 'CD-ROM' -and $_.Size -gt 0 } | Sort-Object DriveLetter)"
+    before = int(powershell(f'{discs}.Count').stdout or 0)
     qmp('human-monitor-command', {'command-line': f'drive_add 0 file={iso},if=none,id={name},media=cdrom,readonly=on,format=raw'})
     try: qmp('device_add', {'driver': 'usb-storage', 'drive': name, 'id': name + 'dev'})
     except RuntimeError as e:
         if 'Duplicate' not in str(e) and 'already' not in str(e): raise
-    time.sleep(6)
-    p = powershell("(Get-Volume | Where-Object { $_.DriveType -eq 'CD-ROM' -and $_.Size -gt 0 } | Sort-Object DriveLetter | Select-Object -Last 1).DriveLetter", timeout=60)
-    print(p.stdout.decode().strip())
+        before = 0
+    p = powershell(f"for ($i = 0; $i -lt 60 -and {discs}.Count -le {before}; $i++) {{ Start-Sleep -Milliseconds 250 }}; ({discs} | Select-Object -Last 1).DriveLetter", timeout=60)
+    letter = p.stdout.decode().strip()
+    if not letter: die('Windows did not read the disc')
+    print(letter)
 
 
 def launch(command_line):

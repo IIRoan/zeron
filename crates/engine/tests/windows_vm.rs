@@ -74,12 +74,28 @@ async fn a_connected_project_uses_the_vm_and_only_the_person_connects_it() {
     let temp = tempfile::tempdir().unwrap();
     let calls = temp.path().join("winvm.calls");
     let winvm = temp.path().join("winvm");
+    // Its state is a file; `watch` says each change, as the real one does.
+    std::fs::write(temp.path().join("power"), "running").unwrap();
     std::fs::write(
         &winvm,
-        format!(
-            "#!/bin/sh\necho \"$*\" >> {}\ncase \"$1\" in\n  status|up) echo '{{\"state\":\"running\",\"toVm\":[3000,3001],\"fromVm\":[]}}';;\n  exec) echo 'hello from windows'; exit 7;;\n  diag) echo '{{\"os\":\"Windows 11\",\"cpuLoadPercent\":3}}';;\n  screenshot) printf 'PNG bytes' > \"$2\"; echo '{{\"width\":1280,\"height\":800}}';;\nesac\n",
-            calls.display()
-        ),
+        r#"#!/bin/bash
+cd "$(dirname "$0")"
+echo "$*" >> winvm.calls
+say() { echo "{\"state\":\"$(cat power)\",\"toVm\":[3000,3001],\"fromVm\":[]}"; }
+case "$1" in
+  status) say;;
+  up) echo running > power; say;;
+  down|kill) echo stopped > power;;
+  watch) while :; do now=$(cat power); [ "$now" = "$was" ] || say; was=$now; read -t 0.05 -r _; [ $? -gt 128 ] || exit; done;;
+  exec) echo 'hello from windows'; exit 7;;
+  diag) echo '{"os":"Windows 11","cpuLoadPercent":3}';;
+  screenshot) printf 'PNG bytes' > "$2"; echo '{"width":1280,"height":800}';;
+  copy) [ "$2" = --from-vm ] && echo report > "${@: -1}/report.txt";;
+  media) echo E;;
+  snapshot) [ "$2" = list ] && echo '[{"name":"clean","at":5}]';;
+esac
+true
+"#,
     )
     .unwrap();
     std::fs::set_permissions(&winvm, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -87,6 +103,7 @@ async fn a_connected_project_uses_the_vm_and_only_the_person_connects_it() {
     unsafe {
         std::env::set_var("ZERON_DATA_DIR", temp.path().join("data"));
         std::env::set_var("ZERON_WINVM", &winvm);
+        std::env::set_var("HOME", temp.path());
     }
     let core = EngineCore::assemble(
         &temp.path().join("state"),
@@ -204,9 +221,89 @@ async fn a_connected_project_uses_the_vm_and_only_the_person_connects_it() {
     let launched = control("launch", Some("notepad.exe")).await.unwrap();
     assert_eq!(launched["result"]["launched"], true);
     assert!(control("view", None).await.unwrap()["result"].is_null());
+    // What both did is in the project's history, newest first, once: one who
+    // has seen it isn't sent it again.
+    let read = |history: Option<u64>| {
+        app.call_as::<Value>(
+            methods::GET_PROJECT_WINDOWS_VM,
+            json!({"spaceId":"project","history":history}),
+        )
+    };
+    let seen = read(None).await.unwrap();
+    let steps = seen["history"]["steps"].as_array().unwrap();
+    let kinds: Vec<_> = steps
+        .iter()
+        .map(|step| (step["who"].as_str().unwrap(), step["kind"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [("you", "view"), ("you", "launch"), ("you", "exec"), ("agent", "exec")]
+    );
+    assert_eq!(steps[2]["command"], "hostname");
+    assert_eq!(steps[2]["exit"], 7);
+    assert_eq!(steps[2]["failed"], true);
+    assert_eq!(steps[2]["output"], "hello from windows");
+    assert_eq!(steps[3]["chat"], "project-chat");
+    let revision = seen["history"]["revision"].as_u64();
+    assert!(read(revision).await.unwrap()["history"].is_null());
+    let step = steps[2]["id"].as_str().unwrap().to_owned();
+    let whole: Value = app
+        .call_as(
+            methods::CONTROL_PROJECT_WINDOWS_VM,
+            json!({"spaceId":"project","action":"step","command":step}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(whole["result"]["output"], "hello from windows");
+
+    // Off, a command starts Windows first; the state is told at once.
+    let off = control("stop", None).await.unwrap();
+    assert_eq!(off["vm"]["state"], "stopped");
+    assert_eq!(off["vm"]["wouldConnect"], json!([3000, 3001]));
+    let ran = control("exec", Some("hostname")).await.unwrap();
+    assert_eq!(ran["vm"]["state"], "running");
+    let seen = read(None).await.unwrap();
+    let kinds: Vec<_> = seen["history"]["steps"].as_array().unwrap()[..3]
+        .iter()
+        .map(|step| step["kind"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(kinds, ["exec", "start", "stop"]);
+
+    // Files cross both ways; one from Windows replaces none here.
+    let sent: Value = app
+        .call_as(
+            methods::CONTROL_PROJECT_WINDOWS_VM,
+            json!({"spaceId":"project","action":"send","paths":["~/a b.txt","/tmp/c"]}),
+        )
+        .await
+        .unwrap();
+    assert!(sent["result"].is_null());
+    for name in ["report.txt", "report (2).txt"] {
+        let got = control("get", Some("C:\\report.txt")).await.unwrap();
+        let path = temp.path().join("Downloads").join(name);
+        assert_eq!(got["result"]["path"], path.display().to_string());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "report\n");
+    }
+    assert_eq!(
+        control("media", Some("/x.iso")).await.unwrap()["result"]["drive"],
+        "E"
+    );
+    let snapshots = control("snapshots", None).await.unwrap();
+    assert_eq!(snapshots["result"][0]["name"], "clean");
+    for action in ["restart", "force_stop"] {
+        control(action, None).await.unwrap();
+    }
+    control("start", None).await.unwrap();
+
     // A command is needed where one runs, and an unknown action is refused
     // before anything reaches the VM.
-    for (action, command) in [("exec", None), ("launch", Some("  ")), ("format", None)] {
+    for (action, command) in [
+        ("exec", None),
+        ("launch", Some("  ")),
+        ("format", None),
+        ("send", None),
+        ("snapshot", Some("save")),
+    ] {
         assert!(control(action, command).await.is_err(), "{action}");
     }
     let ran = std::fs::read_to_string(&calls).unwrap();
@@ -215,6 +312,9 @@ async fn a_connected_project_uses_the_vm_and_only_the_person_connects_it() {
         "exec --timeout 120 -- hostname",
         "launch -- notepad.exe",
         "view",
+        &format!("copy -- {}/a b.txt /tmp/c Desktop", temp.path().display()),
+        "restart",
+        "kill",
     ] {
         assert!(ran.lines().any(|line| line == call), "{call} not in {ran}");
     }
@@ -259,6 +359,11 @@ async fn a_connected_project_uses_the_vm_and_only_the_person_connects_it() {
     )
     .await
     .unwrap();
+    std::fs::write(&calls, "").unwrap();
+    let up = format!(
+        "up --json --owner {} --to-vm 3000,3001",
+        temp.path().join("data").display()
+    );
     let ups = || {
         std::fs::read_to_string(&calls)
             .unwrap()
@@ -278,7 +383,7 @@ async fn a_connected_project_uses_the_vm_and_only_the_person_connects_it() {
         let expected: &[&str] = if id == "api" {
             &[]
         } else {
-            &["up --json --to-vm 3000,3001"]
+            &[up.as_str()]
         };
         assert_eq!(ups(), expected, "after starting {id}");
     }
