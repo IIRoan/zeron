@@ -229,3 +229,25 @@ test("a model its catalog doesn't list keeps its agent's mark and tab", function
 	expect(app:tree():find("Search Claude models", 1, true) ~= nil).to_be(false)
 	expect(app:error()).to_be_nil()
 end)
+
+test("the model menu opens on its search field, and gives the keys back as it closes", function()
+	local function focused(app: any): string
+		for line in app:tree():gmatch("[^\n]+") do
+			if line:find(" focused", 1, true) then
+				return line
+			end
+		end
+		return "nothing"
+	end
+	local app = mount("chat_fixture.luau")
+	app:resize(1200, 800)
+	app:frames(20)
+	app:command("go_s2")
+	app:frames(30)
+	app:click('#chat-composer >> role:button ~"Model"')
+	app:frames(30)
+	expect(focused(app)).to_contain('textbox "Search"')
+	app:key("Escape")
+	app:frames(30)
+	expect(focused(app)).to_contain('button "Model"')
+end)

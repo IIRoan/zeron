@@ -2137,9 +2137,9 @@ fn a_side_gaining_focus_keeps_its_composer_and_where_it_works() {
     let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
     let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
     app.ui.scene.borrow_mut().resize(1900., 900.);
-    // The host says whose session each pane shows.
+    // The host says whose session each pane shows, and of what project.
     let shows = |app: &TestApp, pane: &str, id: &str| {
-        app.host.shared(&format!("chat.{pane}session"), zgx_script::Value::Nil).set(super::json_value(&json!({ "id": id, "state": "ready" })));
+        app.host.shared(&format!("chat.{pane}session"), zgx_script::Value::Nil).set(super::json_value(&json!({ "id": id, "state": "ready", "project": "atlas", "device": "mac" })));
     };
     shows(&app, "", "a1");
     shows(&app, "lane.split-a3.", "a3");

@@ -312,7 +312,9 @@ return function(zeron: any, Repo: any, words: any)
 				id = "git-branch-room",
 				grow = 1,
 				basis = 0,
-				min_w = 48,
+				min_w = function(): number
+					return if under(400)() then 0 else 48
+				end,
 				justify = "end",
 				items = "center",
 				Branches.Button(m),

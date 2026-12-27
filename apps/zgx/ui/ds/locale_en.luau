@@ -31,7 +31,7 @@ return {
 	["ds.status.working"] = "Working",
 	["ds.status.connecting"] = "Connecting",
 	["ds.status.waiting"] = "Waiting",
-	["ds.status.input"] = "Input",
+	["ds.status.input"] = "Needs you",
 	["ds.status.input_long"] = "Awaiting input",
 	["ds.status.approval"] = "Approval",
 	["ds.status.approval_long"] = "Pending approval",

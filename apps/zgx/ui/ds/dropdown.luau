@@ -1081,8 +1081,12 @@ return ui.component(function(props: Props): Node
 							on_key = keys,
 							on_mount = function(el)
 								search_el = el
-								-- (At once: a frame later, what is typed until then is lost.)
+								-- (At once: a frame later, what is typed until then is lost. And then
+								-- again: the popover gives the keys to its own first control.)
 								el:focus()
+								ui.after(0, function()
+									el:focus()
+								end)
 							end,
 						})),
 					}

@@ -541,7 +541,7 @@ local STANDING: { [status.Kind]: StatusGlyph.Kind } = {
 
 type Level = { page: Page, query: string, hi: string?, scope: string }
 
-local Body = ui.component(function(props: Props & { recent_state: State<{ string }> }): Node
+local Body = ui.component(function(props: Props & { recent_state: State<{ string }>, modal_has_keys: () -> boolean }): Node
 	local open = props.open
 	local recent = props.recent_state
 	local query = ui.use_state("")
@@ -1345,8 +1345,16 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 			on_key = keys,
 			on_mount = function(el)
 				field = el
-				-- (At once: a frame later, what is typed until then is lost.)
-				el:focus()
+				-- (At once, or what is typed until the next frame is lost; but only once the
+				-- modal has taken the keys: until then it doesn't know whom to give them
+				-- back to, and a frame later it does.)
+				if props.modal_has_keys() or ui.focus_snapshot() == nil then
+					el:focus()
+				else
+					ui.after(0, function()
+						el:focus()
+					end)
+				end
 			end,
 		})),
 	}
@@ -1794,8 +1802,15 @@ typing_paths = {}
 
 local Palette = ui.component(function(props: Props): Node
 	local recent = props.recent or ui.use_state({} :: { string })
+	local has_keys = false
 	return ui.modal {
 		open = props.open,
+		on_focus = function()
+			has_keys = true
+		end,
+		on_blur = function()
+			has_keys = false
+		end,
 		label = locale.t("ds.command_palette.label"),
 		placement = { x = "center", y = "start", inset = { TOP, 0, 0, 0 } },
 		w = W,
@@ -1804,7 +1819,14 @@ local Palette = ui.component(function(props: Props): Node
 		bg = "#00000000",
 		rounded = "$radius.xl",
 		build = function()
-			return Body { open = props.open, root = props.root, recent_state = recent }
+			return Body {
+				open = props.open,
+				root = props.root,
+				recent_state = recent,
+				modal_has_keys = function(): boolean
+					return has_keys
+				end,
+			}
 		end,
 	}
 end)
