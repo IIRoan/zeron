@@ -965,3 +965,70 @@ test("a plugin tab with a key is found by it: two of one title are two tabs, the
 	end)).to_be(true)
 	expect(app:error()).to_be_nil()
 end)
+
+local function kept_terminal(why: string): any
+	local app = open_panel()
+	app:set_state("test_term_status_error", why)
+	app:set_state("panel_sessions", {
+		["chat:chat-1"] = { tabs = { { id = "tab1", kind = "terminal", n = 1, terminal = "term-9", restored = true } }, active = "tab1", visited = {} },
+	})
+	return app
+end
+
+test("a terminal kept from before isn't given up on for an error that doesn't say it's gone", function()
+	local app = kept_terminal("the connection closed")
+	expect(app:wait('role:button "Try again"', { timeout_ms = 15000 })).to_be(true)
+	expect(app:state("panel_sessions")["chat:chat-1"].tabs[1].terminal).to_be("term-9")
+	expect(term_calls(app)).to_be("")
+	app:set_state("test_term_status_error", "")
+	app:click('role:button "Try again"')
+	expect(app:wait("#stub-terminal", { timeout_ms = 15000 })).to_be(true)
+	expect(term_calls(app)).to_be("start:tab1:bridge term-9")
+end)
+
+test("a terminal kept from before is found again by itself once it can be asked about", function()
+	local app = kept_terminal("timed out")
+	expect(app:wait('role:button "Try again"', { timeout_ms = 15000 })).to_be(true)
+	app:set_state("test_term_status_error", "")
+	expect(app:wait("#stub-terminal", { timeout_ms = 15000 })).to_be(true)
+	expect(term_calls(app)).to_be("start:tab1:bridge term-9")
+end)
+
+test("a terminal the engine no longer has gets a new shell", function()
+	local app = kept_terminal("Terminal not found")
+	expect(app:wait("#stub-terminal", { timeout_ms = 15000 })).to_be(true)
+	expect(app:state("panel_sessions")["chat:chat-1"].tabs[1].terminal).to_be("term-1")
+end)
+
+test("closing two busy terminals asks about each in turn, and ends the one it asks about", function()
+	local app = open_panel()
+	app:set_state("panel_sessions", {
+		["chat:chat-1"] = {
+			tabs = {
+				{ id = "tab1", kind = "terminal", n = 1, terminal = "term-1", command = "bridge term-1" },
+				{ id = "tab2", kind = "terminal", n = 2, terminal = "term-2", command = "bridge term-2" },
+				{ id = "tab3", kind = "files" },
+			},
+			active = "tab3",
+			visited = {},
+		},
+	})
+	app:set_state("test_term_busy", true)
+	app:frames(5)
+	app:right_click('#panel-strip >> role:tab "Files"')
+	expect(app:wait('"Close other tabs"', { timeout_ms = 15000 })).to_be(true)
+	app:click('"Close other tabs"')
+	expect(app:wait('"Close Terminal 1?"', { timeout_ms = 15000 })).to_be(true)
+	expect(app:has('"Close Terminal 2?"')).to_be(false)
+	app:frames(30)
+	app:click('role:dialog >> role:button "Close tab"')
+	expect(app:wait('"Close Terminal 2?"', { timeout_ms = 15000 })).to_be(true)
+	expect(term_calls(app)).to_contain("close:term-1")
+	expect(term_calls(app)).never.to_contain("close:term-2")
+	app:frames(30)
+	app:click('role:dialog >> role:button "Close tab"')
+	expect(eventually(app, function(): boolean
+		return term_calls(app):find("close:term-2", 1, true) ~= nil
+	end)).to_be(true)
+	expect(app:error()).to_be_nil()
+end)

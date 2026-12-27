@@ -54,7 +54,15 @@ ui.command {
 		end
 	end,
 }
+local status_error = ui.state("test_term_status_error", "")
 tapi.status = function(_id: string, _device: string?): any
+	if status_error:peek() ~= "" then
+		return { after = function(_, _done: any, failed: (any) -> ())
+			ui.after(0, function()
+				failed({ message = status_error:peek() })
+			end)
+		end }
+	end
 	local status = { busy = busy:peek(), exited = false }
 	if defer_status:peek() then
 		return { after = function(_, done: (any) -> ())

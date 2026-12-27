@@ -289,11 +289,6 @@
         "light": "浅色",
         "dark": "深色"
       },
-      "window": "窗口",
-      "frosted": "毛玻璃",
-      "opaque": "不透明",
-      "frosted_hint": "柔和地透出桌面。",
-      "opaque_hint": "所有表面均不透明。",
       "accent": "强调色"
     },
     "look": {
@@ -3671,7 +3666,8 @@
       "offline": "Zeron 暂时无法连接到此会话的设备。",
       "update": "更新 Zeron 以在此使用终端。",
       "failed": "终端未能打开",
-      "label": "终端"
+      "label": "终端",
+      "retry": "重试"
     },
     "browser": {
       "command": {
@@ -3853,7 +3849,9 @@
       "maximise": "最大化终端",
       "restore": "还原终端",
       "empty": "没有打开的终端",
-      "resize": "调整终端栏大小"
+      "resize": "调整终端栏大小",
+      "waiting": "正在创建工作树",
+      "waiting_hint": "准备好后会在其中打开终端。"
     }
   },
   "files": {

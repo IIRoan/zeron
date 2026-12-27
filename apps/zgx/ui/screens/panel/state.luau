@@ -10,6 +10,7 @@ export type Tab = {
 	id: string,
 	kind: Kind,
 	path: string?,
+	file: string?,
 	url: string?,
 	n: number?,
 	terminal: string?,
@@ -145,7 +146,7 @@ function M.focuser(key: string, id: string, focus: () -> ()): () -> ()
 	end
 end
 
-local function new_id(): string
+function M.new_id(): string
 	local n = next_id:peek()
 	next_id:set(n + 1)
 	return `tab{n}`
@@ -170,9 +171,16 @@ local function add(s: Session, tab: Tab, at: number?)
 	visit(s, tab.id)
 end
 
+-- A tab beside the others, not in front: an agent's.
+function M.add_behind(key: string, tab: Tab)
+	local s = copy(peek(key))
+	table.insert(s.tabs, tab)
+	write(key, s)
+end
+
 function M.open(key: string, kind: Kind, extra: { [string]: any }?): string
 	local s = copy(peek(key))
-	local id = new_id()
+	local id = M.new_id()
 	local tab: Tab = { id = id, kind = kind, path = if extra then extra.path else nil }
 	if kind == "plugin" and extra then
 		tab.plugin, tab.plugin_kind = extra.plugin, extra.plugin_kind
@@ -231,7 +239,7 @@ function M.reopen(key: string, n: number?): string?
 	end
 	M.closed:set_key(key, stack)
 	local s = copy(peek(key))
-	local tab = store.again(was.tab, new_id())
+	local tab = store.again(was.tab, M.new_id())
 	add(s, tab, was.at)
 	write(key, s)
 	M.want_keys(key, tab.id)
@@ -243,7 +251,7 @@ function M.again(key: string, id: string)
 	local s = copy(peek(key))
 	for i, t in s.tabs do
 		if t.id == id then
-			local tab = store.again(t, new_id())
+			local tab = store.again(t, M.new_id())
 			table.remove(s.tabs, i)
 			add(s, tab, i)
 			write(key, s)
@@ -282,8 +290,12 @@ local function change(key: string, id: string, fields: { [string]: any })
 		end
 	end
 end
-function M.set_path(key: string, id: string, path: string)
-	change(key, id, { path = path })
+-- The file a Files tab shows by now, which may not be the one it was opened on.
+function M.set_file(key: string, id: string, file: string)
+	local tab = M.find(key, id)
+	if tab and (tab.file or tab.path) ~= file then
+		change(key, id, { file = file })
+	end
 end
 function M.rename(key: string, id: string, title: string)
 	change(key, id, if title == "" then { title = ui.null, named = ui.null } else { title = title, named = true })

@@ -10,6 +10,9 @@ type Tab = state.Tab
 
 local M = {}
 
+-- How long until a terminal that couldn't be asked about is asked about again.
+local AGAIN_MS = 5000
+
 local target_of = files_paths.target_of
 
 M.title = TermTab.title
@@ -48,8 +51,12 @@ M.Terminal = ui.component(function(props: Props): Node
 		return state.find(key, id)
 	end
 	local failed = ui.use_state(nil :: { key: string?, text: string? }?)
+	local mounted = true
+	ui.on_cleanup(function()
+		mounted = false
+	end)
+	local function open()
 	local t0 = tab()
-	ui.after(0, function()
 	if t0 and not t0.command then
 		local target = target_of(props.project, props.session)
 		if not target and (string.sub(key, 1, 5) == "page:" or key == state.NO_PROJECT) then
@@ -123,6 +130,7 @@ M.Terminal = ui.component(function(props: Props): Node
 						end
 					end
 					api.status(known, target.device):after(function(s: any)
+						failed:set(nil)
 						if s and s.exited then
 							gone()
 						else
@@ -130,17 +138,25 @@ M.Terminal = ui.component(function(props: Props): Node
 						end
 					end, function(err: any)
 						local m = if type(err) == "table" and err.message then tostring(err.message) else tostring(err)
-						if m == "offline" then
-							fail(err)
-						else
+						-- (Only the engine's word that it isn't there ends it. Anything else says nothing about the shell: it's looked for again.)
+						if string.find(string.lower(m), "terminal not found", 1, true) then
+							failed:set(nil)
 							gone()
+						else
+							fail(err)
+							ui.after(AGAIN_MS, function()
+								if mounted and failed:peek() then
+									open()
+								end
+							end)
 						end
 					end)
 				end
 			end
 		end
 	end
-	end)
+	end
+	ui.after(0, open)
 	local function kind(): string
 		if failed:get() then
 			return "failed"
@@ -162,6 +178,13 @@ M.Terminal = ui.component(function(props: Props): Node
 					fill = true,
 					title = ui.t("panel.terminal.failed") :: any,
 					body = (if why and why.key then ui.t(why.key) else (if why then why.text else nil) or "") :: any,
+					action = {
+						label = ui.t("panel.terminal.retry") :: any,
+						on_click = function()
+							failed:set(nil)
+							open()
+						end,
+					},
 				}
 			elseif which == "opening" then
 				return ui.column { w_full = true, grow = 1 }

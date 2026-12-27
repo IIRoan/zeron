@@ -787,3 +787,39 @@ test("the arrows go from tab to tab, choosing each", function()
 	expect(app:tree("#session-tab-b1")).to_contain("focused")
 	expect(app:error()).to_be_nil()
 end)
+
+test("an archived chat's tab goes for good, but for the one in front; a deleted chat's once it's surely gone", function()
+	local app = all_open()
+	app:set_state("inset_split_trees", {
+		{ kind = "leaf", id = "a1", key = "a1" },
+		{ kind = "row", key = "both", children = { { kind = "leaf", id = "a2" }, { kind = "leaf", id = "b1" } } },
+		{ kind = "leaf", id = "b2", key = "b2" },
+		{ kind = "leaf", id = "gone", key = "gone" },
+	})
+	app:set_state("shell_panel_open", { a1 = true, a2 = true, home = true })
+	app:frames(30)
+	open(app, "Answer the review")
+	local function kept(): string
+		local out = {}
+		for _, t in app:state("inset_split_trees") :: any do
+			table.insert(out, t.key or t.id)
+		end
+		return table.concat(out, ",")
+	end
+	app:command("archive_a1")
+	app:frames(30)
+	expect(kept()).to_be("both,b2,gone")
+	expect((app:state("shell_panel_open") :: any).a1).to_be_nil()
+	expect((app:state("shell_panel_open") :: any).a2).to_be(true)
+	app:command("unarchive_a1")
+	app:frames(30)
+	expect(kept()).to_be("both,b2,gone")
+	for _ = 1, 240 do
+		if kept() == "both,b2" then
+			break
+		end
+		app:wait('"never shown, only waited past"', { timeout_ms = 50 })
+	end
+	expect(kept()).to_be("both,b2")
+	expect(app:error()).to_be_nil()
+end)

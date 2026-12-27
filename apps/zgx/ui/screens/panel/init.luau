@@ -114,7 +114,7 @@ end
 
 -- (Which the chat's own side chats and forks aren't, until they're sent.)
 state.transient = function(tab: any): boolean
-	return lanes_card ~= nil and tab.chat ~= nil and (lanes_card.unsent:peek()[tab.chat] ~= nil or lanes_card.forks:peek()[tab.chat] ~= nil)
+	return lanes_card ~= nil and tab.chat ~= nil and (lanes_card.unsent:get()[tab.chat] ~= nil or lanes_card.forks:get()[tab.chat] ~= nil)
 end
 
 local close_gen: { [string]: number } = {}
@@ -467,7 +467,7 @@ function M.tab_with_file(key: string, path: string, except: string?): string?
 	for _, t in state.of(key).tabs do
 		if t.kind == "files" and t.id ~= except then
 			local shown = Files.tab_file(t.id)
-			if (shown or t.path) == path then
+			if (shown or t.file or t.path) == path then
 				return t.id
 			end
 		end
@@ -489,7 +489,6 @@ function M.open_file(session: any, path: string, project: any?, at: any?)
 		shown = other
 	elseif active and active.kind == "files" and active.path and Files.show_in_tab(active.id, path) then
 		shown = active.id
-		state.set_path(k, shown, path)
 	else
 		shown = state.open(k, "files", { path = path })
 	end
@@ -639,7 +638,7 @@ local function title_of(tab: Tab): (string, boolean)
 	end
 	if tab.kind == "files" then
 		local path, dirty = Files.tab_file(tab.id)
-		path = path or tab.path
+		path = path or tab.file or tab.path
 		return if path then base_name(path) else ui.t("panel.tab.files"):get(), dirty
 	end
 	return TermTab.title(tab), false
@@ -795,8 +794,12 @@ M.Panel = ui.component(function(props: Props): Node
 		local title, dirty = title_of(tab)
 		local function ask(why: "unsaved" | "running")
 			dialogs.ask {
+				tab = id,
 				title = title,
 				why = why,
+				still = function(): boolean
+					return close_gen[request] == gen and state.find(k, id) ~= nil
+				end,
 				yes = function()
 					if close_gen[request] == gen and not (disposed and why == "running") then
 						close_now(k, id)
@@ -826,6 +829,17 @@ M.Panel = ui.component(function(props: Props): Node
 			close(id)
 		end
 	end
+
+	-- The file each Files tab shows, kept with it: a file picked in its tree takes the place of the one it was opened on.
+	ui.effect(function()
+		local k = key:get()
+		for _, t in if k then state.of(k).tabs else {} do
+			local file = if t.kind == "files" then (Files.tab_file(t.id)) else nil
+			if k and file then
+				state.set_file(k, t.id, file)
+			end
+		end
+	end)
 
 	local shell_files = if shell_view then shell_view.files else nil
 	local function files_shown(): boolean
@@ -869,7 +883,7 @@ M.Panel = ui.component(function(props: Props): Node
 			end)
 		end
 		return ui.presence(function(): string
-			local path = Files.tab_file(id) or tab.path
+			local path = Files.tab_file(id) or tab.file or tab.path
 			return if path then base_name(path) else ""
 		end, function(name: string): Node
 			return if name == "" then Icon { name = "folder-with-files", size = 16 } else FileIcon { name = name, size = 16 }
@@ -990,7 +1004,7 @@ M.Panel = ui.component(function(props: Props): Node
 			local tab = find(id)
 			local payload: any = {}
 			if tab and tab.kind == "files" then
-				local path = Files.tab_file(id) or tab.path
+				local path = Files.tab_file(id) or tab.file or tab.path
 				if path then
 					local target = FilePaths.target_of(project, session)
 					payload.paths = { path }
@@ -1017,7 +1031,7 @@ M.Panel = ui.component(function(props: Props): Node
 				provide = {
 					panel = id,
 					file = ui.computed(function(): string?
-						return token.file(Files.tab_file(id) or tab.path)
+						return token.file(Files.tab_file(id) or tab.file or tab.path)
 					end),
 				},
 			}
@@ -1238,7 +1252,7 @@ M.Panel = ui.component(function(props: Props): Node
 				project = project,
 				session = session,
 				view = tab.id,
-				initial = tab.path,
+				initial = tab.file or tab.path,
 				escape_hint = ui.t("panel.escape_hint"):get(),
 				open_elsewhere = function(path: string): boolean
 					local h = held(k)
@@ -1421,6 +1435,11 @@ M.Panel = ui.component(function(props: Props): Node
 				state.want_keys(k, tab.id)
 				return
 			elseif tab and (tab.kind == "side_chat" or tab.kind == "subagent") and Lanes and Lanes.focus_composer(tab) then
+				return
+			end
+			-- (An empty browser tab's is its address, which takes them itself as it's made.)
+			if tab and tab.kind == "browser" and not tab.url and Browser then
+				Browser.focus_address(tab)
 				return
 			end
 			local el = root:peek()

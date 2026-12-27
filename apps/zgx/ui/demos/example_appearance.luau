@@ -78,7 +78,7 @@ return {
 					wide = true,
 					title = "Make it yours",
 					body = "Pick a look. You can change it any time in Settings.",
-					ds.AppearancePicker { scheme = scheme, frosted = frosted, accent = accent },
+					ds.AppearancePicker { scheme = scheme, accent = accent },
 				},
 			}
 		end
