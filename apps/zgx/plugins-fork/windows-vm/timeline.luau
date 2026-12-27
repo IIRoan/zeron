@@ -65,6 +65,10 @@ function M.words(e: any): (string, string?, string?)
 		return `{who} restarted Windows`
 	elseif kind == "view" then
 		return `{who} opened the desktop`
+	elseif kind == "link" then
+		return `{who} gave Windows to {e.command or "a chat"}`
+	elseif kind == "unlink" then
+		return `{who} released Windows`
 	elseif kind == "exec" then
 		return `{who} ran`, e.command, if e.failed then "failed" else nil
 	elseif kind == "launch" then

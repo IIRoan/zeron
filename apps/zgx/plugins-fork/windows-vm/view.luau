@@ -47,6 +47,8 @@ return function(zeron: any, Model: any)
 		local m = Model.get(p.context)
 		local here = zeron.context("session")
 		local chat: string? = here and here.id
+		-- (Services start in its folder, and it's the one Windows is given to.)
+		m.chat = chat
 		local command = ui.use_state("")
 		local opened = ui.use_state({} :: { [string]: boolean })
 		local box = ui.ref()
@@ -90,7 +92,7 @@ return function(zeron: any, Model: any)
 
 		-- What's typed or picked for an action, each in its own small dialog.
 		local asks: { [string]: any } = {}
-		for _, name in { "stop", "force_stop", "restart", "launch", "send", "get", "iso", "snapshots" } do
+		for _, name in { "stop", "force_stop", "restart", "launch", "send", "get", "iso", "snapshots", "take" } do
 			asks[name] = ui.use_state(false)
 		end
 		local function open(name: string): () -> ()
@@ -128,15 +130,30 @@ return function(zeron: any, Model: any)
 		end
 		-- Who and what a shutdown would cut off.
 		local function cut_off(): string
-			local o = now()
+			local o, l = now(), m.link(chat)
 			local out = {}
-			if o.used_by then
-				table.insert(out, `{o.used_by} is using it now and loses what it is doing there.`)
+			if l and l.working then
+				table.insert(out, `{if l.mine then "This chat" else l.title} is working in it now and loses what it is doing there.`)
 			end
 			if #(o.apps or {}) > 0 then
 				table.insert(out, `{listed(o.apps)} will close. Save your work there first.`)
 			end
 			return if #out > 0 then table.concat(out, " ") else "Nothing is open in it."
+		end
+
+		-- One chat at a time has Windows: another one's is asked for first if that chat is in it now.
+		-- (In the bar while there's room: off, its start buttons take that.)
+		local function take_in_bar(): boolean
+			local l = m.link(chat)
+			return l ~= nil and not l.mine and chat ~= nil and m.state() == "running" and wide() >= TIGHT
+		end
+		local function take()
+			local l = m.link(chat)
+			if l and not l.mine and l.working then
+				asks.take:set(true)
+			else
+				m.take(chat)
+			end
 		end
 
 		local function send()
@@ -188,10 +205,16 @@ return function(zeron: any, Model: any)
 							m.share_clipboard(vm.clipboard ~= true)
 						end,
 					})
-					table.insert(out, { icon = "plug-circle", label = "Reconnect ports", disabled = wait or not on, on_select = act("start") })
+					table.insert(out, { icon = "plug-circle", label = "Reconnect services", disabled = wait or not on, on_select = act("start") })
 					table.insert(out, { icon = "archive-minimalistic", label = "Attach ISO…", disabled = wait or not on, on_select = attach })
 					table.insert(out, { icon = "restart", label = "Snapshots…", disabled = if off then wait else "Only while Windows is off", on_select = open("snapshots") })
 					table.insert(out, { separator = true })
+					local l = m.link(chat)
+					if l and l.mine then
+						table.insert(out, { icon = "close", label = "Release", on_select = m.release })
+					elseif chat ~= nil and not take_in_bar() then
+						table.insert(out, { icon = "pin", label = if l then "Use it in this chat" else "Keep for this chat", on_select = take })
+					end
 					table.insert(out, { icon = "settings", label = "Settings", on_select = settings })
 					return out
 				end,
@@ -218,7 +241,11 @@ return function(zeron: any, Model: any)
 
 		local function bar(state: string): Node
 			local look = TITLES[if state == "stuck" and now().step == "not answering" then "frozen" else state] or TITLES.starting
-			local buttons: { Node } = {}
+			local buttons: { Node } = {
+				ui.show(take_in_bar, function(): Node
+					return Button { "Use it in this chat", tone = "ghost", size = "sm", on_click = take }
+				end),
+			}
 			if state == "running" then
 				table.insert(buttons, Button { "Shut down…", tone = "ghost", size = "sm", disabled = busy, on_click = open("stop") })
 			elseif state == "stopped" then
@@ -244,8 +271,8 @@ return function(zeron: any, Model: any)
 						if doing ~= "" and not (state ~= "running" and state ~= "stopped") then
 							return (Model.BUSY :: any)[doing] or "Working…"
 						end
-						local by = now().used_by
-						return if by and state == "running" and roomy() then `used by {by}` else ""
+						local l = m.link(chat)
+						return if l and roomy() then `used by {if l.mine then "this chat" else l.title}` else ""
 					end,
 				},
 				Chrome.Space(),
@@ -315,7 +342,7 @@ return function(zeron: any, Model: any)
 						right = 8,
 						bottom = 8,
 						Button {
-							if m.state() == "running" then "Open desktop" else "Open screen",
+							"Open desktop",
 							Icon { name = "arrow-up-right", size = 14 },
 							tone = "primary",
 							size = "sm",
@@ -335,7 +362,7 @@ return function(zeron: any, Model: any)
 				h = 26,
 				gap = "$space.3",
 				items = "center",
-				ui.text { name, w = 44, shrink = 0, text_size = "$font.size.md", color = "$text.tertiary" },
+				ui.text { name, w = 56, shrink = 0, text_size = "$font.size.md", color = "$text.tertiary" },
 				ui.text {
 					function(): string
 						return read() or "…"
@@ -351,16 +378,25 @@ return function(zeron: any, Model: any)
 			}
 		end
 		local function facts(): Node
-			local function names(key: string, none: string): () -> string?
-				return function(): string?
-					local list = now()[key]
-					return if not list then nil elseif #list == 0 then none else table.concat(list, ", ")
-				end
-			end
 			return ui.column {
 				w_full = true,
-				fact("Apps", names("apps", "None open")),
-				fact("Ports", names("ports", "None connected")),
+				fact("Apps", function(): string?
+					local apps = now().apps
+					return if not apps then nil elseif #apps == 0 then "None open" else table.concat(apps, ", ")
+				end),
+				fact("Services", function(): string?
+					local o = now()
+					if o.has_services == false then
+						return "None set up"
+					elseif not o.services then
+						return nil
+					end
+					local out = table.clone(o.services)
+					if #(o.services_starting or {}) > 0 then
+						table.insert(out, `{listed(o.services_starting)} starting…`)
+					end
+					return if #out == 0 then "Off" else table.concat(out, ", ")
+				end),
 				fact("Load", function(): string?
 					local o = now()
 					local out = {}
@@ -427,15 +463,8 @@ return function(zeron: any, Model: any)
 				return says(function(): string
 					local o = now()
 					local out = { if o.usual_start then `Takes about {math.max(5, math.floor(o.usual_start / 5 + 0.5) * 5)} seconds to start.` else "An agent starts it by itself when it needs it." }
-					local will = {}
-					if #(o.start_apps or {}) > 0 then
-						table.insert(will, `opens {listed(o.start_apps)}`)
-					end
-					if (o.start_ports or 0) > 0 then
-						table.insert(will, `connects {o.start_ports} {if o.start_ports == 1 then "port" else "ports"}`)
-					end
-					if #will > 0 then
-						table.insert(out, `Then it {table.concat(will, " and ")}.`)
+					if #(o.with_services or {}) > 0 then
+						table.insert(out, `Starts {listed(o.with_services)} too.`)
 					end
 					return table.concat(out, " ")
 				end)
@@ -455,7 +484,7 @@ return function(zeron: any, Model: any)
 					ui.row {
 						gap = "$space.2",
 						flex_wrap = true,
-						Button { "Open screen", tone = "secondary", size = "sm", disabled = busy, on_click = act("view") },
+						Button { "Open desktop", tone = "secondary", size = "sm", disabled = busy, on_click = act("view") },
 						if chat
 							then Button {
 								"Ask the agent",
@@ -596,7 +625,7 @@ return function(zeron: any, Model: any)
 			for _, said in m.problems() do
 				-- (The bar and the words beside the screen say that one.)
 				if said.id ~= "stuck" then
-					table.insert(out, { id = said.id, text = said.text, label = if said.action then said.action.label else nil, dismiss = said.dismiss ~= nil })
+					table.insert(out, { id = said.id, quiet = said.quiet == true, text = said.text, label = if said.action then said.action.label else nil, dismiss = said.dismiss ~= nil })
 				end
 			end
 			return out
@@ -643,8 +672,27 @@ return function(zeron: any, Model: any)
 							return ui.div { w_full = true, px = "$space.1", buttons() }
 						end),
 						fm.each(wrong, function(said: any): string
-							return said.id
+							-- (A row stays as it was made: other words are another row.)
+							return `{said.id}:{said.quiet}:{said.text}:{said.label or ""}`
 						end, function(said: any): Node
+							local function act_on()
+								local now = problem(said.id)
+								if now and now.action then
+									now.action.run()
+								end
+							end
+							-- Nothing broke: a line in passing.
+							if said.quiet then
+								return ui.row {
+									w_full = true,
+									min_h = "$zeron.size.row",
+									px = "$space.2",
+									gap = "$space.3",
+									items = "center",
+									ui.text { said.text, literal = true, grow = 1, min_w = 0, truncate = true, text_size = "$font.size.md", color = "$text.tertiary" },
+									if said.label then Button { said.label, tone = "secondary", size = "sm", disabled = busy, on_click = act_on } else nil,
+								}
+							end
 							return ui.div {
 								w_full = true,
 								pb = "$space.1",
@@ -654,12 +702,7 @@ return function(zeron: any, Model: any)
 									action = if said.label
 										then {
 											label = said.label,
-											on_click = function()
-												local now = problem(said.id)
-												if now and now.action then
-													now.action.run()
-												end
-											end,
+											on_click = act_on,
 										}
 										else nil,
 									on_dismiss = if said.dismiss
@@ -707,6 +750,17 @@ return function(zeron: any, Model: any)
 					},
 				},
 				confirm("stop", "Shut Windows down?", "Shut down", cut_off),
+				Dialog {
+					open = asks.take,
+					title = "Use Windows in this chat?",
+					body = function(): string
+						local l = m.link(chat)
+						return `{if l then l.title else "Another chat"} is working in Windows now and loses it.`
+					end,
+					confirm = { label = "Use it in this chat", on_click = function()
+							m.take(chat)
+						end },
+				},
 				confirm("restart", "Restart Windows?", "Restart", cut_off),
 				confirm("force_stop", "Force Windows to stop?", "Force stop", function(): string
 					return "This is like pulling the plug: unsaved work is lost. If its screen shows updates, let them finish first."

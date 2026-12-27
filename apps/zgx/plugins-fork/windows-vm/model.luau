@@ -5,10 +5,14 @@
 --     autoPorts }?, vm = { state = "stopped" | "starting" | "running" |
 --     "unavailable", toVm, fromVm, answering, wouldConnect, health?, step?,
 --     stepSince?, usualStart?, clipboard, tunnelError?, error? }?,
---     history = { revision, steps }?, result? }
+--     history = { revision, steps }?, result?,
+--     link = { chat, title, agent?, since, kept, working }? }
 -- at once (the engine keeps watching the VM while it's asked), the history
 -- only when it changed; `ControlProjectWindowsVm` does things with the VM
--- and answers the same, with a `result`.
+-- and answers the same, with a `result`. One chat uses Windows at a time:
+-- `link` says which (`SetProjectWindowsVm { link = chat | "" }` changes it).
+-- The project's services are what Windows reaches here: `settings.services`
+-- (their ids; absent: all but the databases) start together with it.
 local Project = require("./fork_project")
 
 local AGENTS: { [string]: string } = {
@@ -42,6 +46,7 @@ return function(zeron: any)
 		media = "Attaching the ISO…",
 		snapshot = "Working on the snapshot…",
 		picture = "Taking the picture…",
+		link = "Handing Windows over…",
 	}
 
 	-- How full something is (0-100), and how worried to be about it.
@@ -148,6 +153,9 @@ return function(zeron: any)
 		local capturing, reading = false, false
 		local read_at, snaps_at = 0, 0
 		local services_said = ""
+		local services_known = false
+		-- Started a moment ago, until they say how it went.
+		local pending: { [string]: number } = {}
 		local cut_since: number? = nil
 		local ending: number? = nil
 
@@ -202,7 +210,8 @@ return function(zeron: any)
 			m.busy:set(doing)
 			m.error:set("")
 			params.history = revision
-			m.call(if params.enabled ~= nil and not params.action then "SetProjectWindowsVm" else "ControlProjectWindowsVm", params)
+			params.chat = m.chat
+			m.call(if not params.action then "SetProjectWindowsVm" else "ControlProjectWindowsVm", params)
 				:after(function(reply: any)
 					-- (A read asked before this ended would bring back how it was.)
 					m.invalidate()
@@ -279,6 +288,22 @@ return function(zeron: any)
 			return tostring(v.state or "unavailable")
 		end
 
+		-- The chat this panel is in (its view says so): what it starts runs in that chat's folder.
+		m.chat = nil :: string?
+		-- Who has Windows, or nil: `mine` when it is `chat` (two panels side by side share this model), `kept` when the person gave it.
+		function m.link(chat: string?): any?
+			local l = (m.reply:get() or {}).link
+			if not l then return nil end
+			return { mine = l.chat == (chat or m.chat), title = l.title or AGENTS[l.agent or ""] or "Another chat", agent = l.agent, kept = l.kept == true, working = l.working == true }
+		end
+		function m.take(chat: string?)
+			local to = chat or m.chat
+			if to then act("link", { link = to }) end
+		end
+		function m.release()
+			act("link", { link = "" })
+		end
+
 		-- The agent that uses it now.
 		local function user(): any?
 			local _ = changed:get()
@@ -290,27 +315,48 @@ return function(zeron: any)
 			return nil
 		end
 
-		local function service_of(port: number): any?
-			for _, s in runs do
-				if table.find(served[s.id] or {}, port) then
-					return s
-				end
-			end
-			return nil
-		end
-
-		local function port_names(v: any): { string }?
+		-- The services Windows uses, as `is` says of each. (nil: not read yet.)
+		local function services(is: (s: any) -> boolean): { string }?
 			local _ = changed:get()
-			if not v.toVm then return nil end
+			if not services_known then return nil end
 			local out: { string } = {}
-			for _, list in { v.answering or v.toVm, v.fromVm or {} } do
-				for _, port in list do
-					local service = service_of(port)
-					local name = if service then service.name else tostring(port)
-					if not table.find(out, name) then
-						table.insert(out, name)
-					end
+			for _, s in runs do
+				if s.wanted and is(s) then table.insert(out, s.name) end
+			end
+			return out
+		end
+		local function up(s: any): boolean
+			return s.status == "running"
+		end
+		local function coming(s: any): boolean
+			return not up(s) and (s.status == "restarting" or pending[s.id] ~= nil)
+		end
+		local function off(s: any): boolean
+			return not up(s) and not coming(s)
+		end
+		-- An engine's words with its services' names for their ports.
+		local function named(text: string): string
+			return (string.gsub(text, "%d+", function(port: string): string?
+				for _, s in runs do
+					if table.find(served[s.id] or {}, tonumber(port) :: number) then return s.name end
 				end
+				return nil
+			end))
+		end
+		-- What Windows reaches here now: its services, and servers started some other way.
+		local function reached(): { string }?
+			local out = services(up)
+			if not out then return nil end
+			local others = 0
+			for _, port in vm().answering or {} do
+				local known = false
+				for _, s in runs do
+					known = known or table.find(served[s.id] or {}, port) ~= nil
+				end
+				if not known then others += 1 end
+			end
+			if others > 0 then
+				table.insert(out, if others == 1 then "1 other server" else `{others} other servers`)
 			end
 			return out
 		end
@@ -319,31 +365,53 @@ return function(zeron: any)
 		function m.overview(): any
 			local v = vm()
 			local health = v.health
-			local by = if v.state == "running" then user() else nil
 			local memory, disk = health and health.memoryMB, health and health.diskGB
 			return {
-				used_by = by and by.name,
 				apps = if health then M.apps(health.apps or {}) else nil,
-				ports = port_names(v),
+				services = reached(),
+				services_starting = services(coming),
+				has_services = if services_known then #(services(function() return true end) or {}) > 0 else nil,
+				with_services = services(off),
 				cpu = health and health.cpuLoadPercent,
 				memory = if memory then { used = (memory.total - memory.free) / 1024, total = memory.total / 1024 } else nil,
 				disk = disk,
 				step = if m.busy:get() == "restart" then "restarting" else v.step,
 				step_since = if m.busy:get() == "restart" then m.began else v.stepSince,
 				usual_start = v.usualStart,
-				start_apps = {},
-				start_ports = #(v.wouldConnect or {}),
 				signed_in = v.signedIn,
 				uptime = health and health.uptimeSeconds,
 			}
 		end
 
-		local function start_service(s: any): () -> ()
-			return function()
-				zeron.workbench("ControlProjectTerminals", context, { serviceId = s.id, action = "start" }):after(function()
-					read_at = 0
-				end, failed)
+		local function services_context(): any
+			return Project.services(zeron, m.chat, context.project) or context
+		end
+		-- Those Windows uses that are off, one after the other; `only` that one.
+		function m.start_services(only: string?)
+			local todo: { string } = {}
+			for _, s in runs do
+				if (s.wanted and off(s) and not only) or s.id == only then
+					table.insert(todo, s.id)
+					pending[s.id] = os.time()
+				end
 			end
+			changed:set(changed:peek() + 1)
+			local function start(i: number)
+				read_at = 0
+				if not todo[i] then return end
+				zeron.workbench("ControlProjectTerminals", services_context(), { serviceId = todo[i], action = "start" }):after(function()
+					start(i + 1)
+				end, function(err: any)
+					pending, read_at = {}, 0
+					m.error:set(Project.message(err))
+				end)
+			end
+			start(1)
+		end
+		-- The project's services as the settings list them, or nil.
+		function m.services(): { any }?
+			local _ = changed:get()
+			return if services_known then runs else nil
 		end
 
 		-- What is wrong, worst first, each with what helps. (Ids stay the same while it stays wrong.)
@@ -363,25 +431,30 @@ return function(zeron: any)
 			local v, now, _ = vm(), clock:get(), changed:get()
 			-- (Lost for a moment, they come back by themselves.)
 			if (v.tunnelError or "") ~= "" and cut_since and now - cut_since > 8 then
-				table.insert(out, { id = "tunnel", text = `Some ports aren't connected: {v.tunnelError}`, action = { label = "Reconnect ports", run = function() m.control("start") end } })
+				table.insert(out, { id = "tunnel", text = `Some ports aren't connected: {named(v.tunnelError)}`, action = { label = "Reconnect ports", run = function() m.control("start") end } })
 			end
-			local listed = ((m.reply:get() or {}).settings or {}).toVm or {}
-			local silent: { number } = {}
-			local missing: { [string]: boolean } = {}
-			for _, port in listed do
-				if v.answering and not table.find(v.answering, port) then
-					local s = service_of(port)
-					if s then missing[s.id] = true else table.insert(silent, port) end
+			-- (What broke is a problem; what is merely off is said in passing.)
+			for _, r in runs do
+				if r.wanted and r.status == "failed" and not coming(r) then
+					table.insert(out, { id = `service:{r.id}`, text = `{r.name} stopped with an error, so Windows can't reach it`, action = { label = `Start {r.name}`, run = function() m.start_services(r.id) end } })
 				end
 			end
-			for _, s in runs do
-				if s.status ~= "running" and s.status ~= "restarting" and (missing[s.id] or (s.status == "failed" and served[s.id])) then
-					table.insert(out, { id = `service:{s.id}`, text = `{s.name} is not running, so Windows can't reach it`, action = { label = `Start {s.name}`, run = start_service(s) } })
+			local down = services(function(r) return off(r) and r.status ~= "failed" end) or {}
+			local all = services(function() return true end) or {}
+			if #down > 0 then
+				local some = `{table.concat(down, ", ", 1, math.max(1, #down - 1))}{if #down > 1 then ` and {down[#down]}` else ""}`
+				table.insert(out, {
+					id = "off", quiet = true,
+					text = if #down == #all then "Services are off" else `{some} {if #down == 1 then "is" else "are"} off`,
+					action = { label = if #down == 1 then `Start {down[1]}` else "Start services", run = function() m.start_services() end },
+				})
+			elseif services_known and #all == 0 and v.answering then
+				for _, port in ((m.reply:get() or {}).settings or {}).toVm or {} do
+					if not table.find(v.answering, port) then
+						table.insert(out, { id = "off", quiet = true, text = "A server Windows uses is off" })
+						break
+					end
 				end
-			end
-			if #silent > 0 then
-				local ports = zeron.ports.format(silent)
-				table.insert(out, { id = `port:{ports}`, text = `Nothing answers on {if #silent == 1 then "port" else "ports"} {ports} here, so Windows can't reach {if #silent == 1 then "it" else "them"}` })
 			end
 			local disk = v.health and v.health.diskGB
 			if disk and disk.total > 0 and M.level(100 * (1 - disk.free / disk.total)) == "critical" then
@@ -394,7 +467,7 @@ return function(zeron: any)
 			local _ = changed:get()
 			local all = table.clone(steps)
 			for _, s in runs do
-				if s.status == "failed" and s.since and served[s.id] then
+				if s.status == "failed" and s.since and s.wanted then
 					table.insert(all, { id = `service:{s.id}:{s.since}`, at = s.since, who = "windows", kind = "service_stopped", service = s.name, output = s.cause })
 				end
 			end
@@ -452,6 +525,7 @@ return function(zeron: any)
 			act(action, { action = action, command = command })
 		end
 		function m.start_and_open()
+			read_at = 0
 			act("start", { action = "start" }, function() m.control("view") end)
 		end
 		function m.keep_waiting()
@@ -528,24 +602,47 @@ return function(zeron: any)
 
 		local function read_services()
 			reading, read_at = true, os.time()
-			zeron.workbench("GetProjectTerminals", context, {}):after(function(snapshot: any)
-				reading = false
-				local by: { [string]: any } = {}
-				for _, run in snapshot.runs or {} do by[run.serviceId] = run end
-				-- (Its ports as last seen: a service has none once it stopped.)
-				local out, ports = {}, table.clone(served)
-				for _, s in (snapshot.config or {}).services or {} do
-					local run = by[s.id] or {}
-					table.insert(out, { id = s.id, name = s.name, status = run.status or "stopped", since = run.since, cause = run.cause })
-					if #(run.ports or {}) > 0 then ports[s.id] = run.ports end
-				end
-				local now = ui.json.encode({ out, ports })
-				if now ~= services_said then
-					services_said = now
-					served, runs = ports, out
-					changed:set(changed:peek() + 1)
-				end
-			end, function() reading = false end)
+			local function lost() reading = false end
+			-- (Set up per folder, but one that runs for another of the project's folders is up for Windows too.)
+			zeron.workbench("GetProjectTerminals", services_context(), {}):after(function(snapshot: any)
+				zeron.workbench("ListActiveProjectServices", context, {}):after(function(active: any)
+					reading = false
+					local by: { [string]: any } = {}
+					for _, run in snapshot.runs or {} do by[run.serviceId] = run end
+					for _, one in active or {} do
+						local before = by[one.run.serviceId]
+						if not before or before.status ~= "running" then by[one.run.serviceId] = one.run end
+					end
+					local chosen = ((m.reply:peek() or {}).settings or {}).services
+					-- (Its ports as last seen: a service has none once it stopped.)
+					local out, ports = {}, table.clone(served)
+					for _, s in (snapshot.config or {}).services or {} do
+						local run = by[s.id] or {}
+						local database = s.setupPrerequisite ~= nil
+						local status = run.status or "stopped"
+						local asked = pending[s.id]
+						if asked and (status == "running" or os.time() - asked > 90 or (status == "failed" and (run.since or 0) >= asked)) then
+							pending[s.id] = nil
+						end
+						table.insert(out, {
+							id = s.id, name = s.name, status = status, since = run.since, cause = run.cause, database = database,
+							wanted = if chosen then table.find(chosen, s.id) ~= nil else not database,
+						})
+						if #(run.ports or {}) > 0 then ports[s.id] = run.ports end
+					end
+					local now = ui.json.encode({ out, ports, pending })
+					if now ~= services_said or not services_known then
+						services_said, services_known = now, true
+						served, runs = ports, out
+						changed:set(changed:peek() + 1)
+					end
+				end, lost)
+			end, lost)
+		end
+		function m.watch_services()
+			if not reading and os.time() - read_at >= (if next(pending) then 1 else 5) then
+				read_services()
+			end
 		end
 
 		-- Once a second while the panel is in sight.
@@ -570,9 +667,7 @@ return function(zeron: any)
 			if (v.state == "running" or v.state == "starting") and not (ending and now - ending < 20) then
 				capture()
 			end
-			if not reading and now - read_at >= 5 then
-				read_services()
-			end
+			m.watch_services()
 		end
 
 		return m
