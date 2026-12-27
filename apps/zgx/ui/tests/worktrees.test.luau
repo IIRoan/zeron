@@ -309,3 +309,8 @@ test("worktrees: a setup that was stopped is not one that failed", function()
 	expect(app:has('~"setup failed"')).to_be(false)
 end)
 
+test("worktrees: a chat's menu names the branch the chat is on, before the list is read again", function()
+	local app = open()
+	run(app, "menu_c1")
+	expect(calls(app)).to_contain("menu:keen-falcon · b")
+end)
