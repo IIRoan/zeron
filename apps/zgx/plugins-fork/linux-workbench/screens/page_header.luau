@@ -22,6 +22,7 @@ local StatusGlyph = require("@ds/status_glyph")
 local worktrees = require("@app/screens/worktrees/data")
 local worktree_actions = require("@app/screens/worktrees/actions")
 local checkouts = require("@app/screens/worktrees/pane")
+local CheckoutCard = require("@app/screens/worktrees/card")
 
 -- What gives way first as the page narrows: the model, then the project's
 -- name, a long branch and the agent's name; the title last.
@@ -394,7 +395,9 @@ return function(props: { width: () -> number }): Node
 			label = function(): string
 				return locale.s("shell.header.checkout", { name = checkout_name() })
 			end,
-			tooltip = locale.s("shell.header.worktree_tip", { path = head:peek().cwd or "" }),
+			tooltip = CheckoutCard { chat = function(): any
+				return open_chat:get()
+			end },
 			on_click = function()
 				local at, chat = checkout:peek(), open_chat:peek()
 				if at and chat then

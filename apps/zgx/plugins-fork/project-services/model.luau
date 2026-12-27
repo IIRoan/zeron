@@ -45,6 +45,21 @@ return function(zeron: any)
         return nil
     end
     M.message = Project.message
+    -- The last `n` lines a terminal showed, as words: no colours or cursor
+    -- moves, and a line drawn over as it was left.
+    function M.last_lines(output: string, n: number): string
+        local text=string.gsub(output,"\27%][^\7\27]*[\7\27]\\?","")
+        text=string.gsub(text,"\27%[[%d;:?<>=]*[ -/]*[@-~]","")
+        text=string.gsub(text,"\27[^%[%]]","")
+        local lines={}
+        for line in string.gmatch(text .. "\n","([^\n]*)\n") do
+            line=string.gsub(line,"\r+$","")
+            line=string.gsub(string.match(line,"([^\r]*)$") or line,"[%z\1-\8\11-\31]","")
+            table.insert(lines,string.sub((string.gsub(line,"%s+$","")),1,500))
+        end
+        while #lines>0 and lines[#lines]=="" do table.remove(lines) end
+        return table.concat(lines,"\n",math.max(1,#lines-n+1))
+    end
     function M.context(session: string?, project: string?, checkout: string?): any?
         return Project.services(zeron, session, project, checkout)
     end

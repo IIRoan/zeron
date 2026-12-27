@@ -20,7 +20,7 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
         local m=props.model
         local context=Model.context(nil,m.context.project)
         local w={selected=ui.use_state(""),section=ui.use_state("overview"),snapshots=ui.use_state({} :: any),drafts=ui.use_state({} :: any),
-            originals={},epoch=ui.use_state(0),error=ui.use_state(""),busy=ui.use_state(false),remove=ui.use_state(false),force=ui.use_state(false),
+            originals={},first={},epoch=ui.use_state(0),error=ui.use_state(""),busy=ui.use_state(false),remove=ui.use_state(false),force=ui.use_state(false),
             log_open=ui.use_state(false),log=ui.use_state(""),requests={},reading={},invalid=ui.use_state({} :: any),
             preparing=ui.use_state("")}
         local box=ui.ref()
@@ -43,7 +43,7 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
                 local snapshots=table.clone(w.snapshots:peek());snapshots[key]=snapshot;w.snapshots:set(snapshots)
                 if w.drafts:peek()[key]==nil then
                     local value = {settings=snapshot.settings, databases=snapshot.databases or {}}
-                    w.originals[key] = ui.json.encode(value)
+                    w.originals[key],w.first[key] = ui.json.encode(value),value
                     set_draft(key, value)
                     w.epoch:add(1)
                 end
@@ -125,14 +125,25 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
         function w.save()
             local key=w.selected:peek();local value=w.drafts:peek()[key];if not value or w.busy:peek() then return end
             if w.invalid:peek()[key] then w.refuse(w.invalid:peek()[key]);return end
-            local p=params(key);p.settings=table.clone(value.settings)
-            -- (Saved by the page's own rows since this was read: left as they are.)
-            p.settings.renameFromTitle,p.settings.onLastArchive,p.settings.newChatsIn=nil,nil,nil
-            if key=="" then p.databases=value.databases end
+            -- Only what was changed here, over the settings as they are now:
+            -- the page's own rows and the Services tab save some of them too.
+            local changes,first={},w.first[key]
+            for name,now in value.settings do
+                if ui.json.encode(now)~=ui.json.encode(first.settings[name]) then changes[name]=now end
+            end
+            local databases=key=="" and ui.json.encode(value.databases)~=ui.json.encode(first.databases)
+            local function failed(e: any) w.busy:set(false);m.saving:set(false);w.error:set(Model.message(e)) end
             w.busy:set(true);m.saving:set(true);w.error:set("")
-            call("SaveWorktreeSettings",p):after(function()
-                w.originals[key]=ui.json.encode(value);w.busy:set(false);m.saving:set(false);w.fetch(key);m.refresh()
-            end,function(e: any) w.busy:set(false);m.saving:set(false);w.error:set(Model.message(e)) end)
+            call("GetWorktreeSettings",params(key)):after(function(snapshot: any)
+                local p=params(key);p.settings=table.clone(snapshot.settings)
+                for name,now in changes do p.settings[name]=now end
+                -- (An engine given `changes` saves only those, no databases.)
+                if databases then p.databases=value.databases else p.changes=changes end
+                call("SaveWorktreeSettings",p):after(function()
+                    w.originals[key],w.first[key]=ui.json.encode(value),value
+                    w.busy:set(false);m.saving:set(false);w.fetch(key);m.refresh()
+                end,failed)
+            end,failed)
         end
         -- Preparing holds the page's other actions, minutes long. Cancel and
         -- the log run beside it: that is when they're wanted.
@@ -165,7 +176,7 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
                 w.busy:set(false);w.selected:set("");w.fetch("");w.epoch:add(1)
             end,function(e: any) w.busy:set(false);w.error:set(Model.message(e)) end)
         end
-        local sections={{"overview","Overview"},{"branch","Branch names"},{"databases","Shared databases"},{"env","Environment files"},
+        local sections={{"overview","Overview"},{"databases","Shared databases"},{"env","Environment files"},
             {"dependencies","Dependencies"},{"workflow","Setup workflow"},{"services","App services"},{"advanced","Advanced"}}
         -- The page's controls as Settings rows, like Sandbox's and Windows VM's
         -- above it. (Field and Toggle keep their own state: a row isn't built
@@ -197,7 +208,7 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
                 local draft = w.drafts:peek()[key]
                 if not draft then return end
                 local old = draft.settings[name]
-                if old == value or (old == nil and value == "") then return end
+                if old == value or (old == nil and (value == "" or (type(value) == "table" and next(value) == nil))) then return end
                 if type(value) == "table" and ui.json.encode(old) == ui.json.encode(value) then return end
                 local settings = table.clone(draft.settings)
                 settings[name] = value
@@ -235,7 +246,6 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
                         hint("Preparation stops this worktree’s services. Save settings before running setup."),
                         ui.row {w_full=true,px=Settings.inset(10),Button {"Remove worktree…",tone="ghost",size="sm",color="$danger",disabled=w.busy,on_click=function() w.removing=key;w.force:set(false);w.remove:set(true) end}})
                 end
-            elseif section=="branch" then add(Settings.Group {field("branchPrefix","Branch prefix",{description="Used for new worktree branches and their automatic title rename."})})
             elseif section=="env" then
                 add(Settings.Group {field("envProfile","Environment profile")})
                 local function edit_file(i: number, field: string, value: string)

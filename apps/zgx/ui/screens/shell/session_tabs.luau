@@ -17,6 +17,7 @@ local route = require("@app/screens/shell/route")
 local sessions = require("@account/sessions")
 local splits = require("@app/screens/shell/split")
 local view = require("@app/screens/shell/view")
+local checkouts = require("@app/screens/worktrees/data")
 
 local M = {}
 
@@ -418,6 +419,10 @@ local function card(key: string): Node
 						table.insert(parts, d.name)
 					end
 				end
+				local at = checkouts.where_line(first)
+				if at then
+					table.insert(parts, at)
+				end
 				local n = #list:get()
 				if n > 1 then
 					table.insert(parts, locale.s("shell.tabs.split", { n = n }))
@@ -427,7 +432,9 @@ local function card(key: string): Node
 			literal = true,
 			px = "$space.3",
 			py = "$space.2",
-			truncate = true,
+			w_full = true,
+			wrap = true,
+			lines = 2,
 			text_size = "$font.size.sm",
 			color = "$text.tertiary",
 		},

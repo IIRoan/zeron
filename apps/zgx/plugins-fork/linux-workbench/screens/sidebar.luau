@@ -29,6 +29,8 @@ local control = require("@ds/control")
 local locale = require("@ds/locale")
 local ds_session_row = require("@ds/session_row")
 local activity = require("@app/screens/shell/activity")
+local worktrees = require("@app/screens/worktrees/actions")
+local worktree_data = require("@app/screens/worktrees/data")
 
 export type Props = {
 	collapsed: State<boolean>,
@@ -415,7 +417,7 @@ local shelf = ui.computed(function(): { any }
 			harness = c.harness,
 			agent_icon = c.agent_icon,
 			device = names[c.device] or locale.s("shell.sidebar.unknown_device"),
-			branch = c.branch,
+			branch = worktree_data.where_line(c),
 			project = (c.project and of[c.project]) or NO_PROJECT,
 		})
 	end
@@ -492,7 +494,7 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			created = c.created,
 			agent = c.agent :: any,
 			device = names[c.device] or locale.s("shell.sidebar.unknown_device"),
-			branch = c.branch,
+			branch = worktree_data.where_line(c),
 			subagents = (c.running_subagents or 0) + (c.working_side_chats or 0),
 		}) :: any)
 	end
@@ -965,13 +967,20 @@ fit.sidebar_width(function(): number
 	return shared.width:get()
 end)
 
-local worktrees = require("@app/screens/worktrees/actions")
 worktrees.commands()
-local function archive_now(id: string)
-	if route.current:peek().session == id then
+local function archive_all(ids: { string })
+	local open = route.current:peek().session
+	local opened = if open and table.find(ids, open) then open else nil
+	if opened then
 		route.new_chat()
 	end
-	sessions.archive(id)
+	worktrees.archived_toast(ids, opened)
+	for _, id in ids do
+		sessions.archive(id)
+	end
+end
+local function archive_now(id: string)
+	archive_all({ id })
 end
 worktrees.archives_with(archive_now)
 -- (The last chat of a worktree: what becomes of that is asked first.)
@@ -1274,12 +1283,10 @@ local function menu_of(wanted: { string }, page: { any }?): { any }?
 				elseif one then locale.s("shell.sidebar.menu.archive_working")
 				else locale.s("shell.sidebar.menu.archive_working_some", { n = busy }),
 			on_select = function()
-				for _, id in ids do
-					if one then
-						M.archive(id)
-					else
-						archive_now(id)
-					end
+				if one then
+					M.archive(ids[1])
+				else
+					archive_all(table.clone(ids))
 				end
 			end,
 		},

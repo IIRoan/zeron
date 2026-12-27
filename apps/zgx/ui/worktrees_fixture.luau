@@ -7,6 +7,7 @@ local actions = require("@app/screens/worktrees/actions")
 local pane = require("@app/screens/worktrees/pane")
 local setup = require("@app/screens/worktrees/setup")
 local route = require("@app/screens/shell/route")
+local sessions: any = require("@account/sessions")
 
 local calls = ui.state("calls", {} :: { string })
 local function note(text: string)
@@ -19,12 +20,17 @@ local now = os.time()
 local function chat(id: string, title: string, cwd: string, status: string?): any
 	return { id = id, title = title, project = "atlas", device = "here", cwd = cwd, branch = "b", status = status, updated = now - 120, created = now }
 end
+local away = chat("c9", "Tide tables", "/trees/warm-harbour", "working")
+away.project, away.device = "harbour", "box"
 ui.shared("sessions", {}):set {
 	state = "ready",
 	here = "here",
-	devices = { { id = "here", name = "Workstation", platform = "linux", here = true } },
-	projects = { { id = "atlas", name = "Atlas", device = "here", path = "/work/atlas", git = true, github = "acme/atlas" } },
-	chats = { chat("c1", "Rate limit uploads", "/trees/keen-falcon"), chat("c2", "Passkeys", "/trees/cobalt-lynx"), chat("c3", "Side question", "/trees/cobalt-lynx") },
+	devices = { { id = "here", name = "Workstation", platform = "linux", here = true }, { id = "box", name = "Build box", platform = "linux", here = false, online = true } },
+	projects = {
+		{ id = "atlas", name = "Atlas", device = "here", path = "/work/atlas", git = true, github = "acme/atlas" },
+		{ id = "harbour", name = "Harbour", device = "box", path = "/work/harbour", git = true },
+	},
+	chats = { chat("c1", "Rate limit uploads", "/trees/keen-falcon"), chat("c2", "Passkeys", "/trees/cobalt-lynx"), chat("c3", "Side question", "/trees/cobalt-lynx"), away },
 	archived = {},
 	places = { pinned = {}, sections = {} },
 	places_ready = true,
@@ -58,14 +64,14 @@ local refuses = ui.state("refuses", "")
 data.host.call = function(name: string, arg: any): any
 	local p, method = arg.params, arg.method
 	local what = if method == "ProjectWorktrees" then p.op else method
-	if what ~= "list" and what ~= "size" and what ~= "status" and what ~= "GetWorktreeSettings" and what ~= "GetWorktreeSetupLog" then
+	if what ~= "list" and what ~= "size" and what ~= "status" and what ~= "GetWorktreeSettings" and what ~= "GetWorktreeSetupLog" and what ~= "GetProjectTerminals" then
 		note(`{what}:{p.path or p.worktreePath or p.checkoutPath or ""}:{if p.force ~= nil then `force={p.force}` else ""}:{if p.archiveSessions ~= nil then `chats={p.archiveSessions}` else ""}`)
 	end
 	local answer: any, err: string? = {}, nil
 	if refuses:peek() == what or refuses:peek() == "all" then
 		err = if refuses:peek() == "all" then "outdated" else `{what} was refused`
 	elseif what == "list" then
-		answer = rows:peek()
+		answer = if p.spaceId == "atlas" then rows:peek() else { row("/work/harbour", { main = true, managed = false, branch = "main" }), row("/trees/warm-harbour") }
 	elseif what == "status" then
 		for _, r in rows:peek() do
 			if r.path == p.path then
@@ -79,6 +85,16 @@ data.host.call = function(name: string, arg: any): any
 		answer.defaults = defaults:peek()
 	elseif what == "GetWorktreeSetupLog" then
 		answer = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n"
+	elseif what == "GetProjectTerminals" then
+		-- (A database is the project's: it says nothing of a checkout.)
+		local runs: { any } = { { serviceId = "db", status = "failed" } }
+		if p.checkoutPath == "/trees/keen-falcon" then
+			table.insert(runs, { serviceId = "web", status = "running" })
+			table.insert(runs, { serviceId = "worker", status = "failed" })
+		elseif p.checkoutPath == "/trees/cobalt-lynx" then
+			table.insert(runs, { serviceId = "web", status = "running" })
+		end
+		answer = { config = { services = { { id = "web" }, { id = "worker" }, { id = "db", setupPrerequisite = {} } } }, runs = runs }
 	elseif what == "merge" then
 		answer = merge_answer:peek()
 	end
@@ -93,6 +109,9 @@ data.host.call = function(name: string, arg: any): any
 			end)
 		end,
 	}
+end
+sessions.unarchive = function(id: string)
+	note(`back:{id}`)
 end
 actions.archives_with(function(id: string)
 	note(`archive:{id}`)
@@ -110,6 +129,39 @@ local delete_open = ui.state("delete_open", false)
 ui.command { id = "delete_c1", title = "c", run = function()
 	actions.deleting({ "c1" })
 	delete_open:set(true)
+end }
+ui.command { id = "delete_c9", title = "h", run = function()
+	actions.deleting({ "c9" })
+	delete_open:set(true)
+end }
+-- c2 at work, and with it c3 or a side chat of its own.
+ui.command { id = "work_together", title = "i", run = function()
+	local all = ui.shared("sessions", {})
+	local now_all = table.clone(all:peek() :: any)
+	local chats = table.clone(now_all.chats)
+	local function status(i: number, what: string?, side: number)
+		chats[i] = table.clone(chats[i])
+		chats[i].status, chats[i].working_side_chats = what, side
+	end
+	local function say()
+		now_all.chats = chats
+		all:set(now_all)
+		note(data.shared_work(data.chat("c2")) or "alone")
+	end
+	status(2, "working", 0)
+	say()
+	chats, now_all = table.clone(chats), table.clone(now_all)
+	status(3, "working", 0)
+	say()
+	chats, now_all = table.clone(chats), table.clone(now_all)
+	status(3, nil, 0)
+	status(2, "working", 1)
+	say()
+	note(data.where_line(data.chat("c2")) or "")
+end }
+ui.command { id = "put_away", title = "j", run = function()
+	actions.archived_toast({ "c1" }, nil)
+	actions.archived_toast({ "c2" }, nil)
 end }
 ui.command { id = "delete_choice", title = "d", run = function()
 	note(`choice:{actions.delete_choice("c1") or "none"}`)
@@ -145,4 +197,5 @@ return ui.row {
 		end),
 	},
 	actions.Dialogs(),
+	ds.toast.Host {},
 }

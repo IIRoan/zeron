@@ -10,6 +10,7 @@ local Terminal = require("@app/screens/panel/terminal")
 local TabDialogs = require("@app/screens/panel/tab_dialogs")
 local TabMenu = require("@app/screens/panel/tab_menu")
 local TermTab = require("@app/screens/panel/terminal_tab")
+local worktrees = require("@app/screens/worktrees/data")
 local fork_layout = require("./fork_layout")
 local fm = require("../ui/fork_motion")
 
@@ -224,6 +225,10 @@ return ui.component(function(_: any): Node
 			return ""
 		end
 		local project = route.project:get()
+		local name = worktrees.checkout_name(worktrees.chat(chat.id))
+		if name then
+			return name
+		end
 		local cwd = chat.cwd or (if project then project.path else nil) or ""
 		return string.match(cwd, "[^/]+$") or cwd
 	end
