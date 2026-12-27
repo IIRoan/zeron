@@ -111,6 +111,24 @@ raise SystemExit(23)
                     process.terminate()
                     process.wait(timeout=10)
 
+    def test_ending_a_check_ends_the_check_inside_it(self):
+        def running(name):
+            return subprocess.run(["pgrep", "-f", f"^{name} "], stdout=subprocess.DEVNULL).returncode == 0
+
+        def wait_for(running_now, name):
+            deadline = time.monotonic() + 8
+            while running(name) != running_now and time.monotonic() < deadline:
+                time.sleep(0.05)
+            return running(name) == running_now
+
+        for end in ("terminate", "kill"):
+            name = f"nested-check-{os.getpid()}-{end}"
+            outer = subprocess.Popen([RUNNER, "--", RUNNER, "--timeout", "30s", "--", "bash", "-c", f"exec -a {name} sleep 30"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.assertTrue(wait_for(True, name), "fixture did not start")
+            getattr(outer, end)()
+            outer.wait(timeout=20)
+            self.assertTrue(wait_for(False, name), f"the inner check survived {end} of the outer one")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

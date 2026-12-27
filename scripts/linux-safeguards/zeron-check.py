@@ -108,7 +108,7 @@ def end_group(job, grace=0.0):
         pass  # Already gone, or removed by the engine once it is empty.
 
 
-def guard(job):
+def guard(job, agents):
     """Ends the job if this runner is killed outright, which no handler sees."""
     owner = os.pidfd_open(os.getpid())
     child = os.fork()
@@ -119,6 +119,9 @@ def guard(job):
     os.setsid()
     if os.fork():
         os._exit(0)
+    # A check started by a check: stay out of the outer job, whose end kills
+    # all in it at once and would leave this one running.
+    (agents / "cgroup.procs").write_text("0")
     null = os.open(os.devnull, os.O_RDWR)
     for descriptor in (0, 1, 2):
         os.dup2(null, descriptor)
@@ -159,7 +162,7 @@ def run_as_job(groups, command, env, args):
             (job / "memory.max").write_text(str(args.memory))
         if args.swap is not None:
             (job / "memory.swap.max").write_text(str(args.swap))
-        guard(job)
+        guard(job, agents)
 
         def join():
             (job / "cgroup.procs").write_text("0")
