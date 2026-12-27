@@ -1503,7 +1503,7 @@ Page = ui.component(function(props: Props): Node
 					end,
 					text_size = "$zeron.kbd.sm",
 					weight = "$font.weight.medium",
-					color = "$zeron.primary.text",
+					color = "$zeron.accent.mark",
 				},
 			},
 		}),

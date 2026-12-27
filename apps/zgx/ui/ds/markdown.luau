@@ -1459,7 +1459,7 @@ local function block(b: MarkdownBlock, ink: string?, ctx: Ctx?, veil_id: string?
 						border = if done then 0 else 1,
 						border_color = "$border.strong",
 						bg = if done then "$zeron.accent.fill" else "#00000000",
-						color = "$zeron.primary.text",
+						color = "$zeron.accent.mark",
 						if done then Icon { name = "check", size = 12 } else nil,
 					},
 				}

@@ -348,12 +348,20 @@ pub fn legibility(palette: &Palette, scheme: &str) -> Vec<Fix> {
     let shell = palette.shell.map(hex).unwrap_or_else(|| bg.clone());
     let card = palette.card.map(hex).unwrap_or_else(|| bg.clone());
     let menu = Ink::parse(&card).mix(Ink::of(palette.raised), if dark { 0.34 } else { 0.02 });
-    let terminal = [bg.clone(), shell, card.clone(), menu];
+    let terminal = [bg.clone(), shell.clone(), card.clone(), menu];
     // As the window lays them (ds/palettes.luau): what stands on the sheet and wells cut into it too.
     let said = hex(palette.text);
     let mut surfaces = terminal.to_vec();
-    surfaces.push(Ink::parse(&card).mix(Ink::parse(&said), if dark { 0.035 } else { 0.0 }));
-    surfaces.push(Ink::parse(&card).mix(Ink::parse(if dark { "#000000" } else { &said }), if dark { 0.2 } else { 0.045 }));
+    if dark {
+        let (ink, black) = (Ink::parse(&said), Ink::parse("#000000"));
+        let well = Ink::parse(&shell).mix(black, 0.45);
+        surfaces.push(Ink::parse(&bg).mix(ink, 0.045));
+        surfaces.push(Ink::parse(&bg).mix(ink, 0.06));
+        surfaces.push(Ink::parse(&bg).mix(Ink::parse(&well), 0.76));
+        surfaces.push(Ink::parse(&card).mix(Ink::of(palette.raised), 0.18));
+    } else {
+        surfaces.push(Ink::parse(&card).mix(Ink::parse(&said), 0.045));
+    }
     let washed = |ink: &str, t: f64| -> Vec<String> {
         let mut unders = surfaces.clone();
         unders.extend(surfaces.iter().map(|s| Ink::parse(s).mix(Ink::parse(ink), t)));
@@ -362,7 +370,7 @@ pub fn legibility(palette: &Palette, scheme: &str) -> Vec<Fix> {
     let code = [bg.clone(), card];
     let window = [bg.clone()];
     let text = fix("text.primary", &said, &surfaces, 4.5);
-    let rows = washed(&text, if dark { 0.106 } else { 0.076 });
+    let rows = washed(&text, if dark { 0.146 } else { 0.076 });
     fix("text.secondary", &hex(palette.muted), &rows, 4.5);
     fix("text.tertiary", &hex(palette.faint), &rows, 4.5);
     let ansi = palette.ansi;

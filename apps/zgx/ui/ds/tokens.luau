@@ -253,7 +253,7 @@ function M.setup()
 			},
 			primary = { bg = "{zeron.accent.fill}", hover = "{zeron.accent.fill}", active = "{zeron.accent.fill}", text = "#ffffff" },
 			secondary = { bg = "{hover}", hover = "{pressed}", active = "{pressed}" },
-			accent = { active = "{accent.hover}", fill = "{accent}" },
+			accent = { active = "{accent.hover}", fill = "{accent}", mark = "#ffffff" },
 			destructive = { bg = "{danger}", hover = "{danger}", active = "{danger}", text = "#ffffff" },
 			focus = { ring = "{focus.ring}", width = 2, offset = 0, error = "alpha({danger}, 0.5)", halo = "alpha({accent}, 0.25)", halo_error = "alpha({danger}, 0.25)" },
 			disabled = 0.5,
@@ -270,7 +270,7 @@ function M.setup()
 				glass_hover = "{zeron.field.hover}",
 				line = 20,
 			},
-			check = { bg = "{zeron.field.bg}", edge = "{border.strong}", on = "{zeron.accent.fill}", mark = "{zeron.primary.text}" },
+			check = { bg = "{zeron.field.bg}", edge = "{border.strong}", on = "{zeron.accent.fill}", mark = "{zeron.accent.mark}" },
 			tone = {
 				neutral = { ink = "{text.secondary}", wash = "{zeron.secondary.bg}", edge = "{border}" },
 				accent = { ink = "{accent}", wash = "alpha({accent}, 0.14)", edge = "alpha({accent}, 0.3)" },

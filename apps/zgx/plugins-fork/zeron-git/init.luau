@@ -135,7 +135,7 @@ zeron.place {
 				end,
 				text_size = "$font.size.xs",
 				weight = "$font.weight.medium",
-				color = "$zeron.primary.text",
+				color = "$zeron.accent.mark",
 				tabular = true,
 			},
 		})

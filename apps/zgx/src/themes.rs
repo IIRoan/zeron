@@ -383,8 +383,9 @@ mod tests {
             "zeron.diff.removed",
         ];
         const TONES: [&str; 5] = ["accent", "info", "success", "warning", "danger"];
-        const FILLED: [(&str, &[&str]); 2] = [
-            ("zeron.primary.text", &["zeron.accent.fill", "zeron.primary.bg", "zeron.primary.hover", "zeron.primary.active"]),
+        const FILLED: [(&str, &[&str]); 3] = [
+            ("zeron.accent.mark", &["zeron.accent.fill"]),
+            ("zeron.primary.text", &["zeron.primary.bg", "zeron.primary.hover", "zeron.primary.active"]),
             ("zeron.destructive.text", &["zeron.destructive.bg", "zeron.destructive.hover", "zeron.destructive.active"]),
         ];
         let rig = Rig::new();
