@@ -64,6 +64,7 @@ local function overview_dialog(): Node
 		size = "lg",
 		icon = "worktree",
 		title = t("tab"),
+		cancel = ui.t("common.close"),
 		build = function(): Node
 			local id = overview:peek()
 			return ui.div {

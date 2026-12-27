@@ -265,11 +265,12 @@ end
 M.STANDING = {
 	setup = { status = "working", says = "worktrees.row_setup" },
 	setup_failed = { status = "failed", says = "worktrees.row_failed" },
+	setup_stopped = { status = "approval", says = "worktrees.row_stopped" },
 	conflict = { status = "approval", says = "worktrees.row_conflict" },
 	no_place = { status = "approval", says = "worktrees.row_no_place" },
 } :: { [string]: { status: string, says: string } }
 -- What its row in the chat list says of its checkout: "setup" while that is
--- prepared, "setup_failed", "conflict", "no_place". Nil: nothing to say.
+-- prepared, "setup_failed", "setup_stopped", "conflict", "no_place". Nil: nothing to say.
 function M.standing(chat: any): string?
 	if chat.unplaced ~= nil then
 		return if chat.unplaced ~= "" then "no_place" else nil
@@ -286,7 +287,7 @@ function M.standing(chat: any): string?
 	end
 	local state = M.state(at.path)
 	local phase = if state then state.phase else ""
-	return if phase == "preparing" then "setup" elseif phase == "failed" or phase == "interrupted" then "setup_failed" else nil
+	return if phase == "preparing" then "setup" elseif phase == "failed" then "setup_failed" elseif phase == "interrupted" then "setup_stopped" else nil
 end
 
 -- Where a chat works. Nil without a project's folder of its own (Cloud, none).
