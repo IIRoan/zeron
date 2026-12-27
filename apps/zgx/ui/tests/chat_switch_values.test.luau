@@ -98,3 +98,27 @@ test("a side chat in another's tab takes nothing of its model or access, and sen
 	expect(app:state("calls")).to_contain(":claude-code/opus-5.5:claude-code:high:supervised")
 	expect(app:error()).to_be(nil)
 end)
+
+test("a chat just made keeps what it was sent with, though the host says it a moment later", function()
+	local app = mount("chat_fixture.luau")
+	app:resize(900, 700)
+	app:command("config_late")
+	app:command("go_new")
+	app:frames(30)
+	app:set_state("chat_access", "supervised")
+	app:frames(5)
+	app:type('role:textbox "Message"', "Go")
+	app:key("Enter")
+	local model = ""
+	for frame = 1, 20 do
+		app:frames(1)
+		expect(`{frame}: {chip(app, "Access")}`).to_be(`{frame}: Supervised`)
+		model = if model == "" then chip(app, "Model") else model
+		expect(`{frame}: {chip(app, "Model")}`).to_be(`{frame}: {model}`)
+	end
+	app:wait("#never-shown", { timeout_ms = 1800 })
+	expect(chip(app, "Access")).to_be("Supervised")
+	expect(chip(app, "Model")).to_be(model)
+	expect(app:state("calls")).never.to_contain("configure:")
+	expect(app:error()).to_be(nil)
+end)
