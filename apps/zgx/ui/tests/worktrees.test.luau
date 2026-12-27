@@ -177,7 +177,10 @@ test("worktrees: a setup shows its steps, and a failed one stays with a way to r
 	expect(app:has('~"Your message is sent when this is done."')).to_be(false)
 	expect(app:has('role:button "Start the agent now"')).to_be(false)
 	expect(app:has('role:button "Stop"')).to_be(true)
-	expect(app:has('~"seven"')).to_be(false)
+	-- (The closed log dialog may still hold the words, hidden.)
+	for line in string.gmatch(app:tree("#worktree-setup"), "[^\n]+") do
+		expect(string.find(line, "seven", 1, true) ~= nil and string.find(line, " hidden", 1, true) == nil).to_be(false)
+	end
 	phase("ready", "Environment ready")
 	app:wait('~"keen-falcon is ready"', { timeout_ms = 6000 })
 end)
