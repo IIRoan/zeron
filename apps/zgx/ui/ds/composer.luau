@@ -1862,6 +1862,7 @@ return ui.component(function(props: Props): Node
 	end
 
 	local footer_size, deck_size, outer_size = ui.ref(), ui.ref(), ui.ref()
+	require("@self/toast").keep_clear(outer_size)
 	local body = ui.column {
 		w_full = true,
 		relative = true,
