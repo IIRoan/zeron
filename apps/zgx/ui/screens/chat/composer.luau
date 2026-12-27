@@ -1045,7 +1045,7 @@ local function Composer(): Node
 							list:push {
 								id = mid,
 								role = "user",
-								text = words,
+								text = Carried.says(words, pack),
 								attachments = Carried.shown(pack),
 								waiting = "sending",
 							}

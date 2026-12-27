@@ -78,6 +78,11 @@ function M.pack(chips: { any }, typed: string, text: string): Pack
 	return p
 end
 
+-- A sent message's words as its row shows them, the same before the host tells it and after.
+function M.says(words: string, p: Pack): string
+	return if words == "" and #p.comments > 0 and #p.quotes == 0 and #p.picks == 0 then Comments.ONLY else words
+end
+
 function M.text(words: string, p: Pack): string
 	local picks: { any } = {}
 	for _, item in p.picks do
