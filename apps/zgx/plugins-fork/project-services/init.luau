@@ -91,7 +91,7 @@ zeron.tab("services", function(tab: any): Node
 end)
 
 local function open(panel: any, session: string?, project: string?)
-    panel.open_tab { kind = "services", title = "Services", icon = "terminal",
+    panel.open_tab { kind = "services", title = "Services", icon = "widget",
         data = {session = session, project = project} }
 end
 
@@ -99,6 +99,6 @@ zeron.place { at = "hook:panel.empty", after = function(): Node
     local session = zeron.context("session")
     local panel = zeron.context("panel")
     if not panel or not session or not session.project then return ui.div {} end
-    return PanelHome.Choice { id = "services-open", icon = "terminal", label = "Services", key = "S", kind = "services",
+    return PanelHome.Choice { id = "services-open", icon = "widget", label = "Services", key = "S", kind = "services",
         on_click = function() open(panel, session.id, session.project) end }
 end }
