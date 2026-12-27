@@ -24,7 +24,7 @@ end
 -- withdraw the plugin.)
 function M.Button(m: any): Node
     local function name(): string local s=m.status:get();return (s and (s.branch or (s.oid and string.sub(s.oid,1,7)))) or "Branch" end
-    return ds.Button {ds.FadeText {name,literal=true,min_w=0,shrink=1},
+    return ds.Button {ui.text {name,literal=true,truncate=true,min_w=0,shrink=1},
         id="git-branch",label="Branch",size="xs",tone="ghost",min_w=0,shrink=1,tooltip_delay=350,
         tooltip=ds.HoverCard.Tip {px="$space.2",py="$space.1",max_w=320,
             ui.text {name,literal=true,text_size="$font.size.xs",color="$text.primary",wrap=true}},
