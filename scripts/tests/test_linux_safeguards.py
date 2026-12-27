@@ -23,6 +23,11 @@ IN_ENGINE = "/agents/" in OWN or "/work/" in OWN
 
 @unittest.skipUnless(Path(RUNNER).is_file() and (IN_ENGINE or os.environ.get("DBUS_SESSION_BUS_ADDRESS")), "requires the installed runner and a Linux systemd user session")
 class LinuxSafeguards(unittest.TestCase):
+    def job(self, first_line):
+        """The group of the job that a runner in an engine names on its first line."""
+        root, chat = re.fullmatch(r"(/.+)/(?:agents|work)/([^/]+)(?:/[^/]+)?", OWN).groups()
+        return Path("/sys/fs/cgroup" + root) / "work" / chat / first_line.split()[-1]
+
     def wait_for(self, running, name):
         """Whether the process that calls itself `name` is there, or gone, within 8 s."""
         deadline = time.monotonic() + 8
@@ -83,12 +88,33 @@ raise SystemExit(23)
         runner.wait(timeout=5)
         self.assertTrue(self.wait_for(False, name), "the command survived its runner")
 
+    def test_the_last_lines_of_a_filter_arrive(self):
+        script = "exec > >(sed -u 's/^/[build] /') 2>&1; seq 1 3000; echo 'ERROR: the reason'; exit 3"
+        run = subprocess.run([RUNNER, "--memory", "128M", "--timeout", "20s", "--", "bash", "-c", script], capture_output=True, text=True, timeout=30)
+        lines = run.stdout.splitlines()
+        self.assertEqual((run.returncode, len(lines), lines[-1]), (3, 3001, "[build] ERROR: the reason"))
+
+    def test_closed_streams_do_not_end_the_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for closed in ("<&-", ">&-", "2>&-"):
+                marker = Path(directory) / closed.replace("&", "").replace("<", "0").replace(">", "o")
+                code = subprocess.run(["bash", "-c", f'"$0" --memory 128M --timeout 20s -- sh -c \'sleep 0.3; : > "$1"; exit 7\' sh "$1" {closed}', RUNNER, str(marker)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30).returncode
+                self.assertEqual((code, marker.exists()), (7, True), closed)
+
+    @unittest.skipUnless(IN_ENGINE, "a service's stderr belongs to systemd-run")
+    def test_a_reader_of_stderr_that_has_gone_changes_nothing(self):
+        run = subprocess.Popen([RUNNER, "--memory", "128M", "--timeout", "20s", "--", "sh", "-c", "sleep 3; exit 7"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        freeze = self.job(run.stderr.readline()) / "cgroup.freeze"
+        run.stderr.close()
+        freeze.write_text("1")
+        time.sleep(2)
+        freeze.write_text("0")
+        self.assertEqual(run.wait(timeout=20), 7)
+
     @unittest.skipUnless(IN_ENGINE, "only an engine pauses jobs")
     def test_paused_time_does_not_count_towards_the_timeout(self):
         run = subprocess.Popen([RUNNER, "--timeout", "4s", "--", "sh", "-c", "sleep 2; echo finished"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        name = run.stderr.readline().split()[-1]
-        root, chat = re.fullmatch(r"(/.+)/(?:agents|work)/([^/]+)(?:/[^/]+)?", OWN).groups()
-        freeze = Path("/sys/fs/cgroup" + root) / "work" / chat / name / "cgroup.freeze"
+        freeze = self.job(run.stderr.readline()) / "cgroup.freeze"
         time.sleep(0.5)
         freeze.write_text("1")
         time.sleep(6)

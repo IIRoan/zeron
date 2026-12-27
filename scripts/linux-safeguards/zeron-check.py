@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 -I
 """Run a check/build in its own resource group, preserving cwd, env and stdio.
 
 Started by an agent or terminal of a Zeron engine that shares the machine out
@@ -60,8 +60,9 @@ def execute_payload(filename):
             pass
         os.write(kill_group, b"1\n")
     code = process.wait()
+    let_filters_finish(group)
     # Leftovers get no five seconds to stop: systemd reports those as a timeout.
-    while left := [int(pid) for pid in (group / "cgroup.procs").read_text().split() if int(pid) != os.getpid()]:
+    while left := others(group):
         for pid in left:
             try:
                 os.kill(pid, signal.SIGKILL)
@@ -69,12 +70,44 @@ def execute_payload(filename):
                 pass
         time.sleep(0.01)
     if code < 0:
-        print(f"zeron-check: the command was ended by {signal.Signals(-code).name}", file=sys.stderr, flush=True)
+        say(f"zeron-check: the command was ended by {signal.Signals(-code).name}")
     raise SystemExit(255 if code < 0 else code)
 
 
 def own_group():
     return Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1]
+
+
+def others(group):
+    try:
+        return [int(pid) for pid in (group / "cgroup.procs").read_text().split() if int(pid) != os.getpid()]
+    except OSError:
+        return []
+
+
+def let_filters_finish(group):
+    """A filter behind the command (`exec > >(tee log)`) still has its last lines
+    to write. Up to 2 s, and only for what writes where the command did."""
+    ours = {os.readlink(f"/proc/self/fd/{fd}") for fd in (1, 2)} - {os.devnull}
+
+    def writes(pid):
+        try:
+            return any(os.readlink(fd) in ours for fd in Path(f"/proc/{pid}/fd").iterdir())
+        except OSError:
+            return False
+
+    until = time.monotonic() + 2
+    while any(writes(pid) for pid in others(group)) and time.monotonic() < until:
+        time.sleep(0.02)
+
+
+def say(text):
+    """On stderr. A reader that has gone or stalled must not end or hold up a check."""
+    try:
+        if select.select([], [2], [], 1)[1]:
+            os.write(2, (text + "\n").encode())
+    except OSError:
+        pass
 
 
 def seconds(duration):
@@ -135,7 +168,10 @@ def guard(job, agents):
         os._exit(0)
     # A check started by a check: stay out of the outer job, whose end kills
     # all in it at once and would leave this one running.
-    (agents / "cgroup.procs").write_text("0")
+    try:
+        (agents / "cgroup.procs").write_text("0")
+    except OSError:
+        pass  # Still a guard, and it must never return into the runner's code.
     null = os.open(os.devnull, os.O_RDWR)
     for descriptor in (0, 1, 2):
         os.dup2(null, descriptor)
@@ -183,16 +219,16 @@ def run_as_job(groups, command, env, args):
             Path("/proc/self/oom_score_adj").write_text("500")
             resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
-        print(f"Running as job: {job.name}", file=sys.stderr, flush=True)
+        say(f"Running as job: {job.name}")
         try:
             # In a session of its own, as in the service: a command that signals
             # or stops its process group must not hit this runner or its caller.
             process = subprocess.Popen(command, env=env, preexec_fn=join, start_new_session=True)
         except OSError as error:
-            print(f"zeron-check: {command[0]}: {error.strerror}", file=sys.stderr)
+            say(f"zeron-check: {command[0]}: {error.strerror}")
             return 1
         ended = os.pidfd_open(process.pid)
-        deadline = started + seconds(args.timeout)
+        deadline = time.monotonic() + seconds(args.timeout)
         was_paused = False
         while True:
             looked = time.monotonic()
@@ -204,8 +240,7 @@ def run_as_job(groups, command, env, args):
                 paused += waited
                 deadline += waited
                 if not was_paused:
-                    print("zeron-check: paused while other work needs the memory; it continues by itself",
-                          file=sys.stderr, flush=True)
+                    say("zeron-check: paused while other work needs the memory; it continues by itself")
                 was_paused = True
             elif time.monotonic() >= deadline:
                 result = "timeout"
@@ -215,6 +250,7 @@ def run_as_job(groups, command, env, args):
         killed = field(job / "memory.events", "oom_kill")
         if result != "timeout":
             code = process.wait()
+            let_filters_finish(job)
             result = "oom-kill" if killed else "signal" if code < 0 else "exit-code" if code else "success"
         else:
             end_group(job, grace=5.0)
@@ -225,17 +261,17 @@ def run_as_job(groups, command, env, args):
             ("Main processes terminated with", status),
             ("Service runtime", f"{time.monotonic() - started:.3f}s"),
         ]
-        if result != "timeout":  # Its group, and these counters, are gone then.
+        try:
             summary += [
                 ("CPU time consumed", f"{field(job / 'cpu.stat', 'usage_usec') / 1e6:.3f}s"),
                 ("Memory peak", f"{amount(int((job / 'memory.peak').read_text()))} "
                                 f"(swap: {amount(int((job / 'memory.swap.peak').read_text()))})"),
             ]
+        except OSError:
+            pass  # The group is gone: after a timeout, or the engine removed it once it was empty.
         if paused:
             summary.append(("Paused for memory", f"{paused:.0f}s"))
-        for name, value in summary:
-            print(f"{name:>30}: {value}", file=sys.stderr)
-        sys.stderr.flush()
+        say("\n".join(f"{name:>30}: {value}" for name, value in summary))
         # As systemd-run reports them: 1 for a resource failure, 255 for a signal.
         return 1 if result in ("timeout", "oom-kill") else 255 if code < 0 else code
     finally:
@@ -247,6 +283,11 @@ def run_as_job(groups, command, env, args):
 
 
 def main():
+    for descriptor in (0, 1, 2):  # A closed one would go to the next file opened here.
+        try:
+            os.fstat(descriptor)
+        except OSError:
+            os.open(os.devnull, os.O_RDWR)
     if len(sys.argv) == 3 and sys.argv[1] == "--exec-file":
         execute_payload(sys.argv[2])
         return
@@ -296,7 +337,7 @@ def main():
         "--property=OOMPolicy=kill", "--property=KillMode=control-group",
         "--property=TimeoutStopSec=5s", "--property=RuntimeMaxSec=" + args.timeout,
         "--property=TimeoutStopFailureMode=kill", "--property=LimitCORE=0",
-        "/usr/bin/python3", str(executable), "--exec-file", str(payload),
+        "/usr/bin/python3", "-I", str(executable), "--exec-file", str(payload),
     ]
     # An agent-owned check must also end if its engine stops/crashes. BindsTo
     # also pulls the unit in, so bind only to a running engine: a check must
@@ -304,7 +345,7 @@ def main():
     if env.get("ZERON_ORIGIN", "").startswith(("chat:", "terminal:")) and subprocess.run(
         ["/usr/bin/systemctl", "--user", "is-active", "--quiet", "zeron-host.service"], check=False
     ).returncode == 0:
-        invocation.insert(-4, "--property=BindsTo=zeron-host.service")
+        invocation.insert(-5, "--property=BindsTo=zeron-host.service")
 
     def interrupted(signum, _frame):
         raise SystemExit(128 + signum)
