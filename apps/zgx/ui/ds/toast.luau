@@ -40,6 +40,36 @@ local function foot(): number
 	return if type(at) == "number" then at else 16
 end
 local actions: { [string]: (any) -> () } = {}
+
+-- The message boxes there are, each with the line under it: no message stands over one.
+local kept_clear: { any } = {}
+function M.keep_clear(box: any)
+	table.insert(kept_clear, box)
+	ui.on_cleanup(function()
+		local i = table.find(kept_clear, box)
+		if i then
+			table.remove(kept_clear, i)
+		end
+	end)
+end
+
+export type Box = { x: number, y: number, w: number, h: number }
+local OFF = 8
+-- How far off the window's bottom a stack `h` high stands between `left` and `right`: at `rest`, or over the
+-- lowest box it would cover, as long as it still fits in the window.
+function M.lift(rest: number, h: number, left: number, right: number, window_h: number, boxes: { Box }): number
+	local at = rest
+	for _ = 1, #boxes do
+		for _, b in boxes do
+			local foot = window_h - at
+			if b.x < right and b.x + b.w > left and b.y < foot + OFF and b.y + b.h > foot - h - OFF then
+				at = window_h - b.y + OFF
+			end
+		end
+	end
+	return if at + h > window_h then rest else at
+end
+
 local declared = ui.state("ds_toasts_declared", 0)
 local FN = "fn:"
 
@@ -243,7 +273,11 @@ local Card = ui.component(function(props: { toast: any }): Node
 	return ui.row(card)
 end)
 
-local function Stack(up: () -> boolean, right: (() -> number)?): Node
+-- `over`: a layer of its own over the window, where there is no message box.
+local Stack = ui.component(function(props: { up: () -> boolean, right: (() -> number)?, over: boolean? }): Node
+	local up, right, over = props.up, props.right, props.over
+	local stack = ui.ref()
+	local bottom = ui.use_state(foot())
 	local visible = ui.computed(function(): { any }
 		if not up() then
 			return {}
@@ -273,6 +307,36 @@ local function Stack(up: () -> boolean, right: (() -> number)?): Node
 		end
 		return out
 	end)
+	local function place()
+		local rest = foot()
+		local el = stack:peek()
+		if over or not el or (el.height or 0) <= 0 then
+			bottom:set(rest)
+			return
+		end
+		local boxes: { Box } = {}
+		for _, ref in kept_clear do
+			local b = ref:peek()
+			if b and (b.width or 0) > 0 and (b.height or 0) > 0 then
+				table.insert(boxes, { x = b.x or 0, y = b.y or 0, w = b.width, h = b.height })
+			end
+		end
+		local left = el.x or 0
+		bottom:set(M.lift(rest, el.height, left, left + el.width, ui.window.size:peek().height, boxes))
+	end
+	local any = ui.computed(function(): boolean
+		return #visible:get() > 0
+	end)
+	ui.effect(function()
+		local _ = stack.height, foot()
+		place()
+	end)
+	-- (Where a box stands tells nobody when it changes: a pane moved, the terminal opened under it.)
+	ui.effect(function()
+		if any:get() and not over then
+			ui.every(200, place)
+		end
+	end)
 	return ui.each(visible, function(t: any): Node
 		return Card { toast = t }
 	end, {
@@ -282,16 +346,17 @@ local function Stack(up: () -> boolean, right: (() -> number)?): Node
 		animate = motion.layout({ duration = 260, ease = "out(3)" }),
 		enter = motion.transition({ opacity = { 0, 1 }, y = { 16, 0 }, duration = 260, ease = "out(3)" }),
 		exit = motion.transition({ opacity = { 1, 0 }, scale = { 1, 0.96 }, duration = 160, ease = "in(2)" }),
+		ref = stack,
 		absolute = true,
 		right = right or 16,
-		bottom = foot,
+		bottom = bottom,
 		gap = "$space.2",
 		items = "end",
 		on_hover = function(inside: boolean)
 			hovered:set(inside)
 		end,
 	})
-end
+end)
 
 local Front = ui.component(function(props: { up: () -> boolean }): Node
 	local up = ui.computed(props.up)
@@ -303,9 +368,9 @@ local Front = ui.component(function(props: { up: () -> boolean }): Node
 			end)
 		end
 	end)
-	return Stack(function(): boolean
+	return Stack { up = function(): boolean
 		return up:get()
-	end)
+	end, over = true }
 end)
 
 -- `right`: how far off the window's right it stands, 16 unless said (a
@@ -315,9 +380,9 @@ function M.Host(props: { front: (() -> boolean)?, right: (() -> number)?, [any]:
 	if front then
 		return Front { up = front }
 	end
-	return Stack(function(): boolean
+	return Stack { up = function(): boolean
 		return fronts:get() == 0
-	end, if props then props.right else nil)
+	end, right = if props then props.right else nil }
 end
 
 return M
