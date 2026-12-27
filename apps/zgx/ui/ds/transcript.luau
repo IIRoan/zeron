@@ -219,13 +219,21 @@ local function strip(m: Message, row: State<Message>, hovered: () -> boolean): N
 	}
 end
 
+-- (Between two models of one agent, each side is a model's id.)
 local function switch_side(name: string?, mark: Mark.Name?): Node
 	return ui.row {
 		gap = ui.raw(5, "Zeron's caption mark-to-name gap"),
 		items = "center",
 		min_w = 0,
 		if mark then ui.div { aria_hidden = true, Mark { name = mark, size = 14, bare = true } } else nil,
-		ui.text { name or "", literal = true, truncate = true, weight = "$font.weight.medium" },
+		ui.text {
+			function(): string
+				return Turn.model_name(name) or ""
+			end,
+			literal = true,
+			truncate = true,
+			weight = "$font.weight.medium",
+		},
 	}
 end
 
@@ -252,7 +260,9 @@ end
 
 local function seam(m: Message): Node
 	return break_line(
-		locale.t("ds.transcript.switched", { from = m.from or "?", to = m.to or "?" }),
+		function(): string
+			return locale.s("ds.transcript.switched", { from = Turn.model_name(m.from) or "?", to = Turn.model_name(m.to) or "?" })
+		end,
 		switch_side(m.from, m.from_mark),
 		ui.div { aria_hidden = true, color = "$text.tertiary", Icon { name = "arrow-right", size = 12 } },
 		switch_side(m.to, m.to_mark),
@@ -605,9 +615,6 @@ type View = {
 	is_last: (() -> boolean)?,
 	-- No reply comes after it: an open ask is its own.
 	newest: (() -> boolean)?,
-	-- Its model, where it begins a turn and the reply before it had another.
-	changed_model: (() -> string?)?,
-	agent: (() -> Turn.Agent?)?,
 	-- What stands under it, to the foot of the list.
 	below: (() -> number)?,
 }
@@ -1229,11 +1236,6 @@ local function reply(
 		provide = { message = m.id },
 		w_full = true,
 		gap = BLOCK_GAP,
-		if view and view.agent and view.changed_model then ui.show(function(): boolean
-			return (view.changed_model :: () -> string?)() ~= nil
-		end, function(): Node
-			return Turn.Head { agent = view.agent :: () -> Turn.Agent?, model = view.changed_model :: () -> string? }
-		end) else nil,
 		if m.runs ~= nil or (m.blocks ~= nil and m.streaming)
 			then ui.presence(function(): string
 				local n = now()
@@ -2270,25 +2272,6 @@ local function Transcript(props: Props): Node
 		local function hovered(): boolean
 			return hover:get() == m.id
 		end
-		-- The first of a turn's replies.
-		local function begins(): boolean
-			local i = index:get()
-			local before = if i > 1 then messages:at(i - 1) else nil
-			return before == nil or before.role ~= "assistant"
-		end
-		local function changed_model(): string?
-			if not begins() then
-				return nil
-			end
-			-- (Only the nearest: looking further would open folded ones.)
-			for i = index:get() - 1, 1, -1 do
-				local before = messages:at(i)
-				if before and before.role == "assistant" then
-					return Turn.changed_model(state:get().model, before.model)
-				end
-			end
-			return nil
-		end
 		local function newest(): boolean
 			for i = index:get() + 1, count:get() do
 				local after = messages:at(i)
@@ -2298,13 +2281,6 @@ local function Transcript(props: Props): Node
 			end
 			return true
 		end
-		local agent = if props.turn and props.turn.agent
-			then function(): Turn.Agent?
-				local turn = props.turn :: any
-				local whose = if turn.switches then Turn.agent_at(messages, turn.switches:get(), index:get()) else nil
-				return whose or turn.agent()
-			end
-			else nil
 		if mine or m.role == "switch" then
 			tops[m.id] = outer
 			ui.on_cleanup(function()
@@ -2411,8 +2387,6 @@ local function Transcript(props: Props): Node
 							return if index:peek() == count:peek() then TAIL + foot_target() else 0
 						end,
 						newest = newest,
-						changed_model = changed_model,
-						agent = agent,
 						turn_state = props.turn_state, view = list, offset = offset, at_end = at_end, row = outer, pictures = props.pictures, shown_pictures = props.sent_pictures, open = props.open_link, link_menu = props.link_menu, link_chip = props.link_chip, open_subagent = props.on_open_subagent, chat_of = props.chat_of, open_chat = props.open_sender, find = find_for }),
 			},
 		}
@@ -2738,12 +2712,20 @@ local function session_harness(catalog: any, sess: any): string?
 	return nil
 end
 
-local function switch_row(catalog: any, from_harness: string?, to_harness: string?, mid: string): Message?
-	if not from_harness or not to_harness or from_harness == "" or to_harness == "" or from_harness == to_harness then
+-- Where a send moves the chat to another agent, or to another model of the same one (`agent/model` each).
+local function switch_row(catalog: any, from_harness: string?, to_harness: string?, mid: string, from_model: string?, to_model: string?): Message?
+	if not from_harness or not to_harness or from_harness == "" or to_harness == "" then
 		return nil
 	end
 	local from_label, from_mark = harness_side(catalog, from_harness)
 	local to_label, to_mark = harness_side(catalog, to_harness)
+	if from_harness == to_harness then
+		from_label = string.gsub(from_model or "", "^[^/]+/", "", 1)
+		to_label = string.gsub(to_model or "", "^[^/]+/", "", 1)
+		if from_label == "" or to_label == "" or from_label == to_label then
+			return nil
+		end
+	end
 	return {
 		id = `switch:{mid}`,
 		role = "switch",
@@ -2760,7 +2742,6 @@ return {
 	PAST_END = PAST_END,
 	sent_here = mark_sent,
 	session_harness = session_harness,
-	harness_side = harness_side,
 	switch_row = switch_row,
 	latest = function(name: string?)
 		local go = if name then named_shown[name] else shown

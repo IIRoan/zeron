@@ -1226,11 +1226,12 @@ impl SessionsEngine {
         &self,
         chat_id: &str,
         harness_id: HarnessId,
+        model: Option<&str>,
         doc: &ChatDocHandle,
         before_message_id: Option<&str>,
     ) {
         self.inner
-            .note_provider_switch(chat_id, harness_id, doc, before_message_id);
+            .note_provider_switch(chat_id, harness_id, model, doc, before_message_id);
     }
 
     pub fn live_run_update_pending(&self, chat_id: &str) -> bool {
@@ -1490,6 +1491,8 @@ impl SessionsEngine {
                 };
                 if let Ok(permit) = steer_tx.reserve().await {
                     let handle = self.doc_handle(chat_id)?;
+                    self.inner
+                        .note_provider_switch(chat_id, harness_id, request.model.as_deref(), &handle, Some(&user_id));
                     match self.inner.registry.while_update_clear(harness_id, || {
                         let mut st = lock(&turn_state);
                         let mut pending = lock(&ledger);
@@ -1588,7 +1591,7 @@ impl SessionsEngine {
         }
         if !idle {
             self.inner
-                .note_provider_switch(chat_id, harness_id, &handle, Some(&user_id));
+                .note_provider_switch(chat_id, harness_id, request.model.as_deref(), &handle, Some(&user_id));
             handle.write_user_message(&user_id, &request.prompt, now_ms())?;
         }
         let credential = self.inner.registry.run_credential(harness_id, Some(chat_id)).await;
@@ -4382,9 +4385,19 @@ impl Inner {
         &self,
         chat_id: &str,
         harness_id: HarnessId,
+        model: Option<&str>,
         doc: &ChatDocHandle,
         before_message_id: Option<&str>,
     ) {
+        if let Some(model) = model {
+            let known = self
+                .workspace()
+                .and_then(|ws| ws.chat_config(chat_id))
+                .and_then(|config| Some((config.harness, config.model?)));
+            if let Err(err) = doc.write_model_switch(harness_id, model, known, now_ms(), before_message_id) {
+                tracing::warn!(chat = %chat_id, error = %err, "model switch marker write failed");
+            }
+        }
         let entries = doc.doc().read_entries().unwrap_or_default();
         let owned = || self.owned_session(chat_id);
         let previous = match crate::doc_host::latest_switch(&entries) {
@@ -4483,11 +4496,7 @@ impl Inner {
                 }
                 entries.iter().rposition(|entry| {
                     entry.parts.iter().any(|part| {
-                        matches!(
-                            part,
-                            zeron_doc::MessagePart::Fork { .. }
-                                | zeron_doc::MessagePart::Switch { .. }
-                        )
+                        matches!(part, zeron_doc::MessagePart::Fork { .. }) || part.is_provider_switch()
                     })
                 })?
             }

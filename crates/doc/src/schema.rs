@@ -647,6 +647,25 @@ impl SessionDoc {
         Ok(())
     }
 
+    /// What the last turn ran on: its harness and its model.
+    pub fn ran_model(&self) -> Option<(String, String)> {
+        let Some(loro::ValueOrContainer::Value(LoroValue::String(value))) = self.doc.get_map("meta").get("ranModel")
+        else {
+            return None;
+        };
+        value.split_once('/').map(|(harness, model)| (harness.to_owned(), model.to_owned()))
+    }
+
+    pub fn set_ran_model(&self, harness: &str, model: &str) -> Result<(), DocError> {
+        if self.ran_model().is_none_or(|(h, m)| h != harness || m != model) {
+            self.doc
+                .get_map("meta")
+                .insert("ranModel", format!("{harness}/{model}").as_str())?;
+            self.commit();
+        }
+        Ok(())
+    }
+
     pub fn provider_switched(&self) -> bool {
         matches!(
             self.doc.get_map("meta").get("providerSwitched"),

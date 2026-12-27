@@ -171,7 +171,7 @@ local function Session(id: Id?): Node
 		asked = ui.shared("chat.asked_by", nil :: any),
 		has_keys = shared.box_keys,
 	}, shared.text)
-	local turn = TurnActions.bind { id = which, session = open_session, messages = store.messages, switches = ui.shared("chat.switches", {} :: { any }), home = which, allows = ask.allows }
+	local turn = TurnActions.bind { id = which, session = open_session, messages = store.messages, home = which, allows = ask.allows }
 	local zone = shared.drop_zone("session")
 	return ui.column {
 		id = "chat-session",

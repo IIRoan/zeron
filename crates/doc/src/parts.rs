@@ -312,6 +312,12 @@ pub enum MessagePart {
 }
 
 impl MessagePart {
+    /// A move to another agent. (A switch of model within one is a `Switch` between the same harness.)
+    pub fn is_provider_switch(&self) -> bool {
+        matches!(self, MessagePart::Switch { from_harness, to_harness, .. }
+            if from_harness.is_none() || from_harness != to_harness)
+    }
+
     pub fn id(&self) -> &str {
         match self {
             MessagePart::Text { id, .. }

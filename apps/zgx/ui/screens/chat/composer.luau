@@ -1025,7 +1025,7 @@ local function Composer(): Node
 				local mid = store.new_id()
 				local catalog = store.catalog:peek()
 				local from_h = T.session_harness(catalog, store.session:peek())
-				local sw = T.switch_row(catalog, from_h, req.harness, mid)
+				local sw = T.switch_row(catalog, from_h, req.harness or from_h, mid, (store.session:peek() or {} :: any).model, req.model)
 				local lane = foot_lane(id)
 				local lists = { store.messages }
 				if lane then
