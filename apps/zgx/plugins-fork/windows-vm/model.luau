@@ -196,7 +196,8 @@ return function(zeron: any)
 
 		-- One action at a time, its reply as good as a read.
 		local function act(doing: string, params: any, done: ((reply: any) -> ())?): boolean
-			if m.busy:peek() ~= "" then return false end
+			-- (A start or shutdown that hangs is still "running" here: that is when it is forced.)
+			if m.busy:peek() ~= "" and doing ~= "force_stop" then return false end
 			m.began, m.quiet = os.time(), nil
 			m.busy:set(doing)
 			m.error:set("")
