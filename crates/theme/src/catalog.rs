@@ -362,14 +362,14 @@ pub fn legibility(palette: &Palette, scheme: &str) -> Vec<Fix> {
     let code = [bg.clone(), card];
     let window = [bg.clone()];
     let text = fix("text.primary", &said, &surfaces, 4.5);
-    let rows = washed(&text, if dark { 0.1 } else { 0.07 });
+    let rows = washed(&text, if dark { 0.106 } else { 0.076 });
     fix("text.secondary", &hex(palette.muted), &rows, 4.5);
     fix("text.tertiary", &hex(palette.faint), &rows, 4.5);
     let ansi = palette.ansi;
     let info = ansi.map(|a| a[if dark { 12 } else { 4 }]).unwrap_or(palette.accent);
     for (tone, c) in [("accent", palette.accent), ("danger", palette.danger), ("warning", palette.warning), ("success", palette.success), ("info", info)] {
         let filled = fix(tone, &hex(c), &window, 3.0);
-        fix(&format!("{tone} ink"), &filled, &washed(&filled, if dark { 0.14 } else { 0.1 }), 4.5);
+        fix(&format!("{tone} ink"), &filled, &washed(&filled, if dark { 0.146 } else { 0.106 }), 4.5);
     }
     const FIRST: [&str; 11] = ["comment", "keyword", "string", "number", "type", "function", "property", "variable", "punctuation", "tag", "attribute"];
     for (i, name) in FIRST.iter().enumerate() {

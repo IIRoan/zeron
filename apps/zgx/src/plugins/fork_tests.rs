@@ -1601,7 +1601,7 @@ fn replace_all_never_acts_on_an_earlier_search() {
     let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
     let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
     let (searches, writes) = (Calls::default(), Calls::default());
-    let lines = std::rc::Rc::new(std::cell::RefCell::new(vec!["foo one".to_string(), "foo two".to_string()]));
+    let lines = std::rc::Rc::new(std::cell::RefCell::new(vec!["foo one".to_string(), "foo two".to_string(), "foo three".to_string()]));
     {
         let (searches, found) = (searches.clone(), lines.clone());
         app.host.async_action("files.search_content", move |v: zgx_script::Value| {
@@ -1643,9 +1643,8 @@ fn replace_all_never_acts_on_an_earlier_search() {
     assert!(app.wait_until(|a| a.find("fork-code-search").is_some()), "{}", app.tree());
     app.frames(240);
     let field = "#fork-code-search >> role:textbox \"Search code\"";
-    let all = "#fork-code-search >> role:button \"Replace all\"";
     app.fill(field, "foo");
-    assert!(app.wait_until(|a| shows(a, "2 matching lines in 1 file")), "{}", app.tree());
+    assert!(app.wait_until(|a| shows(a, "3 matching lines in 1 file")), "{}", app.tree());
     app.click("#fork-code-search >> role:button \"Replace\"");
     app.frames(30);
     app.fill("#fork-code-search >> role:textbox \"Replace with\"", "bar");
@@ -1657,29 +1656,34 @@ fn replace_all_never_acts_on_an_earlier_search() {
     assert!(writes.borrow().is_empty(), "replaced an earlier search's matches: {:?}", writes.borrow());
     // One that fails: its matches before stay listed, and stay as they are.
     app.fill(field, "foo");
-    assert!(app.wait_until(|a| shows(a, "2 matching lines in 1 file")), "{}", app.tree());
+    assert!(app.wait_until(|a| shows(a, "3 matching lines in 1 file")), "{}", app.tree());
     app.fill(field, "foo(");
     assert!(app.wait_until(|a| a.find("fork-code-search-error").is_some()), "{}", app.tree());
     app.keys("ctrl+alt+Enter");
     app.frames(60);
     assert!(writes.borrow().is_empty(), "{:?}", writes.borrow());
-    // The first line skipped, the search asked again: only the other is replaced.
+    // The first line skipped, another replaced and the search asked again:
+    // Replace all still leaves the first.
     app.fill(field, "foo");
-    assert!(app.wait_until(|a| shows(a, "2 matching lines in 1 file")), "{}", app.tree());
+    assert!(app.wait_until(|a| shows(a, "3 matching lines in 1 file")), "{}", app.tree());
+    app.frames(30);
     app.hover("#fork-code-search >> role:button \"a.txt:1 foo one\"");
     app.frames(30);
     app.click("#fork-code-search >> role:button \"Skip\"");
-    assert!(app.wait_until(|a| shows(a, "1 matching line in 1 file")), "{}", app.tree());
-    let asked = searches.borrow().len();
-    app.click("#fork-code-search >> role:button \"More\"");
+    assert!(app.wait_until(|a| shows(a, "2 matching lines in 1 file")), "{}", app.tree());
     app.frames(30);
-    app.click("\"Refresh search\"");
-    assert!(app.wait_until(|_| searches.borrow().len() > asked));
+    let asked = searches.borrow().len();
+    app.hover("#fork-code-search >> role:button \"a.txt:2 foo two\"");
+    app.frames(30);
+    app.click("#fork-code-search >> role:button \"Replace this\"");
+    assert!(app.wait_until(|_| searches.borrow().len() > asked), "{}", app.tree());
+    assert_eq!(*lines.borrow(), ["foo one", "bar two", "foo three"]);
     app.frames(60);
     assert!(shows(&mut app, "1 matching line in 1 file"), "a skipped match came back: {}", app.tree());
-    app.click(all);
-    assert!(app.wait_until(|_| !writes.borrow().is_empty()));
-    assert_eq!(*lines.borrow(), ["foo one", "bar two"]);
+    app.click(field);
+    app.keys("ctrl+alt+Enter");
+    assert!(app.wait_until(|_| writes.borrow().len() == 2), "{}", app.tree());
+    assert_eq!(*lines.borrow(), ["foo one", "bar two", "bar three"]);
     assert_eq!(app.error(), None);
 }
 

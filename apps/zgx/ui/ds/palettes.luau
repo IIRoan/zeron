@@ -232,7 +232,8 @@ function M.tokens(p: Palette): ({ [string]: any }?, { Fix })
 	-- Quieter words are read on a selected row too.
 	local rows = table.clone(surfaces)
 	for _, s in surfaces do
-		table.insert(rows, M.mix(s, text, pick(0.1, 0.07)))
+		-- (A hair over the washes' own share: they are rounded.)
+		table.insert(rows, M.mix(s, text, pick(0.106, 0.076)))
 	end
 	local muted = ensure("text.secondary", p.muted, rows, 4.5)
 	local faint = ensure("text.tertiary", p.faint, rows, 4.5)
@@ -249,7 +250,7 @@ function M.tokens(p: Palette): ({ [string]: any }?, { Fix })
 		-- On its own wash too.
 		local unders = table.clone(surfaces)
 		for _, s in surfaces do
-			table.insert(unders, M.mix(s, c, pick(0.14, 0.1)))
+			table.insert(unders, M.mix(s, c, pick(0.146, 0.106)))
 		end
 		ink[tone] = ensure(`{tone} ink`, c, unders, 4.5)
 	end

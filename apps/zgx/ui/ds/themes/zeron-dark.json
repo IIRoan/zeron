@@ -178,8 +178,8 @@
 			"primary": { "bg": "{zeron.accent.fill}", "hover": "#7b64da", "active": "#6049ba", "text": "#ffffff" },
 			// Beside it: a fill of white, firmer as it is touched.
 			"secondary": { "bg": "#ffffff14", "hover": "#ffffff1f", "active": "#ffffff29" },
-			// Destructive: red filled; lighter under the pointer in dark, deeper in light.
-			"destructive": { "bg": "{palette.red.600}", "hover": "{palette.red.500}", "active": "{palette.red.700}" },
+			// Destructive: red filled, deepening as it is touched (white words stay readable).
+			"destructive": { "bg": "{palette.red.600}", "hover": "{palette.red.700}", "active": "{palette.red.800}" },
 			"accent.active": "#927fe0",
 			"accent.fill": "#6e56cf",
 			// Menus and dropdowns: a deep charcoal over macOS's popover material

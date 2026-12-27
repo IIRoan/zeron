@@ -234,7 +234,7 @@
 				"accent": { "ink": "{accent}", "wash": "alpha({accent}, 0.1)", "edge": "alpha({accent}, 0.28)" }
 			},
 			"badge": { "wash": 0.11, "ink": 1 },
-			"review": { "approved": "{palette.emerald.600}", "changes": "{palette.red.600}", "pending": "{palette.amber.600}" },
+			"review": { "approved": "{success}", "changes": "{danger}", "pending": "{warning}" },
 			"checks": { "passing": "{success}", "failing": "{danger}", "running": "{accent}" },
 			"diff": { "added": "{success}", "removed": "{danger}" },
 			// The accent presets a person can choose (crates/theme AccentPreset),
