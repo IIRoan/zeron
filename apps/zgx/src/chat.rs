@@ -4253,8 +4253,8 @@ impl View {
         let questions = {
             let open = self.open.borrow();
             let open = open.as_ref().filter(|o| o.id == id).ok_or("missing")?;
-            asked(open.entries.iter().rev().filter_map(|e| e.json.as_ref()))
-                .filter(|p| p["requestId"].as_str() == Some(&request))
+            open_asks(open.entries.iter().rev().filter_map(|e| e.json.as_ref()))
+                .find(|p| p["requestId"].as_str() == Some(&request))
                 .map(|p| p["questions"].as_array().cloned().unwrap_or_default())
                 .ok_or("missing")?
         };
@@ -6418,7 +6418,7 @@ fn delegated_block(parts: &mut Vec<&Json>) -> Option<Value> {
 
 /// The agent's own subagents, started one after another: the same card as chats handed out through
 /// Zeron, but where each stands is in its own part.
-fn subagents_block(spawns: &[&Json], parts: &[&Json]) -> Value {
+fn subagents_block(spawns: &[&Json], parts: &[&Json], streaming: bool) -> Value {
     let asks = |id: &str| {
         let ask = parts.iter().find(|p| {
             p["kind"].as_str() == Some("input")
@@ -6439,6 +6439,8 @@ fn subagents_block(spawns: &[&Json], parts: &[&Json]) -> Value {
                 Some("failed") => "failed",
                 Some("done") => "done",
                 None if part["resolved"].as_bool() == Some(true) => "done",
+                // (The reply ended before it had begun.)
+                None if !streaming => "stopped",
                 _ => asks(id).unwrap_or("working"),
             };
             let going = matches!(state, "working" | "approval" | "input");
@@ -6578,7 +6580,7 @@ fn blocks_of(parts: &[&Json], streaming: bool) -> Value {
             return;
         }
         if is_agent(group[0]) {
-            out.push(subagents_block(group, parts));
+            out.push(subagents_block(group, parts, streaming));
             group.clear();
             return;
         }
@@ -7468,13 +7470,17 @@ fn base(path: &str) -> String {
         .to_owned()
 }
 
-fn asked<'a>(mut newest_first: impl Iterator<Item = &'a Json>) -> Option<&'a Json> {
-    let last = newest_first.find(|e| e["role"].as_str() == Some("assistant"))?;
-    last["parts"]
-        .as_array()?
-        .iter()
-        .rev()
-        .find(|p| p["kind"].as_str() == Some("input") && p["resolved"].as_bool() != Some(true))
+/// What the reply still asks, the oldest first: one that comes while another is read waits its turn.
+fn open_asks<'a>(mut newest_first: impl Iterator<Item = &'a Json>) -> impl Iterator<Item = &'a Json> {
+    let last = newest_first.find(|e| e["role"].as_str() == Some("assistant"));
+    last.and_then(|e| e["parts"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|p| p["kind"].as_str() == Some("input") && p["resolved"].as_bool() != Some(true))
+}
+
+fn asked<'a>(newest_first: impl Iterator<Item = &'a Json>) -> Option<&'a Json> {
+    open_asks(newest_first).next()
 }
 
 /// Whether a session's chat is looked into for what its row says: `false`
@@ -7536,9 +7542,22 @@ fn single(questions: &[Json], label: &str) -> Vec<Json> {
 
 const REVIEW_NOTE: &str = " Auto review flagged this: ";
 
+/// The command an approval is about, whole: it may have backticks of its own. None when the words
+/// aren't those of `zeron_harness::approval`, and then all of them are shown.
+fn asked_command(asked: &str) -> Option<&str> {
+    let (_, asks) = asked.split_once(" wants to ")?;
+    let said = asks.strip_prefix("run `")?;
+    let said = said.strip_suffix(" Allow it?").unwrap_or(said);
+    let command = match said.strip_suffix("`.") {
+        Some(whole) => whole,
+        None => said.strip_suffix("`).")?.rsplit_once("` (step ")?.0,
+    };
+    Some(command).filter(|c| !c.is_empty())
+}
+
 fn approval_parts<'a>(words: &'a str, note: Option<&str>) -> (Option<&'a str>, Option<String>) {
     let Some(note) = note.filter(|n| !n.is_empty()) else {
-        let command = words.split('`').nth(1).filter(|c| !c.is_empty());
+        let command = asked_command(words);
         return (command, command.is_none().then(|| words.to_owned()));
     };
     let suffix = format!("{REVIEW_NOTE}{note}. Allow it?");
@@ -7546,7 +7565,7 @@ fn approval_parts<'a>(words: &'a str, note: Option<&str>) -> (Option<&'a str>, O
         Some(asked) => (asked, true),
         None => (words, false),
     };
-    let command = asked.split('`').nth(1).filter(|c| !c.is_empty());
+    let command = asked_command(asked);
     let flagged = format!("Auto review flagged this: {note}");
     let detail = if command.is_some() {
         flagged
@@ -8475,6 +8494,13 @@ mod tests {
         assert_eq!(tasks[0].field("since").and_then(Value::as_f64), Some(5.));
         assert_eq!((tasks[2].field("took").and_then(Value::as_f64), tasks[2].field("detail").is_none()), (Some(48.), true));
         assert!(tasks[6].field("took").is_none() && tasks[6].field("since").is_none());
+        let begun = |streaming: bool| {
+            let spawns = [spawn("early", json!({ "resolved": false }))];
+            let blocks = super::blocks_of(&spawns.iter().collect::<Vec<_>>(), streaming);
+            blocks.list()[0].field("tasks").unwrap().list()[0].field("state").map(text)
+        };
+        assert_eq!(begun(true).as_deref(), Some("working"));
+        assert_eq!(begun(false).as_deref(), Some("stopped"), "it hadn't begun when the reply was stopped");
         // Its step is in its own transcript: no step of this reply answers for it.
         assert!(super::asking_step(&refs, 8, &[]).is_none());
     }
@@ -11281,6 +11307,36 @@ mod approval_parts_tests {
             detail.as_deref(),
             Some("Grok wants to use Read .env. Auto review flagged this: reads `~/.ssh/id_rsa`")
         );
+    }
+
+    #[test]
+    fn a_command_with_backticks_of_its_own_is_shown_whole() {
+        let command = "echo `date` && rm -rf ~/work && echo `whoami`";
+        assert_eq!(approval_parts(&format!("Claude wants to run `{command}`. Allow it?"), None), (Some(command), None));
+        let flagged = format!("Grok wants to run `{command}`. Auto review flagged this: deletes `~`. Allow it?");
+        let (shown, detail) = approval_parts(&flagged, Some("deletes `~`"));
+        assert_eq!((shown, detail.as_deref()), (Some(command), Some("Auto review flagged this: deletes `~`")));
+        let step = format!("Muse wants to run `{command}` (step 1 of 2 in `{command}; ls`). Allow it?");
+        assert_eq!(approval_parts(&step, None), (Some(command), None));
+    }
+
+    #[test]
+    fn a_backtick_in_a_path_or_a_tools_words_is_not_taken_for_a_command() {
+        for words in ["Claude wants to modify /w/`a`.rs. Allow it?", "Claude wants to use Delete (all of `ls`). Allow it?"] {
+            assert_eq!(approval_parts(words, None), (None, Some(words.to_owned())));
+        }
+    }
+
+    #[test]
+    fn a_second_ask_waits_behind_the_one_being_read() {
+        let ask = |id: &str, resolved: bool| json!({ "id": id, "requestId": id, "kind": "input", "resolved": resolved, "questions": [{ "header": "Approve command", "question": "?", "options": ["Yes", "No"] }] });
+        let said = |parts: Vec<Json>| [json!({ "role": "user", "parts": [] }), json!({ "role": "assistant", "parts": parts })];
+        let shown = |entries: &[Json]| super::asked(entries.iter().rev()).and_then(|p| p["requestId"].as_str().map(str::to_owned));
+        assert_eq!(shown(&said(vec![ask("r1", false), ask("r2", false)])).as_deref(), Some("r1"));
+        assert_eq!(shown(&said(vec![ask("r1", true), ask("r2", false)])).as_deref(), Some("r2"));
+        assert_eq!(shown(&said(vec![ask("r1", true)])), None);
+        let both = said(vec![ask("r1", false), ask("r2", false)]);
+        assert_eq!(super::open_asks(both.iter().rev()).count(), 2, "and either can be answered by its id");
     }
 
     #[test]
