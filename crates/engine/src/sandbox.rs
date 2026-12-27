@@ -110,7 +110,7 @@ fn save(projects: Vec<Sandbox>) -> Result<(), EngineError> {
 
 /// `path` with symlinks resolved as far as it exists (a worktree being
 /// created has no folder yet).
-fn resolve(path: &Path) -> PathBuf {
+pub(crate) fn resolve(path: &Path) -> PathBuf {
     let mut missing = Vec::new();
     let mut at = path;
     loop {

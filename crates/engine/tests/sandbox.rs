@@ -242,6 +242,36 @@ async fn a_sandboxed_project_never_runs_on_the_host_and_its_agents_stay_inside()
     );
     assert!(!planted.exists());
 
+    // Nobody can say whether a worktree's submodule has commits of its own
+    // without running git in it, so the worktree stays.
+    let kept = worktrees.join("kept");
+    let kept_path = kept.to_str().unwrap();
+    git(&root, &["worktree", "add", "-q", "-b", "kept", kept_path]);
+    git(
+        &kept,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "update",
+            "-q",
+            "--init",
+        ],
+    );
+    let repos = zeron_engine::Repos::with_worktrees_root(
+        &base.join("repos"),
+        "test",
+        base.join("worktrees"),
+    );
+    let refused = repos
+        .remove_worktree(&root, &kept, true, false)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("submodule libs/library"), "{refused}");
+    assert!(kept.join("libs/library/.git").exists());
+    git(&root, &["worktree", "remove", "--force", kept_path]);
+
     // Terminals and services fail closed; databases and other projects run here.
     let terminals = Terminals::new();
     let env = HashMap::new();

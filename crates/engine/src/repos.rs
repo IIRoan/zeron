@@ -1451,7 +1451,7 @@ impl Repos {
                 // Git takes back the folder it couldn't fill, not the branch,
                 // which would refuse the same name the next time.
                 if !path.exists() {
-                    self.drop_unused_branch(repo_path, &branch_name, branch).await;
+                    self.drop_unused_branch(repo_path, &path, &branch_name, branch).await;
                 }
                 return Err(error);
             }
@@ -1533,12 +1533,12 @@ impl Repos {
 
     /// A branch made for a worktree that then failed: gone while it is still
     /// just where it began. Anything committed to it since keeps it.
-    async fn drop_unused_branch(&self, repo_path: &Path, branch: &str, base: &str) {
+    async fn drop_unused_branch(&self, repo_path: &Path, path: &Path, branch: &str, base: &str) {
         if let Ok(start) = self
             .git(&["rev-parse", "--verify", "--quiet", &format!("{base}^{{commit}}")], Some(repo_path))
             .await
         {
-            let _ = self.git(&["worktree", "prune"], Some(repo_path)).await;
+            let _ = self.unregister_worktree(repo_path, path).await;
             let _ = self
                 .git(&["update-ref", "-d", &format!("refs/heads/{branch}"), &start], Some(repo_path))
                 .await;
@@ -1570,7 +1570,7 @@ impl Repos {
             }
             _ => {}
         }
-        let _ = self.git(&["worktree", "prune"], Some(repo_path)).await;
+        let _ = self.unregister_worktree(repo_path, path).await;
         if self.branch_exists(repo_path, branch_name).await {
             let _ = self
                 .git(&["branch", "-D", branch_name], Some(repo_path))
@@ -1759,16 +1759,21 @@ impl Repos {
         force: bool,
     ) -> Result<(), EngineError> {
         let root = std::fs::canonicalize(repo_path)?;
-        let target = worktree_path.canonicalize().unwrap_or_else(|_| worktree_path.into());
+        let target = crate::sandbox::resolve(worktree_path);
         let registry = self.git(&["worktree", "list", "--porcelain", "-z"], Some(&root)).await?;
         let paths: Vec<_> = registry.split('\0').filter_map(|field| {
-            field.strip_prefix("worktree ").map(|path| {
-                Path::new(path).canonicalize().unwrap_or_else(|_| path.into())
-            })
+            field.strip_prefix("worktree ").map(|path| crate::sandbox::resolve(Path::new(path)))
         }).collect();
         if target == root || paths.first() == Some(&target)
             || (worktree_path.exists() && !paths.contains(&target)) {
             return Err(EngineError::Other("Only a linked worktree of this project can be removed.".into()));
+        }
+        // It would go too, whatever is in it.
+        if let Some(inner) = paths.iter().find(|p| **p != target && p.starts_with(&target) && p.exists()) {
+            return Err(EngineError::Other(format!(
+                "Another checkout of this project is inside this worktree: {}. Move or remove that one first.",
+                inner.display()
+            )));
         }
         if !force && worktree_path.exists() {
             let status = self.git(
@@ -1794,7 +1799,177 @@ impl Repos {
                 return Err(EngineError::Other("This worktree has commits that aren't on any branch. Create a branch for them first.".into()));
             }
         }
+        self.check_submodules(&root, &target, force).await
+    }
+
+    /// Refuses while a submodule of this worktree has commits or a stash that
+    /// are nowhere else. Its Git folder is the worktree's own, so it goes with
+    /// it: forced or not, and also when the checkout is gone already. A check
+    /// that fails refuses too.
+    // ponytail: a tag doesn't count, as nothing says whether it was fetched or
+    // made here: a commit that only a local tag still has is not seen.
+    pub(crate) async fn check_submodules(
+        &self,
+        root: &Path,
+        worktree: &Path,
+        force: bool,
+    ) -> Result<(), EngineError> {
+        use crate::checkout_git::text;
+        let refuse = |message: String| Err(EngineError::Other(message));
+        let common = self
+            .git(
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                Some(root),
+            )
+            .await?;
+        let common = Path::new(&common);
+        let worktree = crate::sandbox::resolve(worktree);
+        let Some(entry) = worktree_entry(common, &worktree)? else {
+            if worktree.exists() {
+                return refuse(
+                    "This worktree's Git folder wasn't found, so its submodules can't be checked."
+                        .into(),
+                );
+            }
+            return Ok(());
+        };
+        let mut modules = Vec::new();
+        module_folders(&entry.join("modules"), "", &mut modules)?;
+        let sandboxed = crate::sandbox::for_path(root)?.is_some();
+        let mut checkouts = Vec::new();
+        if worktree.exists() {
+            checkouts.push((String::new(), worktree.clone()));
+        }
+        while let Some((parent, checkout)) = checkouts.pop() {
+            for path in crate::checkout_changes::submodules(&checkout).await?.0 {
+                let (name, module) = (format!("{parent}{path}"), checkout.join(path));
+                let git_dir = module.join(".git");
+                if !git_dir.exists() {
+                    continue; // not initialized
+                }
+                if sandboxed {
+                    modules.push((name, git_dir));
+                    continue;
+                }
+                // The worktree's own status leaves out what a submodule's
+                // settings say to ignore.
+                if !force
+                    && !text(
+                        &module,
+                        &[
+                            "--no-optional-locks",
+                            "status",
+                            "--porcelain=v1",
+                            "--untracked-files=all",
+                            "--ignore-submodules=none",
+                        ],
+                    )
+                    .await?
+                    .is_empty()
+                {
+                    return refuse(format!(
+                        "The submodule {name} has uncommitted changes. Commit and push them, or select ‘Discard uncommitted changes’ before removing this worktree."
+                    ));
+                }
+                // One that was cloned in place has its Git folder in itself.
+                if git_dir.is_dir() {
+                    module_folders(&git_dir.join("modules"), &format!("{name}/"), &mut modules)?;
+                    modules.push((name.clone(), git_dir));
+                }
+                checkouts.push((format!("{name}/"), module));
+            }
+        }
+        // Its config is the agents' to write: no Git runs in it for this.
+        if sandboxed && let Some((name, _)) = modules.first() {
+            return refuse(format!(
+                "This project is sandboxed, so Zeron doesn't look into its submodule {name} and can't tell whether it has commits that are nowhere else. Push those, then remove the worktree yourself with git worktree remove --force."
+            ));
+        }
+        for (name, git_dir) in modules {
+            let read = |file: &str| std::fs::read_to_string(git_dir.join(file)).unwrap_or_default();
+            let (head, fetched) = (read("HEAD"), read("FETCH_HEAD"));
+            let mut args = vec![
+                "--git-dir=.",
+                "--work-tree=.",
+                "rev-list",
+                "--max-count=100",
+                "--exclude=refs/tags/*",
+                "--exclude=refs/zeron/*",
+                "--all",
+                "--not",
+                "--remotes",
+            ];
+            // `git submodule update` fetches a commit that is on no branch by
+            // its id. (Without a colon it came from a folder, maybe this one.)
+            if fetched
+                .lines()
+                .any(|line| line.starts_with(head.trim()) && line.contains(':'))
+            {
+                args.push(head.trim());
+            }
+            let only_here = match text(&git_dir, &args).await {
+                Ok(commits) => commits,
+                Err(error) => {
+                    return refuse(format!(
+                        "Couldn't check whether the submodule {name} has commits that are nowhere else, so this worktree stays: {error}"
+                    ));
+                }
+            };
+            let only_here: Vec<&str> = only_here.lines().collect();
+            if only_here.is_empty() {
+                continue;
+            }
+            // Not lost while the project folder's copy of it has them all.
+            if only_here.len() < 100
+                && let Ok(copy) = git_dir.strip_prefix(&entry)
+            {
+                let mut args = vec!["--git-dir=.", "--work-tree=.", "rev-list", "--max-count=1"];
+                args.extend(&only_here);
+                args.extend(["--not", "--all"]);
+                if text(&common.join(copy), &args)
+                    .await
+                    .is_ok_and(|missing| missing.is_empty())
+                {
+                    continue;
+                }
+            }
+            let how = if worktree.exists() {
+                "Push its commits to a branch, and apply or drop its stash, before removing this worktree.".into()
+            } else {
+                format!(
+                    "The worktree's folder is gone, but they are still in {0}. Push them first: git --git-dir=\"{0}\" --work-tree=. push origin HEAD:refs/heads/<name>",
+                    git_dir.display()
+                )
+            };
+            return refuse(format!(
+                "The submodule {name} has commits or a stash that are nowhere else. {how}"
+            ));
+        }
         Ok(())
+    }
+
+    /// Takes a worktree whose folder is gone off Git's list. `git worktree
+    /// prune` would do that to every worktree whose folder isn't there, one on
+    /// an unplugged drive too.
+    pub(crate) async fn unregister_worktree(
+        &self,
+        repo_path: &Path,
+        path: &Path,
+    ) -> Result<(), EngineError> {
+        let path = crate::sandbox::resolve(path);
+        let listed = self.worktree_paths(repo_path).await?;
+        let Some(listed) = listed.iter().find(|p| crate::sandbox::resolve(p) == path) else {
+            return Ok(());
+        };
+        if listed.exists() {
+            return Err(EngineError::Other("The worktree is still registered with Git. The remove command must remove its Git worktree entry too.".into()));
+        }
+        self.git(
+            &["worktree", "remove", "--", &listed.to_string_lossy()],
+            Some(repo_path),
+        )
+        .await
+        .map(drop)
     }
 
     /// Settings removal preserves the branch unless explicitly requested otherwise.
@@ -1874,9 +2049,7 @@ impl Repos {
                 // Git requires --force for initialized submodules even when
                 // clean. Recheck after cleanup before granting that exception;
                 // it must never discard edits created since the preflight.
-                if !force {
-                    self.validate_worktree_removal(repo_path, worktree_path, false).await?;
-                }
+                self.validate_worktree_removal(repo_path, worktree_path, force).await?;
                 let initialized_submodules = if force {
                     false
                 } else {
@@ -1890,17 +2063,7 @@ impl Repos {
                 self.git(&args, Some(repo_path)).await?;
             }
         }
-        let _ = self.git(&["worktree", "prune"], Some(repo_path)).await;
-        let registered = self
-            .git(&["worktree", "list", "--porcelain", "-z"], Some(repo_path))
-            .await?;
-        if registered
-            .split('\0')
-            .filter_map(|f| f.strip_prefix("worktree "))
-            .any(|p| Path::new(p) == registered_path)
-        {
-            return Err(EngineError::Other("The worktree is still registered with Git. The remove command must remove its Git worktree entry too.".into()));
-        }
+        self.unregister_worktree(repo_path, &registered_path).await?;
         let legacy_owned = ownership.is_none()
             && legacy_root
             && branch.starts_with("zeron/");
@@ -2085,6 +2248,61 @@ pub(crate) fn valid_worktree_name(name: &str) -> bool {
         && !name.ends_with('.')
         && !name.contains("..")
         && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// Git's own folder for a linked worktree, `.git/worktrees/<id>`. It stays
+/// when the checkout's folder is gone.
+fn worktree_entry(common: &Path, worktree: &Path) -> std::io::Result<Option<PathBuf>> {
+    let entries = match std::fs::read_dir(common.join("worktrees")) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        entries => entries?,
+    };
+    for entry in entries {
+        let entry = entry?.path();
+        let Ok(marker) = std::fs::read(entry.join("gitdir")) else {
+            continue;
+        };
+        // (Relative to the entry with `worktree.useRelativePaths`.)
+        let marker = entry.join(String::from_utf8_lossy(&marker).trim());
+        if marker
+            .parent()
+            .is_some_and(|checkout| crate::sandbox::resolve(checkout) == worktree)
+        {
+            return Ok(Some(entry));
+        }
+    }
+    Ok(None)
+}
+
+/// The Git folders of the submodules under `modules`, with their names. A
+/// name can have slashes, and a submodule its own `modules`.
+fn module_folders(
+    modules: &Path,
+    parent: &str,
+    found: &mut Vec<(String, PathBuf)>,
+) -> std::io::Result<()> {
+    let entries = match std::fs::read_dir(modules) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let (name, folder) = (
+            format!("{parent}{}", entry.file_name().to_string_lossy()),
+            entry.path(),
+        );
+        let inside = format!("{name}/");
+        if folder.join("HEAD").exists() {
+            module_folders(&folder.join("modules"), &inside, found)?;
+            found.push((name, folder));
+        } else {
+            module_folders(&folder, &inside, found)?;
+        }
+    }
+    Ok(())
 }
 
 async fn disposable_worker<T: Send + 'static>(
