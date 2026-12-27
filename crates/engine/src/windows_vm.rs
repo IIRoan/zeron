@@ -617,12 +617,40 @@ pub async fn view() -> Result<(), EngineError> {
     done(&["view"], 20).await.map(drop)
 }
 
-/// Copy this machine's files or folders onto the desktop in Windows.
-pub async fn send(paths: &[String]) -> Result<(), EngineError> {
-    let mut args = vec!["copy", "--"];
-    args.extend(paths.iter().map(String::as_str));
-    args.push("Desktop");
-    done(&args, 3600).await.map(drop)
+/// Copy this machine's files or folders onto the desktop in Windows, beside
+/// what is there already; returns the new names of those whose own was taken.
+pub async fn send(paths: &[String]) -> Result<Vec<String>, EngineError> {
+    let list = r#"Get-ChildItem -Force -Name -LiteralPath "$HOME\Desktop" -ErrorAction Stop"#;
+    let there = done(&["exec", "--timeout", "30", "--", list], 60).await?;
+    // (To Windows "A.txt" and "a.txt" are one name.)
+    let mut taken: std::collections::HashSet<String> =
+        there.lines().map(str::to_lowercase).collect();
+    let mut together = Vec::new();
+    let mut renamed = Vec::new();
+    for path in paths {
+        let own = Path::new(path).file_name().unwrap_or(path.as_ref());
+        let name = numbered(Path::new(own))
+            .map(|name| name.to_string_lossy().into_owned())
+            .find(|name| taken.insert(name.to_lowercase()))
+            .expect("names don't run out");
+        if own == name.as_str() {
+            together.push(path.as_str());
+        } else {
+            renamed.push((path, name));
+        }
+    }
+    // One that can't be copied doesn't keep the others here.
+    let mut copied = Ok(());
+    if !together.is_empty() {
+        let args = [&["copy", "--"], &together[..], &["Desktop"]].concat();
+        copied = done(&args, 3600).await.map(drop);
+    }
+    for (path, name) in &renamed {
+        let to = format!("Desktop/{name}");
+        let one = done(&["copy", "--", path, &to], 3600).await.map(drop);
+        copied = copied.and(one);
+    }
+    copied.map(|()| renamed.into_iter().map(|(_, name)| name).collect())
 }
 
 /// Copy a file or folder out of Windows into this machine's Downloads,
@@ -645,15 +673,21 @@ pub async fn get(path: &str) -> Result<String, EngineError> {
     Ok(out.join("\n"))
 }
 
-/// `name` in `dir`, or "name (2)", … when there is one already.
-fn free_name(dir: &Path, name: &Path) -> PathBuf {
+/// `name`, then "name (2)", "name (3)", …
+fn numbered(name: &Path) -> impl Iterator<Item = PathBuf> {
     let stem = name.file_stem().unwrap_or_default().to_string_lossy();
     let extension = name
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy()))
         .unwrap_or_default();
-    std::iter::once(dir.join(name))
-        .chain((2..).map(|n| dir.join(format!("{stem} ({n}){extension}"))))
+    std::iter::once(name.to_path_buf())
+        .chain((2..).map(move |n| format!("{stem} ({n}){extension}").into()))
+}
+
+/// `name` in `dir`, or "name (2)", … when there is one already.
+fn free_name(dir: &Path, name: &Path) -> PathBuf {
+    numbered(name)
+        .map(|name| dir.join(name))
         .find(|path| path.symlink_metadata().is_err())
         .expect("names don't run out")
 }

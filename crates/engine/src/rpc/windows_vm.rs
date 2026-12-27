@@ -107,6 +107,16 @@ async fn recorded<T>(
     result
 }
 
+/// `work` to its end, also when who asked is gone by then (the app closed): a
+/// `winvm` killed halfway leaves a VM half started or a snapshot half written.
+async fn to_the_end<T: Send + 'static>(
+    work: impl Future<Output = Result<T, EngineError>> + Send + 'static,
+) -> Result<T, EngineError> {
+    tokio::spawn(work)
+        .await
+        .unwrap_or_else(|e| Err(EngineError::Other(e.to_string())))
+}
+
 fn plain<T>(_: &T) -> Outcome {
     Outcome::default()
 }
@@ -197,10 +207,14 @@ async fn up_for(vm: &WindowsVm, by: &By) -> Result<(), RpcError> {
 /// Start it, as a step when it wasn't up already (its ports are connected
 /// anew either way).
 async fn start(vm: &WindowsVm, by: &By) -> Result<Value, EngineError> {
-    if live::state().await.is_ok_and(|now| now["state"] == "running") {
-        return windows_vm::start(vm).await;
-    }
-    recorded(by, "start", None, windows_vm::start(vm), plain).await
+    let (vm, by) = (vm.clone(), by.clone());
+    to_the_end(async move {
+        if live::state().await.is_ok_and(|now| now["state"] == "running") {
+            return windows_vm::start(&vm).await;
+        }
+        recorded(&by, "start", None, windows_vm::start(&vm), plain).await
+    })
+    .await
 }
 
 impl EngineRpc {
@@ -256,15 +270,19 @@ impl EngineRpc {
                     Value::Null
                 }
                 kind @ ("stop" | "restart" | "force_stop" | "view") => {
-                    let work = async {
-                        match kind {
-                            "stop" => windows_vm::stop().await,
-                            "restart" => windows_vm::restart().await,
-                            "force_stop" => windows_vm::force_stop().await,
-                            _ => windows_vm::view().await,
-                        }
+                    let kind = kind.to_owned();
+                    let work = async move {
+                        let work = async {
+                            match kind.as_str() {
+                                "stop" => windows_vm::stop().await,
+                                "restart" => windows_vm::restart().await,
+                                "force_stop" => windows_vm::force_stop().await,
+                                _ => windows_vm::view().await,
+                            }
+                        };
+                        recorded(&by, &kind, None, work, plain).await
                     };
-                    recorded(&by, kind, None, work, plain).await.map_err(failed)?;
+                    to_the_end(work).await.map_err(failed)?;
                     Value::Null
                 }
                 "exec" => {
@@ -287,8 +305,20 @@ impl EngineRpc {
                     }
                     up_for(vm, &by).await?;
                     let work = windows_vm::send(&paths);
-                    recorded(&by, "send", Some(&names(&paths)), work, plain).await.map_err(failed)?;
-                    Value::Null
+                    let sent = names(&paths);
+                    let renamed = recorded(&by, "send", Some(&sent), work, |renamed: &Vec<String>| Outcome {
+                        output: match renamed.is_empty() {
+                            true => String::new(),
+                            false => format!("On the desktop as {}", renamed.join(", ")),
+                        },
+                        ..Default::default()
+                    })
+                    .await
+                    .map_err(failed)?;
+                    match renamed.is_empty() {
+                        true => Value::Null,
+                        false => json!({"renamed": renamed}),
+                    }
                 }
                 "get" => {
                     let path = command()?.trim();
@@ -324,8 +354,12 @@ impl EngineRpc {
                         "delete" => "snapshot_delete",
                         _ => return Err(RpcError::BadParams("save, restore or delete".into())),
                     };
-                    let work = windows_vm::snapshot(operation, name);
-                    recorded(&by, kind, Some(name), work, plain).await.map_err(failed)?;
+                    let (operation, name) = (operation.to_owned(), name.to_owned());
+                    let work = async move {
+                        let work = windows_vm::snapshot(&operation, &name);
+                        recorded(&by, kind, Some(&name), work, plain).await
+                    };
+                    to_the_end(work).await.map_err(failed)?;
                     windows_vm::snapshots().await.map_err(failed)?
                 }
                 "clipboard" => {
@@ -424,9 +458,9 @@ impl EngineRpc {
                 json!({"project": vm, "vm": start(&vm, &by).await.map_err(for_chat)?})
             }
             "stop" => {
-                recorded(&by, "stop", None, windows_vm::stop(), plain)
-                    .await
-                    .map_err(for_chat)?;
+                let work =
+                    async move { recorded(&by, "stop", None, windows_vm::stop(), plain).await };
+                to_the_end(work).await.map_err(for_chat)?;
                 json!({"vm": vm_state().await})
             }
             "exec" => {

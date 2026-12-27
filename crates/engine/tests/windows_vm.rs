@@ -87,7 +87,8 @@ case "$1" in
   up) echo running > power; say;;
   down|kill) echo stopped > power;;
   watch) while :; do now=$(cat power); [ "$now" = "$was" ] || say; was=$now; read -t 0.05 -r _; [ $? -gt 128 ] || exit; done;;
-  exec) echo 'hello from windows'; exit 7;;
+  exec) case "$*" in *Get-ChildItem*) printf 'C.txt\r\nc (2).txt\r\n';; *) echo 'hello from windows'; exit 7;; esac;;
+  restart) sleep 0.5; echo restarted >> winvm.calls;;
   diag) echo '{"os":"Windows 11","cpuLoadPercent":3}';;
   screenshot) printf 'PNG bytes' > "$2"; echo '{"width":1280,"height":800}';;
   copy) [ "$2" = --from-vm ] && echo report > "${@: -1}/report.txt";;
@@ -269,15 +270,18 @@ true
         .collect();
     assert_eq!(kinds, ["exec", "start", "stop"]);
 
-    // Files cross both ways; one from Windows replaces none here.
+    // Files cross both ways; neither side's replace the other's.
     let sent: Value = app
         .call_as(
             methods::CONTROL_PROJECT_WINDOWS_VM,
-            json!({"spaceId":"project","action":"send","paths":["~/a b.txt","/tmp/c"]}),
+            json!({"spaceId":"project","action":"send","paths":["~/a b.txt","/tmp/c.txt","/tmp/d"]}),
         )
         .await
         .unwrap();
-    assert!(sent["result"].is_null());
+    assert_eq!(sent["result"]["renamed"], json!(["c (3).txt"]));
+    let step = &sent["history"]["steps"][0];
+    assert_eq!(step["command"], "a b.txt, c.txt and 1 more");
+    assert_eq!(step["output"], "On the desktop as c (3).txt");
     for name in ["report.txt", "report (2).txt"] {
         let got = control("get", Some("C:\\report.txt")).await.unwrap();
         let path = temp.path().join("Downloads").join(name);
@@ -290,6 +294,32 @@ true
     );
     let snapshots = control("snapshots", None).await.unwrap();
     assert_eq!(snapshots["result"][0]["name"], "clean");
+    // The app closes while Windows restarts: that is done to its end.
+    let leaving = zeron_rpc::memory_client(core.rpc_service());
+    let asked = tokio::spawn(async move {
+        let restart = json!({"spaceId":"project","action":"restart"});
+        leaving
+            .call(methods::CONTROL_PROJECT_WINDOWS_VM, restart)
+            .await
+    });
+    let called = |line: &str| {
+        let calls = std::fs::read_to_string(&calls).unwrap();
+        calls.lines().any(|call| call == line)
+    };
+    while !called("restart") {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    asked.abort();
+    let restarted = loop {
+        let step = read(None).await.unwrap()["history"]["steps"][0].clone();
+        if step["running"] != true {
+            break step;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(restarted["kind"], "restart");
+    assert!(restarted["failed"].is_null(), "{restarted}");
+    assert!(called("restarted"));
     for action in ["restart", "force_stop"] {
         control(action, None).await.unwrap();
     }
@@ -312,7 +342,8 @@ true
         "exec --timeout 120 -- hostname",
         "launch -- notepad.exe",
         "view",
-        &format!("copy -- {}/a b.txt /tmp/c Desktop", temp.path().display()),
+        &format!("copy -- {}/a b.txt /tmp/d Desktop", temp.path().display()),
+        "copy -- /tmp/c.txt Desktop/c (3).txt",
         "restart",
         "kill",
     ] {
