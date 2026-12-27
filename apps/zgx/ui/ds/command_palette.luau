@@ -1345,9 +1345,8 @@ local Body = ui.component(function(props: Props & { recent_state: State<{ string
 			on_key = keys,
 			on_mount = function(el)
 				field = el
-				ui.after(0, function()
-					el:focus()
-				end)
+				-- (At once: a frame later, what is typed until then is lost.)
+				el:focus()
 			end,
 		})),
 	}
