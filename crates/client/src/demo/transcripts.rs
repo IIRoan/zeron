@@ -32,6 +32,7 @@ pub(crate) fn tool(id: &str, call: ToolCall, is_error: bool, output: Option<&str
         subagent_ref: None,
         subagent_status: None,
         subagent_tail: None,
+        subagent_run: None,
         preview_paths: Vec::new(),
         exit_code: None,
         output_truncated: false,
@@ -562,6 +563,7 @@ fn picker(host: &str, now: i64) -> Vec<SessionMessageEntry> {
                     questions: vec![
                         UserInputQuestion {
                             note: None,
+                            about: None,
                             id: "q1".into(),
                             header: "Catalog source".into(),
                             question:
@@ -578,6 +580,7 @@ fn picker(host: &str, now: i64) -> Vec<SessionMessageEntry> {
                         },
                         UserInputQuestion {
                             note: None,
+                            about: None,
                             id: "q2".into(),
                             header: "Harnesses".into(),
                             question: "Which harnesses should the picker offer on phones?".into(),
@@ -981,6 +984,7 @@ fn release_audit(host: &str, now: i64) -> Vec<SessionMessageEntry> {
                     request_id: "req-fuzz".into(),
                     questions: vec![UserInputQuestion {
                         note: None,
+                        about: None,
                         id: "q1".into(),
                         header: "Approve command".into(),
                         question: "Codex wants to run `cargo fuzz run parse -- -max_total_time=60`. Allow it?".into(),
@@ -1011,6 +1015,7 @@ fn release_branch(host: &str, now: i64) -> Vec<SessionMessageEntry> {
                     request_id: "req-branch".into(),
                     questions: vec![UserInputQuestion {
                         note: None,
+                        about: None,
                         id: "q1".into(),
                         header: "Branch".into(),
                         question: "Which branch should 0.3.21 be cut from?".into(),
@@ -1218,6 +1223,7 @@ pub(crate) fn asking() -> Vec<Step> {
         Step::Text("Before I continue I need one decision:".into()),
         Step::Question(vec![UserInputQuestion {
             note: None,
+            about: None,
             id: "q1".into(),
             header: "Scope".into(),
             question: "Should the fix cover Android too?".into(),

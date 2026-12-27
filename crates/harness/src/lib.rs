@@ -896,6 +896,7 @@ pub(crate) fn crash_message(
 }
 
 pub use acp::AcpHarness;
+pub use acp::normalize::{DIFF_TEXT_CAP, file_diff};
 pub use claude::ClaudeHarness;
 pub use codex::CodexHarness;
 pub use cursor::CursorHarness;

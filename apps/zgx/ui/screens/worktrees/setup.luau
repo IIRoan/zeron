@@ -5,6 +5,7 @@
 local ds = require("@ds")
 local StatusGlyph = require("@ds/status_glyph")
 local Dialog = require("@ds/dialog").Dialog
+local tool_detail = require("@ds/tool_detail")
 local route = require("@app/screens/shell/route")
 local sessions = require("@account/sessions")
 local data = require("@app/screens/worktrees/data")
@@ -170,7 +171,7 @@ local function watch(chat: string, message: string, p: sessions.Project, path: s
 			end
 			data.call(p.device, "GetWorktreeSetupLog", { spaceId = p.id, checkoutPath = path }, function(log: any)
 				update(chat, function(c)
-					c.log = if type(log) == "string" then log else (if type(log) == "table" then log.output else nil) or ""
+					c.log = tool_detail.plain(if type(log) == "string" then log else (if type(log) == "table" then log.output else nil) or "")
 				end)
 			end)
 			update(chat, function(c)

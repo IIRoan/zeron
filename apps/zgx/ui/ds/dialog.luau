@@ -138,11 +138,19 @@ local DialogBody = ui.component(function(args: { props: DialogProps, close: () -
 	-- can't be undone (a key only reaches the dialog from inside it). A dialog
 	-- keeps its content while closed, so each opening lands again.
 	local landing: Element? = nil
+	-- With content, that is its first field, else the way on; only while nothing
+	-- has the focus (a field takes it itself), or no key would do a thing.
+	local content: Element? = nil
+	local way_on: Element? = nil
 	local function land()
 		-- (After the frame it shows in, which takes the focus itself.)
 		ui.after(48, function()
-			if landing and props.open:peek() then
+			if not props.open:peek() then
+				return
+			elseif landing then
 				landing:focus()
+			elseif not ui.focus_snapshot() and not (content and content:focus()) and way_on then
+				way_on:focus()
 			end
 		end)
 	end
@@ -247,6 +255,10 @@ local DialogBody = ui.component(function(args: { props: DialogProps, close: () -
 						p = ui.raw(RING, "a focus ring's reach"),
 						gap = "$space.3",
 						on_resize = measured(content_h),
+						on_mount = function(el: Element)
+							content = el
+							land()
+						end,
 						table.unpack(children),
 					},
 				},
@@ -331,7 +343,9 @@ local DialogBody = ui.component(function(args: { props: DialogProps, close: () -
 						disabled = function()
 							return not ready()
 						end,
-						on_mount = if has_field or danger then nil else lands,
+						on_mount = if danger then nil elseif has_field then function(el: Element)
+							way_on = el
+						end else lands,
 						on_click = go,
 					}
 					else nil,

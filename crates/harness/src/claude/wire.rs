@@ -290,6 +290,11 @@ pub(crate) struct ControlRequestBody {
     #[serde(default)]
     pub description: Option<String>,
     #[serde(default)]
+    pub tool_use_id: Option<String>,
+    /// The subagent that asks; none for the chat's own agent.
+    #[serde(default)]
+    pub agent_id: Option<String>,
+    #[serde(default)]
     pub input: Value,
 }
 

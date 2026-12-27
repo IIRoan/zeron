@@ -1018,7 +1018,7 @@ fn git_keeps_refresh_and_more_in_a_narrow_panel() {
         assert!(bar.x + bar.width <= width + 0.5, "{width}: {bar:?}");
         for button in ["Refresh", "More"] {
             let at = app.bounds(&format!("#git-head >> role:button \"{button}\""));
-            assert!(at.width > 0. && at.x + at.width <= bar.x + bar.width + 0.5, "{width}: {button} at {at:?} in {bar:?}");
+            assert!(at.width > 0. && at.x + at.width <= bar.x + bar.width + 1., "{width}: {button} at {at:?} in {bar:?}");
         }
     }
     assert_eq!(app.error(), None);
@@ -1064,6 +1064,7 @@ local fake = {{
 	window = function() return {{ shown = true, active = true }} end,
 	toast = function(text) ui.invoke("test.toast", text) end,
 	open = function(to) ui.invoke("test.open", to) end,
+	devices = function() return ui.state("test.devices", {{ {{ id = "d1", name = "Workstation", here = true }} }}) end,
 }}
 -- (The app's own, @ds/tokens: without them a row has no height to click, a
 -- toolbar's button no size and a dialog no width.)

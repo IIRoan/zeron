@@ -110,7 +110,6 @@ end
 local lists = ui.state("worktrees_lists", {} :: { [string]: List })
 -- When a chat's folder was first missed in its project's list.
 local missed: { [string]: number } = {}
-local again: { [string]: boolean } = {}
 local function in_list(list: List?, path: string?): Row?
 	for _, row in if list then list.rows else {} do
 		if row.path == path or (path ~= nil and string.sub(path, 1, #row.path + 1) == `{row.path}/`) then
@@ -123,6 +122,9 @@ function M.list(project: string?): List?
 	return if project then lists:get()[project] else nil
 end
 
+-- Projects asked about again while their list was being read: what it was read
+-- for may have happened after git looked, so it is read once more.
+local again: { [string]: boolean } = {}
 function M.refresh(id: string?)
 	local p = if id then M.project(id) else nil
 	if not p or not p.git then

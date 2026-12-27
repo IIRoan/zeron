@@ -18,6 +18,9 @@ export type Row = {
 	detail: string?,
 	wordless: boolean?,
 	chat: string?,
+	-- Running since then (seconds), or how long it took.
+	since: number?,
+	took: number?,
 }
 export type Props = {
 	key: string,
@@ -51,7 +54,29 @@ local function marked(r: Row): string
 	elseif s == "stopped" then
 		return "stopped"
 	end
-	return `by:{r.agent or ""}`
+	return if r.agent or s ~= "done" then `by:{r.agent or ""}` else "done"
+end
+
+-- What a subagent does now, in the words of the steps themselves: the host says it in English.
+local DOING: { [string]: string } = {
+	Running = "ds.activity.going.exec",
+	Using = "ds.activity.going.used",
+	Reading = "ds.activity.going.read",
+	Editing = "ds.activity.going.edit",
+	Writing = "ds.activity.going.write",
+	Searching = "ds.activity.going.search",
+	Listing = "ds.activity.going.glob",
+	Fetching = "ds.activity.going.web",
+}
+function M.doing(said: string?): string?
+	local verb, rest = string.match(said or "", "^(%a+) (.+)$")
+	local key = if verb then DOING[verb] else nil
+	return if key then `{locale.s(key)} {rest}` else said
+end
+
+local function clock(secs: number): string
+	local s = math.max(0, math.floor(secs))
+	return if s >= 3600 then string.format("%d:%02d:%02d", s // 3600, s // 60 % 60, s % 60) else string.format("%d:%02d", s // 60, s % 60)
 end
 
 local function mark(now: () -> Row): Node
@@ -83,7 +108,7 @@ local function mark(now: () -> Row): Node
 	}
 end
 
-local function row(now: () -> Row, on_open: ((chat: string, title: string) -> ())?): Node
+local function row(now: () -> Row, on_open: ((chat: string, title: string) -> ())?, seconds: () -> number): Node
 	local r = now()
 	local opens = r.chat ~= nil and on_open ~= nil
 	local inside: { [any]: any } = {
@@ -143,6 +168,24 @@ local function row(now: () -> Row, on_open: ((chat: string, title: string) -> ()
 				font = "$font.mono",
 				text_size = "$font.size.sm",
 				color = "$text.tertiary",
+			},
+			ui.div { grow = 1 }
+		),
+		ui.show(
+			function(): boolean
+				return now().since ~= nil or now().took ~= nil
+			end,
+			ui.text {
+				function(): string
+					local r = now()
+					return if r.since then clock(seconds() - r.since) else locale.elapsed(r.took or 0)
+				end,
+				class = "delegated-time",
+				shrink = 0,
+				tabular = true,
+				font = "$font.mono",
+				text_size = "$font.size.sm",
+				color = "$text.tertiary",
 			}
 		),
 	}
@@ -190,6 +233,22 @@ M.Delegation = ui.component(function(props: Props): Node
 			end)
 		end
 	end)
+	-- One clock for the rows still going, stopped while none is or they are out of sight.
+	local seconds = ui.use_state(ui.now() / 1000)
+	local seen = ui.use_state(true)
+	ui.effect(function()
+		local going = false
+		for _, r in rows:get() do
+			going = going or r.since ~= nil
+		end
+		if not going or not seen:get() or not open:get() then
+			return nil
+		end
+		seconds:set(ui.now() / 1000)
+		return ui.every(1000, function()
+			seconds:set(ui.now() / 1000)
+		end)
+	end)
 	local function line(): string
 		local note = if props.note then props.note() else nil
 		return if note then `{props.said()} · {note}` else props.said()
@@ -197,6 +256,9 @@ M.Delegation = ui.component(function(props: Props): Node
 	return ui.column {
 		hook = props.hook,
 		class = props.class,
+		on_visible = function(visible: boolean)
+			seen:set(visible)
+		end,
 		w_full = true,
 		p = ui.raw(3, "four from the outer edge, its hairline counted"),
 		rounded = "$radius.xl",
@@ -250,7 +312,9 @@ M.Delegation = ui.component(function(props: Props): Node
 						local function now(): Row
 							return rows:get()[i] or r
 						end
-						return row(now, props.on_open)
+						return row(now, props.on_open, function(): number
+							return seconds:get()
+						end)
 					end, {
 						key = function(r: Row): string
 							return `{r.id}:{r.chat or ""}`

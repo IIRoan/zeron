@@ -1,4 +1,4 @@
-use zeron_proto::{TOOL_OUTPUT_CHUNK_BYTES, TOOL_OUTPUT_MAX_BYTES, ToolCall, ToolOutputChunk};
+use zeron_proto::{TOOL_OUTPUT_CHUNK_BYTES, TOOL_OUTPUT_MAX_BYTES, ToolCall, ToolDiff, ToolOutputChunk};
 
 use crate::run_journal::{JournalError, RunJournal, ToolOutputDecision};
 
@@ -74,6 +74,79 @@ pub fn read(
         trimmed,
         exit_code: result.exit_code,
     })
+}
+
+/// What an edit changed, or would change while it waits for a yes. Only this device's journal has
+/// it: the chat document, which every device gets, holds no file contents. At most
+/// `zeron_harness::DIFF_TEXT_CAP` bytes of each side, which it then says. A `start_line` of 0 is a
+/// place in the file nobody knows.
+pub fn read_diff(
+    journal: &RunJournal,
+    doc_id: &str,
+    tool_id: &str,
+    execution_key: Option<&str>,
+) -> Result<ToolDiff, ToolOutputError> {
+    let chat = journal_chat(doc_id);
+    let exchange = match execution_key.filter(|key| !key.is_empty()) {
+        Some(key) => journal.tool_exchange_for_key(chat, tool_id, key)?,
+        None => journal.tool_exchange(chat, tool_id)?,
+    }
+    .ok_or(ToolOutputError::NotAvailable)?;
+    let pending = exchange.result.is_none();
+    if let Some(diff) = exchange.result.and_then(|result| result.diff) {
+        return bounded(diff);
+    }
+    let diff = |path: String, old: Option<&str>, new: &str| {
+        zeron_harness::file_diff(path, old, new).ok_or(ToolOutputError::NotAvailable)
+    };
+    match exchange.call {
+        ToolCall::EditFile { path, old_string, new_string: Some(new) } => {
+            let old = old_string.unwrap_or_default();
+            if pending
+                && !old.is_empty()
+                && let Some(whole) = current_text(&path)
+                && whole.contains(&old)
+            {
+                // In more than one place, it is made in all of them: an edit of one has to say which.
+                let changed = whole.replace(&old, &new);
+                return diff(path, Some(&whole), &changed);
+            }
+            let mut change = diff(path, Some(&old), &new)?;
+            change.start_line = Some(0);
+            Ok(change)
+        }
+        ToolCall::WriteFile { path, content: Some(content) } => {
+            let was = pending.then(|| current_text(&path)).flatten();
+            diff(path, was.as_deref(), &content)
+        }
+        _ => Err(ToolOutputError::NotAvailable),
+    }
+}
+
+fn bounded(diff: ToolDiff) -> Result<ToolDiff, ToolOutputError> {
+    let most = zeron_harness::DIFF_TEXT_CAP;
+    if diff.new_text.len() <= most && diff.old_text.as_ref().is_none_or(|old| old.len() <= most) {
+        return Ok(diff);
+    }
+    let mut cut = zeron_harness::file_diff(diff.path, diff.old_text.as_deref(), &diff.new_text)
+        .ok_or(ToolOutputError::NotAvailable)?;
+    if let Some(start) = diff.start_line {
+        cut.start_line = Some(start + cut.start_line.map_or(0, |line| line - 1));
+    }
+    cut.total_additions = diff.total_additions.or(cut.total_additions);
+    cut.total_deletions = diff.total_deletions.or(cut.total_deletions);
+    Ok(cut)
+}
+
+const CURRENT_TEXT_MOST: u64 = 1024 * 1024;
+
+/// The file a waiting edit is about, as it is now.
+fn current_text(path: &str) -> Option<String> {
+    let path = std::path::Path::new(path);
+    let meta = std::fs::metadata(path).ok()?;
+    (path.is_absolute() && meta.is_file() && meta.len() <= CURRENT_TEXT_MOST)
+        .then(|| std::fs::read_to_string(path).ok())
+        .flatten()
 }
 
 #[cfg(test)]
@@ -414,6 +487,108 @@ mod tests {
             read(&journal, "chat-1", "t-mono", &k_mono, 0),
             Err(ToolOutputError::Journal(_))
         ));
+    }
+
+    fn edit(id: &str, path: &str, old: &str, new: &str) -> AgentEvent {
+        call(id, ToolCall::EditFile { path: path.into(), old_string: Some(old.into()), new_string: Some(new.into()) })
+    }
+
+    fn edited(id: &str, diff: Option<ToolDiff>) -> AgentEvent {
+        AgentEvent::ToolResult {
+            id: id.into(),
+            is_error: false,
+            output: None,
+            diff,
+            preview_paths: Vec::new(),
+            image_payloads: Vec::new(),
+            exit_code: None,
+        }
+    }
+
+    #[test]
+    fn an_edit_s_change_comes_from_the_journal() {
+        let made = zeron_harness::file_diff("/w/a.rs".into(), Some("1\n2\n3\n4\n5\nold\n"), "1\n2\n3\n4\n5\nnew\n");
+        let (_dir, journal) = journal_raw(&[
+            edit("e1", "/w/a.rs", "old", "new"),
+            edited("e1", made.clone()),
+            edit("e2", "/w/b.rs", "before", "after"),
+            edited("e2", None),
+            call("w1", ToolCall::WriteFile { path: "/w/c.rs".into(), content: Some("all new\n".into()) }),
+            edited("w1", None),
+            AgentEvent::Subagent { parent_tool_use_id: "spawn".into(), event: Box::new(edit("s1", "/w/d.rs", "x", "y")) },
+            exec("t1", "make"),
+            call("p1", ToolCall::ApplyPatch { path: Some("/w/e.rs".into()) }),
+        ]);
+        let diff = read_diff(&journal, "chat-1", "e1", Some(&key_for("e1"))).unwrap();
+        assert_eq!((Some(&diff), diff.start_line), (made.as_ref(), Some(3)));
+        let diff = read_diff(&journal, "chat-1", "e2", None).unwrap();
+        assert_eq!((diff.old_text.as_deref(), diff.new_text.as_str(), diff.start_line), (Some("before"), "after", Some(0)));
+        let diff = read_diff(&journal, "chat-1", "w1", None).unwrap();
+        assert_eq!((diff.old_text, diff.new_text.as_str()), (None, "all new\n"));
+        assert_eq!(read_diff(&journal, "chat-1--sub--spawn", "s1", Some("")).unwrap().new_text, "y");
+        for (chat, tool, key) in [
+            ("chat-1", "t1", None),
+            ("chat-1", "p1", None),
+            ("chat-1", "nope", None),
+            ("chat-1", "e1", Some("another run's")),
+            ("a-chat-of-another-device", "e1", None),
+        ] {
+            assert!(matches!(read_diff(&journal, chat, tool, key), Err(ToolOutputError::NotAvailable)), "{chat}/{tool}");
+        }
+    }
+
+    #[test]
+    fn an_edit_waiting_for_a_yes_is_shown_in_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.rs");
+        let path = file.to_str().unwrap();
+        std::fs::write(&file, "1\n2\n3\n4\n5\nlet a = 1;\n7\n").unwrap();
+        let (_dir, journal) = journal_raw(&[
+            edit("e1", path, "a = 1", "a = 2"),
+            edit("gone", "/nowhere/a.rs", "a = 1", "a = 2"),
+            edit("folder", dir.path().to_str().unwrap(), "a = 1", "a = 2"),
+            edit("moved", path, "not in it", "a = 2"),
+            call("w1", ToolCall::WriteFile { path: path.into(), content: Some("1\n2\n".into()) }),
+        ]);
+        let diff = read_diff(&journal, "chat-1", "e1", None).unwrap();
+        assert_eq!(diff.old_text.as_deref(), Some("3\n4\n5\nlet a = 1;\n7\n"));
+        assert_eq!((diff.new_text.as_str(), diff.start_line), ("3\n4\n5\nlet a = 2;\n7\n", Some(3)));
+        std::fs::write(&file, "let a = 1;\nlet b = a = 1;\n").unwrap();
+        let diff = read_diff(&journal, "chat-1", "e1", None).unwrap();
+        assert_eq!(diff.new_text, "let a = 2;\nlet b = a = 2;\n", "everywhere it would be made");
+        for id in ["gone", "folder", "moved"] {
+            assert_eq!(read_diff(&journal, "chat-1", id, None).unwrap().start_line, Some(0), "{id}");
+        }
+        let over = read_diff(&journal, "chat-1", "w1", None).unwrap();
+        assert!(over.old_text.is_some_and(|old| old.contains("let b = a")), "what it would write over");
+    }
+
+    #[test]
+    fn a_big_change_is_cut_and_says_so() {
+        let most = zeron_harness::DIFF_TEXT_CAP;
+        let old = "old line of the file\n".repeat(most / 10);
+        let new = "new line of the file\n".repeat(most / 10);
+        let raw = ToolDiff {
+            path: "/w/a.rs".into(),
+            old_text: Some(old.clone()),
+            new_text: new.clone(),
+            start_line: Some(5),
+            truncated: false,
+            total_additions: None,
+            total_deletions: None,
+        };
+        let (_dir, journal) = journal_raw(&[
+            edit("input", "/w/a.rs", &old, &new),
+            edit("result", "/w/a.rs", "", ""),
+            edited("result", Some(raw)),
+        ]);
+        for id in ["input", "result"] {
+            let diff = read_diff(&journal, "chat-1", id, None).unwrap();
+            assert!(diff.truncated, "{id}");
+            assert!(diff.new_text.len() <= most && diff.old_text.as_ref().unwrap().len() <= most, "{id}");
+            assert_eq!(diff.total_additions, Some((most / 10) as u64), "{id}");
+        }
+        assert_eq!(read_diff(&journal, "chat-1", "result", None).unwrap().start_line, Some(5));
     }
 
     #[test]
