@@ -307,8 +307,8 @@ function M.Rail(): Node
 			items = "center",
 			justify = "center",
 			role = "img",
-			label = "Solace",
-			tooltip = Tooltip.of("Solace"),
+			label = "Zeron",
+			tooltip = Tooltip.of("Zeron"),
 			tooltip_placement = { side = "right", align = "center", offset = 8 },
 			opacity = function(): number
 				return if buttons_left() then 0 else 1

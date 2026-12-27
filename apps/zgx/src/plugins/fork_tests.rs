@@ -1706,6 +1706,8 @@ fn find_in_files_is_the_explorer_s_code_view() {
     }
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
     app.frames(30);
+    // (The mark's artwork is called something else; the app is Zeron.)
+    assert!(app.find("#fork-activity >> role:img \"Zeron\"").is_some(), "{}", app.tree());
     app.click("#fork-activity >> role:button \"Find in Files\"");
     assert!(app.wait_until(|a| a.find("fork-code-search").is_some()), "{}", app.tree());
     // (The panel slides in: settled before it's used.)
