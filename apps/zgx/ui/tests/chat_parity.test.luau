@@ -28,7 +28,7 @@ local function transcript_top(app: any, side: string): number
 	return y
 end
 -- The line over a side chat's transcript that says what it is, and its border.
-local LANE_BAR = 35 + 1
+local LANE_BAR = 39 + 1
 
 local function last_bottom(app: any, side: string): number
 	local bottom = -1
