@@ -276,7 +276,10 @@ impl Repos {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        run(root, &["worktree", "prune"], None).await?;
+        // Git only makes it again once the old entry is gone, and with that go
+        // its submodules' commits.
+        self.check_submodules(root, path, true).await?;
+        self.unregister_worktree(root, path).await?;
         run(root, &["worktree", "add", "--", &path.to_string_lossy(), branch], None).await?;
         let settings = self.worktree_settings();
         let prefix = settings.defaults(root)?.branch_prefix;
@@ -373,7 +376,10 @@ impl Repos {
         }
         let commits = apart(&path, &base_ref, "HEAD").await?.1;
         match self.base_checkout(root, &base).await? {
-            Some(checkout) => run(&checkout, &["merge", "--ff-only", "--", &branch_ref], None).await?,
+            // (An ignored file there, such as .env, isn't in its status.)
+            Some(checkout) => {
+                run(&checkout, &["merge", "--ff-only", "--no-overwrite-ignore", "--", &branch_ref], None).await?
+            }
             // Not checked out anywhere. Refused by Git unless it moves forward.
             None => run(root, &["fetch", ".", &format!("{branch_ref}:{base_ref}")], None).await?,
         };

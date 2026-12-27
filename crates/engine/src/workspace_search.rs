@@ -23,6 +23,11 @@ pub const CACHE_BUDGET_BYTES: u64 = 16 * 1024 * 1024;
 pub const SCAN_WAIT: Duration = Duration::from_millis(300);
 pub const NAME_SCAN_WAIT: Duration = Duration::from_millis(2000);
 pub const CONTENT_TIME_BUDGET: Duration = Duration::from_secs(2);
+/// The most lines a search for every match answers with.
+const MAX_EVERY_LINES: usize = 10_000;
+/// How many lines of a file are tried for a pattern that also matches
+/// nothing at all, as `a*` does: each of them takes memory.
+const MAX_EMPTY_LINES: usize = 1_000;
 const REAPER_INTERVAL: Duration = Duration::from_secs(60);
 const HOME_REFRESH: Duration = Duration::from_secs(60);
 const SCAN_LOG_WAIT: Duration = Duration::from_secs(10 * 60);
@@ -340,8 +345,18 @@ impl WorkspaceSearch {
             });
         }
         let pattern = content_pattern(query, controls)?;
+        let (limit, per_file) = if controls.every {
+            (MAX_EVERY_LINES, MAX_EVERY_LINES)
+        } else {
+            (limit, per_file)
+        };
         if controls.include_ignored {
-            return content_walk::search(root, query, &pattern, limit, per_file, controls, cancel);
+            let mut found =
+                content_walk::search(root, query, &pattern, limit, per_file, controls, cancel)?;
+            if controls.every {
+                blank_read_only(root, &mut found.matches);
+            }
+            return Ok(found);
         }
         let include = content_glob(&controls.include)?;
         let exclude = content_glob(&controls.exclude)?;
@@ -376,6 +391,20 @@ impl WorkspaceSearch {
                 ..Default::default()
             });
         }
+        // The index reads a file only as far as it was long when last looked at.
+        if !controls.changed.is_empty() {
+            let mut guard = picker.write().map_err(unavailable)?;
+            if let Some(fff) = guard.as_mut() {
+                for path in &controls.changed {
+                    let Some(path) = content_folder(path)?.map(|path| root.join(path)) else {
+                        continue;
+                    };
+                    if fff.get_file_by_path(&path).is_some() {
+                        fff.handle_create_or_modify(&path);
+                    }
+                }
+            }
+        }
         let guard = picker.read().map_err(unavailable)?;
         let Some(fff) = guard.as_ref() else {
             return Ok(ContentSearch {
@@ -383,8 +412,17 @@ impl WorkspaceSearch {
                 ..Default::default()
             });
         };
-        let options = GrepSearchOptions {
-            max_matches_per_file: per_file,
+        // One more than is shown tells whether there are more. `a*` is on every
+        // line, mostly with nothing: such a line is no match, and is not to
+        // use up its file's share.
+        let mut in_a_file = per_file.saturating_add(1);
+        if controls.use_regex
+            && regex::Regex::new(query).is_ok_and(|expression| expression.is_match(""))
+        {
+            in_a_file = in_a_file.max(MAX_EMPTY_LINES);
+        }
+        let mut options = GrepSearchOptions {
+            max_matches_per_file: in_a_file,
             casing: Some(match controls.match_case {
                 Some(true) => Casing::Sensitive,
                 Some(false) => Casing::Insensitive,
@@ -404,54 +442,94 @@ impl WorkspaceSearch {
             },
             time_budget_ms: CONTENT_TIME_BUDGET.as_millis() as u64,
             enforce_time_budget: true,
-            abort_signal: Some(cancel),
+            abort_signal: Some(cancel.clone()),
             ..Default::default()
         };
         // multi_grep is always literal, regardless of GrepMode. Construct a
         // regex query directly so neither the text nor explicit filters pass
         // through fff's heuristic parser. An empty raw_query disables its
         // fallback that would otherwise broaden a zero-result filtered search.
-        let result = if controls.use_regex || controls.whole_word {
-            fff.grep(
-                &fff_search::FFFQuery {
-                    raw_query: "",
-                    constraints,
-                    fuzzy_query: fff_search::FuzzyQuery::Text(&pattern),
-                    location: None,
-                },
-                &options,
-            )
-        } else {
-            fff.multi_grep(&[query], &constraints, &options)
+        let expression = fff_search::FFFQuery {
+            raw_query: "",
+            constraints,
+            fuzzy_query: fff_search::FuzzyQuery::Text(&pattern),
+            location: None,
         };
-        if let Some(error) = result.regex_fallback_error {
-            return Err(WorkspaceSearchError::InvalidQuery(format!(
-                "Invalid regular expression: {error}"
-            )));
-        }
-        let mut truncated = result.next_file_offset != 0 || result.matches.len() >= limit;
-        let mut matches = Vec::with_capacity(result.matches.len().min(limit));
-        for found in result.matches {
-            if matches.len() == limit {
+        let started = Instant::now();
+        let mut truncated = false;
+        let mut matches = Vec::new();
+        // Page after page, as lines left out make room for others.
+        'pages: loop {
+            let result = if controls.use_regex || controls.whole_word {
+                fff.grep(&expression, &options)
+            } else {
+                fff.multi_grep(&[query], &expression.constraints, &options)
+            };
+            if let Some(error) = result.regex_fallback_error {
+                return Err(WorkspaceSearchError::InvalidQuery(format!(
+                    "Invalid regular expression: {error}"
+                )));
+            }
+            let (mut current, mut tried, mut lines) = (usize::MAX, 0, 0);
+            for found in result.matches {
+                let Some(file) = result.files.get(found.file_index) else {
+                    continue;
+                };
+                if current != found.file_index {
+                    (current, tried, lines) = (found.file_index, 0, 0);
+                }
+                tried += 1;
+                truncated |= tried == in_a_file;
+                let hits: Vec<(u32, u32)> = found
+                    .match_byte_offsets
+                    .iter()
+                    .copied()
+                    .filter(|(start, end)| start < end)
+                    .collect();
+                // (None at all: the match is past what is shown of a long line.)
+                if hits.is_empty() && !found.match_byte_offsets.is_empty() {
+                    continue;
+                }
+                if lines == per_file {
+                    truncated = true;
+                    continue;
+                }
+                if matches.len() == limit {
+                    truncated = true;
+                    break 'pages;
+                }
+                lines += 1;
+                let indent = found.line_content.len() - found.line_content.trim_start().len();
+                let shift = indent as u32;
+                matches.push(ContentMatch {
+                    path: file.relative_path(fff),
+                    line: found.line_number,
+                    column: hits
+                        .first()
+                        .map_or(found.col as u64, |(start, _)| u64::from(*start)),
+                    preview: found.line_content[indent..].to_owned(),
+                    ranges: hits
+                        .iter()
+                        .map(|(start, end)| {
+                            (start.saturating_sub(shift), end.saturating_sub(shift))
+                        })
+                        .collect(),
+                });
+            }
+            options.file_offset = result.next_file_offset;
+            if options.file_offset == 0 {
+                break;
+            }
+            if matches.len() == limit
+                || cancel.load(Ordering::Relaxed)
+                || started.elapsed() >= CONTENT_TIME_BUDGET
+            {
                 truncated = true;
                 break;
             }
-            let Some(file) = result.files.get(found.file_index) else {
-                continue;
-            };
-            let indent = found.line_content.len() - found.line_content.trim_start().len();
-            let shift = indent as u32;
-            matches.push(ContentMatch {
-                path: file.relative_path(fff),
-                line: found.line_number,
-                column: found.col as u64,
-                preview: found.line_content[indent..].to_owned(),
-                ranges: found
-                    .match_byte_offsets
-                    .iter()
-                    .map(|(start, end)| (start.saturating_sub(shift), end.saturating_sub(shift)))
-                    .collect(),
-            });
+        }
+        if controls.every {
+            blank_read_only(root, &mut matches);
         }
         Ok(ContentSearch {
             matches,
@@ -789,6 +867,21 @@ fn content_pattern(
             WorkspaceSearchError::InvalidQuery(format!("Invalid regular expression: {error}"))
         })?;
     Ok(pattern)
+}
+
+/// Leaves a read-only file's lines without their text and ranges: they
+/// match, and are not to be replaced.
+fn blank_read_only(root: &Path, matches: &mut [ContentMatch]) {
+    for lines in matches.chunk_by_mut(|a, b| a.path == b.path) {
+        let read_only = std::fs::metadata(root.join(&lines[0].path))
+            .is_ok_and(|file| file.permissions().readonly());
+        if read_only {
+            for line in lines {
+                line.preview.clear();
+                line.ranges.clear();
+            }
+        }
+    }
 }
 
 /// Search-view patterns implicitly match at any depth; ./ anchors to the
@@ -1310,6 +1403,135 @@ mod tests {
         assert_eq!(other.preview, "indented needle");
         assert_eq!(other.ranges, vec![(9, 15)]);
         assert_eq!(other.column, 11);
+    }
+
+    fn every() -> zeron_proto::WorkspaceContentSearchOptions {
+        zeron_proto::WorkspaceContentSearchOptions {
+            every: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn content_search_says_when_a_file_holds_more_lines_and_finds_every_one_when_asked() {
+        let many = "needle\n".repeat(25);
+        let (_dir, root) = folder(&[("many.txt", many.as_bytes()), ("one.txt", b"needle\n")]);
+        let search = WorkspaceSearch::new();
+        ready(&search, &root);
+
+        let shown = search.search_content(&root, "needle", 300, 20).unwrap();
+        assert_eq!(shown.matches.len(), 21);
+        assert!(shown.truncated, "five lines are left out");
+        let all = search.search_content(&root, "needle", 300, 25).unwrap();
+        assert_eq!(all.matches.len(), 26);
+        assert!(!all.truncated);
+        for include_ignored in [false, true] {
+            let options = zeron_proto::WorkspaceContentSearchOptions {
+                include_ignored,
+                ..every()
+            };
+            let found = search
+                .search_content_with_options(&root, "needle", 5, 2, &options)
+                .unwrap();
+            assert_eq!(found.matches.len(), 26);
+            assert!(!found.truncated);
+        }
+    }
+
+    #[test]
+    fn every_match_of_a_read_only_file_comes_without_its_text() {
+        let (_dir, root) = folder(&[("free.txt", b"needle\n"), ("locked.txt", b"needle\n")]);
+        let locked = root.join("locked.txt");
+        let mut permissions = std::fs::metadata(&locked).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&locked, permissions).unwrap();
+        let search = WorkspaceSearch::new();
+        ready(&search, &root);
+
+        let shown = search.search_content(&root, "needle", 300, 20).unwrap();
+        assert!(shown.matches.iter().all(|m| m.ranges == [(0, 6)]));
+        for include_ignored in [false, true] {
+            let options = zeron_proto::WorkspaceContentSearchOptions {
+                include_ignored,
+                ..every()
+            };
+            let found = search
+                .search_content_with_options(&root, "needle", 300, 20, &options)
+                .unwrap();
+            assert_eq!(found.matches.len(), 2);
+            for line in found.matches {
+                let written = line.path == "free.txt";
+                assert_eq!(line.preview == "needle", written, "{line:?}");
+                assert_eq!(line.ranges.is_empty(), !written, "{line:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn content_search_reads_a_file_just_written_to_its_end() {
+        let (_dir, root) = folder(&[("many.txt", "zebra\n".repeat(25).as_bytes())]);
+        // (Nothing watches the files: the index knows them as they were.)
+        let (search, _clock) = manual();
+        ready(&search, &root);
+        let shown = search.search_content(&root, "zebra", 300, 20).unwrap();
+        assert_eq!(shown.matches.len(), 20);
+
+        let text = format!("{}{}", "hippopotamus\n".repeat(20), "zebra\n".repeat(5));
+        std::fs::write(root.join("many.txt"), text).unwrap();
+        let options = |path: &str| zeron_proto::WorkspaceContentSearchOptions {
+            changed: vec![path.to_owned()],
+            ..Default::default()
+        };
+        let left = search
+            .search_content_with_options(&root, "zebra", 300, 20, &options("many.txt"))
+            .unwrap();
+        let lines: Vec<u64> = left.matches.iter().map(|m| m.line).collect();
+        assert_eq!(lines, [21, 22, 23, 24, 25]);
+        assert!(
+            search
+                .search_content_with_options(&root, "zebra", 300, 20, &options("../many.txt"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_pattern_that_matches_nothing_at_all_finds_only_what_it_does_match() {
+        let late = format!("{}xa\n", "bcd\n".repeat(30));
+        let (_dir, root) = folder(&[("early.txt", b"bcd\n  baa\n"), ("late.md", late.as_bytes())]);
+        let search = WorkspaceSearch::new();
+        ready(&search, &root);
+        let options =
+            |include: &str, include_ignored: bool| zeron_proto::WorkspaceContentSearchOptions {
+                use_regex: true,
+                include: include.to_owned(),
+                include_ignored,
+                ..Default::default()
+            };
+
+        for include_ignored in [false, true] {
+            let found = search
+                .search_content_with_options(
+                    &root,
+                    "a*",
+                    300,
+                    20,
+                    &options("*.txt", include_ignored),
+                )
+                .unwrap();
+            assert_eq!(found.matches.len(), 1);
+            let line = &found.matches[0];
+            assert_eq!(line.line, 2);
+            assert_eq!(line.ranges.len(), 1);
+            let (start, end) = line.ranges[0];
+            assert_eq!(&line.preview[start as usize..end as usize], "aa");
+        }
+        for include_ignored in [false, true] {
+            let found = search
+                .search_content_with_options(&root, "a*", 300, 3, &options("*.md", include_ignored))
+                .unwrap();
+            assert_eq!(found.matches.len(), 1);
+            assert_eq!((found.matches[0].line, found.matches[0].column), (31, 1));
+        }
     }
 
     #[test]

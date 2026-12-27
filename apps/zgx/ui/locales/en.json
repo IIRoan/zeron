@@ -3993,6 +3993,7 @@
         "undo": "Undo",
         "done": "Replaced {n} in {files, plural, one {# file} other {# files}}",
         "skipped": "Left alone (unsaved edits, changed since, or a match not seen whole): {files}",
+        "read_only": "Left alone, read-only: {files}",
         "none": "Nothing was replaced",
         "undone": "Replacement undone",
         "not_undone": "Changed since, so not undone: {files}"

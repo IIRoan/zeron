@@ -954,6 +954,15 @@ pub struct WorkspaceContentSearchOptions {
     /// Explicitly include files excluded by ignore rules.
     #[serde(default)]
     pub include_ignored: bool,
+    /// Every matching line, past the request's limits: what replacing them
+    /// all needs. A line of a read-only file then comes without its text and
+    /// ranges, as it is not to be written.
+    #[serde(default)]
+    pub every: bool,
+    /// Files the client just wrote. They are looked at again before the
+    /// search: the index hears of them only a moment later.
+    #[serde(default)]
+    pub changed: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2332,6 +2341,7 @@ mod tests {
         assert_eq!(options.include, "*.rs");
         assert!(options.folder.is_empty());
         assert!(!options.include_ignored);
+        assert!(!options.every && options.changed.is_empty());
         let answer: WorkspaceContentSearchResult = serde_json::from_value(serde_json::json!({
             "matches":[], "truncated":false, "indexing":false, "optionsSupported":true
         })).unwrap();

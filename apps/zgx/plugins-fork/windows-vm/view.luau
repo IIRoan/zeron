@@ -36,12 +36,7 @@ local function gb(n: number): string
 end
 
 return function(zeron: any, Model: any)
-	local function listed(names: { string }): string
-		if #names <= 2 then
-			return table.concat(names, " and ")
-		end
-		return `{table.concat(names, ", ", 1, #names - 1)} and {names[#names]}`
-	end
+	local listed = Model.listed
 
 	local Pane = ui.component(function(p: any): Node
 		local m = Model.get(p.context)
@@ -128,17 +123,8 @@ return function(zeron: any, Model: any)
 				end,
 			}
 		end
-		-- Who and what a shutdown would cut off.
 		local function cut_off(): string
-			local o, l = now(), m.link(chat)
-			local out = {}
-			if l and l.working then
-				table.insert(out, `{if l.mine then "This chat" else l.title} is working in it now and loses what it is doing there.`)
-			end
-			if #(o.apps or {}) > 0 then
-				table.insert(out, `{listed(o.apps)} will close. Save your work there first.`)
-			end
-			return if #out > 0 then table.concat(out, " ") else "Nothing is open in it."
+			return m.cut_off(chat)
 		end
 
 		-- One chat at a time has Windows: another one's is asked for first if that chat is in it now.

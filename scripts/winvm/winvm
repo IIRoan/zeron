@@ -37,7 +37,7 @@ def config():
 
 
 # ---- processes ------------------------------------------------------------------------------------------------------
-WORDS = {'qemu': 'qemu-system', 'tunnel': '_tunnel', 'commands': 'commands.sock'}
+WORDS = {'qemu': 'qemu-system', 'tunnel': '_tunnel', 'commands': 'commands.sock', 'start': '\0up\0'}
 
 
 def pid_of(name):
@@ -234,6 +234,21 @@ def dbus_display_module():
         found = next(cache.rglob('ui-dbus.so'), None)
     if not found: die('this QEMU has no D-Bus display: install the qemu-ui-dbus package')
     return found.parent
+
+
+@contextlib.contextmanager
+def one_at_a_time(seconds):
+    """Held by a start until there is a machine, and by a shutdown until all of it is gone: two at once would take each
+    other's network, TPM and sockets. Gives False when another still has it after `seconds`."""
+    RUN.mkdir(parents=True, exist_ok=True)
+    with open(RUN / 'start.lock', 'w') as lock:
+        deadline, mine = time.time() + seconds, False
+        while not mine:
+            try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB); mine = True
+            except BlockingIOError:
+                if time.time() > deadline: break
+                time.sleep(0.1)
+        yield mine
 
 
 def start_vm(extra=()):
@@ -646,13 +661,16 @@ def cmd_clipboard(a):
 
 
 def cmd_up(a):
-    begun = None
-    RUN.mkdir(parents=True, exist_ok=True)
-    with open(RUN / 'start.lock', 'w') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)                          # two at once would take each other's network and TPM
-        deadline = time.time() + a.wait
-        while running() and (RUN / 'stopping').exists() and time.time() < deadline: time.sleep(0.2)     # it is going off: then start it
-        if not running(): begun = time.time(); start_vm()
+    begun, deadline = None, time.time() + a.wait
+    with one_at_a_time(a.wait) as mine:                           # (a shutdown has it until Windows is off: then this starts it)
+        if not mine: die(f'the VM is still being started or shut down after {a.wait} s (winvm status)', 4)
+        while running() and (RUN / 'stopping').exists() and time.time() < deadline: time.sleep(0.2)     # (its shutdown was cut off, or is a `kill`)
+        if not running():
+            begun = time.time()
+            signal.signal(signal.SIGTERM, lambda *_: die('the start was stopped'))     # from `kill`; what this waits for ends with it
+            (RUN / 'start.pid').write_text(str(os.getpid()))
+            try: start_vm()
+            finally: (RUN / 'start.pid').unlink(missing_ok=True)
     if not wait_ssh(a.wait): die(f'Windows did not answer within {a.wait} s; it may still be starting (winvm status)', 4)
     if begun: settled(); usual_start(time.time() - begun)
     prepare_guest()
@@ -670,36 +688,57 @@ def cmd_ports(a):
 
 
 def cmd_down(a):
-    if running(): (RUN / 'stopping').touch()
-    stop('viewer'); stop('tunnel', group=True)
-    if running():
-        try: asked = ssh_ready() and powershell('shutdown /s /f /t 0', timeout=30).returncode == 0
-        except subprocess.TimeoutExpired: asked = False
-        if not asked:
-            with contextlib.suppress(OSError, RuntimeError, ValueError): qmp('system_powerdown')
-        deadline = time.time() + a.wait       # Windows can take minutes; killing it mid-way costs a long recovery boot
-        while running() and time.time() < deadline: time.sleep(0.2)
-        if running(): (RUN / 'stopping').unlink(missing_ok=True); die(f'Windows did not shut down in {a.wait} s and still runs; a forced stop (winvm kill) switches it off')
-    cmd_kill(a)
+    """Shut Windows down. During a start it waits until there is a machine to shut down; a start meanwhile waits for this."""
+    deadline = time.time() + a.wait           # Windows can take minutes; killing it mid-way costs a long recovery boot
+    with one_at_a_time(a.wait) as mine:
+        if not mine: die(f'the VM is still being started or shut down after {a.wait} s; a forced stop (winvm kill) ends that')
+        if running(): (RUN / 'stopping').touch()
+        stop('viewer'); stop('tunnel', group=True)
+        if running():
+            try: asked = ssh_ready() and powershell('shutdown /s /f /t 0', timeout=30).returncode == 0
+            except subprocess.TimeoutExpired: asked = False
+            if not asked:
+                with contextlib.suppress(OSError, RuntimeError, ValueError): qmp('system_powerdown')
+            while running() and time.time() < deadline: time.sleep(0.2)
+            if running(): (RUN / 'stopping').unlink(missing_ok=True); die(f'Windows did not shut down in {a.wait} s and still runs; a forced stop (winvm kill) switches it off')
+        clean_up()
+    print('stopped')
 
 
-def cmd_kill(a):
-    """Switch the machine off without asking Windows. QEMU ends by itself first: what it still holds reaches the disk image."""
-    pid = pid_of('qemu')
-    if pid:
-        (RUN / 'stopping').touch()
-        try: qmp('quit')
-        except (OSError, RuntimeError, ValueError): pass
-        deadline = time.time() + 10
-        while running() and time.time() < deadline: time.sleep(0.05)
+def clean_up():
+    """What a machine that is off leaves behind. Only while no other start or shutdown runs: these would be the new one's."""
     stop('viewer'); stop('tunnel', group=True)
     for helper in ('qemu', 'commands', 'passt', 'swtpm'): stop(helper)
     for leftover in [*RUN.glob('*.sock'), RUN / 'ports.json', RUN / 'stopping']: leftover.unlink(missing_ok=True)
+
+
+def switch_off(pid):
+    """QEMU ends by itself first: what it still holds reaches the disk image."""
+    (RUN / 'stopping').touch()
+    with contextlib.suppress(OSError, RuntimeError, ValueError): qmp('quit')
+    deadline = time.time() + 10
+    while pid_of('qemu') == pid and time.time() < deadline: time.sleep(0.05)
+    if pid_of('qemu') == pid: stop('qemu')
+
+
+def cmd_kill(a):
+    """Switch the machine off without asking Windows. It is for a start or shutdown that hangs too, so it doesn't wait for
+    those: they end as the machine does, and a start that hangs before there is one is ended itself."""
+    was = pid_of('qemu')
+    if was: switch_off(was)
+    for _ in range(2):
+        with one_at_a_time(5) as mine:
+            if mine:
+                if not was and (pid := pid_of('qemu')): switch_off(pid)      # it was just being started
+                if not running(): clean_up()                                  # (else an `up` that waited for this has started it anew)
+                break
+        if not was: stop('start')
     print('stopped')
 
 
 def cmd_restart(a):
-    """Restart Windows and wait until it answers again. The ports come back by themselves."""
+    """Restart Windows and wait until it answers again. The ports come back by themselves, and the machine stays the same one:
+    nothing here for a start or shutdown to wait for."""
     need_running(); powershell('shutdown /r /f /t 0', timeout=30)
     stop('commands')
     deadline = time.time() + 120
@@ -762,7 +801,10 @@ def cmd_media(a):
     name = 'media' + hashlib.sha256(str(iso).encode()).hexdigest()[:10]
     discs = "@(Get-Volume | Where-Object { $_.DriveType -eq 'CD-ROM' -and $_.Size -gt 0 } | Sort-Object DriveLetter)"
     before = int(powershell(f'{discs}.Count').stdout or 0)
-    qmp('human-monitor-command', {'command-line': f'drive_add 0 file={iso},if=none,id={name},media=cdrom,readonly=on,format=raw'})
+    # (No `blockdev-add`, though it takes the path as it is: usb-storage makes a hard disk of that. In a drive's options a comma
+    # is written twice, and the monitor reads what is quoted as one word.)
+    file = str(iso).replace(',', ',,').replace('\\', '\\\\').replace('"', '\\"')
+    qmp('human-monitor-command', {'command-line': f'drive_add 0 "file={file},if=none,id={name},media=cdrom,readonly=on,format=raw"'})
     try: qmp('device_add', {'driver': 'usb-storage', 'drive': name, 'id': name + 'dev'})
     except RuntimeError as e:
         die('this disc is attached already' if 'Duplicate' in str(e) else str(e))

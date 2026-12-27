@@ -15,8 +15,10 @@ headless` for zeron-host.service, `zeron mcp`).
 
 It goes into ~/.local/share/zeron-linux-fork/releases/, `current` switches
 to it, ~/.local/bin/zeron becomes scripts/launch-zeron.py, and the desktop
-entry is Zeron's. Running processes are left alone: restart zeron-host.service
-(the engine), zeron-remote.service and the window to run the new release.
+entry is Zeron's. zeron-host.service gets the drop-in the engine needs to put
+agents ahead of their builds and to protect memory (scripts/linux-safeguards).
+Running processes are left alone: restart zeron-host.service (the engine),
+zeron-remote.service and the window, together, to run the new release.
 From Zeron Beta: its window state (~/.local/share/zeron-beta) is copied to
 the app's (~/.local/share/zeron) where that has none, and its launcher and
 desktop entry go (kept in the backup).
@@ -110,6 +112,18 @@ def verify_release(root, version, binaries):
     if builtin_digest(manifest['builtins_sha256']) != expected:
         raise SystemExit('Built-in plugins differ from engine. Rebuild with ZERON_LINUX_FORK_BUNDLE=1.')
     subprocess.run([str(root / 'zeron'), '--verify-package'], env=clean_env(), check=True)
+
+
+def engine_groups(backup):
+    """What the engine's resource groups need of zeron-host.service, read as it next starts. False: systemd didn't reload."""
+    target = HOME / '.config/systemd/user/zeron-host.service.d/groups.conf'      # (linux-safeguards/install-user.py writes the same one)
+    if target.is_file():
+        shutil.copy2(target, backup / 'zeron-host-groups.conf')
+    atomic(target, (ROOT / 'scripts/linux-safeguards/zeron-host-groups.conf').read_bytes(), 0o644)
+    try:
+        return subprocess.run(['systemctl', '--user', 'daemon-reload'], check=False).returncode == 0
+    except FileNotFoundError:
+        return False
 
 
 def main():
@@ -276,9 +290,12 @@ MimeType=x-scheme-handler/zeron;
         path.unlink(missing_ok=True)
     subprocess.run(['update-desktop-database', str(entries)], check=False,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    reloaded = engine_groups(backup)
     print(json.dumps({'installed': str(release), 'previous': str(previous), 'backup': str(backup),
                       'window_state_copied': copied}, indent=2))
-    print('Installed Zeron. Restart zeron-host.service and zeron-remote.service, then open Zeron.')
+    print('Installed Zeron. Restart the app and the engine together (this stops running agents):\n'
+          f'  zeron --stop; {"" if reloaded else "systemctl --user daemon-reload; "}systemctl --user restart zeron-host.service zeron-remote.service\n'
+          'then open Zeron. Memory protection for agents and their builds only works in an engine started after this.')
 
 
 if __name__ == '__main__':

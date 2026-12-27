@@ -1373,6 +1373,143 @@ async fn settings_removal_checks_submodule_edits_and_removes_clean_initialized_s
 }
 
 #[tokio::test]
+async fn removing_a_worktree_never_loses_submodule_commits_that_are_nowhere_else() {
+    let (f, repos) = workflow_repository();
+    let allow = ["-c", "protocol.file.allow=always", "submodule"];
+    let identity = |at: &Path| {
+        git(at, &["config", "user.name", "Test"]);
+        git(at, &["config", "user.email", "test@example.invalid"]);
+    };
+    for repository in [&f.a, &f.b] {
+        git(repository, &["init", "-b", "main"]);
+        identity(repository);
+        commit(repository, "README", "module");
+    }
+    for (into, from, name) in [(&f.a, &f.b, "libs/inner"), (&f.root, &f.a, "libs/module")] {
+        git(
+            into,
+            &[&allow[..], &["add", from.to_str().unwrap(), name][..]].concat(),
+        );
+        git(into, &["commit", "-m", "add a submodule"]);
+    }
+    let worktree = async || {
+        let path = PathBuf::from(repos.create_worktree(&f.root, "main").await.unwrap().path);
+        git(
+            &path,
+            &[&allow[..], &["update", "--init", "--recursive"][..]].concat(),
+        );
+        let (module, inner) = (
+            path.join("libs/module"),
+            path.join("libs/module/libs/inner"),
+        );
+        identity(&module);
+        identity(&inner);
+        (path, module, inner)
+    };
+    // Whatever was chosen, and with nothing uncommitted to see.
+    let refused = async |path: &Path, submodule: &str| {
+        for force in [false, true] {
+            let error = repos
+                .remove_worktree(&f.root, path, force, true)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains(&format!("The submodule {submodule} has commits")),
+                "{error}"
+            );
+        }
+    };
+
+    let (untouched, ..) = worktree().await;
+    repos
+        .remove_worktree(&f.root, &untouched, false, false)
+        .await
+        .unwrap();
+    assert!(!untouched.exists());
+
+    // On no branch, as `git submodule update` leaves it.
+    let (path, module, inner) = worktree().await;
+    commit(&module, "detached.txt", "only here");
+    git(&path, &["commit", "-am", "move the submodule"]);
+    refused(&path, "libs/module").await;
+    git(&module, &["push", "origin", "HEAD:refs/heads/pushed"]);
+    // On a branch that isn't checked out, one level deeper.
+    git(&inner, &["switch", "-c", "side"]);
+    commit(&inner, "side.txt", "only here");
+    git(&inner, &["switch", "--detach", "origin/main"]);
+    refused(&path, "libs/module/libs/inner").await;
+    git(&inner, &["push", "origin", "side"]);
+    std::fs::write(module.join("README"), "stashed").unwrap();
+    git(&module, &["stash"]);
+    refused(&path, "libs/module").await;
+    git(&module, &["stash", "drop"]);
+    // A check that can't be done lets nothing through.
+    let head = PathBuf::from(git(&inner, &["rev-parse", "--absolute-git-dir"])).join("HEAD");
+    let kept = std::fs::read(&head).unwrap();
+    std::fs::write(&head, "broken").unwrap();
+    assert!(
+        repos
+            .remove_worktree(&f.root, &path, true, false)
+            .await
+            .is_err()
+    );
+    std::fs::write(&head, kept).unwrap();
+    // Pushed, all of it.
+    assert!(inner.exists());
+    repos
+        .remove_worktree(&f.root, &path, false, false)
+        .await
+        .unwrap();
+    assert!(!path.exists());
+
+    // At a commit whose branch was merged and deleted, with nothing changed: it
+    // came from the remote, so it goes, also with the remote out of reach.
+    let (path, module, _) = worktree().await;
+    let merged = commit(&f.a, "merged.txt", "squashed since");
+    git(&f.a, &["reset", "--hard", "HEAD~1"]);
+    let recorded = format!("160000,{merged},libs/module");
+    git(&path, &["update-index", "--cacheinfo", &recorded]);
+    git(&path, &["commit", "-m", "the submodule before its merge"]);
+    git(&path, &[&allow[..], &["update"][..]].concat());
+    assert_eq!(git(&module, &["rev-parse", "HEAD"]), merged);
+    git(&module, &["fetch", "--prune"]); // (Git's note of the fetch before is gone with this.)
+    let away = f.temp.path().join("offline");
+    std::fs::rename(&f.a, &away).unwrap();
+    repos
+        .remove_worktree(&f.root, &path, false, false)
+        .await
+        .unwrap();
+    assert!(!path.exists());
+    std::fs::rename(&away, &f.a).unwrap();
+
+    // They are in the project's Git folder, so still there without the checkout.
+    let (path, module, _) = worktree().await;
+    commit(&module, "own.txt", "only here");
+    let git_dir = git(&module, &["rev-parse", "--absolute-git-dir"]);
+    std::fs::remove_dir_all(&path).unwrap();
+    refused(&path, "libs/module").await;
+    // The project folder's copy having them is as good as a push.
+    let copy = f.root.join(".git/modules/libs/module");
+    git(
+        &f.root,
+        &[
+            "--git-dir",
+            &git_dir,
+            "--work-tree=.",
+            "push",
+            copy.to_str().unwrap(),
+            "HEAD:refs/heads/kept",
+        ],
+    );
+    repos
+        .remove_worktree(&f.root, &path, false, false)
+        .await
+        .unwrap();
+    assert!(!Path::new(&git_dir).exists());
+}
+
+#[tokio::test]
 async fn settings_removal_rpc_stops_services_before_cleanup_and_archives_sessions() {
     let (f, _) = workflow_repository();
     std::fs::write(f.root.join(".gitignore"), "service.pid\n").unwrap();
@@ -3152,6 +3289,27 @@ async fn merging_moves_the_base_forward_only_from_an_up_to_date_clean_worktree()
 }
 
 #[tokio::test]
+async fn merging_keeps_an_ignored_file_of_the_main_checkout() {
+    let (f, _) = workflow_repository();
+    let main = commit(&f.root, ".gitignore", ".env\n");
+    let (core, ask, wt) = worktrees_app(&f).await;
+    let path = Path::new(&wt.path);
+    commit(path, ".gitignore", "");
+    commit(path, ".env", "theirs");
+    std::fs::write(f.root.join(".env"), "mine").unwrap();
+    let error = ask(serde_json::json!({"op": "merge", "path": wt.path}))
+        .await
+        .unwrap_err();
+    assert!(error.contains(".env"), "{error}");
+    assert_eq!(
+        std::fs::read_to_string(f.root.join(".env")).unwrap(),
+        "mine"
+    );
+    assert_eq!(git(&f.root, &["rev-parse", "main"]), main);
+    core.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_merge_conflict_stays_in_the_worktree() {
     let (f, _) = workflow_repository();
     let (core, ask, wt) = worktrees_app(&f).await;
@@ -3241,6 +3399,57 @@ async fn a_missing_worktree_keeps_its_row_until_recreated_or_forgotten() {
     })).await.unwrap();
     assert!(row().await.is_none());
     assert_eq!(git(&f.root, &["rev-parse", &wt.branch]), tip);
+    core.shutdown().await;
+}
+
+#[tokio::test]
+async fn removing_a_worktree_leaves_every_other_one_alone() {
+    let (f, _) = workflow_repository();
+    let (core, ask, outer) = worktrees_app(&f).await;
+    let (drive, unplugged) = (f.temp.path().join("drive"), f.temp.path().join("unplugged"));
+    let absent = drive.join("absent");
+    git(
+        &f.root,
+        &["worktree", "add", "-b", "absent", absent.to_str().unwrap()],
+    );
+    std::fs::rename(&drive, &unplugged).unwrap();
+
+    let outer = Path::new(&outer.path);
+    let inner = outer.join("inner");
+    git(
+        &f.root,
+        &["worktree", "add", "--detach", inner.to_str().unwrap()],
+    );
+    for force in [false, true] {
+        let error = core
+            .repos
+            .remove_worktree(&f.root, outer, force, false)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("is inside this worktree"), "{error}");
+    }
+    assert!(inner.join("README").exists());
+    git(&f.root, &["worktree", "remove", inner.to_str().unwrap()]);
+    core.repos
+        .remove_worktree(&f.root, outer, false, false)
+        .await
+        .unwrap();
+
+    // Making one again, or forgetting it, is about that one alone too.
+    let gone = core.repos.create_worktree(&f.root, "main").await.unwrap();
+    std::fs::remove_dir_all(&gone.path).unwrap();
+    ask(serde_json::json!({"op": "restore", "path": gone.path, "branch": gone.branch}))
+        .await
+        .unwrap();
+    std::fs::remove_dir_all(&gone.path).unwrap();
+    core.repos
+        .remove_worktree(&f.root, Path::new(&gone.path), false, false)
+        .await
+        .unwrap();
+    assert!(!git(&f.root, &["worktree", "list"]).contains(&gone.path));
+    std::fs::rename(&unplugged, &drive).unwrap();
+    assert_eq!(git(&absent, &["branch", "--show-current"]), "absent");
     core.shutdown().await;
 }
 

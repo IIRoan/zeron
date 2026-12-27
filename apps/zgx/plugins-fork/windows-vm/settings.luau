@@ -4,6 +4,7 @@
 -- it, which other ports cross, whether its viewer opens. The VM itself is
 -- one machine (scripts/winvm); a project connects to it.
 local Button = require("@ds/button")
+local Dialog = require("@ds/dialog").Dialog
 local TextField = require("@ds/text_field")
 local Switch = require("@ds/switch")
 local Settings = require("@ds/settings")
@@ -51,9 +52,12 @@ return function(zeron: any, Model: any)
 		local from_vm = ui.use_state("")
 		-- Ids of the services Windows uses; nil: all of them.
 		local chosen = ui.use_state(nil :: { string }?)
+		-- Whether the services `zeron vm enable --start-with` named still start Windows.
+		local starters = ui.use_state(true)
 		local viewer = ui.use_state(true)
 		local clipboard = ui.use_state(true)
 		local problem = ui.use_state("")
+		local stopping = ui.use_state(false)
 		local box = ui.ref()
 		-- Filled once the reply comes (and after a save answers), never
 		-- under the person's typing.
@@ -64,6 +68,7 @@ return function(zeron: any, Model: any)
 			to_vm:set(zeron.ports.format(settings and settings.toVm))
 			from_vm:set(zeron.ports.format(settings and settings.fromVm))
 			chosen:set(settings and settings.services)
+			starters:set(true)
 			viewer:set(not settings or settings.viewer ~= false)
 		end
 
@@ -107,7 +112,7 @@ return function(zeron: any, Model: any)
 					toVm = into,
 					fromVm = out,
 					services = chosen:peek(),
-					startWith = ((m.reply:peek() or {}).settings or {}).startWith or {},
+					startWith = if starters:peek() then ((m.reply:peek() or {}).settings or {}).startWith or {} else {},
 					viewer = viewer:peek(),
 				}, function()
 					filled = false
@@ -166,6 +171,12 @@ return function(zeron: any, Model: any)
 			}
 		end
 
+		-- (Only turned off here: `zeron vm enable` names them.)
+		local function start_with(): { any }
+			local names = ((m.reply:get() or {}).settings or {}).startWith or {}
+			return if #names > 0 then { { id = "start-with", names = Model.listed(names) } } else {}
+		end
+
 		return Settings.Section {
 			title = "Windows VM",
 			description = "Give this project a Windows machine. Agents use it through their tools (vm_exec, vm_screenshot, …), starting it when they need it.",
@@ -201,6 +212,9 @@ return function(zeron: any, Model: any)
 						},
 					},
 					fm.each(ui.computed(apps), function(s: any): any return s.id end, service),
+					fm.each(ui.computed(start_with), function(s: any): any return s.id end, function(s: any): Node
+						return switch(`Start Windows with {s.names}`, starters, "Starting a service named here also starts Windows. Only zeron vm enable adds more.")
+					end),
 					switch(
 						"Connect this project's servers automatically",
 						auto_ports,
@@ -264,12 +278,12 @@ return function(zeron: any, Model: any)
 							end,
 						},
 						Button {
-							"Stop VM",
+							"Stop VM…",
 							tone = "secondary",
 							size = "sm",
 							disabled = busy,
 							on_click = function()
-								m.control("stop")
+								stopping:set(true)
 							end,
 						},
 					}),
@@ -299,6 +313,16 @@ return function(zeron: any, Model: any)
 						on_click = save,
 					},
 				},
+			},
+			Dialog {
+				open = stopping,
+				title = "Shut Windows down?",
+				body = function(): string
+					return m.cut_off("")
+				end,
+				confirm = { label = "Shut down", on_click = function()
+						m.control("stop")
+					end },
 			},
 		}
 	end)

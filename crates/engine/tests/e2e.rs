@@ -1547,12 +1547,12 @@ impl Harness for EchoAnswerHarness {
     }
     async fn run(
         &self,
-        _request: RunRequest,
+        request: RunRequest,
         controls: RunControls,
     ) -> Result<BoxStream<'static, Result<AgentEvent, HarnessError>>, HarnessError> {
         let (tx, rx) = tokio::sync::mpsc::channel::<Result<AgentEvent, HarnessError>>(16);
         tokio::spawn(async move {
-            let answers = (controls.request_input)(vec![zeron_proto::UserInputQuestion {
+            let question = zeron_proto::UserInputQuestion {
                 note: None,
                 about: None,
                 id: "q1".into(),
@@ -1562,9 +1562,13 @@ impl Harness for EchoAnswerHarness {
                 prefill: None,
                 multiline: false,
                 multi_select: false,
-            }])
-            .await
-            .unwrap_or_default();
+            };
+            let second = (request.prompt == "ask me two things")
+                .then(|| (controls.request_input)(vec![question.clone()]));
+            let answers = (controls.request_input)(vec![question]).await.unwrap_or_default();
+            if let Some(second) = second {
+                let _ = second.await;
+            }
             let picked = answers
                 .first()
                 .and_then(|a| a.labels.first().cloned())
@@ -1664,6 +1668,41 @@ async fn closing_a_question_unanswered_declines_and_records_it() {
         "session to settle idle",
     )
     .await;
+}
+
+#[tokio::test]
+async fn a_chat_needs_you_until_its_last_open_question_is_answered() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = assemble(dir.path(), Arc::new(EchoAnswerHarness));
+    let handle = core.doc_host.open(CHAT).unwrap();
+    queue_as_viewer(
+        handle.doc(),
+        "cmd-run-two",
+        SessionCommandPayload::Run {
+            request: run_request("ask me two things"),
+            message_id: "m-1".into(),
+        },
+    );
+    let questions = |resolved: bool| -> Vec<String> {
+        entries_now(&core)
+            .iter()
+            .flat_map(|e| &e.parts)
+            .filter_map(|p| match p {
+                MessagePart::Input { request_id, resolved: r, .. } if *r == resolved => {
+                    Some(request_id.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let status = || core.sessions.session_status(CHAT).map(|s| s.status);
+    wait_for(|| questions(false).len() == 2, "two open questions").await;
+    for (left, request_id) in [(1, questions(false)[0].clone()), (0, questions(false)[1].clone())] {
+        assert_eq!(status(), Some(SessionStatus::AwaitingInput), "{left} left after this one");
+        core.sessions.respond_input(CHAT, &request_id, vec![]).unwrap();
+        wait_for(|| questions(false).len() == left, "the answer to be recorded").await;
+    }
+    wait_for(|| status() == Some(SessionStatus::Idle), "session to settle idle").await;
 }
 
 #[tokio::test]

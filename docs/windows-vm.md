@@ -32,6 +32,8 @@ zeron vm disable ~/Documents/my-app
   Starting that service in Zeron also starts the VM and connects the ports,
   in the background: the service does not wait for Windows. Starting all of
   the project's services counts. Stopping a service leaves the VM running.
+  Project settings show the names as one switch, **Start Windows with …**, that
+  turns this off; only `zeron vm enable` names services.
 - Connecting starts nothing and builds nothing. The VM starts with a
   `--start-with` service, from Project settings, with `winvm up`, or when an
   agent calls `vm_start`.
@@ -66,9 +68,11 @@ Windows.
 Project settings → Environment (project defaults) has a **Windows VM** group
 with the same settings: which of the project's services start with Windows,
 automatic ports, more ports into the VM, ports from the VM, and whether the
-viewer opens. Its first line names the services Windows reaches now.
-**Connect** / **Apply** saves them; **Start VM**, **Stop VM** and
-**Open viewer** act on the VM; **Reconnect services** gives a running VM this
+viewer opens. Where `--start-with` named services, a switch turns that off.
+Its first line names the services Windows reaches now.
+**Connect** / **Apply** saves them; **Start VM**, **Stop VM…** and
+**Open viewer** act on the VM (stopping says who works there and what is open,
+and asks first); **Reconnect services** gives a running VM this
 project's ports (after a change, or after another project used it);
 **Disconnect** removes the project's connection and leaves the VM as it is. Agents never reach these settings
 (`GetProjectWindowsVm`, `SetProjectWindowsVm` and `ControlProjectWindowsVm` are
@@ -129,8 +133,9 @@ main one. A service that runs already, in any worktree, stays as it is, and so
 does everything else when a start would stop another worktree's services.
 
 **One chat uses Windows at a time.** An agent takes it by itself with its first
-`vm_` tool call, when no chat has it or the one that has it is idle. While
-another chat works there, the call fails and names that chat. A chat's helper
+`vm_` tool call other than `vm_status`, when no chat has it or the one that has
+it is idle. While another chat works there, the call fails and names that chat,
+also for a screenshot. A chat's helper
 chats use Windows with it. It is free again when Windows goes off. **Use it in
 this chat** (or **Keep for this chat**) in the panel gives it to a chat until
 the person gives it to another or presses **Release**; that is kept over a
@@ -163,11 +168,11 @@ from inside a project sandbox:
 | `vm_screenshot` | The screen as a PNG image, taken from the display itself, so it shows whatever desktop Windows is showing. |
 | `vm_input` | Click, double-click, right-click or move at screenshot pixels; type text; press key combinations. |
 
-Reading (`vm_status`, `vm_diagnostics`, `vm_screenshot`) is open to every
-chat of the project.
-Everything else needs a chat with full access outside read-only and plan
-mode. A chat in a project that is not connected gets an error that says how
-the person connects it.
+`vm_status` is open to every chat of the project, and says which chat has
+Windows. The others are for the chat that uses Windows (above). `vm_diagnostics` and
+`vm_screenshot` work with read-only access and in plan mode too; the rest needs
+full access. A chat in a project that is not connected gets an error that says
+how the person connects it.
 
 ## What crosses, and what does not
 
@@ -225,8 +230,12 @@ winvm view                          # the viewer window
 winvm snapshot save before-driver   # disk snapshots, with the VM stopped
 winvm restart
 winvm down
-winvm kill                          # off at once, for a Windows that hangs
+winvm kill                          # off at once, for a Windows, a start or a shutdown that hangs
 ```
+
+A start and a shutdown never run at the same time: `winvm up` during a shutdown
+waits for it and then starts Windows, `winvm down` during a start waits until
+there is a machine to shut down. `winvm kill` waits for neither.
 
 Zeron looks for `winvm` in `ZERON_WINVM`, then beside its own engine (an
 installed Zeron has one), then in `~/.local/bin/winvm`, then on
@@ -322,8 +331,9 @@ driver key) are `VSyncRate` (60; 0 turns the emulation off) and
   `localhost` with a `--to-vm` port.
 - **The VM's network did not start**: another program has the VM's SSH port
   (2222). Set `"ssh_port"` in `config.json`.
-- **The VM did not start with its service**: the name under **Start with
-  services** must be the service's name as the Services list shows it. The
+- **The VM did not start with its service**: the name given to `--start-with`
+  (in the settings, **Start Windows with …**) must be the service's name as the
+  Services list shows it. The
   engine's log has the reason for a start that failed.
 - **Windows waits at its sign-in screen**: Windows lets a local password expire
   after 42 days. `winvm` turns that off and signs in again the first time the

@@ -5,7 +5,8 @@
 -- exclude; what was found; then the matching lines under their files, each
 -- line trimmed to its match. With a replacement, a line shows what it becomes,
 -- and can be replaced or skipped alone, with its file, or all at once: one
--- undo for the lot (./files_replace). ↑ ↓ move from the field, ⏎ opens,
+-- undo for the lot (./files_replace). The list holds only so many lines;
+-- replacing takes those left out of it too. ↑ ↓ move from the field, ⏎ opens,
 -- ← → fold.
 local route = require("@app/screens/shell/route")
 local Icon = require("@ds/icon")
@@ -33,6 +34,8 @@ local ROW = 28
 local LIMIT, PER_FILE = 300, 20
 -- Bytes of a line shown before its match, when it starts further in.
 local LEAD = 24
+-- Files named in a message; the rest are only counted.
+local NAMED = 5
 
 local function t(key: string, args: { [string]: any }?): string
 	return ui.t(`files.search.{key}`, args):get()
@@ -119,16 +122,15 @@ return ui.component(function(props: { head: number?, lead: (() -> number)?, open
 		local c = route.session:peek()
 		return if c then { chat = c.id, space = c.project, device = c.device, root = c.cwd } else nil
 	end
-	local result = ui.resource(function(): any
-		again:get()
-		local c = route.session:get()
-		local q = delayed:get()
-		if not c or q == "" then
-			return nil
-		end
+	-- Files just written, told to the next search: the engine's index may still
+	-- have them as they were.
+	local changed: { string } = {}
+	-- (`every`: all its lines, past those the list holds, to replace them;
+	-- `folder`: only what is in there.)
+	local function ask(query: string, every: boolean, folder: string?): any
 		return ui.call("files.search_content", {
 			target = target_of(),
-			query = q,
+			query = query,
 			limit = LIMIT,
 			per_file = PER_FILE,
 			options = {
@@ -137,10 +139,26 @@ return ui.component(function(props: { head: number?, lead: (() -> number)?, open
 				useRegex = S.regex:get(),
 				include = S.include:get(),
 				exclude = S.exclude:get(),
-				folder = S.folder:get(),
+				folder = folder or S.folder:get(),
 				includeIgnored = S.ignored:get(),
+				every = every,
+				changed = if #changed > 0 then changed else nil,
 			},
-		}):await()
+		})
+	end
+	local result = ui.resource(function(): any
+		again:get()
+		local c = route.session:get()
+		local q = delayed:get()
+		if not c or q == "" then
+			return nil
+		end
+		local told = changed
+		local found = ask(q, false):await()
+		if changed == told then
+			changed = {}
+		end
+		return found
 	end)
 	-- What the last search failed with (a pattern that doesn't parse, say). The
 	-- results before it stay under it until it does.
@@ -181,15 +199,18 @@ return ui.component(function(props: { head: number?, lead: (() -> number)?, open
 		end
 		return out
 	end
-	local function files_in(list: { any }): number
-		local seen, n = {}, 0
+	local function files_in(list: { any }): { string }
+		local seen, out = {}, {}
 		for _, m in list do
 			if not seen[m.path] then
 				seen[m.path] = true
-				n += 1
+				table.insert(out, m.path)
 			end
 		end
-		return n
+		return out
+	end
+	local function counted(list: { any }): string
+		return t("found", { n = #list, files = #files_in(list) })
 	end
 	local function replacing(): boolean
 		return S.replacing:get()
@@ -245,7 +266,7 @@ return ui.component(function(props: { head: number?, lead: (() -> number)?, open
 			return t(if r and r.indexing then "indexing" else "searching")
 		end
 		local list = matches()
-		return if #list == 0 then "" else t("found", { n = #list, files = files_in(list) })
+		return if #list == 0 then "" else counted(list)
 	end
 	local function all_collapsed(shut: boolean)
 		local next = {}
@@ -289,37 +310,101 @@ return ui.component(function(props: { head: number?, lead: (() -> number)?, open
 	end
 	local function names(paths: { string }): string
 		local out = {}
-		for _, path in paths do
+		for i, path in paths do
+			if i > NAMED then
+				table.insert(out, "…")
+				break
+			end
 			table.insert(out, string.match(path, "([^/]+)$") or path)
 		end
 		return table.concat(out, ", ")
 	end
-	local function replace(hits: { any })
+	local function search_again(written: { any })
+		changed = table.clone(changed)
+		for _, w in written do
+			table.insert(changed, w.path)
+		end
+		again:set(again:peek() + 1)
+	end
+	-- (A read-only file's lines come without their text.)
+	local function read_only(m: any): boolean
+		return m.text == "" and #m.ranges == 0
+	end
+	-- Every line the search finds, not only those listed, or the `wanted` ones
+	-- of them (`folder`: where those are).
+	local function replace(wanted: ((any) -> boolean)?, folder: string?)
 		local target = target_of()
-		if busy:peek() or stale() or #hits == 0 or not target then
+		if busy:peek() or stale() or #matches() == 0 or not target then
 			return
 		end
 		busy:set(true)
+		local listed, gone = answer().matches, skipped:peek()
+		local with, keep = S.with:peek(), S.keep_case:peek()
+		local function takes(m: any): boolean
+			return not gone[id_of(m)] and (wanted == nil or wanted(m))
+		end
 		ui.task(function()
-			local done = Replace.run(api, target, hits, S.with:peek(), S.keep_case:peek(), edited)
+			local ok, all = pcall(function(): any
+				return ask(S.query:peek(), true, folder):await()
+			end)
+			local hits, locked = {}, {}
+			local now: { [string]: any } = {}
+			for _, m in if ok then all.matches else {} do
+				now[id_of(m)] = m
+				if takes(m) then
+					table.insert(if read_only(m) then locked else hits, m)
+				end
+			end
+			-- A file whose listed lines aren't as the person saw them is left alone.
+			local moved: { [string]: boolean } = {}
+			for _, m in listed do
+				local same = now[id_of(m)]
+				if not same then
+					moved[m.path] = true
+					if takes(m) then
+						table.insert(hits, m)
+					end
+				elseif same.text ~= m.text and not read_only(same) then
+					moved[m.path] = true
+				end
+			end
+			local done = Replace.run(api, target, hits, with, keep, function(path: string): boolean
+				return moved[path] == true or edited(path)
+			end)
 			busy:set(false)
-			again:set(again:peek() + 1)
-			local left = if #done.skipped > 0 then t("replace.skipped", { files = names(done.skipped) }) else nil
+			search_again(done.written)
+			local left = {}
+			if #locked > 0 then
+				table.insert(left, `{t("replace.read_only", { files = names(files_in(locked)) })} ({counted(locked)})`)
+			end
+			if #done.skipped > 0 then
+				local alone = {}
+				for _, m in hits do
+					if table.find(done.skipped, m.path) then
+						table.insert(alone, m)
+					end
+				end
+				table.insert(left, `{t("replace.skipped", { files = names(done.skipped) })} ({counted(alone)})`)
+			end
+			if ok and (all.truncated or all.indexing) then
+				table.insert(left, `{t("limited")} {t("limited_body")}`)
+			end
+			local body = if #left > 0 then table.concat(left, "\n") else nil
 			if #done.written == 0 then
-				toast.show { title = t("replace.none"), body = left, tone = "warning" }
+				toast.show { title = t("replace.none"), body = body, tone = "warning" }
 				return
 			end
 			toast.show {
 				title = t("replace.done", { n = done.matches, files = #done.written }),
-				body = left,
-				tone = if left then "warning" else "success",
+				body = body,
+				tone = if body then "warning" else "success",
 				duration = 12000,
 				action = {
 					label = t("replace.undo"),
 					run = function()
 						ui.task(function()
 							local stuck = Replace.undo(api, target, done.written, edited)
-							again:set(again:peek() + 1)
+							search_again(done.written)
 							toast.show(if #stuck == 0
 								then { title = t("replace.undone"), tone = "success" }
 								else { title = t("replace.not_undone", { files = names(stuck) }), tone = "warning" })
@@ -329,14 +414,8 @@ return ui.component(function(props: { head: number?, lead: (() -> number)?, open
 			}
 		end)
 	end
-	local function in_file(path: string): { any }
-		local out = {}
-		for _, m in matches() do
-			if m.path == path then
-				table.insert(out, m)
-			end
-		end
-		return out
+	local function folder_of(path: string): string?
+		return (string.match(path, "^(.*)/[^/]*$"))
 	end
 
 	-- The row the keys are on, from the field.
@@ -412,7 +491,7 @@ return ui.component(function(props: { head: number?, lead: (() -> number)?, open
 			return true
 		elseif e.key == "Enter" and e.alt and (e.cmd or e.ctrl) then
 			if replacing() then
-				replace(matches())
+				replace()
 			end
 			return true
 		elseif e.key == "Enter" then
@@ -581,7 +660,9 @@ return ui.component(function(props: { head: number?, lead: (() -> number)?, open
 			table.insert(base, Badge.Count { n = row.count })
 			tools = {
 				IconButton { icon = "pen", label = ui.t("files.search.replace.file"), size = "sm", tone = "quiet", disabled = stale, on_click = function()
-					replace(in_file(path))
+					replace(function(m: any): boolean
+						return m.path == path
+					end, folder_of(path))
 				end },
 			}
 		else
@@ -592,7 +673,9 @@ return ui.component(function(props: { head: number?, lead: (() -> number)?, open
 			table.insert(base, ui.row { grow = 1, min_w = 0, overflow = "hidden", fade_x = { 0, 12 }, preview(hit, row.with, row.keep) })
 			tools = {
 				IconButton { icon = "pen", label = ui.t("files.search.replace.this"), size = "sm", tone = "quiet", disabled = stale, on_click = function()
-					replace({ hit })
+					replace(function(m: any): boolean
+						return id_of(m) == id_of(hit)
+					end, folder_of(hit.path))
 				end },
 				IconButton { icon = "close", label = ui.t("files.search.replace.skip"), size = "sm", tone = "quiet", on_click = function()
 					local next = table.clone(skipped:peek())
@@ -729,7 +812,7 @@ return ui.component(function(props: { head: number?, lead: (() -> number)?, open
 					trailing = option(S.keep_case, "AB", "replace.keep_case"),
 					on_key = function(e: any): boolean?
 						if e.key == "Enter" and e.alt and (e.cmd or e.ctrl) then
-							replace(matches())
+							replace()
 							return true
 						end
 						return nil
@@ -796,13 +879,13 @@ return ui.component(function(props: { head: number?, lead: (() -> number)?, open
 				end,
 				disabled = stale,
 				on_click = function()
-					replace(matches())
+					replace()
 				end,
 			}),
 		}),
 		ui.show(function(): boolean
 			local r = answer()
-			return r ~= nil and r.truncated == true and found()
+			return r ~= nil and r.truncated == true
 		end, Banner {
 			edge = true,
 			tone = "warning",

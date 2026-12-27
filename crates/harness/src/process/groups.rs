@@ -14,7 +14,8 @@
 //! - shares the cores between the chats that are working. Compilers and test
 //!   runners read that share and start as many workers, so there is no fixed cap;
 //! - pauses the newest job when memory runs short, and resumes it once there is
-//!   room, so jobs finish one after another instead of being killed together.
+//!   room or a few minutes have passed, so jobs finish one after another instead
+//!   of being killed together.
 //!
 //! It is on when the service manager hands the engine its own subtree
 //! (`Delegate=yes` and `DelegateSubgroup=engine`), and does nothing otherwise.
@@ -43,6 +44,11 @@ const AGENT_CORES: f64 = 4.0;
 /// `zeron-check` copies the agents' share onto a new job for its tools to read
 /// as they start; past this age only the chat's share counts.
 const WIDTH_READ: Duration = Duration::from_secs(5);
+/// A paused job gets a turn after this long even if it does not fit: what takes
+/// its room may never end, such as a busy dev server.
+const TURN: Duration = Duration::from_secs(180);
+/// How long a resumed job is given to come back from swap.
+const COMING_BACK: Duration = Duration::from_secs(30);
 /// How long a group must stay empty before it is removed.
 const EMPTY_JOB: Duration = Duration::from_secs(2);
 const EMPTY_CHAT: Duration = Duration::from_secs(30);
@@ -61,6 +67,20 @@ struct Groups {
 }
 
 static GROUPS: OnceLock<Option<Groups>> = OnceLock::new();
+
+/// For tests: a plain folder stands in for the service's groups.
+#[doc(hidden)]
+pub fn stand_in(root: &Path) -> bool {
+    let groups = Groups {
+        root: root.to_path_buf(),
+        cores: 1.0,
+        memory: 0,
+        limited: Vec::new(),
+        entered: Mutex::default(),
+    };
+    GROUPS.set(Some(groups)).is_ok()
+}
+
 /// The agents themselves (pid and birth time), as opposed to what they start.
 static AGENTS: Mutex<Vec<(i32, u64)>> = Mutex::new(Vec::new());
 
@@ -382,12 +402,22 @@ fn table(dir: &Path) -> Table {
 
 /// The agent's own processes: those the engine started, and the launchers and
 /// restarts between them and the real program, which keep the engine's pipe as
-/// their input. A command's input is never that pipe.
+/// their input. A command's input is never that pipe. An agent without an input
+/// goes by its output: OpenCode, which npm's launcher starts up to 1.15.0.
 fn agent_parts(
     table: &Table,
     started: &[(i32, u64)],
-    input: impl Fn(i32) -> Option<PathBuf>,
+    open: impl Fn(i32, u8) -> Option<PathBuf>,
 ) -> HashSet<i32> {
+    let pipe_of = |pid: i32| {
+        [0, 1]
+            .into_iter()
+            .filter_map(|fd| open(pid, fd))
+            .find(|path| {
+                path.to_str()
+                    .is_some_and(|path| path.starts_with("pipe:") || path.starts_with("socket:"))
+            })
+    };
     let mut parts: HashSet<i32> = started
         .iter()
         .filter(|(pid, start)| table.get(pid).is_some_and(|p| p.start == *start))
@@ -395,14 +425,11 @@ fn agent_parts(
         .collect();
     let mut last: Vec<i32> = parts.iter().copied().collect();
     while let Some(parent) = last.pop() {
-        let Some(pipe) = input(parent).filter(|path| {
-            path.to_str()
-                .is_some_and(|path| path.starts_with("pipe:") || path.starts_with("socket:"))
-        }) else {
+        let Some(pipe) = pipe_of(parent) else {
             continue;
         };
         for (pid, _) in table.iter().filter(|(_, p)| p.parent == parent) {
-            if !parts.contains(pid) && input(*pid).as_ref() == Some(&pipe) {
+            if !parts.contains(pid) && pipe_of(*pid).as_ref() == Some(&pipe) {
                 parts.insert(*pid);
                 last.push(*pid);
             }
@@ -507,6 +534,10 @@ struct Job {
     waited_us: u64,
     /// What it held when it was paused.
     paused: Option<u64>,
+    /// The same, once it has been resumed.
+    before: u64,
+    /// When it was last paused or resumed.
+    turned: Instant,
     /// How often it was. Each time it waits longer for the room to last.
     pauses: u32,
 }
@@ -517,6 +548,25 @@ impl Job {
         self.dir
             .file_name()
             .is_some_and(|name| name.to_string_lossy().starts_with("check-"))
+    }
+
+    /// A job that has just been resumed is mostly in swap still. It counts in
+    /// full meanwhile: it yields before older ones do, and then waits for all of
+    /// its room again.
+    fn holds(&mut self, seen: u64) {
+        let coming_back = self.paused.is_none() && self.turned.elapsed() < COMING_BACK;
+        self.memory = seen.max(if coming_back { self.before } else { 0 });
+    }
+
+    fn pause(&mut self) {
+        self.paused = Some(self.memory);
+        self.pauses += 1;
+        self.turned = Instant::now();
+    }
+
+    fn resume(&mut self) {
+        self.before = self.paused.take().unwrap_or(0);
+        self.turned = Instant::now();
     }
 }
 
@@ -551,8 +601,20 @@ fn step(jobs: &[Job], memory: &Memory, calm: Duration) -> Option<Step> {
     let stuck = !jobs.iter().filter(running).any(|job| job.cores > 0.1);
     let room = !memory.short() && memory.fits(held);
     let lasting = Duration::from_secs(1 << jobs[oldest].pauses.clamp(1, 6) >> 1);
-    ((room && calm >= lasting) || (stuck && calm >= Duration::from_secs(2)))
-        .then_some(Step::Resume(oldest))
+    if (room && calm >= lasting) || (stuck && calm >= Duration::from_secs(2)) {
+        return Some(Step::Resume(oldest));
+    }
+    // One turn at a time, and the one that has waited longest first. If memory
+    // runs short again the next looks pause the newest, as above. That needs some
+    // room to act in, so no turns at the edge.
+    let (next, since) = jobs
+        .iter()
+        .enumerate()
+        .filter(|(_, job)| job.paused.is_some())
+        .map(|(i, job)| (i, job.turned))
+        .min_by_key(|(_, since)| *since)?;
+    (since.elapsed() >= TURN && calm >= COMING_BACK && !memory.critical())
+        .then_some(Step::Resume(next))
 }
 
 struct Watcher {
@@ -618,8 +680,8 @@ impl Watcher {
             }
             let processes = table(&dir);
             let started = lock(&AGENTS).clone();
-            let agent = agent_parts(&processes, &started, |pid| {
-                std::fs::read_link(format!("/proc/{pid}/fd/0")).ok()
+            let agent = agent_parts(&processes, &started, |pid, fd| {
+                std::fs::read_link(format!("/proc/{pid}/fd/{fd}")).ok()
             });
             for (top, all) in commands(&processes, &agent) {
                 let key = (top, processes[&top].start);
@@ -711,6 +773,8 @@ impl Watcher {
                         memory: 0,
                         cores: 0.0,
                         paused: None,
+                        before: 0,
+                        turned: now,
                         pauses: 0,
                     });
                 }
@@ -727,7 +791,7 @@ impl Watcher {
             if job.cores > QUIET || job.paused.is_some() {
                 job.busy_at = now;
             }
-            job.memory = used(&job.dir);
+            job.holds(used(&job.dir));
             job.empty_since = match populated(&job.dir) {
                 true => None,
                 false => job.empty_since.or(Some(now)),
@@ -814,8 +878,7 @@ impl Watcher {
                 if write(&job.dir, "cgroup.freeze", 1).is_err() {
                     return;
                 }
-                job.paused = Some(job.memory);
-                job.pauses += 1;
+                job.pause();
                 tracing::info!(job = %job.dir.display(), held_mb = job.memory >> 20,
                     available_mb = memory.available >> 20, "paused: memory is short");
                 let dir = job.dir.clone();
@@ -830,7 +893,7 @@ impl Watcher {
             Some(Step::Resume(i)) => {
                 let job = &mut self.jobs[i];
                 if write(&job.dir, "cgroup.freeze", 0).is_ok() {
-                    job.paused = None;
+                    job.resume();
                     tracing::info!(job = %job.dir.display(), "resumed");
                 }
                 self.changed = Instant::now();
@@ -911,14 +974,14 @@ mod tests {
         let table: Table = [(10, 1), (11, 10), (20, 11), (21, 20), (30, 11), (40, 1)]
             .map(|(pid, parent)| (pid, process(parent)))
             .into();
-        let input = |pid: i32| {
-            Some(PathBuf::from(match pid {
-                10 | 11 => "pipe:[1]",
-                30 => "socket:[2]",
+        let open = |pid: i32, fd: u8| {
+            Some(PathBuf::from(match (pid, fd) {
+                (10 | 11, 0) => "pipe:[1]",
+                (30, 0) => "socket:[2]",
                 _ => "/dev/null",
             }))
         };
-        let agent = agent_parts(&table, &[(10, 1)], input);
+        let agent = agent_parts(&table, &[(10, 1)], open);
         assert_eq!(agent, HashSet::from([10, 11]));
         let mut found = commands(&table, &agent);
         found.values_mut().for_each(|all| all.sort());
@@ -929,11 +992,32 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_without_an_input_is_known_by_its_output() {
+        // 10 npm's launcher -> 11 opencode -> 20 shell -> 21 compiler; 30 MCP server.
+        let table: Table = [(10, 1), (11, 10), (20, 11), (21, 20), (30, 11)]
+            .map(|(pid, parent)| (pid, process(parent)))
+            .into();
+        let open = |pid: i32, fd: u8| {
+            Some(PathBuf::from(match (pid, fd) {
+                (10 | 11, 1) => "pipe:[1]",
+                (20 | 21, 1) => "pipe:[2]",
+                (30, 0) => "pipe:[3]",
+                (30, 1) => "pipe:[4]",
+                _ => "/dev/null",
+            }))
+        };
+        assert_eq!(
+            agent_parts(&table, &[(10, 1)], open),
+            HashSet::from([10, 11])
+        );
+    }
+
+    #[test]
     fn a_reused_pid_and_a_terminals_commands_are_not_the_agent() {
         let table: Table = [(10, 1), (11, 10)]
             .map(|(pid, parent)| (pid, process(parent)))
             .into();
-        let tty = |_| Some(PathBuf::from("/dev/pts/3"));
+        let tty = |_: i32, _: u8| Some(PathBuf::from("/dev/pts/3"));
         assert!(agent_parts(&table, &[(10, 99)], tty).is_empty());
         assert_eq!(agent_parts(&table, &[(10, 1)], tty), HashSet::from([10]));
     }
@@ -967,6 +1051,8 @@ mod tests {
             waited: 0.0,
             waited_us: 0,
             paused,
+            before: 0,
+            turned: Instant::now(),
             pauses: 1,
         }
     }
@@ -1031,5 +1117,113 @@ mod tests {
             step(&waiting, &memory(700, 50), CALM),
             Some(Step::Resume(1))
         );
+    }
+
+    /// Ten minutes of looks at busy jobs that never end and need `full`. A
+    /// resumed one comes back from swap by 10 a look. Gives the look and the
+    /// job of each pause and each resume.
+    fn ten_minutes(jobs: &mut [Job], full: &[u64]) -> (Vec<(u32, usize)>, Vec<(u32, usize)>) {
+        let mut seen = full.to_vec();
+        let mut calm = Duration::ZERO;
+        let (mut paused, mut resumed) = (Vec::new(), Vec::new());
+        for look in 0..600 * 4 {
+            calm += LOOK;
+            for (i, job) in jobs.iter_mut().enumerate() {
+                job.turned -= LOOK;
+                let stopped = job.paused.is_some();
+                seen[i] = if stopped {
+                    0
+                } else {
+                    full[i].min(seen[i] + 10)
+                };
+                job.cores = if stopped { 0.0 } else { 4.0 };
+                job.holds(seen[i]);
+            }
+            let work: u64 = seen.iter().sum();
+            match step(jobs, &memory(work, 2000 - work), calm) {
+                Some(Step::Pause(i)) => {
+                    jobs[i].pause();
+                    paused.push((look, i));
+                }
+                Some(Step::Resume(i)) => {
+                    jobs[i].resume();
+                    resumed.push((look, i));
+                }
+                None => continue,
+            }
+            calm = Duration::ZERO;
+        }
+        (paused, resumed)
+    }
+
+    #[test]
+    fn a_paused_job_that_never_fits_gets_a_turn_every_few_minutes() {
+        let minutes = |looks: u32| f64::from(looks) / 240.0;
+
+        // Beside a server that stays at 500 of 1000 there is never room for 450.
+        let mut jobs = [job(500, 4.0, None), job(450, 4.0, None)];
+        let (paused, resumed) = ten_minutes(&mut jobs, &[500, 450]);
+        assert_eq!(resumed.len(), 3, "{resumed:?}");
+        assert_eq!(paused.len(), 4, "{paused:?}");
+        assert!(paused.iter().chain(&resumed).all(|(_, i)| *i == 1));
+        // Paused again, it waits the whole time again.
+        for ((from, _), (to, _)) in paused.iter().zip(&resumed) {
+            assert!(minutes(to - from) > 2.9, "{paused:?} {resumed:?}");
+        }
+
+        // One that turns out to need less than it held stays.
+        let mut jobs = [job(500, 4.0, None), job(450, 4.0, None)];
+        jobs[1].pause();
+        let (paused, resumed) = ten_minutes(&mut jobs, &[500, 300]);
+        assert_eq!((paused.len(), resumed.len()), (0, 1));
+
+        // Two of them take turns, and the job that did fit is left alone.
+        let mut jobs = [
+            job(600, 4.0, None),
+            job(230, 4.0, None),
+            job(300, 4.0, None),
+            job(300, 4.0, None),
+        ];
+        jobs[3].pause();
+        jobs[2].pause();
+        let (paused, resumed) = ten_minutes(&mut jobs, &[600, 230, 300, 300]);
+        assert!(paused.iter().all(|(_, i)| *i > 1), "{paused:?}");
+        for i in [2, 3] {
+            assert_eq!(resumed.iter().filter(|(_, job)| *job == i).count(), 3);
+        }
+        for pair in resumed.windows(2) {
+            assert!(minutes(pair[1].0 - pair[0].0) > 0.4, "{resumed:?}");
+        }
+
+        // At the edge there is no room to try it in.
+        let mut jobs = [job(500, 4.0, None), job(450, 4.0, None)];
+        jobs[1].pause();
+        jobs[1].turned -= TURN;
+        assert_eq!(step(&jobs, &memory(500, 50), CALM * 6), None);
+        assert_eq!(
+            step(&jobs, &memory(500, 500), CALM * 6),
+            Some(Step::Resume(1))
+        );
+    }
+
+    #[test]
+    fn a_job_coming_back_from_swap_counts_in_full() {
+        let mut jobs = [
+            job(600, 4.0, None),
+            job(230, 4.0, None),
+            job(300, 4.0, None),
+        ];
+        jobs[2].pause();
+        jobs[2].resume();
+        jobs[2].holds(20);
+        // It yields, not the job before it, and waits for all of its room again.
+        assert_eq!(step(&jobs, &memory(860, 500), CALM), Some(Step::Pause(2)));
+        jobs[2].pause();
+        assert_eq!(jobs[2].paused, Some(300));
+        // Later it counts as what it really holds.
+        jobs[2].resume();
+        jobs[2].turned -= COMING_BACK;
+        jobs[2].holds(20);
+        assert_eq!(jobs[2].memory, 20);
     }
 }
