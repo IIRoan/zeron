@@ -2961,7 +2961,8 @@
         "shell_next_level": "Focus page, panel or dock",
         "shell_previous_level": "Focus page, panel or dock, backwards",
         "shell_next_chat": "Next chat in the list",
-        "shell_previous_chat": "Previous chat in the list"
+        "shell_previous_chat": "Previous chat in the list",
+        "shell_maximise_panel": "Maximise or restore the panel"
       },
       "group": {
         "sessions": "Sessions",
@@ -3628,11 +3629,13 @@
       "new_tab": "New tab",
       "expand": "Expand panel",
       "collapse": "Collapse panel",
-      "owner": "This panel is {title}’s"
+      "owner": "This panel is {title}’s",
+      "maximise": "Maximise panel",
+      "restore": "Restore panel"
     },
     "empty": {
       "browser": "Browser",
-      "files": "File viewer",
+      "files": "Files",
       "terminal": "Terminal",
       "title": "Open a tab",
       "side_chat": "Side chat",

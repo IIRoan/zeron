@@ -20,8 +20,9 @@ zeron.tab("git", function(tab: any): Node
 end)
 
 zeron.place {
+	-- (First: what most open it for.)
 	at = "hook:panel.empty",
-	after = function(): Node
+	before = function(): Node
 		local session = zeron.context("session")
 		local panel = zeron.context("panel")
 		if not session or not panel then
@@ -43,7 +44,7 @@ zeron.place {
 			id = "git-empty-rows",
 			w_full = true,
 			gap = "$zeron.list.gap",
-			row("git-open-changes", "file-diff", zeron.t("empty_page.changes"), "changes", "C"),
+			row("git-open-changes", "git-branch", zeron.t("empty_page.changes"), "changes", "C"),
 			if Repo.HISTORY then row("git-open-history", "git-commit", zeron.t("empty_page.history"), "history", "H") else nil,
 		}
 	end,
