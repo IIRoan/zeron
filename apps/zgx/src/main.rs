@@ -477,10 +477,10 @@ fn open(cx: &mut WindowContext, entry: &str, inspect: bool) {
     let host = script_host(cx, entry);
     plugins::dev_plugins(&host);
     let chrome = plugins::host_bar::dev_toasts(cx);
-    let floor = chrome.is_some().then(|| host.shared("toast_floor", 16.));
+    let corner = chrome.is_some().then(|| (host.shared("toast_floor", 16.), host.shared("toast_side", 16.)));
     serve_with(cx, host, entry, inspect, chrome, menu_bar::Role::Bar);
-    if let Some(floor) = floor {
-        plugins::host_bar::follow(floor);
+    if let Some((floor, side)) = corner {
+        plugins::host_bar::follow(floor, side);
     }
 }
 
@@ -503,9 +503,9 @@ fn open_main(cx: &mut WindowContext, inspect: bool) {
     // The host's own toasts over it (a template in preview, a switch you
     // didn't make, signing keys, safe mode at launch).
     let chrome = plugins::host_bar::view(cx, host.shared("zeron.locale", "en").signal());
-    let floor = host.shared("toast_floor", 16.);
+    let (floor, side) = (host.shared("toast_floor", 16.), host.shared("toast_side", 16.));
     let view = serve_with_startup(cx, host, "app.luau", inspect, Some(chrome), menu_bar::Role::Bar, startup);
-    plugins::host_bar::follow(floor);
+    plugins::host_bar::follow(floor, side);
     plugins::set_view(view);
     heap::install(cx);
 }
