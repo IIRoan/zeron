@@ -7,9 +7,13 @@ local fm = require("./fork_motion")
 
 return function(zeron: any,Model: any)
     local M={KIND="service-log"}
+    -- (A badge goes by the kind of tab, in letters, digits, - and _: each service's has one of its own.)
+    local function badge_kind(id: string): string
+        return `{M.KIND}-{(string.gsub(id,"[^%w_-]","-"))}`
+    end
     function M.open(panel: any,context: any,service: any)
         panel.open_tab {kind=M.KIND,title=service.name,icon="document",
-            data={key=`service:{service.id}`,service=service.id,session=context.session,project=context.project}}
+            data={key=`service:{service.id}`,service=service.id,badge_kind=badge_kind(service.id),session=context.session,project=context.project}}
     end
     -- What its tab says of it.
     local function dot(m: any,id: string): string?
@@ -28,7 +32,7 @@ return function(zeron: any,Model: any)
             local snapshot=m.snapshot:get();if not snapshot then return end
             for _,service in snapshot.config.services do
                 local now=dot(m,service.id)
-                zeron.badge(p.session,`{M.KIND}:{service.id}`,if now then {dot=now} else nil)
+                zeron.badge(p.session,badge_kind(service.id),if now then {dot=now} else nil)
             end
         end)
         return ui.div {hidden=true}

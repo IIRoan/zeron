@@ -130,7 +130,7 @@ return ui.component(function(_: any): Node
 	local seen = ui.use_state({} :: { [string]: boolean })
 	local function dot(tab: any): string?
 		local chat = state.key(route.session:get(), nil)
-		local badge = if chat and tab.kind == "plugin" then state.badges:get()[`{chat}\0{tab.plugin}\0{tab.plugin_kind}:{(tab.data or {}).service or ""}`] else nil
+		local badge = if chat and tab.kind == "plugin" then state.badges:get()[`{chat}\0{tab.plugin}\0{(tab.data or {}).badge_kind or tab.plugin_kind}`] else nil
 		return if badge then badge.dot else nil
 	end
 	ui.effect(function()
