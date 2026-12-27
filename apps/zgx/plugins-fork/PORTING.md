@@ -122,7 +122,7 @@ zgx. Engine-side work needs no port: zgx runs the same engine.
 | `4742d22f`, `36c40f74` | Sandbox settings in Project settings | `project-sandbox` settings sheet |
 | `e1a3838a`, `04f7db30` | Sandbox build progress and log; the Environment panel's sandbox card, its Open terminal and Rebuild (two presses there, a dialog here) | `project-sandbox` tab; Open terminal asks the panel for a `shell-terminal` tab, which `linux-workbench/screens/panel.luau` turns into the chat's terminal dock (⌘J's) |
 | `e1a3838a`, `04f7db30` | Windows VM for projects: settings, ports, start with services, viewer | `windows-vm` settings sheet; shared engine (`windows_vm.rs`, port keeping) |
-| `e1a3838a`, `04f7db30` | The Environment panel's VM card: screen, state, health, ports, Run in Windows | `windows-vm` tab (screenshots as `host:` images) |
+| `e1a3838a`, `04f7db30` | The Environment panel's VM card: screen, state, health, ports, Run in Windows | `windows-vm` tab: one page with problems and a timeline (pictures as `host:` images) |
 | `e1a3838a`, `04f7db30` | Services' Start after and startup progress | `project-services` 1.2 |
 | `e1a3838a`, `04f7db30` | Sandboxed terminal reopens after a container restart (and Enter reopens an ended shell) | The terminal bridge (`src/terminal.rs`, Linux fork): a shell it opened is opened again in place, by itself after a container stop, Rebuild or engine restart (`TerminalSession::reconnects`), else on Enter; the app's calls about the tab's id reach the new shell (`moved-<id>` beside the claims) |
 | `953a39ab` | `winvm view` borrows the desktop session's display | `scripts/winvm` (shared) |

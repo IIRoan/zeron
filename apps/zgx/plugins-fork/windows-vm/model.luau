@@ -151,12 +151,6 @@ return function(zeron: any)
 		local cut_since: number? = nil
 		local ending: number? = nil
 
-		for _, d in zeron.devices():peek() or {} do
-			if d.id == context.scope.device and d.here == false then
-				m.can_pick = false
-			end
-		end
-
 		function m.call(method: string, params: any?): any
 			return zeron.workbench(method, context, params or {})
 		end
@@ -557,6 +551,13 @@ return function(zeron: any)
 		function m.watching()
 			local now = os.time()
 			clock:set(now)
+			-- (Which computer this is, is known only a moment after the app opens.)
+			m.can_pick = true
+			for _, d in zeron.devices():peek() or {} do
+				if d.id == context.scope.device and d.here == false then
+					m.can_pick = false
+				end
+			end
 			if seen and now - seen > 60 then
 				away:set({ from = seen, to = now })
 			end

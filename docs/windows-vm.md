@@ -6,9 +6,9 @@ start it, run commands in it, and see and drive its screen, and the project's
 dev servers are reachable from Windows on the same `localhost` ports.
 
 ```sh
-zeron vm enable ~/Documents/muute-monorepo --viewer --start-with desktop
+zeron vm enable ~/Documents/my-app --viewer --start-with desktop
 zeron vm status
-zeron vm disable ~/Documents/muute-monorepo
+zeron vm disable ~/Documents/my-app
 ```
 
 - **Ports are automatic.** Every port a server of the project listens on is
@@ -51,7 +51,7 @@ Windows.
    Windows app" (its servers' ports need no listing):
 
    ```sh
-   zeron vm enable ~/Documents/muute-monorepo --viewer --start-with "Desktop (Windows)"
+   zeron vm enable ~/Documents/my-app --viewer --start-with "Desktop (Windows)"
    ```
 
 3. Start that service in Zeron. The VM starts with it and its viewer opens.
@@ -83,31 +83,42 @@ off` / `winvm clipboard on`. The preference persists in the VM's
 `config.json`; existing installations default to sharing enabled.
 
 **Windows VM** in a chat's panel is one page about that machine, up to date
-while it is in sight:
+while it is in sight. From the top:
 
-- its name for what it does (running, starting, shutting down, off, not
-  answering), who uses it, and **Shut down…**; the rest is behind **···**:
-  restart, get files, share the clipboard, reconnect ports, attach an ISO,
-  snapshots (only while Windows is off) and the settings;
+- a title row with the state (running, starting, shutting down, off, not up
+  yet, not answering), who uses it, and the buttons for that state: **Shut
+  down…**; **Start** and **Start and open desktop** when it is off; **Force
+  stop…** and **Keep waiting** when it is stuck. The **···** menu has Restart
+  Windows, Get files, Share clipboard, Reconnect ports, Attach ISO, Snapshots
+  (only while Windows is off) and Settings; while Windows starts or shuts
+  down, Force stop takes the place of Restart;
 - its screen as it is, also while Windows starts or hangs (**Open desktop**
-  opens the viewer), beside the apps that are open, the ports something
-  answers on, the load and the disk;
+  opens the viewer), beside four facts: **Apps** that are open, **Ports**
+  something answers on, **Load** and **Disk**. While it is off or on its way
+  up or down, a few sentences stand there instead;
 - **Start app…**, **Send files…** (onto the desktop in Windows) and **Picture
   to chat** (the whole screen, into the message box);
-- a red line for each thing that is wrong, with what helps: a service of the
-  project that stopped, a listed port nothing answers on, ports that are not
-  connected, a disk that is nearly full;
-- a **Timeline** of what the person and the agents did there, an agent's steps
-  in a row as one line. A line opens to what a command printed, or to the
-  picture the agent looked at;
-- a command line. A command runs in PowerShell for at most two minutes; when
+- each thing that is wrong, with what helps where something does: an action
+  that failed, a service of the project that stopped, a listed port nothing
+  answers on, ports that are not connected, a disk that is nearly full;
+- a **Timeline** of what the person and the agents did there, **All** or only
+  the **Problems**, an agent's steps in a row as one line. A line opens to
+  what a command printed, or to the picture the agent looked at. A command of
+  the person's that failed has **Run again**;
+- a command field. A command runs in PowerShell for at most two minutes; when
   Windows is off it starts first.
 
 Files from Windows (**Get files…**) arrive in Downloads, beside what is there.
-When Windows takes much longer to come up than it usually does, the page says
+When Windows takes much longer to come up than it usually does (three times as
+long, and at least a minute), or stops answering for 30 seconds, the page says
 at what it is stuck and offers to force it off, keep waiting, open its screen
 or ask the chat's agent. A forced stop is like pulling the plug: unsaved work
 is lost, but Windows starts normally after it.
+
+While the panel or the settings ask, the engine keeps `winvm watch` running
+and answers from its latest line; the watch ends 30 seconds after the last
+question. The panel's picture comes straight from QEMU, and is sent only when
+the screen changed.
 
 The timeline is kept in the data folder (`windows-vm-history.jsonl`, and the
 long outputs and pictures in `windows-vm-history/`): the last 400 steps, the
@@ -174,7 +185,8 @@ The VM and viewer run in a separate user `winvm-desktop.scope` under
 `session.slice`, with CPU weight 500, swapping disabled for newly charged
 memory, and at most the VM's own memory and 3 GB. This keeps them separate from Zeron's agents and builds.
 `winvm protect` moves an already running VM and its helpers into that group
-without restarting Windows. Existing memory charges and swapped pages do
+without restarting Windows. QEMU's helpers (`passt`, `swtpm`) are in the
+group too, so restarting Zeron does not cut Windows' network. Existing memory charges and swapped pages do
 not move with the processes; full memory isolation takes effect on the
 next normal VM start. If the user service manager is unavailable, startup
 continues and reports that resource grouping could not be applied.
@@ -207,6 +219,10 @@ installed Zeron has one), then in `~/.local/bin/winvm`, then on
 ```sh
 ln -s ~/Documents/zeron/scripts/winvm/winvm ~/.local/bin/winvm
 ```
+
+Commands and copies go over one SSH connection that `winvm` keeps open. When
+Windows' SSH server stops picking up connections, `winvm` starts it again
+through QEMU's guest agent.
 
 It needs `qemu-system-x86_64` with KVM, `passt`, `swtpm`, `ssh`, and Python 3
 with PyGObject and GTK 4 for the viewer; `winvm create` also needs `7z`. When
