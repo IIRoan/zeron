@@ -280,6 +280,11 @@ fn the_mouse_side_buttons_step_the_history() {
     assert_eq!(w.route(), "/", "X2 didn't go forward");
     side(&mut w, 4, "#shell-sidebar");
     assert_eq!(w.route(), session, "X1 over the sidebar didn't go back");
+    // (A chat's tab has a middle click of its own, which took these too.)
+    side(&mut w, 5, "#session-tabs >> role:tab \"Fix the build\"");
+    assert_eq!(w.route(), "/", "X2 over a chat's tab didn't go forward");
+    side(&mut w, 4, "#session-tabs >> role:tab \"New chat\"");
+    assert_eq!(w.route(), session, "X1 over a chat's tab didn't go back");
 }
 
 #[test]

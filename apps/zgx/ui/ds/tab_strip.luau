@@ -96,6 +96,8 @@ export type Props = {
 	go: (id: string, keys: boolean?) -> (),
 	close: (id: string) -> (),
 	closable: ((id: string) -> boolean)?,
+	-- The mouse's side buttons over a tab, which takes them from what is under it.
+	aux: ((e: any) -> any)?,
 	keep: ((id: string) -> ())?,
 	move: (id: string, after: string?, before: string?) -> (),
 	payload: ((id: string) -> { [string]: any }?)?,
@@ -679,7 +681,11 @@ M.Bar = ui.component(function(props: Props): Node
 				end
 				else nil,
 			on_aux_click = function(e: any)
-				if e.button == "middle" and closable() then
+				if e.button ~= "middle" then
+					if props.aux then
+						props.aux(e)
+					end
+				elseif closable() then
 					props.close(id)
 				end
 			end,

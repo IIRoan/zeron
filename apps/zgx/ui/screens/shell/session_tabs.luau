@@ -610,6 +610,7 @@ function M.Strip(props: Props?): Node
 		end,
 		card = card,
 		menu = menu,
+		aux = route.aux_click,
 		go = function(key: string, take_keys: boolean?)
 			if take_keys == false then
 				route.keep_keys()
