@@ -1373,7 +1373,7 @@ fn a_dragged_edge_reflows_the_page_live_keeping_the_reading_place() {
 
 #[test]
 fn what_is_being_read_stands_still_at_every_frame_of_a_drag() {
-    for (panes, room) in [(1usize, 1000f32), (2, 1400.), (4, 2040.)] {
+    for (panes, room) in [(1usize, 1000f32), (2, 1240.), (4, 2040.)] {
         const IDS: [&str; 4] = ["a1", "a2", "a3", "b1"];
         let mut app = mount(&scratch(&format!("edge-frames-{panes}")));
         app.ui.scene.borrow_mut().resize(room, H);

@@ -18,14 +18,14 @@ local function open(): any
 	return app
 end
 
-test("pane: a 36 toolbar over 28 rows, 4 in from the pane's edges", function()
+test("pane: a 40 toolbar over 34 rows, 4 in from the pane's edges", function()
 	local app = open()
 	local rx, ry = box(app, "pane-room")
 	local x, y, w, h = box(app, "pane-row")
-	expect(h).to_be(28)
+	expect(h).to_be(34)
 	expect(x - rx).to_be(4)
 	expect(w).to_be(400 - 8)
-	expect(y - ry).to_be(36 + 4)
+	expect(y - ry).to_be(40 + 4)
 	expect(app:has('~"Services toolbar"')).to_be(true)
 end)
 

@@ -391,6 +391,7 @@ end)
 
 test("hundreds of lanes: the first five and those needing you, then Show N more; shown whole, the home scrolls to the last, building only the rows it shows", function()
 	local app = home()
+	app:set_state("sidebar.view", { compact = true })
 	app:command("many")
 	app:frames(30)
 	app:click("#panel-home-side-head")
@@ -411,7 +412,7 @@ test("hundreds of lanes: the first five and those needing you, then Show N more;
 	expect(app:has('#panel-home-side-list-pager >> "Show 296 more"')).to_be(true)
 	local function subagents_shown(): number
 		local h = app:tree("#panel-home-subagent-list"):match("^%s*@%d+[^\n]- [%-%d.]+,[%-%d.]+ [%d.]+x([%d.]+)")
-		return (tonumber(h) :: number) / 32
+		return (tonumber(h) :: number) / 36
 	end
 	expect(subagents_shown() > 5).to_be(true)
 	local seen = {}
@@ -435,7 +436,7 @@ test("hundreds of lanes: the first five and those needing you, then Show N more;
 	expect(moving > from and moving < pager_y()).to_be(true)
 	expect(app:has('#panel-home-side-list-pager >> "Show less"')).to_be(true)
 	local view = app:tree("#panel-empty"):match("^%s*@%d+[^\n]- [%-%d.]+,[%-%d.]+ [%d.]+x([%d.]+)")
-	local fits = math.ceil((tonumber(view) :: number) / 32) + 4
+	local fits = math.ceil((tonumber(view) :: number) / 36) + 4
 	expect(built(app, 'button "Open side chat ') <= fits).to_be(true)
 	app:click("#panel-home-side-head")
 	app:frames(30)
@@ -467,6 +468,7 @@ end)
 
 test("Show N more and Show less ease the list, what's under it going with it, over rows that are still there", function()
 	local app = home()
+	app:set_state("sidebar.view", { compact = true })
 	app:command("many")
 	app:frames(30)
 	local seen = {}
@@ -514,6 +516,7 @@ end)
 test("with motion reduced, Show N more and Show less land at once, no row put away left behind", function()
 	local app = home()
 	app:set_state("motion_reduce", true)
+	app:set_state("sidebar.view", { compact = true })
 	app:command("many")
 	app:frames(30)
 	local function list_h(): number
@@ -523,18 +526,18 @@ test("with motion reduced, Show N more and Show less land at once, no row put aw
 	local function under_y(): number
 		return tonumber(app:tree("#panel-home-subagents-head"):match(",([%-%d.]+) [%d.]+x")) :: number
 	end
-	expect(list_h()).to_be(192)
+	expect(list_h()).to_be(216)
 	app:click("#panel-home-side-list-pager")
 	app:frames(2)
 	local y = under_y()
-	expect(list_h() > 192).to_be(true)
+	expect(list_h() > 216).to_be(true)
 	app:frames(30)
 	expect(under_y()).to_be(y)
 	app:scroll("#panel-empty", y - 300)
 	app:frames(5)
 	app:click("#panel-home-side-list-pager")
 	app:frames(2)
-	expect(list_h()).to_be(192)
+	expect(list_h()).to_be(216)
 end)
 
 test("a part folded stays folded for its session, across sessions and a reload; another's is its own", function()
@@ -575,6 +578,9 @@ end
 
 test("the home stands a little over the panel's middle as its parts open, close and grow", function()
 	local app = home()
+	-- (Tall enough for the whole lift while every part is open.)
+	app:resize(1000, 1200)
+	app:frames(30)
 	local py, ph = span_of(app, "#panel-empty")
 	local by, bh = span_of(app, "#panel-home-block")
 	local lift = (py + ph - by - bh) - (by - py)
@@ -730,6 +736,8 @@ test("side chats follow the sidebar's density: compact rows as the sidebar's, re
 	local shell = mount("shell_fixture.luau")
 	shell:resize(1200, 800)
 	shell:frames(30)
+	shell:set_state("screens/shell/sidebar.luau::shell_sidebar_compact", true)
+	shell:frames(40)
 	local sidebar_compact = row_h(shell, "#shell-sidebar", "Fix the build") :: number
 	shell:set_state("screens/shell/sidebar.luau::shell_sidebar_compact", false)
 	shell:frames(40)

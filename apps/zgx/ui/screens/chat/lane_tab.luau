@@ -990,7 +990,7 @@ local function bar(tab: any, model: () -> string?): Node
 	end
 	local row = ui.row {
 		class = "lane-bar",
-		h = 35,
+		h = ui.raw(39, "a bar, its hairline aside"),
 		w_full = true,
 		shrink = 0,
 		px = "$space.3",

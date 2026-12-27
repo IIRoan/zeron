@@ -1719,7 +1719,7 @@ local function Composer(): Node
 	}
 	-- Around the new chat's composer: the greeting over it, the keys and plugins' cards under it.
 	local function around(): Node
-		local hints: { [any]: any } = { gap = "$space.5", items = "center", justify = "center", wrap = true, selectable = false }
+		local hints: { [any]: any } = { gap = "$space.5", items = "center", justify = "center", flex_wrap = true, selectable = false }
 		for _, h in HINTS do
 			table.insert(hints, ui.row {
 				gap = "$zeron.space.tight",

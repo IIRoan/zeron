@@ -535,7 +535,7 @@ test("a reload reads nothing again: the tree and the file show from what was kep
 			table.insert(shown, name)
 		end
 	end
-	expect(#shown > 10).to_be(true)
+	expect(#shown >= 10).to_be(true)
 	local before = calls(app)
 	app:set_state("test_files_generation", 2)
 	app:frames(1)

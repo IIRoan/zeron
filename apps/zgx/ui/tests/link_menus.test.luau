@@ -213,7 +213,7 @@ end)
 
 test("a settings link (About's rows): Open, as its click, and Copy link", function()
 	local app = mount("shell_fixture.luau")
-	app:resize(1200, 900)
+	app:resize(1200, 1200)
 	app:frames(30)
 	app:command("settings_stub.sign_in")
 	app:command("shell.settings")

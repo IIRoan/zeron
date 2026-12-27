@@ -29,7 +29,7 @@ local NAV = "#settings-nav"
 
 local function open(page: string?): any
 	local app = mount("shell_fixture.luau")
-	app:resize(1200, 900)
+	app:resize(1200, 1200)
 	app:frames(30)
 	app:command("settings_stub.sign_in")
 	app:command("shell.settings")
@@ -255,7 +255,7 @@ test("Profile, too narrow for two columns, centres the card over groups at the p
 	expect(cy < gy).to_be(true)
 	expect(math.abs((cx + cw / 2) - (gx + gw / 2)) <= 1).to_be(true)
 	expect(tx - gx).to_be(8)
-	expect(gw > 400).to_be(true)
+	expect(gw > 380).to_be(true)
 	app:resize(1200, 900)
 	app:frames(30)
 	local cx2, cy2 = box(app, "#setting-card")

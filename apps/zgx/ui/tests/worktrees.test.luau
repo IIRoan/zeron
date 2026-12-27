@@ -273,6 +273,7 @@ test("worktrees: two agents at work in one checkout are said, a chat alone isn't
 	expect(said[2]).to_contain("Another agent is working in cobalt-lynx.")
 	expect(said[3]).to_be(said[2])
 	expect(said[4]).to_be("cobalt-lynx › b")
+	expect(said[5]).to_be("cobalt-lynx")
 end)
 
 test("worktrees: chats put away together come back with one Undo", function()

@@ -143,10 +143,12 @@ test("a collapsed group still lists its sessions in a state, each leaving as it 
 end)
 
 -- The room over each group's head (ds/sidebar SPACE).
-local SPACE = 8
+local SPACE = 14
 
 test("a group taller than the list folds and opens around a session in a state far down it", function()
 	local app = open()
+	-- (One line a row, so every row is as tall.)
+	app:set_state("screens/shell/sidebar.luau::shell_sidebar_compact", true)
 	app:command("tall_atlas")
 	app:frames(30)
 	app:click(`{SIDE} >> role:button "Show 47 more"`)

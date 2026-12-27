@@ -2711,7 +2711,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 				ui.scroll {
 					w_full = true,
 					h = function(): number
-						return ui.raw(math.min(#listed_threads:get().rows, 8) * 28 + 8, "its rows, eight at most, and the list's padding")
+						return ui.raw(math.min(#listed_threads:get().rows, 8) * (ui.theme.get("zeron.size.row") :: number) + 8, "its rows, eight at most, and the list's padding")
 					end,
 					ui.each(ui.computed(function()
 						return listed_threads:get().rows
