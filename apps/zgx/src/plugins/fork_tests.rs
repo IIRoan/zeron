@@ -1174,7 +1174,15 @@ fn a_services_log_watches_and_closing_it_leaves_the_service() {
 #[test]
 fn a_services_log_is_a_tab_of_the_dock() {
     let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
-    let (mut app, _) = shell_with(vec![fork("linux-workbench"), fork("project-services")], world);
+    let items = vec![fork("linux-workbench"), fork("project-services")];
+    let (mut app, _) = shell_with(items.clone(), world);
+    app.host.async_action("plugin.project-services.workbench", |v: zgx_script::Value| {
+        let answer = match super::value_json(&v)["method"].as_str() {
+            Some("GetProjectTerminals") => json!({ "config": { "services": [{ "id": "web", "name": "Frontend", "command": "dev" }] }, "runs": [], "startups": [] }),
+            _ => json!({}),
+        };
+        async move { Ok(super::json_value(&answer)) }
+    });
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
     app.frames(30);
     app.click("#fork-activity >> role:button \"Shell terminal\"");
@@ -1190,7 +1198,10 @@ fn a_services_log_is_a_tab_of_the_dock() {
     app.frames(60);
     assert_eq!(app.error(), None);
     assert!(app.find("#fork-terminal-toolbar >> role:tab \"Frontend\"").is_some(), "{}", app.tree());
-    assert!(app.find("#dock-plugin >> #service-log").is_some(), "{}", app.tree());
+    // Its chat's project is told only now, as when the app starts with the log in front.
+    assert!(app.find("service-log").is_none() && shows(&mut app, "No project open"), "{}", app.tree());
+    publish(&app, &items);
+    assert!(app.wait_until(|a| a.find("#dock-plugin >> #service-log").is_some() && shows(a, "Frontend · Stopped")), "{}", app.tree());
     app.click("#dock-tab-tab90 >> role:button \"Close tab\"");
     app.frames(60);
     assert!(app.find("#fork-terminal-toolbar >> role:tab \"Frontend\"").is_none(), "{}", app.tree());
