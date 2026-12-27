@@ -1,7 +1,7 @@
--- The title bar: one bar from the tools rail to the window's right edge.
--- The open chats and what there is to update; over the chat list, the
--- panel's toggle, Back, Forward and the page's menu, then the list's own
--- toggle and room for the window's buttons. (Search is the list's.)
+-- The window's controls, over the chat list: the panel's toggle, Back, Forward
+-- and the page's menu, then the list's own toggle and room for the window's
+-- buttons. Only without the list (closed, or in settings) do they take a bar of
+-- their own over the sheet. (The chats are the list's: no tabs for them here.)
 local ds = require("@ds")
 local locale = require("@ds/locale")
 local route = require("@app/screens/shell/route")
@@ -9,8 +9,7 @@ local fit = require("@app/screens/shell/fit")
 local view = require("@app/screens/shell/view")
 local keys = require("@app/screens/shell/keys")
 local updates = require("@app/screens/shell/updates")
-local session_tabs = require("@app/screens/shell/session_tabs")
-local RAIL = require("./fork_layout").RAIL
+local fork_layout = require("./fork_layout")
 local details = require("./rail").details
 local page_header = require("./page_header")
 
@@ -18,8 +17,6 @@ export type Props = {
 	collapsed: State<boolean>,
 	files: State<boolean>,
 }
-
-local BAR = 36
 
 -- The window with a column: the panel's at its left, the chat list's at its right.
 local function columns_glyph(column: string, lit: State<boolean>): Node
@@ -130,7 +127,7 @@ return function(props: Props): Node
 		if not controls or not area or (controls.x < area.x) ~= (side == "left") then
 			return 0
 		end
-		return if side == "left" then math.max(controls.x + controls.width - RAIL, 0) else controls.width
+		return if side == "left" then math.max(controls.x + controls.width - fork_layout.RAIL, 0) else controls.width
 	end
 	local list_shown = ui.computed(function(): boolean
 		return not props.collapsed:get()
@@ -138,25 +135,22 @@ return function(props: Props): Node
 	local panel_shown = ui.computed(function(): boolean
 		return props.files:get() and fit.current:get().right and route.current:get().name ~= "settings"
 	end)
-	return ui.row {
+	local function barred(): boolean
+		return fork_layout.bar() > 0
+	end
+	local controls = ui.row {
 		id = "titlebar",
-		w_full = true,
-		h = BAR,
-		shrink = 0,
+		absolute = true,
+		right = 0,
+		top = 0,
+		h = fork_layout.BAR,
 		items = "center",
 		window_drag = true,
-		pl = function(): number
-			return ui.raw(buttons("left"), "clear of the window's buttons at the left")
-		end,
-		ui.row {
-			id = "titlebar-tabs",
-			grow = 1,
-			min_w = 0,
-			h_full = true,
-			mr = "$space.2",
-			session_tabs.Strip {},
-		},
-		ui.show(updates.shown, ui.row { shrink = 0, items = "center", mr = "$space.2", updates.Button { words = true } }),
+		pointer_events = "auto",
+		-- (With the list there, its foot says it.)
+		ui.show(function(): boolean
+			return barred() and updates.shown()
+		end, ui.row { shrink = 0, items = "center", mr = "$space.2", updates.Button { words = true } }),
 		ui.row {
 			id = "titlebar-actions",
 			shrink = 0,
@@ -212,5 +206,15 @@ return function(props: Props): Node
 				return ui.raw(buttons("right"), "the window's own buttons")
 			end },
 		}, ui.div { w = 8, shrink = 0 }),
+	}
+	return ui.div {
+		absolute = true,
+		left = 0,
+		right = 0,
+		top = 0,
+		h = fork_layout.BAR,
+		pointer_events = "none",
+		ui.show(barred, ui.div { id = "titlebar-drag", w_full = true, h_full = true, pointer_events = "auto", window_drag = true }),
+		controls,
 	}
 end

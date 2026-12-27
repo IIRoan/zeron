@@ -28,6 +28,7 @@ local boundary = require("@app/screens/shell/boundary")
 local locale = require("@ds/locale")
 local ds_session_row = require("@ds/session_row")
 local activity = require("@app/screens/shell/activity")
+local updates = require("@app/screens/shell/updates")
 local worktrees = require("@app/screens/worktrees/actions")
 local worktree_data = require("@app/screens/worktrees/data")
 
@@ -749,6 +750,7 @@ local function foot_notes(): Node
 		w_full = true,
 		shrink = 0,
 		connection_line(),
+		ui.show(updates.shown, ui.row { w_full = true, mb = "$space.1", px = "$space.1", updates.Button { words = true } }),
 		ui.div {
 			w_full = true,
 			boundary.screen(boundary.named("shell.boundary.screen.update_notice"), "@app/screens/engine/update", function(update): Node

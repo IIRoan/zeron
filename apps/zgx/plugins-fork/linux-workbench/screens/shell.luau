@@ -395,27 +395,24 @@ return function(): Node
 		on_focus = levels.moved,
 		on_press = levels.moved,
 		bg = "$zeron.window",
-		-- The frame: the tools rail, the title bar across the rest, and under it
-		-- the sheet (the page, the panel, the dock) and the chat list. The rail
-		-- and the bar stay over settings; the chats are kept while those show,
-		-- so they come back as they were (scroll, draft, files and all).
+		-- The frame: the tools rail, the sheet (the page, the panel, the dock) and
+		-- the chat list, the window's controls over that. The rail and the controls
+		-- stay over settings; the chats are kept while those show, so they come
+		-- back as they were (scroll, draft, files and all).
 		ui.row {
 			id = "shell-chats",
 			w_full = true,
 			h_full = true,
 			relative = true,
 			require("./rail") {},
-			ui.column {
+			ui.div {
 				grow = 1,
 				min_w = 0,
 				h_full = true,
-				boundary.screen(boundary.named("shell.boundary.screen.title_bar"), "@app/screens/shell/title_bar", function(TitleBar): Node
-					return TitleBar { collapsed = collapsed :: any, files = files }
-				end, { pass = true }),
+				relative = true,
 				ui.row {
-					grow = 1,
-					min_h = 0,
 					w_full = true,
+					h_full = true,
 					boundary.screen(boundary.named("shell.boundary.screen.page"), "@app/screens/shell/page", function(Page): Node
 						return Page {
 							files = files,
@@ -429,10 +426,13 @@ return function(): Node
 						shrink = 0,
 						hidden = in_settings,
 						boundary.screen(boundary.named("shell.boundary.screen.sidebar"), "@app/screens/shell/sidebar", function(Sidebar): Node
-							return Sidebar { collapsed = collapsed :: any, limit = sidebar_limit, direct = sidebar_direct }
+							return Sidebar { collapsed = collapsed :: any, limit = sidebar_limit, direct = sidebar_direct, top = fork_layout.BAR }
 						end),
 					},
 				},
+				boundary.screen(boundary.named("shell.boundary.screen.title_bar"), "@app/screens/shell/title_bar", function(TitleBar): Node
+					return TitleBar { collapsed = collapsed :: any, files = files }
+				end, { pass = true }),
 			},
 		},
 		ui.div {

@@ -1516,6 +1516,9 @@ return function(props: Props): Node
 		min_w = 0,
 		h_full = true,
 		relative = true,
+		pt = function(): number
+			return ui.raw(math.max(require("./fork_layout").bar(), WINDOW_EDGE), "the window's edge, or its controls' bar")
+		end,
 		pb = ui.raw(WINDOW_EDGE, "the window's edge"),
 		pr = function(): number
 			local list = if away() then 0 else math.min(shell_view.sidebar_shown:get(), WINDOW_EDGE)

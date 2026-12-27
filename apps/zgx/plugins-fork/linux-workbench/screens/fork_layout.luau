@@ -7,7 +7,8 @@ local levels=require("@app/screens/shell/levels")
 local target_of=require("@app/screens/files/paths").target_of
 local store=require("@app/screens/chat/store")
 local splits=require("@app/screens/shell/split")
-local M={RAIL=44,height=Prefs.persist("fork.terminal_height",280),open=ui.state("fork.terminal_open",0),full=ui.state("fork.terminal_full",false)}
+local view=require("@app/screens/shell/view")
+local M={RAIL=44,BAR=36,height=Prefs.persist("fork.terminal_height",280),open=ui.state("fork.terminal_open",0),full=ui.state("fork.terminal_full",false)}
 -- Which chats show the dock. Its tabs are their checkout's: chats on one share them.
 local docks=Prefs.persist("fork.terminal_docks",{} :: {[string]: boolean})
 splits.sweeps.docks=splits.clear(docks)
@@ -20,6 +21,7 @@ end)
 M.terminal=ui.computed(function(): boolean
     local chat=route.session:get();return chat~=nil and docks:get()[chat.id]==true
 end)
+local LEAST_LIST=require("@app/screens/shell/fit_policy").SIDEBAR_MIN
 -- What was asked of the dock while its chat's worktree was being made, opened there once it is.
 local held=ui.state("fork.terminal_held",{} :: {[string]: {any}})
 -- Whether the chat in front stands in its project's folder only until its worktree is made.
@@ -32,6 +34,14 @@ function M.dock_key(): string?
     if not chat.cwd or chat.cwd=="" then return `dock:{chat.id}` end
     local target=target_of(route.project,chat)
     return if target then `dock:{target.device or ""}:{target.root}` else `dock:{chat.id}`
+end
+-- The room the window's controls take over the sheet: none while the chat list is
+-- there (they stand over it), a bar's without it. Moves with the list.
+function M.bar(): number
+    if route.current:get().name=="settings" then return M.BAR end
+    local controls,area=ui.window.controls:get(),ui.window.titlebar_area:get()
+    if controls and area and controls.x<area.x and controls.x+controls.width>M.RAIL then return M.BAR end
+    return M.BAR*(1-math.clamp(view.sidebar_shown:get()/LEAST_LIST,0,1))
 end
 local function open(extra: any?)
     local key=M.dock_key();local chat=route.session:peek()
