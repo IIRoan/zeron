@@ -417,7 +417,7 @@ mod tests {
                     }
                     if accent != "default" {
                         accents += 1;
-                        assert_ne!(of("zeron.accent.fill").to_string(), "#6e56cf", "{accent} fills what the accent does");
+                        assert!(!["#9277b0", "#7a55c4"].contains(&of("zeron.accent.fill").to_string().as_str()), "{accent} fills what the accent does");
                         continue;
                     }
                     check("zeron.check.mark", of("zeron.check.on"), "zeron.check.on");

@@ -251,7 +251,7 @@ function M.setup()
 				knob = "#ffffff",
 				knob_lift = "{shadow.sm}",
 			},
-			primary = { bg = "{zeron.accent.fill}", hover = "{zeron.accent.fill}", active = "{zeron.accent.fill}", text = "#ffffff" },
+			primary = { bg = "{text.primary}", hover = "{text.primary}", active = "{text.primary}", text = "{background}" },
 			secondary = { bg = "{hover}", hover = "{pressed}", active = "{pressed}" },
 			accent = { active = "{accent.hover}", fill = "{accent}", mark = "#ffffff" },
 			destructive = { bg = "{danger}", hover = "{danger}", active = "{danger}", text = "#ffffff" },

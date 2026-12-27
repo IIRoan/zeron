@@ -323,6 +323,7 @@ function M.tokens(p: Palette): ({ [string]: any }?, { Fix })
 		["zeron.destructive.active"] = danger_active,
 		["zeron.destructive.text"] = M.on(fill.danger),
 		["zeron.switch.track"] = a(text, pick(0.14, 0.09)),
+		["zeron.switch.on"] = "{zeron.accent.fill}",
 		["zeron.field.edge"] = a(text, pick(0.08, 0.12)),
 		["zeron.field.edge_hover"] = a(text, pick(0.15, 0.22)),
 		["zeron.check.edge"] = a(text, 0.22),
@@ -370,6 +371,8 @@ function M.tokens(p: Palette): ({ [string]: any }?, { Fix })
 		out[`zeron.tone.{tone}.wash`] = a(c, if tone == "warning" then 0.08 else pick(0.14, 0.1))
 		out[`zeron.tone.{tone}.edge`] = a(c, pick(0.3, 0.26))
 	end
+	out["zeron.status.woke"] = "{warning}"
+	out["zeron.status.dot.woke"] = "{warning}"
 	for state, tone in STATUS do
 		out[`zeron.status.{state}`] = ink[tone]
 		out[`zeron.status.dot.{state}`] = ink[tone]

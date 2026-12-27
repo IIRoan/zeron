@@ -36,15 +36,16 @@
 		"border": "#ffffff12",
 		"border.subtle": "{border}",
 		"border.strong": "#ffffff1f",
-		// The accent as ink (links, focus, working); filled, it's the deeper
-		// `zeron.accent.fill`, which white text reads on.
-		"accent": "#a593f0",
-		"accent.hover": "#b5a6f4",
-		"accent.text": "#14101f",
-		"danger": "#f0626a",
-		"warning": "#e5a93b",
-		"success": "#4cc38a",
-		"info": "#6fa8f5",
+		// The accent: the intro's dusk violet, dusty in the dark (low
+		// saturation, a touch warm toward mauve) as the light theme's is on
+		// paper.
+		"accent": "#9277b0",
+		"accent.hover": "#9e85bb",
+		"accent.text": "#ffffff",
+		"danger": "#f87171",
+		"warning": "#facc15",
+		"success": "#34d399",
+		"info": "#60a5fa",
 		// Washes over whatever is under them: hover a breath, pressed more.
 		"hover": "#ffffff0a",
 		"pressed": "#ffffff13",
@@ -131,24 +132,25 @@
 				"inserted": "{palette.green.400}", "deleted": "{palette.red.400}", "hunk": "{palette.violet.300}", "meta": "alpha({text.primary}, 0.6)"
 			},
 			// A pull request's badge, by its state.
-			"pr": { "open": "{success}", "merged": "{accent}", "closed": "{danger}", "draft": "{text.tertiary}" },
+			"pr": { "open": "{palette.green.400}", "merged": "{palette.violet.400}", "closed": "{palette.red.400}", "draft": "{text.tertiary}" },
 			// A file's git status in a tree.
 			"git": {
-				"modified": "{info}", "added": "{success}", "untracked": "{success}",
-				"renamed": "{info}", "deleted": "{danger}", "conflict": "{danger}"
+				"modified": "{palette.amber.400}", "added": "{palette.green.400}", "untracked": "{palette.emerald.400}",
+				"renamed": "{palette.violet.400}", "deleted": "{palette.red.400}", "conflict": "{palette.red.400}"
 			},
 			// File icons: the drawing with its accents lifted for the dark.
 			"files": { "light": 0, "dark": 1 },
-			// The one status language: working is the accent, anything that
-			// waits for you amber, done green, failed red.
+			// An agent's status: a palette hue a state, light steps on the dark.
 			"status": {
-				"working": "{accent}", "connecting": "{accent}", "waiting": "{text.tertiary}",
-				"input": "{warning}", "approval": "{warning}", "plan": "{warning}",
-				"done": "{success}", "failed": "{danger}", "limited": "{warning}", "woke": "{warning}",
+				"working": "{text.secondary}", "connecting": "{palette.blue.400}", "waiting": "{text.tertiary}",
+				"input": "{palette.indigo.400}", "approval": "{palette.amber.400}", "plan": "{palette.violet.400}",
+				"done": "{palette.emerald.400}", "failed": "{palette.red.400}", "limited": "{palette.orange.400}",
+				"woke": "{palette.yellow.400}",
 				"dot": {
-					"working": "{accent}", "connecting": "{accent}", "waiting": "{text.tertiary}",
-					"input": "{warning}", "approval": "{warning}", "plan": "{warning}",
-					"done": "{success}", "failed": "{danger}", "limited": "{warning}", "woke": "{warning}"
+					"working": "{text.secondary}", "connecting": "{palette.blue.400}", "waiting": "{text.tertiary}",
+					"input": "{palette.indigo.400}", "approval": "{palette.amber.400}", "plan": "{palette.violet.400}",
+					"done": "{palette.emerald.400}", "failed": "{palette.red.400}", "limited": "{palette.orange.400}",
+					"woke": "{palette.yellow.400}"
 				}
 			},
 			// A raised thing's edge; no light along its top.
@@ -162,7 +164,7 @@
 			// A switch, flat and glassy: a translucent track, a white knob.
 			"switch": {
 				"track": "#ffffff24",
-				"on": "{zeron.accent.fill}",
+				"on": "alpha({accent}, 0.78)",
 				"knob_lift": "0 1 2 0 #00000059"
 			},
 			// Selected: lighter, a firmer edge.
@@ -174,14 +176,14 @@
 				// Flat, as Zeron's sidebar rows: the shared wash alone.
 				"flat": { "bg": "{selection.item}" }
 			},
-			// The way on: the accent, filled.
-			"primary": { "bg": "{zeron.accent.fill}", "hover": "#7b64da", "active": "#6049ba", "text": "#ffffff" },
+			// The way on: near-white, brighter under the pointer, sinking
+			// when pressed.
+			"primary": { "bg": "#ececee", "hover": "#ffffff", "active": "#d2d2d7", "text": "#0b0b0c" },
 			// Beside it: a fill of white, firmer as it is touched.
 			"secondary": { "bg": "#ffffff14", "hover": "#ffffff1f", "active": "#ffffff29" },
 			// Destructive: red filled, deepening as it is touched (white words stay readable).
 			"destructive": { "bg": "{palette.red.600}", "hover": "{palette.red.700}", "active": "{palette.red.800}" },
-			"accent.active": "#927fe0",
-			"accent.fill": "#6e56cf",
+			"accent.active": "#83699f",
 			// Menus and dropdowns: a deep charcoal over macOS's popover material
 			// (a light grey frost in dark), so it reads as our dark glass.
 			"menu": { "tint": "{surface.overlay}", "solid": "{surface.overlay}", "shadow": "0 16 40 0 #00000080", "selected": "{selection.item}" },
@@ -201,20 +203,21 @@
 			// on charcoal all but vanishes).
 			// A visual's chart colours after the accent (ds/visual_ink): brighter on dark glass.
 			"visual": { "series": { "teal": "{palette.teal.400}", "amber": "{palette.amber.400}", "rose": "{palette.rose.400}", "violet": "{palette.violet.400}", "lime": "{palette.lime.400}", "sky": "{palette.sky.400}" } },
+			// (What waits for you is a whole card of the warning wash: fainter than the rest.)
 			"tone": {
 				"info": { "ink": "{palette.blue.300}", "wash": "alpha({palette.blue.400}, 0.14)", "edge": "alpha({palette.blue.400}, 0.3)" },
-				"success": { "ink": "{success}", "wash": "alpha({success}, 0.1)", "edge": "alpha({success}, 0.3)" },
-				"warning": { "ink": "{warning}", "wash": "alpha({warning}, 0.08)", "edge": "alpha({warning}, 0.38)" },
-				"danger": { "ink": "{danger}", "wash": "alpha({danger}, 0.1)", "edge": "alpha({danger}, 0.32)" },
-				"accent": { "ink": "{accent}", "wash": "alpha({accent}, 0.14)", "edge": "alpha({accent}, 0.4)" }
+				"success": { "ink": "{palette.emerald.300}", "wash": "alpha({palette.emerald.400}, 0.14)", "edge": "alpha({palette.emerald.400}, 0.3)" },
+				"warning": { "ink": "{palette.amber.300}", "wash": "alpha({palette.amber.400}, 0.08)", "edge": "alpha({palette.amber.400}, 0.38)" },
+				"danger": { "ink": "{palette.red.300}", "wash": "alpha({palette.red.400}, 0.15)", "edge": "alpha({palette.red.400}, 0.32)" },
+				"accent": { "ink": "{palette.violet.300}", "wash": "alpha({accent}, 0.2)", "edge": "alpha({accent}, 0.4)" }
 			},
 			"badge": { "wash": 0.14, "ink": 0.9 },
 			"review": { "approved": "{palette.emerald.400}", "changes": "{palette.red.400}", "pending": "{palette.amber.400}" },
-			"checks": { "passing": "{success}", "failing": "{danger}", "running": "{accent}" },
-			"diff": { "added": "{success}", "removed": "{danger}" },
+			"checks": { "passing": "{palette.emerald.400}", "failing": "{palette.red.400}", "running": "{palette.amber.400}" },
+			"diff": { "added": "{palette.emerald.400}", "removed": "{palette.red.400}" },
 			// The accent presets a person can choose (crates/theme AccentPreset),
 			// each at this theme's step: lighter on dark.
-			"accents": { "default": "#a593f0", "zeron": "{palette.violet.400}", "orange": "{palette.orange.400}", "amber": "{palette.amber.400}", "green": "{palette.green.400}", "cyan": "{palette.cyan.400}", "blue": "{palette.blue.400}", "pink": "{palette.pink.400}" },
+			"accents": { "default": "#9277b0", "zeron": "{palette.violet.400}", "orange": "{palette.orange.400}", "amber": "{palette.amber.400}", "green": "{palette.green.400}", "cyan": "{palette.cyan.400}", "blue": "{palette.blue.400}", "pink": "{palette.pink.400}" },
 			// A dialog: the menu's glass, over a deep dim.
 			"dialog": { "tint": "{surface.overlay}", "shadow": "0 16 40 0 #00000080" },
 			// The composer: a darker wash than the window under it (the pill
