@@ -1818,6 +1818,28 @@ impl ProjectTerminals {
             .collect()
     }
 
+    /// Whether a start in `checkout` would stop app services that run now:
+    /// another checkout's, when they follow the active one, or its own when
+    /// its variables changed.
+    pub(crate) fn start_moves(
+        &self,
+        environments: &crate::worktree_settings::WorktreeSettingsStore,
+        space: &str,
+        root: &Path,
+        checkout: &Path,
+    ) -> Result<bool, EngineError> {
+        let settings = environments.effective(root, checkout)?;
+        let needs_prepare = !environments.is_prepared(root, checkout)?;
+        let services = self.snapshot(space, root)?.config.services;
+        let database = |id: &String| services.iter().any(|s| s.id == *id && s.is_database());
+        let key = Self::group_key(space, checkout)?;
+        let groups = self.handed_over(space, &key, &settings, needs_prepare);
+        Ok(groups
+            .iter()
+            .flat_map(|(_, running)| running)
+            .any(|id| !database(id)))
+    }
+
     fn readiness_log(&self, root: &Path) -> Result<PathBuf, EngineError> {
         use sha2::{Digest, Sha256};
         let hash = format!("{:x}", Sha256::digest(canonical_root(root)?.as_bytes()));

@@ -7,11 +7,13 @@
 use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use zeron_proto::{Chat, Space};
 use zeron_rpc::{Caller, RpcError, RpcReply, methods, parse_params};
 
 use super::EngineRpc;
 use crate::EngineError;
 use crate::windows_vm::history::{self, By, Outcome};
+use crate::windows_vm::link::{self, Held, Link};
 use crate::windows_vm::{self, WindowsVm, live};
 
 #[derive(Deserialize)]
@@ -36,6 +38,17 @@ struct ProjectParams {
     /// Absent: on.
     #[serde(default)]
     auto_ports: Option<bool>,
+    /// Absent: all of the project's but its databases.
+    #[serde(default)]
+    services: Option<Vec<String>>,
+    /// `SetProjectWindowsVm`: only this changes, not the settings. The chat
+    /// that has the VM from now on, or "" for none.
+    #[serde(default)]
+    link: Option<String>,
+    /// `ControlProjectWindowsVm`: the chat it is asked from. Services that
+    /// start with Windows do so in its checkout.
+    #[serde(default)]
+    chat: Option<String>,
     /// `GetProjectWindowsVm`: the history's revision the app has already;
     /// the reply has the steps when there are others by now.
     #[serde(default)]
@@ -178,9 +191,7 @@ async fn vm_state() -> Value {
 }
 
 fn said(status: Result<Value, EngineError>) -> Value {
-    status.unwrap_or_else(
-        |error| json!({"state": "unavailable", "error": error.to_string()}),
-    )
+    status.unwrap_or_else(|error| json!({"state": "unavailable", "error": error.to_string()}))
 }
 
 /// The same for the panel, which asks all the time: from the running watch,
@@ -196,28 +207,213 @@ async fn vm_now() -> Value {
     vm
 }
 
-/// Windows up for something the person asked of it: started if it is off.
-async fn up_for(vm: &WindowsVm, by: &By) -> Result<(), RpcError> {
-    if live::state().await.is_ok_and(|now| now["state"] == "running") {
-        return Ok(());
+fn link_of(chat: &Chat, kept: bool) -> Link {
+    Link {
+        chat: chat.id.clone(),
+        title: chat.title.clone(),
+        agent: chat.config.as_ref().map(|c| c.harness.as_str().to_owned()),
+        since: chrono::Utc::now().timestamp(),
+        kept,
     }
-    start(vm, by).await.map(drop).map_err(failed)
-}
-
-/// Start it, as a step when it wasn't up already (its ports are connected
-/// anew either way).
-async fn start(vm: &WindowsVm, by: &By) -> Result<Value, EngineError> {
-    let (vm, by) = (vm.clone(), by.clone());
-    to_the_end(async move {
-        if live::state().await.is_ok_and(|now| now["state"] == "running") {
-            return windows_vm::start(&vm).await;
-        }
-        recorded(&by, "start", None, windows_vm::start(&vm), plain).await
-    })
-    .await
 }
 
 impl EngineRpc {
+    /// Windows up for something the person asked of it: started if it is off.
+    async fn up_for(
+        &self,
+        vm: &WindowsVm,
+        by: &By,
+        space: &Space,
+        chat: Option<&str>,
+    ) -> Result<(), RpcError> {
+        if live::state()
+            .await
+            .is_ok_and(|now| now["state"] == "running")
+        {
+            return Ok(());
+        }
+        self.start_vm(vm, by, space, chat)
+            .await
+            .map(drop)
+            .map_err(failed)
+    }
+
+    /// Start it, as a step when it wasn't up already (its ports are connected
+    /// anew either way), and with it the project's services.
+    async fn start_vm(
+        &self,
+        vm: &WindowsVm,
+        by: &By,
+        space: &Space,
+        chat: Option<&str>,
+    ) -> Result<Value, EngineError> {
+        let (this, vm, by) = (self.clone(), vm.clone(), by.clone());
+        let (space, chat) = (space.clone(), chat.map(str::to_owned));
+        to_the_end(async move {
+            if live::state()
+                .await
+                .is_ok_and(|now| now["state"] == "running")
+            {
+                return windows_vm::start(&vm).await;
+            }
+            let chosen = vm.services.clone();
+            tokio::spawn(async move {
+                if let Err(error) = this.start_services_beside(chosen, &space, chat).await {
+                    tracing::warn!(%error, "windows vm: couldn't start the project's services");
+                }
+            });
+            recorded(&by, "start", None, windows_vm::start(&vm), plain).await
+        })
+        .await
+    }
+
+    /// The project's services that don't run yet (`chosen`, or all but its
+    /// databases), in the checkout of `chat` or the main folder. One that
+    /// runs, wherever, stays as it is: where a start would move it, nothing
+    /// is started.
+    async fn start_services_beside(
+        &self,
+        chosen: Option<Vec<String>>,
+        space: &Space,
+        chat: Option<String>,
+    ) -> Result<(), RpcError> {
+        let root = std::path::Path::new(&space.path);
+        let chat = chat.filter(|id| self.vm_chat(id, Some(space)).is_some());
+        let checkout = self
+            .workspace_files
+            .resolve_target(&zeron_proto::WorkspaceTarget {
+                space_id: chat.is_none().then(|| space.id.clone()),
+                chat_id: chat,
+                checkout_path: None,
+            })
+            .await
+            .map_err(|e| RpcError::Failed(e.to_string()))?
+            .root;
+        let profiles = &self.project_actions.project_terminals;
+        let environments = &self.repos.worktree_settings();
+        super::adopt_legacy_services(profiles, environments, &space.id, root).await?;
+        let settings = environments.effective(root, &checkout).map_err(failed)?;
+        let now = profiles
+            .checkout_snapshot(&space.id, root, &checkout, &settings)
+            .map_err(failed)?;
+        for service in now.config.services {
+            let wanted = match &chosen {
+                Some(ids) => ids.contains(&service.id),
+                None => !service.is_database(),
+            };
+            let running = profiles
+                .active_runs(&space.id, root, false)
+                .map_err(failed)?;
+            if !wanted || running.iter().any(|row| row.run.service_id == service.id) {
+                continue;
+            }
+            if profiles
+                .start_moves(environments, &space.id, root, &checkout)
+                .map_err(failed)?
+            {
+                tracing::info!("windows vm: the project's services run in another checkout");
+                return Ok(());
+            }
+            let (id, start) = (Some(service.id.as_str()), "start");
+            let started = profiles
+                .control_checkout(
+                    &self.terminals,
+                    environments,
+                    &space.id,
+                    root,
+                    &checkout,
+                    id,
+                    start,
+                )
+                .await;
+            if let Err(error) = started {
+                tracing::warn!(%error, service = service.name, "windows vm: a service didn't start");
+            }
+        }
+        Ok(())
+    }
+
+    /// A chat that can use the VM (of the project `of`): there, not archived,
+    /// and its project, on this device, connected.
+    fn vm_chat(&self, id: &str, of: Option<&Space>) -> Option<Chat> {
+        let chat = self.workspace.chat(id).ok()??;
+        let space = self
+            .local_project_action_space(chat.space_id.as_deref()?)
+            .ok()?;
+        windows_vm::for_root(std::path::Path::new(&space.path)).ok()??;
+        let here = chat.device_id == self.doc_host.device_id();
+        (here && !chat.archived && of.is_none_or(|of| of.id == space.id)).then_some(chat)
+    }
+
+    /// Who has the VM, for a reply.
+    fn vm_link(&self) -> Option<Value> {
+        let link = link::current().ok()??;
+        let chat = self.vm_chat(&link.chat, None)?;
+        let mut out = json!(link);
+        out["title"] = json!(chat.title);
+        out["working"] = json!(self.sessions.turn_in_flight(&chat.id));
+        Some(out)
+    }
+
+    fn vm_link_title(&self, link: &Link) -> Option<String> {
+        let chat = self.workspace.chat(&link.chat).ok().flatten();
+        chat.and_then(|chat| chat.title)
+            .or_else(|| link.title.clone())
+    }
+
+    /// The person hands the VM to a chat of `space`, or ("") takes it back.
+    fn hand_vm(&self, space: &Space, to: &str) -> Result<(), RpcError> {
+        let (kind, title) = if to.is_empty() {
+            let Some(had) = link::give(None).map_err(failed)? else {
+                return Ok(());
+            };
+            ("unlink", self.vm_link_title(&had))
+        } else {
+            let chat = self.vm_chat(to, Some(space)).ok_or_else(|| {
+                RpcError::Failed(
+                    "Only a chat of this project can have its Windows VM, once the project is connected to it"
+                        .into(),
+                )
+            })?;
+            link::give(Some(link_of(&chat, true))).map_err(failed)?;
+            ("link", chat.title)
+        };
+        history::begin(&By::you(), kind, title.as_deref()).end(Outcome::default());
+        Ok(())
+    }
+
+    /// The VM for this chat's use. Another has it while the person gave it to
+    /// that one, or while it works; but not from a chat that works for it.
+    fn take_vm(&self, chat: &Chat, action: &str) -> Result<(), RpcError> {
+        let parent = |id: &String| self.workspace.chat(id).ok()??.parent_chat_id;
+        let held = |held: &Link| {
+            let helps = std::iter::successors(chat.parent_chat_id.clone(), parent)
+                .take(16)
+                .any(|id| id == held.chat);
+            match self.vm_chat(&held.chat, None) {
+                None => Held::Free,
+                Some(_) if held.kept && helps => Held::Shared,
+                Some(_) if held.kept => Held::Alone,
+                Some(_) if !helps && self.sessions.turn_in_flight(&held.chat) => Held::Alone,
+                Some(_) => Held::Free,
+            }
+        };
+        let held = link::take(link_of(chat, false), action != "start", held).map_err(failed)?;
+        let Some(held) = held else { return Ok(()) };
+        let title = self.vm_link_title(&held);
+        let title = title.as_deref().unwrap_or("Untitled");
+        let (why, wait) = match held.kept {
+            true => ("the person gave it to that chat", ""),
+            false => (
+                "it is working there now",
+                "try again when that chat is done, or ",
+            ),
+        };
+        Err(RpcError::Failed(format!(
+            "The chat “{title}” has Windows: {why}. One chat uses Windows at a time; {wait}ask the person, who can hand it over with “Use it in this chat” in the Windows VM panel."
+        )))
+    }
+
     /// The app's view of one project's Windows VM: whether it is connected
     /// and how, and the VM's state. Connecting it, and starting or stopping
     /// the VM from here, is the person's.
@@ -235,7 +431,9 @@ impl EngineRpc {
         let space = self.local_project_action_space(&p.space_id)?;
         let root = std::path::PathBuf::from(&space.path);
         if method == methods::SET_PROJECT_WINDOWS_VM {
-            if p.enabled {
+            if let Some(to) = &p.link {
+                self.hand_vm(&space, to)?;
+            } else if p.enabled {
                 windows_vm::enable(WindowsVm {
                     root: root.clone(),
                     to_vm: p.to_vm,
@@ -243,6 +441,7 @@ impl EngineRpc {
                     viewer: p.viewer,
                     start_with: p.start_with,
                     auto_ports: p.auto_ports.unwrap_or(true),
+                    services: p.services,
                 })
                 .map_err(failed)?;
             } else {
@@ -264,9 +463,10 @@ impl EngineRpc {
                     .ok_or_else(|| RpcError::BadParams("command is required".into()))
             };
             let by = By::you();
+            let chat = p.chat.as_deref();
             result = match p.action.as_deref().unwrap_or_default() {
                 "start" => {
-                    start(vm, &by).await.map_err(failed)?;
+                    self.start_vm(vm, &by, &space, chat).await.map_err(failed)?;
                     Value::Null
                 }
                 kind @ ("stop" | "restart" | "force_stop" | "view") => {
@@ -287,15 +487,19 @@ impl EngineRpc {
                 }
                 "exec" => {
                     let command = command()?;
-                    up_for(vm, &by).await?;
+                    self.up_for(vm, &by, &space, chat).await?;
                     let work = windows_vm::exec(command, None, 120);
-                    recorded(&by, "exec", Some(command), work, ran).await.map_err(failed)?
+                    recorded(&by, "exec", Some(command), work, ran)
+                        .await
+                        .map_err(failed)?
                 }
                 "launch" => {
                     let command = command()?;
-                    up_for(vm, &by).await?;
+                    self.up_for(vm, &by, &space, chat).await?;
                     let work = windows_vm::launch(command);
-                    recorded(&by, "launch", Some(command), work, plain).await.map_err(failed)?;
+                    recorded(&by, "launch", Some(command), work, plain)
+                        .await
+                        .map_err(failed)?;
                     json!({"launched": true})
                 }
                 "send" => {
@@ -303,18 +507,21 @@ impl EngineRpc {
                     if paths.is_empty() {
                         return Err(RpcError::BadParams("paths are required".into()));
                     }
-                    up_for(vm, &by).await?;
+                    self.up_for(vm, &by, &space, chat).await?;
                     let work = windows_vm::send(&paths);
                     let sent = names(&paths);
-                    let renamed = recorded(&by, "send", Some(&sent), work, |renamed: &Vec<String>| Outcome {
-                        output: match renamed.is_empty() {
-                            true => String::new(),
-                            false => format!("On the desktop as {}", renamed.join(", ")),
-                        },
-                        ..Default::default()
-                    })
-                    .await
-                    .map_err(failed)?;
+                    let renamed =
+                        recorded(&by, "send", Some(&sent), work, |renamed: &Vec<String>| {
+                            Outcome {
+                                output: match renamed.is_empty() {
+                                    true => String::new(),
+                                    false => format!("On the desktop as {}", renamed.join(", ")),
+                                },
+                                ..Default::default()
+                            }
+                        })
+                        .await
+                        .map_err(failed)?;
                     match renamed.is_empty() {
                         true => Value::Null,
                         false => json!({"renamed": renamed}),
@@ -335,18 +542,24 @@ impl EngineRpc {
                     let iso = typed_path(command()?);
                     let work = windows_vm::media(&iso);
                     let name = names(std::slice::from_ref(&iso));
-                    let drive = recorded(&by, "media", Some(&name), work, |drive: &String| Outcome {
-                        output: format!("Drive {drive}:"),
-                        ..Default::default()
-                    })
-                    .await
-                    .map_err(failed)?;
+                    let drive =
+                        recorded(&by, "media", Some(&name), work, |drive: &String| Outcome {
+                            output: format!("Drive {drive}:"),
+                            ..Default::default()
+                        })
+                        .await
+                        .map_err(failed)?;
                     json!({"drive": drive})
                 }
                 "snapshots" => windows_vm::snapshots().await.map_err(failed)?,
                 "snapshot" => {
-                    let name = p.name.as_deref().map(str::trim).filter(|name| !name.is_empty());
-                    let name = name.ok_or_else(|| RpcError::BadParams("name is required".into()))?;
+                    let name = p
+                        .name
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|name| !name.is_empty());
+                    let name =
+                        name.ok_or_else(|| RpcError::BadParams("name is required".into()))?;
                     let operation = command()?;
                     let kind = match operation {
                         "save" => "snapshot",
@@ -365,7 +578,9 @@ impl EngineRpc {
                 "clipboard" => {
                     let work = windows_vm::clipboard(p.enabled);
                     let what = if p.enabled { "on" } else { "off" };
-                    recorded(&by, "clipboard", Some(what), work, plain).await.map_err(failed)?;
+                    recorded(&by, "clipboard", Some(what), work, plain)
+                        .await
+                        .map_err(failed)?;
                     Value::Null
                 }
                 "picture" => live::picture(p.command.as_deref()).await.map_err(failed)?,
@@ -396,6 +611,7 @@ impl EngineRpc {
         Ok(RpcReply::Value(json!({
             "available": windows_vm::available(),
             "settings": settings,
+            "link": self.vm_link(),
             "vm": vm,
             "history": history,
             "result": result,
@@ -440,6 +656,13 @@ impl EngineRpc {
         if !matches!(p.action.as_str(), "status" | "diagnostics" | "screenshot") {
             self.require_full_access(&p.chat_id, "Using the Windows VM")?;
         }
+        if p.action == "start" {
+            // (Found off, a link from before ends; not the one this takes.)
+            let _ = live::state().await;
+        }
+        if p.action != "status" {
+            self.take_vm(&chat, &p.action)?;
+        }
         let text = |value: Option<String>, what: &str| {
             value
                 .filter(|v| !v.trim().is_empty())
@@ -452,10 +675,18 @@ impl EngineRpc {
             chat_title: chat.title.clone(),
         };
         let reply = match p.action.as_str() {
-            "status" => json!({"project": vm, "vm": vm_state().await}),
+            "status" => {
+                let now = vm_state().await;
+                let link = self.vm_link().map(|mut link| {
+                    link["thisChat"] = json!(link["chat"] == chat.id.as_str());
+                    link
+                });
+                json!({"project": vm, "vm": now, "link": link})
+            }
             "diagnostics" => windows_vm::diagnostics().await.map_err(for_chat)?,
             "start" => {
-                json!({"project": vm, "vm": start(&vm, &by).await.map_err(for_chat)?})
+                let started = self.start_vm(&vm, &by, &space, Some(&chat.id)).await;
+                json!({"project": vm, "vm": started.map_err(for_chat)?})
             }
             "stop" => {
                 let work =

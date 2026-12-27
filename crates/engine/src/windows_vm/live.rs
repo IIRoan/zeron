@@ -66,6 +66,7 @@ pub async fn state() -> Result<Value, EngineError> {
 
 /// What an action just found, ahead of the watch's own next word.
 pub fn found(status: &Value) {
+    super::link::seen(status);
     latest().send_if_modified(|latest| match latest {
         Some(now) if now["state"] != status["state"] => {
             *now = status.clone();
@@ -93,6 +94,7 @@ async fn follow() {
                     let Ok(Some(line)) = line else { break };
                     if let Ok(state) = serde_json::from_str::<Value>(&line) {
                         spoke = true;
+                        super::link::seen(&state);
                         latest().send_replace(Some(state));
                     }
                 }

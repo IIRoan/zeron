@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use crate::EngineError;
 
 pub mod history;
+pub mod link;
 pub mod live;
 
 /// Ports listed per direction, at most.
@@ -51,6 +52,10 @@ pub struct WindowsVm {
     /// adds to them.
     #[serde(default = "yes")]
     pub auto_ports: bool,
+    /// Ids of the project's services that start with Windows. Absent: all
+    /// but its databases (those start as services need them).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub services: Option<Vec<String>>,
 }
 
 fn yes() -> bool {
@@ -61,6 +66,9 @@ fn yes() -> bool {
 struct Registry {
     #[serde(default)]
     projects: Vec<WindowsVm>,
+    /// The chat the person gave the VM to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    link: Option<link::Link>,
 }
 
 fn data_dir() -> PathBuf {
@@ -73,31 +81,35 @@ fn registry_path() -> PathBuf {
     data_dir().join("windows-vm.json")
 }
 
-fn load() -> Result<Vec<WindowsVm>, EngineError> {
+fn load() -> Result<Registry, EngineError> {
     match std::fs::read(registry_path()) {
-        Ok(bytes) => serde_json::from_slice::<Registry>(&bytes)
-            .map(|registry| registry.projects)
-            .map_err(|e| {
-                EngineError::Other(format!(
-                    "{} is unreadable ({e}): fix it, or run zeron vm disable",
-                    registry_path().display()
-                ))
-            }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
+            EngineError::Other(format!(
+                "{} is unreadable ({e}): fix it, or run zeron vm disable",
+                registry_path().display()
+            ))
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Registry::default()),
         Err(e) => Err(e.into()),
     }
 }
 
-fn save(projects: Vec<WindowsVm>) -> Result<(), EngineError> {
+/// Change the saved registry, one at a time.
+fn change<T>(
+    edit: impl FnOnce(&mut Registry) -> Result<T, EngineError>,
+) -> Result<T, EngineError> {
+    static CHANGING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut registry = load()?;
+    let out = edit(&mut registry)?;
     std::fs::create_dir_all(data_dir())?;
     let mut file = tempfile::NamedTempFile::new_in(data_dir())?;
     std::io::Write::write_all(
         &mut file,
-        &serde_json::to_vec_pretty(&Registry { projects })
-            .map_err(|e| EngineError::Other(e.to_string()))?,
+        &serde_json::to_vec_pretty(&registry).map_err(|e| EngineError::Other(e.to_string()))?,
     )?;
     file.persist(registry_path()).map_err(|e| e.error)?;
-    Ok(())
+    Ok(out)
 }
 
 fn resolve(path: &Path) -> PathBuf {
@@ -191,13 +203,13 @@ pub fn start_with_services(root: &Path, started: &[&str]) {
 
 /// Every project connected to the VM.
 pub fn projects() -> Result<Vec<WindowsVm>, EngineError> {
-    load()
+    Ok(load()?.projects)
 }
 
 /// The project at `root` (exactly), if it is connected to the VM.
 pub fn for_root(root: &Path) -> Result<Option<WindowsVm>, EngineError> {
     let root = resolve(root);
-    Ok(load()?.into_iter().find(|vm| vm.root == root))
+    Ok(projects()?.into_iter().find(|vm| vm.root == root))
 }
 
 /// Connect a project to the VM, or replace how it is connected. Starts
@@ -211,27 +223,29 @@ pub fn enable(mut vm: WindowsVm) -> Result<WindowsVm, EngineError> {
     }
     vm.root = resolve(&vm.root);
     let vm = normalize(vm)?;
-    let mut projects = load()?;
-    projects.retain(|other| other.root != vm.root);
-    projects.push(vm.clone());
-    projects.sort_by(|a, b| a.root.cmp(&b.root));
-    save(projects)?;
+    change(|Registry { projects, .. }| {
+        projects.retain(|other| other.root != vm.root);
+        projects.push(vm.clone());
+        projects.sort_by(|a, b| a.root.cmp(&b.root));
+        Ok(())
+    })?;
     Ok(vm)
 }
 
 /// Stop treating `root` as connected. The VM itself is left as it is.
 pub fn disable(root: &Path) -> Result<(), EngineError> {
     let root = resolve(root);
-    let mut projects = load()?;
-    let before = projects.len();
-    projects.retain(|vm| vm.root != root);
-    if projects.len() == before {
-        return Err(EngineError::Other(format!(
-            "{} is not connected to the Windows VM",
-            root.display()
-        )));
-    }
-    save(projects)
+    change(|Registry { projects, .. }| {
+        let before = projects.len();
+        projects.retain(|vm| vm.root != root);
+        if projects.len() == before {
+            return Err(EngineError::Other(format!(
+                "{} is not connected to the Windows VM",
+                root.display()
+            )));
+        }
+        Ok(())
+    })
 }
 
 /// `winvm`: `ZERON_WINVM`, else the one installed with this engine, else
@@ -537,6 +551,7 @@ pub async fn status() -> Result<Value, EngineError> {
         return Err(ran.error());
     }
     serde_json::from_slice(&ran.stdout)
+        .inspect(link::seen)
         .map_err(|e| EngineError::Other(format!("winvm status: {e}")))
 }
 
@@ -801,6 +816,7 @@ mod tests {
             viewer: false,
             start_with: Vec::new(),
             auto_ports: false,
+            services: None,
         }
     }
 
@@ -838,6 +854,27 @@ mod tests {
     fn a_registry_without_the_setting_connects_ports_automatically() {
         let old: WindowsVm = serde_json::from_str(r#"{"root":"/project","toVm":[3000]}"#).unwrap();
         assert!(old.auto_ports);
+    }
+
+    #[test]
+    fn a_registry_from_before_there_were_links_and_services_loads() {
+        let old = r#"{"projects":[{"root":"/project","toVm":[3000],"autoPorts":false}]}"#;
+        let mut registry: Registry = serde_json::from_str(old).unwrap();
+        assert!(registry.link.is_none() && registry.projects[0].services.is_none());
+        // Without either it is written as before; with them both come back.
+        assert!(!serde_json::to_string(&registry).unwrap().contains("null"));
+        registry.projects[0].services = Some(Vec::new());
+        registry.link = Some(link::Link {
+            chat: "chat".into(),
+            title: None,
+            agent: None,
+            since: 5,
+            kept: true,
+        });
+        let again: Registry =
+            serde_json::from_slice(&serde_json::to_vec(&registry).unwrap()).unwrap();
+        assert_eq!(again.link, registry.link);
+        assert_eq!(again.projects, registry.projects);
     }
 
     #[test]

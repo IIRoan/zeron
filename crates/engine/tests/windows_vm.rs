@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 use std::{os::unix::fs::PermissionsExt, path::Path, sync::Arc, time::Duration};
 use zeron_engine::{EngineCore, HarnessRegistry};
+use zeron_harness::mock::MockHarness;
 use zeron_mcp::{Origin, Tools, Zeron};
 use zeron_proto::*;
 use zeron_rpc::{Caller, RpcError, RpcReply, RpcService, methods};
@@ -41,6 +42,25 @@ fn tools(core: &EngineCore, chat: &str) -> Tools {
             ..Default::default()
         },
     )))
+}
+
+async fn exec(core: &EngineCore, chat: &str) -> Result<String, String> {
+    let tools = tools(core, chat);
+    let ran = tools.call("vm_exec", json!({"command":"hostname"})).await;
+    ran.map(|ran| ran.to_string())
+}
+
+/// A turn that goes on until it is interrupted.
+async fn work(core: &EngineCore, chat: &str, cwd: &Path) {
+    let request = json!({"prompt":"/stream 600","harness":"mock","cwd":cwd,"sandbox":"workspace-write","autoApprove":false});
+    let request: RunRequest = serde_json::from_value(request).unwrap();
+    core.sessions
+        .dispatch(chat, HarnessId::Mock, request, None)
+        .await
+        .unwrap();
+    while !core.sessions.turn_in_flight(chat) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 fn git(root: &Path, args: &[&str]) {
@@ -106,9 +126,11 @@ true
         std::env::set_var("ZERON_WINVM", &winvm);
         std::env::set_var("HOME", temp.path());
     }
+    let registry = HarnessRegistry::new();
+    registry.register(Arc::new(MockHarness { script: Vec::new() }));
     let core = EngineCore::assemble(
         &temp.path().join("state"),
-        Arc::new(HarnessRegistry::new()),
+        Arc::new(registry),
         HarnessId::Mock,
         None,
     )
@@ -234,11 +256,21 @@ true
     let steps = seen["history"]["steps"].as_array().unwrap();
     let kinds: Vec<_> = steps
         .iter()
-        .map(|step| (step["who"].as_str().unwrap(), step["kind"].as_str().unwrap()))
+        .map(|step| {
+            (
+                step["who"].as_str().unwrap(),
+                step["kind"].as_str().unwrap(),
+            )
+        })
         .collect();
     assert_eq!(
         kinds,
-        [("you", "view"), ("you", "launch"), ("you", "exec"), ("agent", "exec")]
+        [
+            ("you", "view"),
+            ("you", "launch"),
+            ("you", "exec"),
+            ("agent", "exec")
+        ]
     );
     assert_eq!(steps[2]["command"], "hostname");
     assert_eq!(steps[2]["exit"], 7);
@@ -373,6 +405,142 @@ true
         .await;
     assert!(other.is_err());
 
+    // One chat uses Windows at a time. The first has it while it works; the
+    // second gets it once that one is idle.
+    let root = temp.path().join("project");
+    let feature = temp.path().join("feature");
+    git(
+        &root,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feature",
+            feature.to_str().unwrap(),
+        ],
+    );
+    for (chat, cwd, parent) in [
+        ("second", &feature, None),
+        ("helper", &root, Some("project-chat")),
+        ("helpers-helper", &root, Some("helper")),
+        ("other-helper", &root, Some("project-chat")),
+    ] {
+        core.workspace
+            .create_chat_hosted(
+                chat,
+                Some("project"),
+                Some(core.device_id.as_str()),
+                Some(core.device_id.as_str()),
+                None,
+                Some(cwd.to_string_lossy().into_owned()),
+                parent.map(str::to_owned),
+                parent.map(|_| ChildKind::Subagent),
+            )
+            .unwrap();
+    }
+    for (chat, title) in [("project-chat", "First"), ("second", "Second")] {
+        core.workspace.rename_chat(chat, title).unwrap();
+    }
+    work(&core, "project-chat", &root).await;
+    exec(&core, "project-chat").await.unwrap();
+    let refused = exec(&core, "second").await.unwrap_err();
+    assert!(
+        refused.contains("“First”") && refused.contains("Use it in this chat"),
+        "{refused}"
+    );
+    let status: Value = agent(&core, "second")
+        .call_as(
+            methods::CHAT_WINDOWS_VM,
+            json!({"chatId":"second","action":"status"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(status["link"]["chat"], "project-chat");
+    assert_eq!(status["link"]["thisChat"], false);
+    let link = read(None).await.unwrap()["link"].clone();
+    assert_eq!(link["title"], "First");
+    assert_eq!(
+        (&link["kept"], &link["working"]),
+        (&json!(false), &json!(true))
+    );
+    // A chat that works for it gets it from it, not the other way round.
+    exec(&core, "helpers-helper").await.unwrap();
+    assert_eq!(read(None).await.unwrap()["link"]["chat"], "helpers-helper");
+    work(&core, "helpers-helper", &root).await;
+    for chat in ["project-chat", "other-helper"] {
+        assert!(exec(&core, chat).await.is_err(), "{chat}");
+    }
+    core.sessions.interrupt("helpers-helper").await.unwrap();
+    while core.sessions.turn_in_flight("helpers-helper") {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    exec(&core, "project-chat").await.unwrap();
+    core.sessions.interrupt("project-chat").await.unwrap();
+    while core.sessions.turn_in_flight("project-chat") {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    exec(&core, "second").await.unwrap();
+    assert_eq!(read(None).await.unwrap()["link"]["chat"], "second");
+
+    // The person gives it to the first: it stays there, idle or not, saved
+    // beside the settings, which don't change.
+    let set = |mut params: Value| {
+        params["spaceId"] = json!("project");
+        app.call_as::<Value>(methods::SET_PROJECT_WINDOWS_VM, params)
+    };
+    let given = set(json!({"link":"project-chat"})).await.unwrap();
+    assert_eq!(given["link"]["kept"], true);
+    assert_eq!(given["settings"]["toVm"], json!([3000, 3001]));
+    let step = &given["history"]["steps"][0];
+    assert_eq!(
+        (&step["kind"], &step["command"]),
+        (&json!("link"), &json!("First"))
+    );
+    let refused = exec(&core, "second").await.unwrap_err();
+    assert!(refused.contains("the person gave it"), "{refused}");
+    exec(&core, "helper").await.unwrap();
+    let link = read(None).await.unwrap()["link"].clone();
+    assert_eq!(
+        (&link["chat"], &link["kept"]),
+        (&json!("project-chat"), &json!(true))
+    );
+    set(json!({"enabled":true,"toVm":[3001,3000],"startWith":["web"]}))
+        .await
+        .unwrap();
+    control("stop", None).await.unwrap();
+    control("start", None).await.unwrap();
+    let saved = std::fs::read(temp.path().join("data/windows-vm.json")).unwrap();
+    let saved: Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(saved["link"]["chat"], "project-chat");
+    assert!(exec(&core, "second").await.is_err());
+    assert!(set(json!({"link":"other-chat"})).await.is_err());
+    // Taken over while the second works: that one is told.
+    set(json!({"link":""})).await.unwrap();
+    work(&core, "second", &feature).await;
+    exec(&core, "second").await.unwrap();
+    set(json!({"link":"project-chat"})).await.unwrap();
+    assert!(exec(&core, "second").await.unwrap_err().contains("“First”"));
+    // An archived chat has nothing.
+    core.workspace
+        .set_chat_archived("project-chat", true)
+        .unwrap();
+    assert!(read(None).await.unwrap()["link"].is_null());
+    exec(&core, "second").await.unwrap();
+    core.workspace
+        .set_chat_archived("project-chat", false)
+        .unwrap();
+    // Off, Windows is nobody's, unless the person gave it.
+    assert_eq!(read(None).await.unwrap()["link"]["chat"], "second");
+    assert!(control("stop", None).await.unwrap()["link"].is_null());
+    tools(&core, "second")
+        .call("vm_start", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(read(None).await.unwrap()["link"]["chat"], "second");
+    let freed = set(json!({"link":""})).await.unwrap();
+    assert!(freed["link"].is_null());
+    core.sessions.interrupt("second").await.unwrap();
+
     // Starting the service the project names starts the VM with its ports;
     // another service doesn't.
     app.call(
@@ -411,16 +579,100 @@ true
         .await
         .unwrap();
         tokio::time::sleep(Duration::from_millis(700)).await;
-        let expected: &[&str] = if id == "api" {
-            &[]
-        } else {
-            &[up.as_str()]
-        };
+        let expected: &[&str] = if id == "api" { &[] } else { &[up.as_str()] };
         assert_eq!(ups(), expected, "after starting {id}");
     }
     app.call(
         methods::CONTROL_PROJECT_TERMINALS,
         json!({"spaceId":"project","action":"stop"}),
+    )
+    .await
+    .unwrap();
+
+    // And Windows starts the project's services: the chosen ones that don't
+    // run yet, once, without the VM starting anew for them.
+    let running = || async {
+        let mut rows: Vec<(String, String, String)> = app
+            .call_as::<Value>(
+                methods::LIST_ACTIVE_PROJECT_SERVICES,
+                json!({"spaceId":"project"}),
+            )
+            .await
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                let part = |value: &Value| value.as_str().unwrap().to_owned();
+                (
+                    part(&row["run"]["serviceId"]),
+                    part(&row["run"]["terminal"]["id"]),
+                    part(&row["checkoutPath"]),
+                )
+            })
+            .collect();
+        rows.sort();
+        rows
+    };
+    let settled = |count: usize| async move {
+        for _ in 0..250 {
+            if running().await.len() == count {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        running().await
+    };
+    let settings = |services: Value| {
+        set(json!({"enabled":true,"toVm":[3001,3000],"startWith":["web"],"services":services}))
+    };
+    let start = |chat: Value| {
+        let params = json!({"spaceId":"project","action":"start","chat":chat});
+        app.call_as::<Value>(methods::CONTROL_PROJECT_WINDOWS_VM, params)
+    };
+    let saved = settings(json!(["web"])).await.unwrap();
+    assert_eq!(saved["settings"]["services"], json!(["web"]));
+    control("stop", None).await.unwrap();
+    std::fs::write(&calls, "").unwrap();
+    start(Value::Null).await.unwrap();
+    let web = settled(1).await;
+    assert_eq!((web.len(), web[0].0.as_str()), (1, "web"));
+    assert_eq!(ups().len(), 1);
+    // Absent, all: but one that runs already isn't moved to another checkout,
+    // nor started again.
+    let saved = settings(Value::Null).await.unwrap();
+    assert!(saved["settings"]["services"].is_null());
+    control("stop", None).await.unwrap();
+    start(json!("second")).await.unwrap();
+    assert_eq!(settled(1).await, web);
+    control("stop", None).await.unwrap();
+    start(Value::Null).await.unwrap();
+    let both = settled(2).await;
+    assert_eq!(both[0].0, "api");
+    assert_eq!(both[1], web[0]);
+    // With Windows up already none is started; from off, in the asking
+    // chat's checkout.
+    app.call(
+        methods::CONTROL_PROJECT_TERMINALS,
+        json!({"spaceId":"project","action":"stop"}),
+    )
+    .await
+    .unwrap();
+    start(json!("second")).await.unwrap();
+    assert!(settled(0).await.is_empty());
+    control("stop", None).await.unwrap();
+    start(json!("second")).await.unwrap();
+    let there = settled(2).await;
+    assert_eq!(there.len(), 2);
+    let feature = feature.canonicalize().unwrap();
+    assert!(
+        there.iter().all(|row| Path::new(&row.2) == feature),
+        "{there:?}"
+    );
+    app.call(
+        methods::CONTROL_PROJECT_TERMINALS,
+        json!({"spaceId":"project","chatId":"second","action":"stop"}),
     )
     .await
     .unwrap();

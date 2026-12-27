@@ -32,7 +32,7 @@ pub fn catalog() -> Vec<ToolDef> {
     vec![
         ToolDef {
             name: STATUS,
-            description: "The Windows VM this chat's project is connected to: `vm.state` is stopped, starting or running; `vm.toVm` are ports of this machine the VM reaches on its own localhost (the project's dev servers), `vm.fromVm` VM ports this machine reaches on its localhost; `vm.tunnelError` says why ports are not connected. Fails when the project is not connected to a VM: the person connects it in Project settings → Environment.",
+            description: "The Windows VM this chat's project is connected to: `vm.state` is stopped, starting or running; `vm.toVm` are ports of this machine the VM reaches on its own localhost (the project's dev servers), `vm.fromVm` VM ports this machine reaches on its localhost; `vm.tunnelError` says why ports are not connected. Fails when the project is not connected to a VM: the person connects it in Project settings → Environment. One chat uses Windows at a time: `link` is the one that has it (`link.thisChat`: this one). The first other vm_ call gives it to this chat by itself when no chat has it or the one that has it is idle; while another chat works there, or the person gave it to that chat, the call fails and names it: wait for it, or ask the person.",
             input_schema: none(),
         },
         ToolDef {
@@ -42,7 +42,7 @@ pub fn catalog() -> Vec<ToolDef> {
         },
         ToolDef {
             name: START,
-            description: "Start the project's Windows VM if it is not running, wait until Windows answers, and connect the project's ports. Usually under a minute; the first start after a disk snapshot can take several. Safe to call when it already runs. Check `vm.tunnelError` in the result.",
+            description: "Start the project's Windows VM if it is not running (whenever the task needs Windows: no need to ask first), wait until Windows answers, and connect the project's ports. Usually under a minute; the first start after a disk snapshot can take several. Safe to call when it already runs. The project's services that aren't running yet start with it, in this chat's checkout. Check `vm.tunnelError` in the result.",
             input_schema: none(),
         },
         ToolDef {
