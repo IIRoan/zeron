@@ -3347,7 +3347,9 @@ return ui.component(function(props: Props): Node
 					end
 				end
 				for _, it in next.items do
-					if not was_at[it.key] and GLIDES[it.kind] and settled(it, t) then
+					-- (A section's title too: at its full height at once, the title under
+					-- it, on its way down, would be drawn over it.)
+					if not was_at[it.key] and (GLIDES[it.kind] or it.kind == "title" or it.kind == "room") and settled(it, t) then
 						local key = it.key
 						local g: Anim
 						g = ease_to(nil, 0, 1, function()
