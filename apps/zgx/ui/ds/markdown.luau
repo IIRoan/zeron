@@ -1072,10 +1072,12 @@ local function code_shown(text: string): string
 	return shown
 end
 
+-- One choice for every code block, kept across launches.
+local code_fit = ui.persist("markdown_code_fit", false)
+
 local CodeBlock = ui.component(function(props: { lang: string, text: string, class: string?, provide: { [string]: any }?, find: CodeFind?, veil: CodeVeil? }): Node
 	local copied = ui.use_state(false)
 	local stop: (() -> ())? = nil
-	local fit = ui.use_state(false)
 	local text = code_shown(props.text)
 	local function copy()
 		ui.clipboard.write(text)
@@ -1117,7 +1119,7 @@ local CodeBlock = ui.component(function(props: { lang: string, text: string, cla
 				min_w = 0,
 			},
 			ToggleButton {
-				on = fit,
+				on = code_fit,
 				label = locale.t("ds.markdown.fit_content") :: any,
 				icon = "wrap-text",
 				size = "sm",
@@ -1152,7 +1154,7 @@ local CodeBlock = ui.component(function(props: { lang: string, text: string, cla
 			},
 		},
 		ui.presence(function(): boolean
-			return fit:get()
+			return code_fit:get()
 		end, function(fitted: boolean): Node
 			if fitted then
 				return ui.column { w_full = true, min_w = 0, code_text(text, props.lang, true, props.find, props.veil) }
