@@ -405,6 +405,10 @@ local function card(key: string): Node
 						table.insert(parts, d.name)
 					end
 				end
+				local at = checkouts.where_line(first)
+				if at then
+					table.insert(parts, at)
+				end
 				local n = #list:get()
 				if n > 1 then
 					table.insert(parts, locale.s("shell.tabs.split", { n = n }))

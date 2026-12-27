@@ -4704,6 +4704,26 @@
     "untitled": "新对话",
     "update_from": "从 {base} 更新",
     "updated": "{name} 已与 {base} 同步",
-    "what_happens": "如何处理工作树"
+    "what_happens": "如何处理工作树",
+    "shared_work": "另一个智能体正在 {name} 中工作。它们可能会覆盖彼此的更改。",
+    "archived_one": "已归档“{title}”",
+    "archived_some": "已归档 {n} 个对话",
+    "undo_archive": "撤销",
+    "services": "服务",
+    "services_running": "运行中",
+    "services_failed": "有一个失败",
+    "services_running_in": "{name} 中的服务正在运行",
+    "services_failed_in": "{name} 中有服务失败",
+    "last_used": "上次使用",
+    "other_projects": "其他项目",
+    "in_use": "{n} 个检出在使用中",
+    "known": "{n} 个检出",
+    "no_changes": "没有未提交的更改",
+    "some_changes": "{n} 处未提交的更改",
+    "changes": "更改",
+    "archived_kept": "已归档，但保留了 {name}",
+    "adrift": "{n, plural, other {此工作树不在任何分支上。请先为其中的 # 个提交创建分支。}}",
+    "delete_adrift": "{n, plural, other {{names} 有提交但不在任何分支上，因此会保留工作树}}",
+    "delete_away": "{n, plural, other {其工作树 {names} 会保留在 {device} 上。}}"
   }
 }

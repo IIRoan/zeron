@@ -9,7 +9,9 @@ local ListRow = require("@ds/list_row").ListRow
 local StatusGlyph = require("@ds/status_glyph")
 local MenuAt = require("@ds/menu_at")
 local locale = require("@ds/locale")
+local SessionRow = require("@ds/session_row")
 local sessions = require("@account/sessions")
+local look = require("@app/screens/shell/project_look")
 local route = require("@app/screens/shell/route")
 local data = require("@app/screens/worktrees/data")
 local actions = require("@app/screens/worktrees/actions")
@@ -86,6 +88,15 @@ function M.glyph(row: Row): string
 		return "failed"
 	end
 	return "idle"
+end
+
+-- Its branch, and how far that is from the base.
+function M.branch_line(row: Row): string
+	if row.main or row.missing or row.error or row.branch == "" then
+		return row.branch
+	end
+	local at = s("against", { branch = row.branch, ahead = row.ahead, behind = row.behind, base = row.base })
+	return if row.unpushed > 0 then `{at} · {s("not_pushed_yet")}` else at
 end
 
 -- What Clean up offers, and which of it is ticked to begin with: only what
@@ -284,13 +295,7 @@ local function detail(p: sessions.Project, now: () -> Row): Node
 		}),
 		line("branch", quiet(function(): string
 			local row = now()
-			if row.error then
-				return row.error
-			elseif row.main or row.missing or row.branch == "" then
-				return row.branch
-			end
-			local at = s("against", { branch = row.branch, ahead = row.ahead, behind = row.behind, base = row.base })
-			return if row.unpushed > 0 then `{at} · {s("not_pushed_yet")}` else at
+			return row.error or M.branch_line(row)
 		end)),
 		ui.show(function(): boolean
 			return #chats() > 0
@@ -441,6 +446,15 @@ local function checkout_row(p: sessions.Project, now: State<Row>, open: State<st
 			data.measure(p, path)
 		end
 	end)
+	-- (Again with each read of the list.)
+	ui.effect(function()
+		local list = data.list(p.id)
+		if list and list.at > 0 and not now:peek().missing then
+			ui.after(0, function()
+				data.read_services(p, path)
+			end)
+		end
+	end)
 	return ui.column {
 		class = "worktree",
 		w_full = true,
@@ -512,6 +526,20 @@ local function checkout_row(p: sessions.Project, now: State<Row>, open: State<st
 					local n = chats()
 					return if n > 0 then tostring(n) else "–"
 				end, 28)),
+				-- (Its app services: a dot while they run, a cross once one failed.)
+				ui.div { w = 16, shrink = 0, ui.presence(function(): string
+					return data.services(path) or ""
+				end, function(kind: string): Node
+					return if kind == ""
+						then ui.div {}
+						else ui.div {
+							class = "worktree-services",
+							role = "img",
+							label = s(`services_{kind}_in`, { name = name() }),
+							tooltip = s(`services_{kind}_in`, { name = name() }),
+							StatusGlyph { kind = kind :: any },
+						}
+				end) },
 				ui.show(wide, cell(function(): string
 					return M.bytes(data.size(path))
 				end, 56)),
@@ -533,6 +561,102 @@ local function checkout_row(p: sessions.Project, now: State<Row>, open: State<st
 			return open:get() == path
 		end, function(): Node
 			return detail(p, row)
+		end),
+	}
+end
+
+-- Another project, folded: what is in use there and what is most pressing.
+-- Opened, its checkouts are read and listed under it.
+local function other_project(p: sessions.Project, open: State<string>, box: any): Node
+	local shown = ui.use_state(false)
+	local function chats(): { sessions.Chat }
+		local out = {}
+		for _, c in sessions.now:get().chats do
+			if c.project == p.id then
+				table.insert(out, c)
+			end
+		end
+		return out
+	end
+	local function pressing(): string
+		local list: { any } = {}
+		for _, c in chats() do
+			table.insert(list, { status = if c.status and SessionRow.URGENCY[c.status] then c.status else nil })
+		end
+		return SessionRow.pressing(list) or ""
+	end
+	local function count(): string
+		local list = data.list(p.id)
+		if list and #list.rows > 0 then
+			return s("known", { n = #list.rows })
+		end
+		local seen, n = {}, 0
+		for _, c in chats() do
+			if c.cwd and not seen[c.cwd] then
+				seen[c.cwd] = true
+				n += 1
+			end
+		end
+		return if n > 0 then s("in_use", { n = n }) else ""
+	end
+	local function device(): string
+		for _, d in sessions.devices:get() do
+			if d.id == p.device then
+				return if d.here then "" else d.name
+			end
+		end
+		return ""
+	end
+	local art = look.of(p)
+	return ui.column {
+		class = "worktrees-project",
+		w_full = true,
+		ListRow {
+			h = "$zeron.size.row",
+			label = p.name,
+			on_click = function()
+				shown:toggle()
+				if shown:peek() then
+					data.refresh(p.id)
+				end
+			end,
+			ui.row {
+				w_full = true,
+				h_full = true,
+				px = "$space.2",
+				gap = "$space.2",
+				items = "center",
+				ui.presence(function(): string
+					return if shown:get() then "alt-arrow-down" else "alt-arrow-right"
+				end, function(icon: string): Node
+					return ui.div { color = "$text.tertiary", ds.Icon { name = icon :: any, size = 12 } }
+				end),
+				ds.Tile { size = 16, label = p.name, hue = art.hue, src = art.src, emoji = art.emoji, project = p.id },
+				ui.text { p.name, literal = true, shrink = 1, min_w = 0, truncate = true, text_size = "$font.size.md", color = "$text.primary" },
+				ui.text { device, literal = true, grow = 1, min_w = 0, truncate = true, text_size = "$font.size.sm", color = "$text.tertiary" },
+				ui.presence(pressing, function(kind: string): Node
+					return if kind == "" then ui.div {} else SessionRow.state(kind :: any)
+				end, { shrink = 0 }),
+				ui.text { count, literal = true, shrink = 0, text_size = "$font.size.sm", color = "$text.tertiary" },
+			},
+		},
+		ui.show(shown, function(): Node
+			return ui.column {
+				w_full = true,
+				pl = "$space.4",
+				ui.show(function(): boolean
+					local list = data.list(p.id)
+					return list ~= nil and list.error ~= nil
+				end, ui.text { t("unread_list"), px = "$space.2", py = "$space.1", text_size = "$font.size.sm", color = "$text.tertiary" }),
+				ui.each(ui.computed(function(): { Row }
+					local list = data.list(p.id)
+					return if list then list.rows else {}
+				end), function(_: Row, _i: number, now: State<Row>): Node
+					return checkout_row(p, now, open, box)
+				end, { key = function(row: Row): string
+					return row.path
+				end }),
+			}
 		end),
 	}
 end
@@ -592,6 +716,15 @@ local View = ui.component(function(props: { project: string }): Node
 		end
 	end
 	local used, idle = part(false), part(true)
+	local others = ui.computed(function(): { sessions.Project }
+		local out = {}
+		for _, other in sessions.projects:get() do
+			if other.id ~= id and other.git then
+				table.insert(out, other)
+			end
+		end
+		return out
+	end)
 	local function spare(): number
 		local n = 0
 		for _, row in list:get().rows do
@@ -711,6 +844,7 @@ local View = ui.component(function(props: { project: string }): Node
 						head("head_sync", 56),
 						head("head_changes", 28),
 						head("chats", 36),
+						ui.div { w = 16, shrink = 0 },
 						head("head_size", 48),
 						head("head_used", 32),
 					}),
@@ -725,6 +859,19 @@ local View = ui.component(function(props: { project: string }): Node
 						ui.text { t("no_open_chats"), text_size = "$font.size.sm", color = "$text.tertiary" },
 					}),
 					rows(idle),
+					ui.show(function(): boolean
+						return #others:get() > 0
+					end, ui.row {
+						h = "$zeron.size.row",
+						px = "$space.2",
+						items = "center",
+						ui.text { t("other_projects"), text_size = "$font.size.sm", color = "$text.tertiary" },
+					}),
+					ui.each(others, function(other: sessions.Project): Node
+						return other_project(other, open, box)
+					end, { key = function(other: sessions.Project): string
+						return other.id
+					end }),
 				}
 			end,
 		},

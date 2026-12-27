@@ -227,6 +227,8 @@ return function(zeron: any, Repo: any, words: any)
 			shrink = 0,
 			gap = "$space.1",
 			items = "start",
+			-- (Linux Workbench's: which checkout this is.)
+			zeron.slot("checkout", { direction = "row", items = "center", min_w = 0, shrink = 1 }),
 			if view == "changes"
 				then ui.row {
 					id = "git-scope-group",

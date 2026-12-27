@@ -94,12 +94,20 @@ local function changes_of(at: Target?): number
 	return if at and at.row then at.row.changes else 0
 end
 
-local function remove(at: Target, forced: boolean, chats: boolean, done: (() -> ())?)
+-- On no branch, with commits only it has: the engine refuses to remove those,
+-- forced or not. (It has the last word: they may be on a branch after all.)
+local function adrift(at: Target?): number
+	local row = at and at.row
+	return if row and not row.missing and row.branch == "" then row.unpushed else 0
+end
+
+local function remove(at: Target, forced: boolean, chats: boolean, failed: ((why: string) -> ())?)
 	local here = route.current:peek()
-	local leaves = false
-	if here.name == "session" then
-		for _, c in data.chats_in(at.project.device, at.path) do
-			leaves = leaves or c.id == here.session
+	local ids: { string }, opened = {}, nil :: string?
+	for _, c in data.chats_in(at.project.device, at.path) do
+		table.insert(ids, c.id)
+		if here.name == "session" and c.id == here.session then
+			opened = c.id
 		end
 	end
 	data.call(at.project.device, "DeleteWorktree", {
@@ -110,17 +118,23 @@ local function remove(at: Target, forced: boolean, chats: boolean, done: (() -> 
 		deleteBranch = false,
 		archiveSessions = chats,
 	}, function()
-		if leaves then
+		if opened then
 			route.new_chat()
 		end
 		data.refresh(at.project.id)
-		ds.toast.show { title = s(if chats then "archived_removed" else "removed", { name = at.name }), tone = "success" }
-		if done then
-			done()
+		if chats and #ids > 0 then
+			-- (The folder stays gone; the chat can make it again.)
+			M.archived_toast(ids, opened, s("archived_removed", { name = at.name }))
+		else
+			ds.toast.show { title = s("removed", { name = at.name }), tone = "success" }
 		end
 	end, function(why: string)
 		data.refresh(at.project.id)
-		complain(s("couldnt_remove", { name = at.name }), why)
+		if failed then
+			failed(why)
+		else
+			complain(s("couldnt_remove", { name = at.name }), why)
+		end
 	end)
 end
 
@@ -154,7 +168,12 @@ function M.archive(id: string, plain: () -> ())
 			end
 			local to = target(p, at.path, row, id)
 			if wanted == "remove" and row.changes == 0 then
-				remove(to, false, true)
+				-- (Nobody was asked, so nothing may stand in its way: what
+				-- can't be removed is kept.)
+				remove(to, false, true, function(why: string)
+					plain()
+					ds.toast.show { title = s("archived_kept", { name = to.name }), body = why, tone = "warning", duration = 0 }
+				end)
 				return
 			end
 			ui.batch(function()
@@ -170,6 +189,35 @@ function M.archive(id: string, plain: () -> ())
 	end, function()
 		plain()
 	end)
+end
+
+-- Said once chats are put away, with the way back. `opened`: the one that was
+-- on screen, which comes back there. Put away one after another (a section's
+-- Archive all), they are one toast's.
+local just_archived: { ids: { string }, opened: string?, at: number } = { ids = {}, at = 0 }
+function M.archived_toast(ids: { string }, opened: string?, title: string?)
+	if #ids == 0 then
+		return
+	end
+	if not title and os.clock() - just_archived.at < 1 then
+		ids = table.move(ids, 1, #ids, #just_archived.ids + 1, table.clone(just_archived.ids))
+		opened = opened or just_archived.opened
+	end
+	just_archived = { ids = ids, opened = opened, at = os.clock() }
+	local one = chat_of(ids[1])
+	ds.toast.show {
+		title = title or (if #ids == 1 then s("archived_one", { title = title_of(one) }) else s("archived_some", { n = #ids })),
+		key = "archived",
+		tone = "success",
+		action = { label = s("undo_archive"), run = function()
+			for _, id in ids do
+				sessions.unarchive(id)
+			end
+			if opened then
+				route.open_session(opened)
+			end
+		end },
+	}
 end
 
 local plain_archive: (id: string) -> () = sessions.archive
@@ -205,12 +253,14 @@ local function losses(at: () -> Target?, asked: () -> boolean): Node
 					return table.concat(shown, ", ") .. (if n > 0 then s("and_more", { n = n }) else "")
 				end,
 			},
-			Checkbox {
+			ui.show(function(): boolean
+				return adrift(at()) == 0
+			end, Checkbox {
 				value = discard,
 				label = function(): string
 					return s("discard", { n = changes_of(at()) })
 				end,
-			},
+			}),
 		}
 	end)
 end
@@ -218,11 +268,11 @@ end
 local function commits(at: () -> Target?): Node
 	return ui.show(function(): boolean
 		local now = at()
-		return now ~= nil and now.row ~= nil and now.row.ahead > 0
+		return adrift(now) > 0 or (now ~= nil and now.row ~= nil and now.row.ahead > 0 and now.row.branch ~= "")
 	end, text(function(): string
 		local now = at()
 		local row = now and now.row
-		return if row then s("not_in_base", { n = row.ahead, base = row.base, branch = row.branch }) else ""
+		return if adrift(now) > 0 then s("adrift", { n = adrift(now) }) elseif row then s("not_in_base", { n = row.ahead, base = row.base, branch = row.branch }) else ""
 	end))
 end
 
@@ -296,10 +346,13 @@ end
 -- open or archived, uses. The dialog that deletes shows `delete_notes`, and
 -- tells the engine `delete_choice`.
 local deleting = ui.state("worktrees_deleting", {} :: { [string]: Target })
+-- Those of chats on another device, which the engine here leaves alone.
+local deleting_away = ui.state("worktrees_deleting_away", {} :: { [string]: { name: string, device: string } })
 local delete_discard = ui.state("worktrees_delete_discard", false)
 
 function M.deleting(ids: { string })
 	deleting:set({})
+	deleting_away:set({})
 	delete_discard:set(false)
 	local gone: { [string]: boolean } = {}
 	for _, id in ids do
@@ -309,7 +362,18 @@ function M.deleting(ids: { string })
 	for _, id in ids do
 		local c = chat_of(id)
 		local at = data.checkout_of(c)
-		if not c or not at or at.main or not data.supports(c.device) then
+		if not c or not at or at.main then
+			continue
+		end
+		if c.device ~= sessions.here:peek() then
+			for _, d in sessions.devices:peek() do
+				if d.id == c.device then
+					deleting_away:set_key(at.path, { name = at.name or "", device = d.name })
+				end
+			end
+			continue
+		end
+		if not data.supports(c.device) then
 			continue
 		end
 		local used = false
@@ -333,7 +397,7 @@ end
 local function delete_changes(): (number, { string })
 	local n, names = 0, {}
 	for _, at in deleting:get() do
-		if changes_of(at) > 0 then
+		if changes_of(at) > 0 and adrift(at) == 0 then
 			n += changes_of(at)
 			table.insert(names, at.name)
 		end
@@ -342,10 +406,23 @@ local function delete_changes(): (number, { string })
 	return n, names
 end
 
+local function delete_adrift(): { string }
+	local names = {}
+	for _, at in deleting:get() do
+		if adrift(at) > 0 then
+			table.insert(names, at.name)
+		end
+	end
+	table.sort(names)
+	return names
+end
+
 function M.delete_choice(id: string): string?
 	local at = data.checkout_of(chat_of(id))
 	local known = if at then deleting:peek()[at.path] else nil
-	if known and changes_of(known) > 0 then
+	if known and adrift(known) > 0 then
+		return "keep"
+	elseif known and changes_of(known) > 0 then
 		return if delete_discard:peek() then "discard" else "keep"
 	end
 	return nil
@@ -358,18 +435,45 @@ function M.delete_notes(): Node
 		ui.show(function(): boolean
 			local clean = false
 			for _, at in deleting:get() do
-				clean = clean or changes_of(at) == 0
+				clean = clean or (changes_of(at) == 0 and adrift(at) == 0)
 			end
 			return clean
 		end, text(function(): string
 			local names = {}
 			for _, at in deleting:get() do
-				if changes_of(at) == 0 then
+				if changes_of(at) == 0 and adrift(at) == 0 then
 					table.insert(names, at.name)
 				end
 			end
 			table.sort(names)
 			return s("delete_removes", { n = #names, names = table.concat(names, ", ") })
+		end)),
+		ui.show(function(): boolean
+			return #delete_adrift() > 0
+		end, function(): Node
+			return Banner.Callout {
+				tone = "warning",
+				title = function(): string
+					local names = delete_adrift()
+					return s("delete_adrift", { n = #names, names = table.concat(names, ", ") })
+				end,
+			}
+		end),
+		ui.show(function(): boolean
+			return next(deleting_away:get()) ~= nil
+		end, text(function(): string
+			local by: { [string]: { string } } = {}
+			for _, away in deleting_away:get() do
+				by[away.device] = by[away.device] or {}
+				table.insert(by[away.device], away.name)
+			end
+			local said = {}
+			for device, names in by do
+				table.sort(names)
+				table.insert(said, s("delete_away", { n = #names, names = table.concat(names, ", "), device = device }))
+			end
+			table.sort(said)
+			return table.concat(said, " ")
 		end)),
 		ui.show(function(): boolean
 			return (delete_changes()) > 0
@@ -645,6 +749,12 @@ local function merge_dialog(): Node
 						tone = if answer.pushError then "warning" else "success",
 					}
 					if merge_after:peek() == "remove" then
+						local open, opened = route.current:peek().session, nil :: string?
+						local gone: { string } = {}
+						for _, c in data.chats_in(now.project.device, now.path) do
+							table.insert(gone, c.id)
+							opened = if c.id == open then c.id else opened
+						end
 						-- Its commits are in the base now, so its branch goes too.
 						data.call(now.project.device, "DeleteWorktree", {
 							spaceId = now.project.id,
@@ -654,11 +764,11 @@ local function merge_dialog(): Node
 							deleteBranch = true,
 							archiveSessions = true,
 						}, function()
-							local here = route.current:peek()
-							if here.name == "session" and here.session == now.chat then
+							if opened then
 								route.new_chat()
 							end
 							data.refresh(now.project.id)
+							M.archived_toast(gone, opened, s("archived_removed", { name = now.name }))
 						end, function(why: string)
 							complain(s("couldnt_remove", { name = now.name }), why)
 						end)

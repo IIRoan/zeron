@@ -147,6 +147,15 @@ function M.chats_in(device: string, path: string, archived: boolean?): { session
 	return out
 end
 
+function M.chat(id: string?): sessions.Chat?
+	for _, c in if id then sessions.now:get().chats else {} do
+		if c.id == id then
+			return c
+		end
+	end
+	return nil
+end
+
 -- Where a chat works. Nil without a project's folder of its own (Cloud, none).
 export type Checkout = { project: sessions.Project, path: string, name: string?, main: boolean }
 function M.checkout_of(chat: any?): Checkout?
@@ -156,6 +165,42 @@ function M.checkout_of(chat: any?): Checkout?
 	end
 	local main = chat.cwd == p.path
 	return { project = p, path = chat.cwd, name = if main then nil else M.folder(chat.cwd), main = main }
+end
+
+-- A checkout by its name: the project's own folder, or a worktree's.
+function M.checkout_name(chat: any?): string?
+	local at = M.checkout_of(chat)
+	return if not at then nil elseif at.main then ui.t("ds.where.main"):get() else at.name
+end
+-- "keen-falcon › zeron/rate-limit", where the project is said already.
+function M.where_line(chat: any?): string?
+	local name, branch = M.checkout_name(chat), chat and chat.branch
+	if branch == "" then
+		branch = nil
+	end
+	return if name and branch then `{name} › {branch}` else name or branch
+end
+
+-- Whether another agent is at work in the folder this one works in now. Side
+-- chats count with the chat they're beside: they share its checkout.
+function M.shared_work(chat: any?): string?
+	if not chat or chat.status ~= "working" then
+		return nil
+	end
+	-- (A side chat's row names its parent, not a folder.)
+	local at: any = if chat.parent then M.chat(chat.parent) else chat
+	if not at or not at.cwd then
+		return nil
+	end
+	local n = 0
+	for _, c in M.chats_in(at.device, at.cwd) do
+		n += (if c.status == "working" then 1 else 0) + (c.working_side_chats or 0)
+	end
+	-- (One of them is this one.)
+	if n < 2 then
+		return nil
+	end
+	return ui.t("worktrees.shared_work", { name = M.folder(at.cwd) }):get()
 end
 
 -- When a checkout was last used, in Unix seconds: its newest chat's last
@@ -179,6 +224,35 @@ function M.measure(project: sessions.Project, path: string)
 		if type(bytes) == "number" then
 			sizes:set_key(path, bytes)
 		end
+	end)
+end
+
+-- How a checkout's own app services are, from the last read: "failed",
+-- "running", or nil. Databases are the project's, not a checkout's.
+-- ponytail: a call a checkout; one for them all needs the host to allow
+-- `ListActiveProjectServices` here.
+local services = ui.state("worktrees_services", {} :: { [string]: string })
+function M.services(path: string): string?
+	local kind = services:get()[path]
+	return if kind == "" then nil else kind
+end
+function M.read_services(project: sessions.Project, path: string)
+	M.call(project.device, "GetProjectTerminals", { spaceId = project.id, checkoutPath = path }, function(snapshot: any)
+		local own: { [string]: boolean } = {}
+		for _, service in if snapshot.config then snapshot.config.services or {} else {} do
+			own[service.id] = service.setupPrerequisite == nil
+		end
+		local kind = ""
+		for _, run in snapshot.runs or {} do
+			if own[run.serviceId] then
+				if run.status == "failed" then
+					kind = "failed"
+				elseif kind == "" and (run.status == "running" or run.status == "restarting") then
+					kind = "running"
+				end
+			end
+		end
+		services:set_key(path, kind)
 	end)
 end
 
