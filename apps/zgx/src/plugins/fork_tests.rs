@@ -785,6 +785,31 @@ end
     step(&mut app, "sent");
 }
 
+/// The wide page's head is one line: what it cuts, its tooltips say whole.
+#[test]
+fn pr_review_says_a_cut_title_and_branch_whole() {
+    let title = "Keep sync steady when the network drops, and say so in the status bar until every queued edit has gone out again";
+    let mut app = review_app(&format!(r#"
+world.view = "tab"
+world.pr.title = "{title}"
+world.pr.headRefName = "fix/sync-that-keeps-its-queue-while-offline-and-retries"
+"#), 900.);
+    assert!(app.wait_until(|a| a.find("github-pr-head").is_some()), "{}", app.tree());
+    app.frames(30);
+    let said = |app: &mut TestApp, words: &str| app.texts().iter().filter(|t| t.contains(words)).count();
+    let end = app.bounds("#github-pr-head >> role:text \"→ main\"");
+    assert!(end.x + end.width < 900., "the title pushed the branch out of the page: {end:?}");
+    for (over, words) in [(title, title), ("→ main", "fix/sync-that-keeps-its-queue-while-offline-and-retries → main")] {
+        let before = said(&mut app, words);
+        // (Where it starts: the rest of it is cut.)
+        let b = app.bounds(&format!("#github-pr-head >> role:text ~\"{over}\""));
+        app.ui.dispatch(zgx::input::InputEvent::PointerMove { x: b.x + 8., y: b.y + b.height / 2. });
+        assert!(app.wait_until(|a| said(a, words) > before), "nothing says {words}: {}", app.tree());
+        app.hover("#github-pr-tabs");
+        app.frames(60);
+    }
+}
+
 #[test]
 fn pr_review_lists_every_file_of_a_large_pull_request() {
     let mut app = review_app(r#"

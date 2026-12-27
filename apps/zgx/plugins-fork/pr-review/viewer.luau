@@ -40,7 +40,9 @@ local Inline = require("@ds/inline_block")
 local comment = require("@ds/comment")
 local Settings = require("@ds/settings")
 local Notice = require("./fork_notice")
+local FadeText = require("@ds/fade_text")
 local TextArea = require("@ds/text_area")
+local Tooltip = require("@ds/tooltip")
 local RadioGroup = require("@ds/radio")
 local Switch = require("@ds/switch")
 local ProgressRing = require("@ds/progress").ProgressRing
@@ -4489,24 +4491,28 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			if narrow then
 				head = ui.div { id = "github-pr-head", w_full = true, px = Settings.inset(), head }
 			else
+				-- (Cut to one line: their tooltips say them whole.)
+				local branches = `{d.headRefName or ""} → {d.baseRefName or ""}`
 				head = bar({
 					id = "github-pr-head",
 					pl = if props.back then "$space.2" else "$space.4",
 					if props.back then back_button() else nil,
-					ui.text { d.title or "", literal = true, truncate = true, min_w = 80, shrink = 1, text_size = "$font.size.lg", weight = "$font.weight.semibold", color = "$text.primary" },
+					FadeText { d.title or "", literal = true, tooltip = Tooltip.of(d.title or ""), min_w = 80, shrink = 1, text_size = "$font.size.lg", weight = "$font.weight.semibold", color = "$text.primary" },
 					ui.text { `#{d.number}`, literal = true, shrink = 0, font = "$font.mono", text_size = "$font.size.sm", color = "$text.tertiary" },
 					Badge.PullRequest { state = state_of(d) :: any, size = "md" },
 					ui.row {
 						shrink = 3,
-						min_w = 0,
+						-- (Under a long title some of the branch stays, and its
+						-- base isn't drawn over what follows.)
+						min_w = 120,
 						gap = "$space.1",
 						items = "center",
 						font = "$font.mono",
 						text_size = "$font.size.sm",
 						color = "$text.secondary",
 						ui.div { shrink = 0, color = "$text.tertiary", Icon { name = "git-branch", size = 14 } },
-						ui.text { d.headRefName or "", literal = true, truncate = true, min_w = 0 },
-						ui.text { `→ {d.baseRefName or ""}`, literal = true, shrink = 0 },
+						FadeText { d.headRefName or "", literal = true, shrink = 1, tooltip = Tooltip.of(branches) },
+						ui.text { `→ {d.baseRefName or ""}`, literal = true, shrink = 0, tooltip = Tooltip.of(branches) },
 					},
 					Badge.DiffStat { added = d.additions or 0, removed = d.deletions or 0 },
 					ui.div { grow = 1 },
