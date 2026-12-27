@@ -50,7 +50,8 @@ fn kind(method: &str) -> Result<Kind, String> {
 
 /// What `ControlProjectWindowsVm` may be asked: the desktop Environment
 /// panel's actions (no raw input; that stays with agents' `vm_input`).
-const VM_ACTIONS: &[&str] = &["start", "stop", "view", "diagnostics", "screenshot", "exec", "launch"];
+const VM_ACTIONS: &[&str] = &["start", "stop", "restart", "force_stop", "view", "exec", "launch", "send", "get", "media", "snapshots", "snapshot",
+    "clipboard", "picture", "screenshot", "step", "diagnostics"];
 
 /// The `host:` image a plugin's VM screenshot is published under, scoped to
 /// the plugin, the device and the project.
@@ -64,7 +65,7 @@ fn permitted(item: &Item, kind: Kind) -> bool {
         && item.json["commands"].as_array().into_iter().flatten().any(|p| p == program)
 }
 
-fn row<'a>(records: &'a Json, list: &str, id: &str) -> Result<&'a Json, String> {
+pub fn row<'a>(records: &'a Json, list: &str, id: &str) -> Result<&'a Json, String> {
     records[list].as_array().into_iter().flatten().find(|r| r["id"] == id)
         .ok_or_else(|| format!("That {list} entry is no longer available"))
 }

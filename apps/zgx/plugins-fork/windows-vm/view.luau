@@ -28,6 +28,7 @@ local TITLES: { [string]: { any } } = {
 	stopping = { "Windows is shutting down", "$warning" },
 	stopped = { "Windows is off", "$text.tertiary" },
 	stuck = { "Windows is not up yet", "$danger" },
+	frozen = { "Windows is not answering", "$danger" },
 }
 
 local function gb(n: number): string
@@ -216,7 +217,7 @@ return function(zeron: any, Model: any)
 		end
 
 		local function bar(state: string): Node
-			local look = TITLES[state] or TITLES.starting
+			local look = TITLES[if state == "stuck" and now().step == "not answering" then "frozen" else state] or TITLES.starting
 			local buttons: { Node } = {}
 			if state == "running" then
 				table.insert(buttons, Button { "Shut down…", tone = "ghost", size = "sm", disabled = busy, on_click = open("stop") })
@@ -235,7 +236,7 @@ return function(zeron: any, Model: any)
 				if state == "stuck"
 					then ui.div { shrink = 0, color = look[2], Icon { name = "danger-triangle", size = 16 } }
 					else ui.div { w = 8, h = 8, shrink = 0, rounded = "$radius.full", bg = look[2] },
-				ui.text { look[1], shrink = 0, heading = 1, weight = "$font.weight.semibold", text_size = "$font.size.md", color = "$text.primary" },
+				ui.text { look[1], shrink = 1, min_w = 0, truncate = true, heading = 1, weight = "$font.weight.semibold", text_size = "$font.size.md", color = "$text.primary" },
 				Chrome.Meta {
 					function(): string
 						local doing = m.busy:get()
@@ -446,6 +447,9 @@ return function(zeron: any, Model: any)
 						local o = now()
 						local since = if o.step_since then math.max(1, (clock:get() - o.step_since) // 60) else nil
 						local long = if since then ` for {since} {if since == 1 then "minute" else "minutes"}` else ""
+						if o.step == "not answering" then
+							return `It was up, but hasn't answered{long}. Its screen may show why.`
+						end
 						return `Stuck at {o.step or "starting"}{long}. Its screen shows why.`
 					end, "$text.primary"),
 					ui.row {

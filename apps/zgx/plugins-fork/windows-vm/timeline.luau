@@ -29,6 +29,9 @@ function M.words(e: any): (string, string?, string?)
 			return `{e.service or "A service"} stopped`
 		elseif kind == "stuck" then
 			local step = e.command or "starting"
+			if step == "not answering" then
+				return "Windows stopped answering"
+			end
 			return `{string.upper(string.sub(step, 1, 1))}{string.sub(step, 2)} takes too long`
 		elseif kind == "start" then
 			return "Windows started"
@@ -68,9 +71,13 @@ function M.words(e: any): (string, string?, string?)
 	elseif kind == "input" then
 		return `{who} used the mouse or keyboard`
 	elseif kind == "clipboard" then
-		return `{who} changed clipboard sharing`
+		return `{who} turned clipboard sharing {e.command or "on"}`
 	elseif kind == "snapshot" then
 		return `{who} saved a snapshot`, e.command
+	elseif kind == "snapshot_restore" then
+		return `{who} went back to`, e.command
+	elseif kind == "snapshot_delete" then
+		return `{who} deleted the snapshot`, e.command
 	elseif kind == "media" then
 		return `{who} attached`, e.command or "an ISO"
 	end
@@ -165,7 +172,7 @@ function M.view(zeron: any, m: any, open: any, busy: () -> boolean, clock: any, 
 						bg = "$surface.sunken",
 						ui.text {
 							function(): string
-								return (string.gsub(now().output or "", "%s+$", ""))
+								return (string.gsub(string.gsub(now().output or "", "%s+$", ""), "^%s*\n", ""))
 							end,
 							-- (As printed: a `{` in JSON or PowerShell isn't a template.)
 							literal = true,
@@ -310,11 +317,14 @@ function M.view(zeron: any, m: any, open: any, busy: () -> boolean, clock: any, 
 		}
 	end
 
+	-- (The headings move by the day, not the second.)
+	local minute = ui.computed(function(): number
+		return clock:get() // 60 * 60
+	end)
 	local rows = ui.computed(function(): { any }
 		local all = m.timeline()
 		local list = if shown:get() == "problems" then M.problems(all) else all
-		-- (The headings move by the day, not the second.)
-		local now = clock:get() // 60 * 60
+		local now = minute:get()
 		local out, last = {}, nil :: string?
 		for _, e in list do
 			local day = if e.now then nil else M.day(e.at, now)
