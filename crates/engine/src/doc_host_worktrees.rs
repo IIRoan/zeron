@@ -145,6 +145,28 @@ impl DocHost {
         Some((cwd, again))
     }
 
+    /// The worktree a message waits for: the one it asks to be made, or its
+    /// chat's own, when its setup was cut short before anything was sent.
+    pub(super) fn awaited_worktree(
+        &self,
+        chat_id: &str,
+        request: &zeron_proto::RunRequest,
+    ) -> Option<zeron_proto::WorktreeSpec> {
+        if request.worktree.is_some() {
+            return request.worktree.clone();
+        }
+        let cwd = std::path::PathBuf::from(self.workspace()?.chat(chat_id).ok()??.cwd?);
+        let spec = zeron_proto::WorktreeSpec {
+            repo_path: crate::workspace_host::linked_worktree_root(&cwd)?,
+            base: String::new(),
+            space_id: None,
+            name: None,
+            branch: None,
+        };
+        let cut_short = self.inner.repos.get()?.worktree_settings().interrupted().contains(&cwd);
+        (cut_short && matches!(self.worktree_so_far(chat_id, &spec), Some((_, Some(_))))).then_some(spec)
+    }
+
     /// From here a Stop ends the worktree's setup, and the message with it.
     pub(super) fn begin_worktree_send(&self, chat_id: &str) -> CancellationToken {
         let send = WorktreeSend::default();
@@ -202,20 +224,20 @@ impl DocHost {
         let SessionCommandPayload::Run { request, message_id } = &entry.payload else {
             return None;
         };
-        let spec = request.worktree.as_ref()?;
         let landed = handle.doc.read_entries_shared().map_or(true, |e| e.iter().any(|m| m.id == *message_id));
         if landed {
             return None;
         }
         if self.inner.repos.get().is_none() || self.workspace().is_none() {
-            return Some(ResumedSend::NotYet);
+            return request.worktree.is_some().then_some(ResumedSend::NotYet);
         }
+        let spec = self.awaited_worktree(&handle.chat_id, request)?;
         let queued = handle.doc.read_queue().is_ok_and(|q| q.iter().any(|row| row.id == *message_id));
         if queued {
             return Some(ResumedSend::HandedBack);
         }
-        if self.worktree_so_far(&handle.chat_id, spec).is_none() {
-            self.unplace(handle, entry, spec, "Zeron stopped while its worktree was being made.");
+        if self.worktree_so_far(&handle.chat_id, &spec).is_none() {
+            self.unplace(handle, entry, &spec, "Zeron stopped while its worktree was being made.");
             return Some(ResumedSend::HandedBack);
         }
         let sent_again = commands.iter().any(|c| {
