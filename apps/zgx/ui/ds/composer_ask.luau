@@ -72,7 +72,8 @@ function M.title(a: Approval): string
 	return if a.plan then locale.s("ds.composer_ask.plan_ready") else a.title
 end
 
--- A key, said only while pressing it would do that.
+-- A key, said only while pressing it would do that. (A press on the button that holds it mustn't take the keys from the box:
+-- the cap would go, and the button move from under the pointer before the click lands.)
 local function cap(keys: string, works: (() -> boolean)?, tone: any): Node
 	return if works then ui.show(works, Kbd { keys = keys, tone = tone }) else Kbd { keys = keys, tone = tone }
 end
@@ -80,6 +81,7 @@ end
 -- A key and what it does, quiet enough for a strip or a line of text.
 function M.KeyButton(props: { keys: string, works: (() -> boolean)?, label: any, on_click: () -> (), disabled: (() -> boolean)? }): Node
 	return ui.button {
+		focus_on_press = false,
 		h = "$zeron.size.button_sm",
 		px = "$space.1",
 		gap = "$space.1",
@@ -387,6 +389,7 @@ local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Nod
 			ui.text { locale.t(if a.plan then "ds.composer_ask.approve_plan" else "ds.composer.allow") },
 			cap("enter", view.allows, "inherit"),
 			label = locale.t(if a.plan then "ds.composer_ask.approve_plan" else "ds.composer.allow"),
+			focus_on_press = false,
 			on_click = function()
 				view.on_approve("once")
 			end,
@@ -396,6 +399,7 @@ local function approval_card(a: Approval, view: View, tool: (() -> any)?): { Nod
 			cap("escape", view.allows, "inherit"),
 			label = locale.t(if a.plan then "ds.composer_ask.keep_planning" else "ds.composer.deny"),
 			tone = "secondary",
+			focus_on_press = false,
 			on_click = view.on_deny,
 		},
 		if a.scope then ui.div { grow = 1 } else nil,
@@ -550,11 +554,12 @@ local function question_card(q: Question, view: View): { Node }
 		hint(if q.multi then "ds.composer_ask.own_words_multi" else "ds.composer_ask.own_words"),
 		actions(
 			ui.div { grow = 1 },
-			if back then Button { ui.text { locale.t("ds.composer.back") }, cap("escape", view.keys, "inherit"), label = locale.t("ds.composer.back"), tone = "ghost", on_click = view.on_back } else nil,
+			if back then Button { ui.text { locale.t("ds.composer.back") }, cap("escape", view.keys, "inherit"), label = locale.t("ds.composer.back"), tone = "ghost", focus_on_press = false, on_click = view.on_back } else nil,
 			Button {
 				ui.text { locale.t(if last_page(q) then "ds.composer.submit" else "ds.composer.next") },
 				cap("enter", view.keys, "inherit"),
 				label = locale.t(if last_page(q) then "ds.composer.submit" else "ds.composer.next"),
+				focus_on_press = false,
 				disabled = function(): boolean
 					return not answerable()
 				end,
