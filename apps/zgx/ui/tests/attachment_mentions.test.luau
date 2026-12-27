@@ -205,9 +205,9 @@ test("dragged in from the panel, a file and a side chat are mentioned as what's 
 		app:frames(30)
 	end
 	local field = "#chat-composer >> role:textbox"
-	app:drag('#panel-strip >> role:tab "notes.md"', field)
+	app:drag('#panel-strip >> role:tab "notes.md" >> "notes.md"', field)
 	app:frames(20)
-	app:drag('#panel-strip >> role:tab "Look into the flake"', field)
+	app:drag('#panel-strip >> role:tab "Look into the flake" >> "Look into the flake"', field)
 	app:frames(20)
 	app:command("context.snapshot")
 	local cargo = app:state("context.snapshot").main

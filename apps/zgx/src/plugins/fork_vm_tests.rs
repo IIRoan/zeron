@@ -48,6 +48,7 @@ fn panel_of(state: Rc<RefCell<Value>>) -> (TestApp, Calls) {
             _ => state.borrow().clone(),
         },
         "GetProjectTerminals" => json!({ "config": { "services": [] }, "runs": [], "startups": [] }),
+        "ListActiveProjectServices" => json!([]),
         _ => json!({}),
     });
     assert_eq!(app.error(), None);
@@ -176,6 +177,7 @@ fn a_command_shows_what_it_printed() {
             }
             ("ControlProjectWindowsVm", _) => json!({ "result": {} }),
             ("GetProjectWindowsVm", _) => whole(&steps.borrow()),
+            ("ListActiveProjectServices", _) => json!([]),
             _ => json!({ "config": { "services": [] }, "runs": [], "startups": [] }),
         }
     });
@@ -288,6 +290,7 @@ fn one_chat_at_a_time_has_windows() {
             state
         }
         "ControlProjectWindowsVm" => json!({ "result": {} }),
+        "ListActiveProjectServices" => json!([]),
         _ => json!({ "config": { "services": [] }, "runs": [], "startups": [] }),
     });
     app.ui.scene.borrow_mut().resize(720., 900.);

@@ -1461,8 +1461,10 @@ fn the_sandbox_settings_refuse_a_relative_config_and_send_what_the_form_says() {
 fn the_vm_settings_connect_the_ports_the_form_says() {
     let (mut app, calls) = mount("windows-vm", "settings", |method, _| match method {
         "GetProjectWindowsVm" => json!({ "available": true, "settings": null, "vm": null, "result": null }),
-        "SetProjectWindowsVm" => json!({ "available": true, "settings": { "root": "/work/atlas", "toVm": [3000], "fromVm": [], "viewer": true, "startWith": ["web"], "autoPorts": true },
+        "SetProjectWindowsVm" => json!({ "available": true, "settings": { "root": "/work/atlas", "toVm": [3000], "fromVm": [], "viewer": true, "startWith": [], "services": ["a"], "autoPorts": true },
             "vm": { "state": "stopped" }, "result": null }),
+        "GetProjectTerminals" => json!({ "config": { "services": [{ "id": "w", "name": "web" }, { "id": "a", "name": "api" }] }, "runs": [], "startups": [] }),
+        "ListActiveProjectServices" => json!([]),
         _ => json!({}),
     });
     assert_eq!(app.error(), None);
@@ -1473,12 +1475,14 @@ fn the_vm_settings_connect_the_ports_the_form_says() {
     assert!(shows(&mut app, "More ports into the VM: nope isn't a port or a range of ports"), "{}", app.tree());
     assert!(!calls.borrow().iter().any(|(m, _)| m == "SetProjectWindowsVm"));
     app.fill("role:textbox \"More ports into the VM\"", "3000");
-    app.fill("role:textbox \"Start with services\"", "web");
+    // Every service starts with Windows, until one is turned off.
+    assert!(app.wait_until(|a| shows(a, "Start web with Windows")), "{}", app.tree());
+    app.click("role:switch \"Start web with Windows\"");
     app.click("role:button \"Connect\"");
     assert!(app.wait_until(|_| calls.borrow().iter().any(|(m, _)| m == "SetProjectWindowsVm")));
     let sent = calls.borrow().iter().find(|(m, _)| m == "SetProjectWindowsVm").unwrap().1.clone();
     assert_eq!(sent["toVm"], json!([3000]));
-    assert_eq!(sent["startWith"], json!(["web"]));
+    assert_eq!(sent["services"], json!(["a"]));
     assert_eq!(sent["autoPorts"], true);
 }
 
