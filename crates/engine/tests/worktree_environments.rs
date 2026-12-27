@@ -3429,6 +3429,13 @@ async fn removing_a_worktree_leaves_every_other_one_alone() {
             .to_string();
         assert!(error.contains("is inside this worktree"), "{error}");
     }
+    // Said before anyone asks for it, too.
+    let kept = async |path: &Path| {
+        let status = ask(serde_json::json!({"op": "status", "path": path})).await;
+        status.unwrap()["kept"].clone()
+    };
+    assert!(kept(outer).await.as_str().unwrap().contains("is inside this worktree"));
+    assert!(kept(&inner).await.is_null());
     assert!(inner.join("README").exists());
     git(&f.root, &["worktree", "remove", inner.to_str().unwrap()]);
     core.repos

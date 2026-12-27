@@ -275,6 +275,10 @@ pub struct WorktreeOverview {
     /// The first changed files; only `Status` fills these.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// Why it can't be removed now, whatever is discarded, such as commits
+    /// only its submodule has. Only `Status` fills this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<String>,
     /// Why Git couldn't read this checkout. Its counts are unknown, not zero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,

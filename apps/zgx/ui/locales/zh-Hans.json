@@ -4768,6 +4768,7 @@
     "archived_kept": "已归档，但保留了 {name}",
     "adrift": "{n, plural, other {此工作树不在任何分支上。请先为其中的 # 个提交创建分支。}}",
     "delete_adrift": "{n, plural, other {{names} 有提交但不在任何分支上，因此会保留工作树}}",
+    "delete_kept": "{n, plural, other {工作树 {names} 会保留}}",
     "delete_away": "{n, plural, other {其工作树 {names} 会保留在 {device} 上。}}",
     "abort_title": "中止 {name} 中的合并？",
     "abort_body": "{name} 会回到合并之前的状态。已在其中解决的冲突会丢失。",

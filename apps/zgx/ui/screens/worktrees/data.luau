@@ -27,6 +27,7 @@ export type Row = {
 	merged: boolean,
 	committedAt: number?,
 	files: { string }?,
+	kept: string?,
 	error: string?,
 	-- (Not in the engine's list: a chat still names it.)
 	removed: boolean?,

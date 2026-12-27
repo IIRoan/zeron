@@ -183,6 +183,10 @@ impl Repos {
         if !entry.missing {
             let files = self.read_overview(&wanted, &mut entry).await?;
             entry.files = files.into_iter().take(FILES_SHOWN).collect();
+            if !entry.main {
+                let refused = self.validate_worktree_removal(root, &wanted, true).await;
+                entry.kept = refused.err().map(|error| error.to_string());
+            }
         }
         Ok(entry)
     }

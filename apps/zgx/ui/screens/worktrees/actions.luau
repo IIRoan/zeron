@@ -168,6 +168,12 @@ local function adrift(at: Target?): number
 	local row = at and at.row
 	return if row and not row.missing and row.branch == "" then row.unpushed else 0
 end
+-- What else the engine won't remove it for, in its words: commits only its
+-- submodule has, another checkout inside it.
+local function kept(at: Target?): string?
+	local row = at and at.row
+	return if row and adrift(at) == 0 then row.kept else nil
+end
 
 local function remove(at: Target, forced: boolean, chats: boolean, failed: ((why: string) -> ())?)
 	local here = route.current:peek()
@@ -499,7 +505,7 @@ end
 local function delete_changes(): (number, { string })
 	local n, names = 0, {}
 	for _, at in deleting:get() do
-		if changes_of(at) > 0 and adrift(at) == 0 then
+		if changes_of(at) > 0 and adrift(at) == 0 and not kept(at) then
 			n += changes_of(at)
 			table.insert(names, at.name)
 		end
@@ -519,10 +525,22 @@ local function delete_adrift(): { string }
 	return names
 end
 
+local function delete_kept(): ({ string }, { string })
+	local names, why = {}, {}
+	for _, at in deleting:get() do
+		local said = kept(at)
+		if said then
+			table.insert(names, at.name)
+			table.insert(why, said)
+		end
+	end
+	return names, why
+end
+
 function M.delete_choice(id: string): string?
 	local at = data.checkout_of(chat_of(id))
 	local known = if at then deleting:peek()[at.path] else nil
-	if known and adrift(known) > 0 then
+	if known and (adrift(known) > 0 or kept(known)) then
 		return "keep"
 	elseif known and changes_of(known) > 0 then
 		return if delete_discard:peek() then "discard" else "keep"
@@ -537,13 +555,13 @@ function M.delete_notes(): Node
 		ui.show(function(): boolean
 			local clean = false
 			for _, at in deleting:get() do
-				clean = clean or (changes_of(at) == 0 and adrift(at) == 0)
+				clean = clean or (changes_of(at) == 0 and adrift(at) == 0 and not kept(at))
 			end
 			return clean
 		end, text(function(): string
 			local names = {}
 			for _, at in deleting:get() do
-				if changes_of(at) == 0 and adrift(at) == 0 then
+				if changes_of(at) == 0 and adrift(at) == 0 and not kept(at) then
 					table.insert(names, at.name)
 				end
 			end
@@ -558,6 +576,21 @@ function M.delete_notes(): Node
 				title = function(): string
 					local names = delete_adrift()
 					return s("delete_adrift", { n = #names, names = table.concat(names, ", ") })
+				end,
+			}
+		end),
+		ui.show(function(): boolean
+			return #delete_kept() > 0
+		end, function(): Node
+			return Banner.Callout {
+				tone = "warning",
+				title = function(): string
+					local names = delete_kept()
+					return s("delete_kept", { n = #names, names = table.concat(names, ", ") })
+				end,
+				body = function(): string
+					local _, why = delete_kept()
+					return table.concat(why, "\n")
 				end,
 			}
 		end),

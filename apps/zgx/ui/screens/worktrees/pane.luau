@@ -180,7 +180,7 @@ local function clean_dialog(): Node
 							if left == 0 then
 								data.refresh(p.id)
 								if #failed > 0 then
-									ds.toast.show { title = s("clean_kept", { n = #failed }), body = table.concat(failed, "\n"), tone = "warning" }
+									ds.toast.show { title = s("clean_kept", { n = #failed }), body = table.concat(failed, "\n"), tone = "warning", duration = 0 }
 								end
 							end
 						end
