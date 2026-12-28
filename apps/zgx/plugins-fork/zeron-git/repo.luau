@@ -450,8 +450,6 @@ return function(zeron: any)
 					author = c.author,
 					email = c.email,
 					at = c.at,
-					refs = c.refs or {},
-					remotes = c.remotes,
 				},
 			},
 		}

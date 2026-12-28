@@ -103,7 +103,7 @@ fn run_fork_script(name: &str) -> TestApp {
 #[test]
 fn a_commit_opens_in_its_tab_with_its_files_and_parents() {
     let mut app = run_fork_script("commit");
-    for said in ["Raise the tide", "Second line", "Ada", "main", "tides.txt"] {
+    for said in ["Raise the tide", "Second line", "Ada", "tides.txt"] {
         assert!(app.wait_until(|a| shows(a, said)), "{said}: {}", app.tree());
     }
     app.click("role:link \"history.open_parent\"");

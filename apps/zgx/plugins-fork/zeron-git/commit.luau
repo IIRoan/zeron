@@ -15,89 +15,7 @@ local function when_whole(at: number): string
 	return `{os.date("%a", at)}, {os.date("%b", at)} {day}, {os.date("%Y %H:%M", at)}`
 end
 
-type Ref = { kind: string, name: string }
-local function refs_of(raw: { string }?, remotes: { string }?): { Ref }
-	local out: { Ref } = {}
-	local remote: { [string]: boolean }? = nil
-	if remotes then
-		remote = {}
-		for _, r in remotes do
-			(remote :: { [string]: boolean })[r] = true
-		end
-	end
-	local function is_remote(r: string): boolean
-		return if remote then remote[r] == true else string.find(r, "/", 1, true) ~= nil
-	end
-	local locals: { [string]: boolean } = {}
-	for _, r in raw or {} do
-		local head = string.match(r, "^HEAD %-> (.+)$")
-		if head then
-			locals[head] = true
-		elseif r ~= "HEAD" and not string.match(r, "^tag: ") and not is_remote(r) then
-			locals[r] = true
-		end
-	end
-	for _, r in raw or {} do
-		local head = string.match(r, "^HEAD %-> (.+)$")
-		local tag = string.match(r, "^tag: (.+)$")
-		if head then
-			table.insert(out, 1, { kind = "head", name = head })
-		elseif tag then
-			table.insert(out, { kind = "tag", name = tag })
-		elseif r == "HEAD" then
-			continue
-		else
-			local remote_of = if is_remote(r) then string.match(r, "^[^/]+/(.+)$") else nil
-			if remote_of and locals[remote_of] then
-				continue
-			end
-			table.insert(out, { kind = if is_remote(r) then "remote" else "branch", name = r })
-		end
-	end
-	return out
-end
-
 return function(zeron: any, Repo: any, words: any)
-	local function chip(r: Ref, max_w: number?): Node
-		if r.kind == "head" then
-			return Badge.Badge { r.name, icon = "git-branch", tone = "accent", max_w = max_w, tooltip = zeron.s("history.ref_head", { name = r.name }), tooltip_delay = 350 }
-		elseif r.kind == "tag" then
-			return Badge.Badge { r.name, icon = "tag", tone = "warning", max_w = max_w, tooltip = zeron.s("history.ref_tag", { name = r.name }), tooltip_delay = 350 }
-		elseif r.kind == "remote" then
-			return Badge.Badge { r.name, icon = "cloud", tone = "info", max_w = max_w, tooltip = zeron.s("history.ref_remote", { name = r.name }), tooltip_delay = 350 }
-		end
-		return Badge.Badge { r.name, icon = "git-branch", max_w = max_w, tooltip = zeron.s("history.ref_branch", { name = r.name }), tooltip_delay = 350 }
-	end
-	local function more_badge(refs: { Ref }, hidden: number): Node
-		local lines: { string } = {}
-		for i = #refs - hidden + 1, #refs do
-			local r = refs[i]
-			local kind = if r.kind == "tag" then "tag" elseif r.kind == "remote" then "remote" else "branch"
-			table.insert(lines, zeron.s(`history.ref_line.{kind}`, { name = r.name }))
-		end
-		return Badge.Badge {
-			`+{hidden}`,
-			class = "git-ref-more",
-			tooltip = table.concat(lines, "\n"),
-			tooltip_delay = 350,
-			label = zeron.s("history.ref_more", { n = hidden }),
-		}
-	end
-
-	local function chips(raw: { string }?, most: number?, remotes: { string }?): { Node }
-		local refs = refs_of(raw, remotes)
-		local keep = most or 2
-		local out: { Node } = {}
-		for i, r in refs do
-			if i > keep then
-				table.insert(out, more_badge(refs, #refs - keep))
-				break
-			end
-			table.insert(out, chip(r))
-		end
-		return out
-	end
-
 	local function given(c: any, model: any): any
 		local s = model.status:peek()
 		return {
@@ -107,7 +25,6 @@ return function(zeron: any, Repo: any, words: any)
 			email = c.email,
 			at = c.at,
 			parents = c.parents,
-			refs = c.refs,
 			remote_url = s and s.remote_url,
 			session = model.id,
 		}
@@ -208,13 +125,12 @@ return function(zeron: any, Repo: any, words: any)
 				focus = control.ring,
 				on_click = function()
 					if props.panel then
-						Repo.open_commit(props.panel, model.id, { sha = p, subject = "", parents = {}, refs = {} })
+						Repo.open_commit(props.panel, model.id, { sha = p, subject = "", parents = {} })
 					end
 				end,
 				ui.text { string.sub(p, 1, 7), font = "$font.mono", text_size = "$font.size.xs", color = "$text.secondary" },
 			})
 		end
-		local refs_clip, refs_room = ui.ref(), ui.ref()
 		local head = ui.column {
 			id = "git-commit-head",
 			w_full = true,
@@ -324,17 +240,6 @@ return function(zeron: any, Repo: any, words: any)
 						if narrow then nil else ui.row { gap = "$space.1", items = "center", table.unpack(parents) },
 					}
 					else nil,
-				ui.row {
-					ref = refs_clip,
-					shrink = 1,
-					min_w = 0,
-					overflow = "hidden",
-					fade_x = function(): { number }
-						return { 0, if (refs_room.width or 0) > (refs_clip.width or 0) + 0.5 then 16 else 0 }
-					end,
-					items = "center",
-					ui.row { ref = refs_room, shrink = 0, gap = "$space.1", items = "center", table.unpack(chips(c.refs, if narrow then 1 else 2, c.remotes)) },
-				},
 				ui.div { grow = 1 },
 				ui.show(function(): boolean
 					return info() ~= nil

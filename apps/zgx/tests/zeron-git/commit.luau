@@ -30,5 +30,5 @@ return ui.column {
     w_full = true, h_full = true,
     ui.text {id = "opened", function() return opened:get() end},
     Commit {model = Repo.get("s"), wide = true, panel = panel,
-        c = {sha = "abc1234", subject = "Raise the tide", author = "Ada", email = "", at = 0, parents = {"fed4321"}, refs = {"HEAD -> main"}}},
+        c = {sha = "abc1234", subject = "Raise the tide", author = "Ada", email = "", at = 0, parents = {"fed4321"}}},
 }

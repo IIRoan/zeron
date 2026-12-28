@@ -111,10 +111,6 @@
     "pick_body": "选择一个提交，查看它的更改。",
     "no_files_title": "没有文件更改",
     "no_files_body": "这个提交没有改动其父提交中的任何内容。",
-    "ref_head": "{name}：当前所在分支",
-    "ref_branch": "分支 {name}",
-    "ref_remote": "远程上的 {name}",
-    "ref_tag": "标签 {name}",
     "no_subject": "（无标题）",
     "copy_sha": "复制提交 ID",
     "copied": "已复制",
@@ -125,13 +121,7 @@
     "parents": "父提交",
     "files": "{n} 个文件",
     "fetch_failed": "无法获取",
-    "parents_n": "{n} 个父提交",
-    "ref_line": {
-      "branch": "分支：{name}",
-      "remote": "远程分支：{name}",
-      "tag": "标签：{name}"
-    },
-    "ref_more": "还有 {n} 个引用"
+    "parents_n": "{n} 个父提交"
   },
   "reason": {
     "offline": {

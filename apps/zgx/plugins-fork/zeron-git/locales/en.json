@@ -111,10 +111,6 @@
     "pick_body": "Choose a commit to see what it changed.",
     "no_files_title": "No files changed",
     "no_files_body": "This commit changes nothing its parent had.",
-    "ref_head": "{name}: the branch you're on",
-    "ref_branch": "Branch {name}",
-    "ref_remote": "{name}, on the remote",
-    "ref_tag": "Tag {name}",
     "no_subject": "(no subject)",
     "copy_sha": "Copy the commit's id",
     "copied": "Copied",
@@ -125,13 +121,7 @@
     "parents": "{n, plural, one {Parent} other {Parents}}",
     "files": "{n, plural, one {# file} other {# files}}",
     "fetch_failed": "Couldn't fetch",
-    "parents_n": "{n, plural, one {# parent} other {# parents}}",
-    "ref_line": {
-      "branch": "Branch: {name}",
-      "remote": "Remote branch: {name}",
-      "tag": "Tag: {name}"
-    },
-    "ref_more": "{n, plural, one {# more ref} other {# more refs}}"
+    "parents_n": "{n, plural, one {# parent} other {# parents}}"
   },
   "reason": {
     "offline": {

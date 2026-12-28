@@ -163,7 +163,7 @@ return function(zeron: any,m: any,problem: any)
     local function commits(list: {any}?): {any}
         local out={}
         for _,c in list or {} do
-            table.insert(out,{sha=c.sha,subject=c.subject or "",parents=c.parentShas or {},refs=c.refs or {},
+            table.insert(out,{sha=c.sha,subject=c.subject or "",parents=c.parentShas or {},
                 author=c.authorName or "",email=c.authorEmail or "",at=seconds(c.authoredAt)})
         end
         return out
