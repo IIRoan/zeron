@@ -99,11 +99,12 @@ fn default_service_directory() -> String {
     ".".into()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProjectTerminalStatus {
     Running,
     Restarting,
+    #[default]
     Stopped,
     Exited,
     Failed,
@@ -119,7 +120,7 @@ pub enum ServiceReadinessState {
     NotReady,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectTerminalRun {
     pub service_id: String,

@@ -467,10 +467,6 @@ local function Composer(): Node
 			return if none and none.gone then { id = session_id:get() or "", name = none.name or "", branch = none.branch } else nil
 		end,
 	}
-	ui.effect(function()
-		local at = where.at()
-		shared.target:set({ project = project:get(), branch = at.branch, checkout = at.checkout, model = model:get() })
-	end)
 	-- Its folder may have gone, or its setup ended, while nothing looked.
 	local looked = ui.computed(function(): string
 		local c = checkouts.chat(session_id:get())
@@ -965,27 +961,19 @@ local function Composer(): Node
 		local attachments = pack.attachments
 		local words = Carried.settle(Invocations.encode(if pack.typed ~= "" then pack.typed else text), carried)
 		local text_out = Carried.text(words, pack)
+		-- (Not sent after all.)
+		local function give_back(chat: string)
+			if shared.text:peek() == "" then
+				ComposerAtoms.apply(shared.text, shared.atoms, if #raw_atoms > 0 then raw_draft else text_out, raw_atoms)
+			end
+			shared.restore_cargo_of(chat, carried)
+		end
 		local id = session_id:peek()
 		own_notice:set(nil)
 		if id then
 			local pick = shared.picks:peek()[id]
-			local req: { [string]: any } = { session = id, text = text_out, attachments = attachments, appshots = Appshots.of_cargo(carried) }
-			if pick then
-				for k, v in pick do
-					req[k] = v
-				end
-				if pick.model then
-					for _, m in store.catalog:peek().models do
-						if m.value == pick.model then
-							req.harness = m.harness
-							break
-						end
-					end
-					if not req.harness then
-						req.harness = string.match(pick.model, "^([^/]+)/")
-					end
-				end
-			end
+			local req = store.page_picks(id)
+			req.session, req.text, req.attachments, req.appshots = id, text_out, attachments, Appshots.of_cargo(carried)
 			local place, makes = if placing() then where.plan() else nil, false
 			if place and place.worktree then
 				req.worktree, req.cwd, req.project = true, place.cwd, place.project
@@ -1015,10 +1003,7 @@ local function Composer(): Node
 					end
 				end, function(e: any)
 					own_notice:set { tone = "danger", key = send_error_key(e), dismissable = true }
-					if shared.text:peek() == "" then
-						ComposerAtoms.apply(shared.text, shared.atoms, if #raw_atoms > 0 then raw_draft else text_out, raw_atoms)
-					end
-					shared.restore_cargo_of(id, carried)
+					give_back(id)
 				end)
 			end
 			local function go()
@@ -1070,10 +1055,7 @@ local function Composer(): Node
 			req.cwd = place.cwd
 			ui.call("sessions.move", { id = id, cwd = place.cwd, branch = place.branch }):after(go, function(e: any)
 				own_notice:set { tone = "danger", text = if type(e) == "table" then tostring(e.message) else tostring(e), dismissable = true }
-				if shared.text:peek() == "" then
-					ComposerAtoms.apply(shared.text, shared.atoms, if #raw_atoms > 0 then raw_draft else text_out, raw_atoms)
-				end
-				shared.restore_cargo_of(id, carried)
+				give_back(id)
 			end)
 			return
 		end
@@ -1101,10 +1083,7 @@ local function Composer(): Node
 		local plan = where.plan()
 		local failed = function(why: string?)
 			own_notice:set { tone = "danger", text = why, key = if why then nil else "chat.composer.didnt_start", dismissable = true }
-			if shared.text:peek() == "" then
-				ComposerAtoms.apply(shared.text, shared.atoms, if #raw_atoms > 0 then raw_draft else text_out, raw_atoms)
-			end
-			shared.restore_cargo_of("", carried)
+			give_back("")
 		end
 		local function first_send_failed(chat_id: string, e: any)
 			if session_id:peek() == chat_id then

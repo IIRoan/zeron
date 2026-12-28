@@ -244,11 +244,6 @@ struct CreateWorktreeParams {
     /// Detached and without setup ([`Repos::create_temporary_worktree`]).
     #[serde(default)]
     temporary: bool,
-    /// As [`zeron_proto::WorktreeSpec`]'s name and branch.
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    new_branch: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -5845,14 +5840,7 @@ impl RpcService for EngineRpc {
                         .create_temporary_worktree(repo_path, &p.branch)
                         .await
                 } else {
-                    let created = self
-                        .repos
-                        .create_worktree_as(repo_path, &p.branch, p.name.as_deref(), p.new_branch.as_deref())
-                        .await;
-                    if let Ok(worktree) = &created {
-                        self.repos.prepare_created(repo_path, worktree).await;
-                    }
-                    created
+                    self.repos.create_worktree(repo_path, &p.branch).await
                 }
                 .map_err(|e| RpcError::Failed(e.to_string()))?;
                 let mut outcome = CreateWorktreeOutcome {

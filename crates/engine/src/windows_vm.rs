@@ -174,19 +174,13 @@ pub fn start_with_services(root: &Path, started: &[&str]) {
         return;
     }
     tokio::spawn(async move {
-        let up = live::state()
-            .await
-            .is_ok_and(|now| now["state"] == "running");
-        // (Already up, only its ports are looked at: nothing happened.)
-        let step = (!up).then(|| history::begin(&history::By::windows(), "start", None));
-        let started = start(&vm).await;
-        if let Some(step) = step {
-            step.end(history::Outcome {
-                failed: started.is_err(),
-                output: started.as_ref().err().map(ToString::to_string).unwrap_or_default(),
-                ..Default::default()
-            });
-        }
+        let started = if live::running().await {
+            // (Only its ports are looked at: nothing happened.)
+            start(&vm).await
+        } else {
+            let by = history::By::windows();
+            history::recorded(&by, "start", None, start(&vm), |_| Default::default()).await
+        };
         match started {
             Ok(status) => {
                 if let Some(error) = status["tunnelError"].as_str() {

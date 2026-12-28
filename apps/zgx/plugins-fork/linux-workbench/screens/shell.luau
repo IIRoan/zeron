@@ -404,7 +404,7 @@ return function(): Node
 			w_full = true,
 			h_full = true,
 			relative = true,
-			require("./rail") {},
+			require("./rail").Rail(),
 			ui.div {
 				grow = 1,
 				min_w = 0,

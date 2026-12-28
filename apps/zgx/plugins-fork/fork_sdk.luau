@@ -15,9 +15,9 @@
 --   Services, project sandbox,
 --   project Windows VM       commands("sh"),  sessions.read, files.read
 --
--- A tab's badge: `panel.open_tab { …, badge = { count = 4 } }`, or, without opening anything as what it says changes,
--- zeron.badge(session, kind, { count = 4 }). A count, or one status dot (`{ dot = "failed" | "running" | "waiting" }`); nil takes it
--- away. Zeron draws it, on the tabs of that kind in that chat's panel.
+-- A tab's badge, without opening anything as what it says changes: zeron.badge(session, kind, { count = 4 }). A count, or
+-- one status dot (`{ dot = "failed" | "running" | "waiting" }`); nil takes it away. Zeron draws it, on the tabs of that
+-- kind in that chat's panel.
 --
 -- zeron.ports.parse(text) and zeron.ports.format(list) read and write port
 -- lists as the engine does (zeron_proto::sandbox): numbers or `a-b` ranges,
@@ -97,22 +97,6 @@ return function(zeron: any, id: string): any
 			scope = context.scope or ui.null,
 			params = params or {},
 		})
-	end
-	local context = zeron.context
-	function zeron.context(name: string): any
-		local value = context(name)
-		if name == "panel" and type(value) == "table" and value.open_tab then
-			local open_tab = value.open_tab
-			value.open_tab = function(tab: any)
-				if tab.badge ~= nil then
-					tab = table.clone(tab)
-					tab.data = table.clone(tab.data or {})
-					tab.data.badge = tab.badge
-				end
-				open_tab(tab)
-			end
-		end
-		return value
 	end
 	local said: { [string]: string } = {}
 	function zeron.badge(session: string, kind: string, badge: { count: number?, dot: string? }?)

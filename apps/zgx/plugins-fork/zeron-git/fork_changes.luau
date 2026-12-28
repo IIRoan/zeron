@@ -2,7 +2,7 @@
 local Button=require("@ds/button")
 local Dropdown=require("@ds/dropdown")
 local TextArea=require("@ds/text_area")
-local ContextMenu=require("./ui/context_menu")
+local ContextMenu=require("@ds/context_menu")
 local Dialog=require("@ds/dialog").Dialog
 local Changes=require("./ui/git_changes")
 local FadeText=require("@ds/fade_text")

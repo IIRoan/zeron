@@ -168,8 +168,8 @@ return function(zeron: any, Repo: any, words: any)
 		}
 	end
 
-	local CommitDetail = ui.component(function(props: { model: any, c: any, narrow: boolean, open_sha: (sha: string) -> () }): Node
-		local model, c = props.model, props.c
+	return ui.component(function(props: { model: any, c: any, wide: boolean, panel: any? }): Node
+		local model, c, narrow = props.model, props.c, not props.wide
 		model.commit_info(c.sha)
 		local answer = ui.state(`git.commit.{c.sha}`, nil :: any)
 		local failed = ui.state(`git.commit.{c.sha}.failed`, nil :: any)
@@ -207,7 +207,9 @@ return function(zeron: any, Repo: any, words: any)
 				hover = { bg = "$hover" },
 				focus = control.ring,
 				on_click = function()
-					props.open_sha(p)
+					if props.panel then
+						Repo.open_commit(props.panel, model.id, { sha = p, subject = "", parents = {}, refs = {} })
+					end
 				end,
 				ui.text { string.sub(p, 1, 7), font = "$font.mono", text_size = "$font.size.xs", color = "$text.secondary" },
 			})
@@ -315,11 +317,11 @@ return function(zeron: any, Repo: any, words: any)
 						gap = "$space.1",
 						items = "center",
 						ui.text {
-							if props.narrow then zeron.t("history.parents_n", { n = #parents }) else zeron.t("history.parents", { n = #parents }),
+							if narrow then zeron.t("history.parents_n", { n = #parents }) else zeron.t("history.parents", { n = #parents }),
 							text_size = "$font.size.xs",
 							color = "$text.tertiary",
 						},
-						if props.narrow then nil else ui.row { gap = "$space.1", items = "center", table.unpack(parents) },
+						if narrow then nil else ui.row { gap = "$space.1", items = "center", table.unpack(parents) },
 					}
 					else nil,
 				ui.row {
@@ -331,7 +333,7 @@ return function(zeron: any, Repo: any, words: any)
 						return { 0, if (refs_room.width or 0) > (refs_clip.width or 0) + 0.5 then 16 else 0 }
 					end,
 					items = "center",
-					ui.row { ref = refs_room, shrink = 0, gap = "$space.1", items = "center", table.unpack(chips(c.refs, if props.narrow then 1 else 2, c.remotes)) },
+					ui.row { ref = refs_room, shrink = 0, gap = "$space.1", items = "center", table.unpack(chips(c.refs, if narrow then 1 else 2, c.remotes)) },
 				},
 				ui.div { grow = 1 },
 				ui.show(function(): boolean
@@ -384,7 +386,7 @@ return function(zeron: any, Repo: any, words: any)
 					files = files,
 					filter = filter,
 					narrow = true,
-					columns = if props.narrow then 1 else 2,
+					columns = if narrow then 1 else 2,
 					folded = folded,
 					open = open,
 					lines = lines_of,
@@ -392,22 +394,4 @@ return function(zeron: any, Repo: any, words: any)
 			end, { w_full = true, grow = 1, min_h = 0, enter = { opacity = { 0, 1 }, duration = 120 } }),
 		}
 	end)
-
-	local CommitView = ui.component(function(props: { model: any, c: any, wide: boolean, panel: any? }): Node
-		local model = props.model
-		local panel = props.panel
-		return CommitDetail {
-			model = model,
-			c = props.c,
-			narrow = not props.wide,
-			open_sha = function(p: string)
-				if not panel then
-					return
-				end
-				Repo.open_commit(panel, model.id, { sha = p, subject = "", parents = {}, refs = {} })
-			end,
-		}
-	end)
-
-	return CommitView
 end

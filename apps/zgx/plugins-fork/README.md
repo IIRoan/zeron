@@ -54,8 +54,6 @@ closed panel keeps its tab built, and a hidden one must not start `winvm` or
 `Project.loading(text)` and `Project.choice(on, props)` (a picked row in the
 settings nav's look). Empty states use `@ds/empty_state`.
 
-Edit `zeron-git/ui/context_menu.luau` for the Wayland menu used by Git and
-Services. Only Git's copy participates in the upstream three-way merge.
 Run `python3 scripts/tests/test_fork_package.py` from the repository root
 to check the staged files against the engine inventory.
 

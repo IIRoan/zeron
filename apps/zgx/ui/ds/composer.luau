@@ -139,7 +139,6 @@ export type Props = {
 	-- Brings the transcript's end into sight, where the card of what is asked stands.
 	on_show_ask: (() -> ())?,
 	on_instead: ((text: string) -> ...boolean?)?,
-	can_always: (boolean | () -> boolean)?,
 
 	notice: State<Notice?>?,
 	on_notice_action: (() -> ())?,

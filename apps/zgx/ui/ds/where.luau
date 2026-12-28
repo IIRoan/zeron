@@ -1,7 +1,6 @@
--- Where a chat works, said and chosen the same way everywhere: device ›
--- project › checkout › branch. `Line` says it (the composer, the page's
--- header, a pane's toolbar); `Picker` is the composer's Work in menu for a new
--- chat, `Fixed` a chat's own, which can't change.
+-- Where a chat works: device › project › checkout › branch, said in one line.
+-- `Picker` is the composer's Work in menu for a new chat, `Fixed` a chat's
+-- own, which can't change.
 local locale = require("@self/locale")
 local Icon = require("@self/icon")
 local FadeText = require("@self/fade_text")
@@ -82,24 +81,22 @@ export type Work = {
 }
 export type Checkout = { name: string, icon: Icon.Name, state: ("working" | "failed" | "waiting")?, gone: boolean?, new: boolean? }
 export type Place = {
-	id: string?,
-	device: (() -> string?)?,
+	device: () -> string?,
 	project: () -> Project?,
 	in_project: () -> boolean,
 	checkout: (() -> Checkout?)?,
 	branch: () -> string,
 	-- What stands for it all while it is folded.
 	glyph: () -> Icon.Name?,
-	device_glyph: (() -> Icon.Name)?,
+	device_glyph: () -> Icon.Name,
 	folded: () -> boolean,
 	-- What it's laid out in, once known: with too little the device goes first.
-	room: (() -> number?)?,
-	on_need: ((w: number) -> ())?,
-	on_measures: ((name: number, branch: number, device: number) -> ())?,
+	room: () -> number?,
+	on_need: (w: number) -> (),
+	on_measures: (name: number, branch: number, device: number) -> (),
 }
 
-M.NO_PROJECT = "none"
-local NO_PROJECT = M.NO_PROJECT
+local NO_PROJECT = "none"
 local CHIP_H, CHIP_RADIUS = 24, "$radius.md"
 local PROJECT_MIN, PROJECT_MAX, BRANCH_MAX, BRANCH_FLOOR = 44, 140, 180, 36
 local DEVICE_MAX, DEVICE_MIN = 120, 36
@@ -130,23 +127,18 @@ local function list_of(given: any): any
 	end
 	return given or {}
 end
+local function by_value(given: any, value: any): any
+	for _, item in list_of(given) do
+		if item.value == value then
+			return item
+		end
+	end
+	return nil
+end
 
 local function said(f: (() -> string?)?): string?
 	local text = if f then f() else nil
 	return if text ~= "" then text else nil
-end
-
-local function CHECKOUTS(): { Choice }
-	return {
-	worded({ value = "local", icon = "folder" }, {
-		label = "ds.composer.checkout.local",
-		description = "ds.composer.checkout.local_hint",
-	}),
-	worded({ value = "worktree", icon = "worktree" }, {
-		label = "ds.composer.checkout.worktree",
-		description = "ds.composer.checkout.worktree_hint",
-	}),
-	}
 end
 
 local function REACHES(): { Choice }
@@ -232,17 +224,9 @@ local function submenu(
 		end
 		local v = value:get()
 		local listed = list_of(choices) :: { Choice }
-		for _, c in listed do
-			if c.value == v then
-				return c
-			end
-		end
-		if unlisted then
-			for _, c in list_of(unlisted) :: { Choice } do
-				if c.value == v then
-					return c
-				end
-			end
+		local found = by_value(listed, v) or by_value(unlisted, v)
+		if found then
+			return found
 		end
 		local at: number = if type(fallback) == "function" then fallback() else fallback
 		return listed[at] or listed[1] or { value = "", label = "" }
@@ -298,17 +282,9 @@ local function submenu(
 	}
 end
 
-function M.on_cloud(device: State<string?>?, devices: any): boolean
-	if not device or not devices then
-		return false
-	end
-	local chosen = device:get()
-	for _, d in list_of(devices) :: { Device } do
-		if d.value == chosen then
-			return d.cloud == true
-		end
-	end
-	return false
+local function on_cloud(device: State<string?>?, devices: any): boolean
+	local d = if device then by_value(devices, device:get()) else nil
+	return d ~= nil and d.cloud == true
 end
 
 local function note(text: Message | () -> string, ink: string?): Node
@@ -546,7 +522,7 @@ local function work_in(
 						p:set(NO_PROJECT)
 					end,
 					shown = function(): boolean
-						return not M.on_cloud(device, devices)
+						return not on_cloud(device, devices)
 					end,
 				}, { label = "ds.composer.project.none_action" }),
 				worded({ icon = "plus", on_click = on_new_project }, { label = "ds.composer.project.new" }),
@@ -558,19 +534,11 @@ local function work_in(
 	if checkout then
 		local kind = checkout
 		local function plain(): boolean
-			if not project or not projects then
-				return false
-			end
-			local v = project:get()
-			for _, pr in list_of(projects) :: { Project } do
-				if pr.value == v then
-					return pr.plain == true
-				end
-			end
-			return false
+			local pr = if project then by_value(projects, project:get()) else nil
+			return pr ~= nil and pr.plain == true
 		end
 		local function choosing(): boolean
-			return (project == nil or project:get() ~= NO_PROJECT) and not M.on_cloud(device, devices)
+			return (project == nil or project:get() ~= NO_PROJECT) and not on_cloud(device, devices)
 		end
 		local function lost(): boolean
 			return w.lost ~= nil and w.lost() ~= nil
@@ -666,14 +634,14 @@ local function work_in(
 	end
 	if checkout and branch and branches then
 		table.insert(rows, ui.show(function(): boolean
-			return M.on_cloud(device, devices) and (project == nil or project:get() ~= NO_PROJECT)
+			return on_cloud(device, devices) and (project == nil or project:get() ~= NO_PROJECT)
 		end, submenu(corridor, locale.t("ds.composer.branch.label"), branch, branches, 1, locale.s("ds.composer.branch.search"), nil, nil, nil, nil, nil, empty)))
 	end
 	if reach and reach_default then
 		table.insert(
 			rows,
 			ui.show(function(): boolean
-				return M.on_cloud(device, devices) and reach_default() ~= nil
+				return on_cloud(device, devices) and reach_default() ~= nil
 			end, submenu(corridor, locale.t("ds.composer.reach.label"), reach, REACHES, function(): number
 				return if reach_default() == "isolated" then 2 else 1
 			end))
@@ -709,7 +677,9 @@ local function fixed_work_in(corridor: Menu.Corridor, fixed: () -> Fixed?, on_re
 			local it = f()
 			return it.project ~= nil and not it.cloud
 		end, fixed_row(locale.t("ds.composer.checkout.label"), function(): Choice
-			return CHECKOUTS()[if f().worktree then 2 else 1]
+			return if f().worktree
+				then worded({ value = "worktree", icon = "worktree" }, { label = "ds.composer.checkout.worktree" })
+				else worded({ value = "local", icon = "folder" }, { label = "ds.composer.checkout.local" })
 		end)),
 	}
 	if on_reach then
@@ -739,15 +709,33 @@ local function chevron(): Node
 	}
 end
 
--- The parts of the line, for a button or a row to hold. It gives way as
+-- Words laid out unseen, for the width they would take.
+local function measured(words: () -> string, ref: any): Node
+	return ui.text {
+		words,
+		literal = true,
+		ref = ref,
+		absolute = true,
+		left = 0,
+		top = 0,
+		opacity = 0,
+		pointer_events = "none",
+		aria_hidden = true,
+	}
+end
+
+-- The parts of the line, for its button to hold. It gives way as
 -- `folded` says and by its own width: the branch first, the checkout last.
-function M.line(p: Place): { Child }
-	local ids = p.id or "place"
+local function line(p: Place): { Child }
 	local function checkout(): Checkout?
 		return if p.checkout and p.in_project() then p.checkout() else nil
 	end
 	local function has_checkout(): boolean
 		return checkout() ~= nil
+	end
+	local function checkout_name(): string
+		local c = checkout()
+		return if c then c.name else ""
 	end
 	local checkout_natural = ui.ref()
 	local function has_project(): boolean
@@ -762,7 +750,7 @@ function M.line(p: Place): { Child }
 	end
 	local natural, branch_natural, device_natural = ui.ref(), ui.ref(), ui.ref()
 	local function device_name(): string
-		return if p.device then p.device() or "" else ""
+		return p.device() or ""
 	end
 	local function has_device(): boolean
 		return device_name() ~= ""
@@ -774,35 +762,29 @@ function M.line(p: Place): { Child }
 			+ (if p.in_project() then math.min(branch_natural.width or 0, BRANCH_MAX) else 0)
 			+ (if has_checkout() then CHECKOUT_CHROME + math.min(checkout_natural.width or 0, CHECKOUT_MAX) else 0)
 	end)
-	if p.on_need then
-		local on_need = p.on_need
-		ui.effect(function()
-			on_need(math.ceil(need:get()))
-		end)
-	end
+	ui.effect(function()
+		p.on_need(math.ceil(need:get()))
+	end)
 	local function device_shown(): boolean
-		local room = if p.room then p.room() else nil
+		local room = p.room()
 		return unfolded() and has_device() and (not p.in_project() or room == nil or room >= need:get() - 1)
 	end
 	local function branch_min(): number
 		return math.min(BRANCH_FLOOR, math.ceil(branch_natural.width or BRANCH_FLOOR))
 	end
-	if p.on_measures then
-		local on_measures = p.on_measures
-		ui.effect(function()
-			local name_w, branch_w = natural.width, branch_natural.width
-			if name_w and branch_w then
-				on_measures(
-					if has_project() or not p.in_project() then name_w + (if has_project() then GLYPH else 0) else 0,
-					if p.in_project() then branch_w + GLYPH + (if has_checkout() then (checkout_natural.width or 0) + PLACE_CHEVRON + GLYPH else 0) else 0,
-					if has_device() then (device_natural.width or 0) + PLACE_CHEVRON else 0
-				)
-			end
-		end)
-	end
+	ui.effect(function()
+		local name_w, branch_w = natural.width, branch_natural.width
+		if name_w and branch_w then
+			p.on_measures(
+				if has_project() or not p.in_project() then name_w + (if has_project() then GLYPH else 0) else 0,
+				if p.in_project() then branch_w + GLYPH + (if has_checkout() then (checkout_natural.width or 0) + PLACE_CHEVRON + GLYPH else 0) else 0,
+				if has_device() then (device_natural.width or 0) + PLACE_CHEVRON else 0
+			)
+		end
+	end)
 	local function lead(): string
 		if device_shown() then
-			return if p.device_glyph then p.device_glyph() else "monitor"
+			return p.device_glyph()
 		elseif unfolded() and p.in_project() then
 			return "" -- (Each part has its own.)
 		end
@@ -811,60 +793,17 @@ function M.line(p: Place): { Child }
 	local function glyph(name: () -> string, id: string): Node
 		return ui.presence(name, function(kind: string): Node
 			return ui.div { class = `place-lead-{kind}`, Icon { name = kind :: Icon.Name, size = 12 } }
-		end, { shrink = 0, w = 12, h = 12, items = "center", justify = "center", id = `{ids}-{id}` })
+		end, { shrink = 0, w = 12, h = 12, items = "center", justify = "center", id = `composer-place-{id}` })
 	end
 	local function ink(): string
 		local c = checkout()
 		return if c and c.gone then "$warning" elseif c and c.new then "$zeron.tone.accent.ink" else "$text.secondary"
 	end
 	return {
-		ui.text {
-			name,
-			literal = true,
-			ref = natural,
-			absolute = true,
-			left = 0,
-			top = 0,
-			opacity = 0,
-			pointer_events = "none",
-			aria_hidden = true,
-		},
-		ui.text {
-			p.branch,
-			literal = true,
-			ref = branch_natural,
-			absolute = true,
-			left = 0,
-			top = 0,
-			opacity = 0,
-			pointer_events = "none",
-			aria_hidden = true,
-		},
-		ui.text {
-			device_name,
-			literal = true,
-			ref = device_natural,
-			absolute = true,
-			left = 0,
-			top = 0,
-			opacity = 0,
-			pointer_events = "none",
-			aria_hidden = true,
-		},
-		ui.text {
-			function(): string
-				local c = checkout()
-				return if c then c.name else ""
-			end,
-			literal = true,
-			ref = checkout_natural,
-			absolute = true,
-			left = 0,
-			top = 0,
-			opacity = 0,
-			pointer_events = "none",
-			aria_hidden = true,
-		},
+		measured(name, natural),
+		measured(p.branch, branch_natural),
+		measured(device_name, device_natural),
+		measured(checkout_name, checkout_natural),
 		ui.show(function(): boolean
 			return lead() ~= ""
 		end, glyph(lead, "lead")),
@@ -878,7 +817,7 @@ function M.line(p: Place): { Child }
 			FadeText {
 				device_name,
 				roll = true,
-				id = `{ids}-device`,
+				id = "composer-place-device",
 				mb = LIFT,
 				max_w = DEVICE_MAX,
 				shrink = 1,
@@ -918,7 +857,7 @@ function M.line(p: Place): { Child }
 			FadeText {
 				name,
 				roll = true,
-				id = `{ids}-project`,
+				id = "composer-place-project",
 				mb = LIFT,
 				min_w = function(): number
 					return math.min(PROJECT_MIN, math.ceil(natural.width or PROJECT_MIN))
@@ -963,12 +902,9 @@ function M.line(p: Place): { Child }
 					end,
 				}),
 				FadeText {
-					function(): string
-						local c = checkout()
-						return if c then c.name else ""
-					end,
+					checkout_name,
 					literal = true,
-					id = `{ids}-checkout`,
+					id = "composer-place-checkout",
 					mb = LIFT,
 					max_w = CHECKOUT_MAX,
 					shrink = 1,
@@ -985,7 +921,7 @@ function M.line(p: Place): { Child }
 			FadeText {
 				p.branch,
 				roll = true,
-				id = `{ids}-branch`,
+				id = "composer-place-branch",
 				mb = LIFT,
 				min_w = branch_min :: any,
 				max_w = BRANCH_MAX,
@@ -1015,7 +951,7 @@ local function chip(menu: Dropdown.Menu, label: Message | () -> string, place: P
 		hover = { bg = "$hover", color = "$text.secondary" },
 		active = { bg = "$pressed", color = "$text.secondary" },
 		on_click = menu.toggle,
-		table.unpack(M.line(place)),
+		table.unpack(line(place)),
 	}
 end
 
@@ -1023,7 +959,7 @@ local function never(): boolean
 	return false
 end
 
-type Roomed = { folded: () -> boolean, room: (() -> number?)?, on_need: ((w: number) -> ())?, [any]: any }
+type Roomed = { folded: () -> boolean, [any]: any }
 -- The menu's button in the room its whole line would take, or what there is of it: that says whether the
 -- device's name has a place, whatever the button shows.
 local function roomed(make: (props: any) -> Node): (props: any) -> Node
@@ -1065,11 +1001,9 @@ export type PickerProps = {
 	branches_empty: ((query: string) -> Dropdown.Empty)?,
 	work: Work?,
 	folded: () -> boolean,
-	on_measures: ((name: number, branch: number, device: number) -> ())?,
-	room: (() -> number?)?,
-	on_need: ((w: number) -> ())?,
+	on_measures: (name: number, branch: number, device: number) -> (),
 }
-local function picker(props: PickerProps): Node
+local function picker(props: PickerProps & { room: () -> number?, on_need: (w: number) -> () }): Node
 	local showing = ui.use_state(false)
 	local corridor = Menu.corridor()
 	local project, checkout, w = props.project, props.checkout, (props.work or {}) :: any
@@ -1088,40 +1022,21 @@ local function picker(props: PickerProps): Node
 		return project == nil or project:get() ~= NO_PROJECT
 	end
 	local chosen_project = ui.computed(function(): Project?
-		if project and props.projects and in_project() then
-			local v = project:get()
-			for _, p in list_of(props.projects) :: { Project } do
-				if p.value == v then
-					return p
-				end
-			end
-		end
-		return nil
+		return if project and in_project() then by_value(props.projects, project:get()) else nil
 	end)
 	local chosen_device = ui.computed(function(): string?
-		if props.device and props.devices then
-			local v = props.device:get()
-			for _, d in list_of(props.devices) :: { Device } do
-				if d.value == v then
-					return d.label
-				end
-			end
-		end
-		return nil
+		local d = if props.device then by_value(props.devices, props.device:get()) else nil
+		return if d then d.label else nil
 	end)
 	local base = ui.computed(function(): string
 		local v = props.branch:get()
-		for _, item in list_of(props.branches) :: { Dropdown.Item } do
-			if item.value == v then
-				return item.label
-			end
-		end
-		return v or locale.s("ds.composer.branch.no_ref")
+		local item = by_value(props.branches, v)
+		return if item then item.label else v or locale.s("ds.composer.branch.no_ref")
 	end)
 	local function kind(): string
 		if not checkout then
 			return "branch"
-		elseif M.on_cloud(props.device, props.devices) then
+		elseif on_cloud(props.device, props.devices) then
 			return "cloud"
 		end
 		local chosen = chosen_project:get()
@@ -1131,14 +1046,7 @@ local function picker(props: PickerProps): Node
 		return (if checkout then checkout:get() else nil) or "worktree"
 	end
 	local function joined(): Choice?
-		if w.existing and w.worktrees then
-			for _, item in w.worktrees() :: { Choice } do
-				if item.value == w.existing:get() then
-					return item
-				end
-			end
-		end
-		return nil
+		return if w.existing and w.worktrees then by_value(w.worktrees, w.existing:get()) else nil
 	end
 	return Dropdown {
 		value = props.branch,
@@ -1171,7 +1079,6 @@ local function picker(props: PickerProps): Node
 		trigger = function(menu: Dropdown.Menu): Node
 			opened = menu.open
 			return chip(menu, locale.t("ds.composer.branch.label"), {
-				id = "composer-place",
 				device = function(): string?
 					return chosen_device:get()
 				end,
@@ -1256,7 +1163,6 @@ local function fixed_place(props: { fixed: () -> Fixed?, on_reach: ((reach: stri
 				local f = fixed()
 				return locale.s("ds.composer.branch.fixed", { name = if f and f.name then f.name else "" })
 			end, {
-				id = "composer-place",
 				device = function(): string?
 					local f = fixed()
 					return if f then f.device else nil

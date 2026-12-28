@@ -104,9 +104,9 @@ function M.marks(hunks: { Hunk }): { [number]: string }
 	return out
 end
 
--- As a patch's lines, `around` unchanged ones either side.
-function M.patch(old: { string }, new: { string }, hunks: { Hunk }, around: number?): { string }
-	local ctx = around or 3
+-- As a patch's lines, three unchanged ones either side.
+function M.patch(old: { string }, new: { string }, hunks: { Hunk }): { string }
+	local ctx = 3
 	local out: { string } = {}
 	local i = 1
 	while i <= #hunks do

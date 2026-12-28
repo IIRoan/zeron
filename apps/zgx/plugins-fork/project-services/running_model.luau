@@ -19,10 +19,10 @@ return function(zeron: any, Model: any)
         local current=Model.context(nil,context.project)
         return current~=nil and current.scope.device==context.scope.device and current.root==context.root
     end
-    local function refresh(context: any, pressed: number?)
+    local function refresh(context: any, manual: boolean?)
         local id=context.project
         if loading[id] then return end
-        if pressed then set(m.errors,id,nil) end
+        if manual==true then set(m.errors,id,nil) end
         loading[id]=true
         local epoch=epochs[id] or 0
         local function current(): boolean
@@ -36,11 +36,10 @@ return function(zeron: any, Model: any)
             set(m.rows,id,{context=context,services=rows})
             set(m.errors,id,nil)
         end,function(err: any)
-            if current() then m.refresh_failed=pressed;set(m.errors,id,{context=context,message=Model.message(err)}) end
+            if current() then set(m.errors,id,{context=context,message=Model.message(err)}) end
         end)
     end
     function m.refresh(manual: boolean?)
-        local pressed = if manual == true then os.time() else nil
         local projects=zeron.projects()
         for id in projects do
             local entry=m.rows:peek()[id]
@@ -50,7 +49,7 @@ return function(zeron: any, Model: any)
         for id in m.errors:peek() do if not projects[id] then set(m.errors,id,nil) end end
         for id in projects do
             local context=Model.context(nil,id)
-            if context then refresh(context,pressed) end
+            if context then refresh(context,manual) end
         end
         if next(projects)==nil then m.loaded:set(true) end
     end

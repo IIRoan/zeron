@@ -26,14 +26,13 @@ const METHODS: &[&str] = &[
 pub fn install(host: &ScriptHost) {
     host.async_action("worktrees.call", |args| {
         let method = args.field("method").map(text).unwrap_or_default();
-        let params = args.field("params").map(value_json).unwrap_or(json!({}));
+        let params = args.field("params").map(value_json).filter(|p| p.is_object()).unwrap_or(json!({}));
         let allowed = crate::plugins::preview::refuse("worktrees.call");
         async move {
             allowed?;
             if !METHODS.contains(&method.as_str()) {
                 return Err("refused".to_string());
             }
-            let params = if params.is_object() { params } else { json!({}) };
             match engine::get().call(&method, params).await {
                 Ok(answer) => Ok(json_value(&answer)),
                 Err(error) if error.to_ascii_lowercase().contains("unknown method") => Err("outdated".into()),

@@ -40,7 +40,6 @@ local recipe = ui.variants {
 	},
 	compound = {
 		{ lit = true, bg = "$zeron.selected.flat.bg", color = "$text.primary" },
-		{ lit = true, tone = "bar", bg = "$zeron.selected.flat.bg", color = "$text.primary" },
 	},
 	defaults = { size = "md", tone = "normal", lit = false },
 }

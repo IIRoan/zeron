@@ -79,6 +79,12 @@ export type Props = {
 	head: Head?,
 	lead: (number | () -> number)?,
 	hooks: { actions: string? }?,
+	-- After the file's name: what went wrong.
+	notice: Node?,
+	-- Whether its find bar shows, the caller's to open.
+	find_open: State<boolean>?,
+	-- In `reveal_line`'s place: a line asked for, by the file its editor shows.
+	reveal_for: ((path: string) -> State<any>?)?,
 	[any]: any,
 }
 
@@ -583,7 +589,7 @@ local function component(props: Props): Node
 		end
 		return (doc_of :: State<Doc?>):peek()
 	end
-	local find_open = ui.use_state(false)
+	local find_open = props.find_open or ui.use_state(false)
 	local wrap = ui.use_state(if props.wrap_default then props.wrap_default() else false)
 	if props.wrap_default then
 		local default = props.wrap_default
@@ -1333,6 +1339,7 @@ local function component(props: Props): Node
 		border_sides = { 0, 0, 1, 0 },
 		border_color = "$border",
 		title(),
+		props.notice,
 		ui.row {
 			hook = if props.hooks then props.hooks.actions else nil,
 			shrink = 0,
@@ -1517,7 +1524,7 @@ local function component(props: Props): Node
 				else nil,
 			label = base_name(path),
 			text_size = if props.code_size then props.code_size() else nil,
-			reveal = props.reveal_line,
+			reveal = if props.reveal_for then props.reveal_for(path) else props.reveal_line,
 			escape_hint = props.escape_hint,
 			w_full = true,
 			h_full = true,
@@ -1739,7 +1746,7 @@ local function component(props: Props): Node
 
 	local box: { [any]: any } = {}
 	for k, v in props do
-		if k ~= "doc" and k ~= "root" and k ~= "limit" and k ~= "readonly" and k ~= "blocks" and k ~= "block_view" and k ~= "head" and k ~= "lead" and k ~= "hooks" and k ~= "drafts" and k ~= "keeps" and k ~= "rendered" and k ~= "base_text" and k ~= "commands" and k ~= "places" and k ~= "openable" and k ~= "more_menu" and k ~= "wrap_default" and k ~= "autosave" and k ~= "code_size" and k ~= "picture" and k ~= "reveal_line" and k ~= "escape_hint" and string.sub(tostring(k), 1, 3) ~= "on_" and k ~= "children" then
+		if k ~= "doc" and k ~= "root" and k ~= "limit" and k ~= "readonly" and k ~= "blocks" and k ~= "block_view" and k ~= "head" and k ~= "lead" and k ~= "hooks" and k ~= "drafts" and k ~= "keeps" and k ~= "rendered" and k ~= "base_text" and k ~= "commands" and k ~= "places" and k ~= "openable" and k ~= "more_menu" and k ~= "wrap_default" and k ~= "autosave" and k ~= "code_size" and k ~= "picture" and k ~= "reveal_line" and k ~= "reveal_for" and k ~= "find_open" and k ~= "notice" and k ~= "escape_hint" and string.sub(tostring(k), 1, 3) ~= "on_" and k ~= "children" then
 			box[k] = v
 		end
 	end

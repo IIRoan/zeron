@@ -801,7 +801,11 @@ function M.Catalog(props: CatalogProps): Node
 		end
 		return rows()
 	end
-	local function body_card(): Node
+	local function body(key: string): Node
+		local own = props.states and props.states[key]
+		if own then
+			return own()
+		end
 		return ui.column(card {
 			id = "catalog-card",
 			ui.div {
@@ -824,13 +828,6 @@ function M.Catalog(props: CatalogProps): Node
 				return if query:get() ~= "" then `list:{tab:get()}:nomatch` else `list:{tab:get()}:none`
 			end, inside, { w_full = true, enter = { opacity = { 0, 1 }, duration = 120 }, exit = { opacity = 0, duration = 60 }, mode = "wait" }),
 		})
-	end
-	local function body(key: string): Node
-		local own = props.states and props.states[key]
-		if own then
-			return own()
-		end
-		return body_card()
 	end
 	local column: { any } = {
 		w_full = true,

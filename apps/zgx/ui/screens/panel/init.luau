@@ -145,19 +145,7 @@ end
 
 local function terminal_focused(k: string): boolean
 	local tab = active_tab(k)
-	if not tab or tab.kind ~= "terminal" then
-		return false
-	end
-	local ok, term = pcall(function(): any
-		return (require :: any)("@app/screens/panel/terminal_api").term(tab.id)
-	end)
-	if not ok or not term then
-		return false
-	end
-	local ok2, focused = pcall(function(): any
-		return term.focused
-	end)
-	return ok2 and focused == true
+	return tab ~= nil and tab.kind == "terminal" and TermTab.focused(tab.id)
 end
 
 M.focus_moved = levels.moved

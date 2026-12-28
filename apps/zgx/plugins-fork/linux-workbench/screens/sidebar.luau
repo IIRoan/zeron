@@ -1385,7 +1385,6 @@ local function project_menu(id: string): { any }?
 		},
 	}
 end
-M.project_menu = project_menu
 local function project_dialogs(): Node
 	local function acting_checkouts(): { any }
 		local p = project_of(project_acting:get())

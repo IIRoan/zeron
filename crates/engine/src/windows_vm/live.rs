@@ -3,7 +3,7 @@
 //! nothing; and its screen, straight from QEMU, small and only when it
 //! changed.
 use std::process::Stdio;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -24,11 +24,7 @@ struct Asked {
     not_before: Option<Instant>,
 }
 
-fn latest() -> &'static watch::Sender<Option<Value>> {
-    static LATEST: OnceLock<watch::Sender<Option<Value>>> = OnceLock::new();
-    LATEST.get_or_init(|| watch::channel(None).0)
-}
-
+static LATEST: LazyLock<watch::Sender<Option<Value>>> = LazyLock::new(|| watch::Sender::new(None));
 static ASKED: Mutex<Option<Asked>> = Mutex::new(None);
 
 fn asked() -> std::sync::MutexGuard<'static, Option<Asked>> {
@@ -54,7 +50,7 @@ pub async fn state() -> Result<Value, EngineError> {
         asked.running
     };
     if watching {
-        let mut said = latest().subscribe();
+        let mut said = LATEST.subscribe();
         let first =
             tokio::time::timeout(Duration::from_secs(3), said.wait_for(Option::is_some)).await;
         if let Ok(Ok(state)) = first {
@@ -64,10 +60,15 @@ pub async fn state() -> Result<Value, EngineError> {
     super::status().await
 }
 
+/// Whether it is up. Not when that can't be told.
+pub async fn running() -> bool {
+    state().await.is_ok_and(|now| now["state"] == "running")
+}
+
 /// What an action just found, ahead of the watch's own next word.
 pub fn found(status: &Value) {
     super::link::seen(status);
-    latest().send_if_modified(|latest| match latest {
+    LATEST.send_if_modified(|latest| match latest {
         Some(now) if now["state"] != status["state"] => {
             *now = status.clone();
             true
@@ -95,7 +96,7 @@ async fn follow() {
                     if let Ok(state) = serde_json::from_str::<Value>(&line) {
                         spoke = true;
                         super::link::seen(&state);
-                        latest().send_replace(Some(state));
+                        LATEST.send_replace(Some(state));
                     }
                 }
                 () = tokio::time::sleep(Duration::from_secs(5)) => {}
@@ -112,7 +113,7 @@ async fn follow() {
         let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
     }
     let mut asked = asked();
-    latest().send_replace(None);
+    LATEST.send_replace(None);
     if let Some(asked) = asked.as_mut() {
         asked.running = false;
         let wait = match spoke {
@@ -178,23 +179,10 @@ pub fn jpeg(picture: image::DynamicImage, wide: u32) -> Result<Vec<u8>, EngineEr
     Ok(out)
 }
 
-/// A binary PPM as QEMU writes it: `P6 <width> <height> 255`, then the pixels.
+/// A PPM, as QEMU writes it.
 fn ppm(bytes: &[u8]) -> Option<image::RgbImage> {
-    let mut at = 0;
-    let mut word = || {
-        let from = at + bytes[at..].iter().position(|b| !b.is_ascii_whitespace())?;
-        let to = from + bytes[from..].iter().position(u8::is_ascii_whitespace)?;
-        at = to + 1;
-        std::str::from_utf8(&bytes[from..to]).ok()
-    };
-    if word()? != "P6" {
-        return None;
-    }
-    let (width, height) = (word()?.parse().ok()?, word()?.parse().ok()?);
-    if word()? != "255" {
-        return None;
-    }
-    image::RgbImage::from_raw(width, height, bytes[at..].to_vec())
+    let picture = image::load_from_memory_with_format(bytes, image::ImageFormat::Pnm);
+    Some(picture.ok()?.into_rgb8())
 }
 
 #[cfg(not(unix))]
@@ -274,7 +262,7 @@ mod tests {
         let back = image::load_from_memory(&small).unwrap().to_rgb8();
         assert_eq!(back.dimensions(), (960, 600));
         assert!(back.get_pixel(480, 300).0[1] > 150);
-        for bad in [&b"P6\n2 2\n255\nshort"[..], b"P5\n1 1\n255\nx", b"", b"P6"] {
+        for bad in [&b"P6\n2 2\n255\nshort"[..], b"", b"P6"] {
             assert!(ppm(bad).is_none());
         }
     }

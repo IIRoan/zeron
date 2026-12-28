@@ -43,23 +43,20 @@ zeron.place {
 		if not session or not panel then
 			return ui.div {}
 		end
-		local function row(id: string, icon: string, label: () -> string, view: string, letter: string): Node
-			return PanelHome.Choice {
-				id = id,
-				icon = icon :: any,
-				label = label :: any,
-				key = letter,
-				kind = Repo.KINDS.changes,
-				on_click = function()
-					Repo.open_tab(panel, session.id, view)
-				end,
-			}
-		end
 		return ui.column {
 			id = "git-empty-rows",
 			w_full = true,
 			gap = "$zeron.list.gap",
-			row("git-open-changes", "git-branch", zeron.t("empty_page.changes"), "changes", "C"),
+			PanelHome.Choice {
+				id = "git-open-changes",
+				icon = "git-branch",
+				label = zeron.t("empty_page.changes"),
+				key = "C",
+				kind = Repo.KINDS.changes,
+				on_click = function()
+					Repo.open_tab(panel, session.id, "changes")
+				end,
+			},
 		}
 	end,
 }

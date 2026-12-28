@@ -14,13 +14,6 @@ export type Props = {
 	hints: (() -> { Hint })?,
 }
 
-local function clock(secs: number): string
-	local s = math.max(0, math.floor(secs))
-	return if s >= 3600
-		then string.format("%d:%02d:%02d", s // 3600, s // 60 % 60, s % 60)
-		else string.format("%d:%02d", s // 60, s % 60)
-end
-
 return ui.component(function(props: Props): Node
 	local now = ui.use_state(ui.now() / 1000)
 	local shown = true
@@ -74,7 +67,7 @@ return ui.component(function(props: Props): Node
 		},
 		ui.text {
 			function(): string
-				return if sending() then "" else clock(now:get() - since())
+				return if sending() then "" else locale.timer(now:get() - since())
 			end,
 			tabular = true,
 			font = "$font.mono",

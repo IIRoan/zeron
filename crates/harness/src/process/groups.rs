@@ -20,7 +20,8 @@
 //! It is on when the service manager hands the engine its own subtree
 //! (`Delegate=yes` and `DelegateSubgroup=engine`), and does nothing otherwise.
 
-use std::collections::{HashMap, HashSet};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -219,6 +220,10 @@ fn children(dir: &Path) -> Vec<PathBuf> {
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .map(|entry| entry.path())
         .collect()
+}
+
+fn folder_name(dir: &Path) -> Cow<'_, str> {
+    dir.file_name().unwrap_or_default().to_string_lossy()
 }
 
 fn members(dir: &Path) -> Vec<i32> {
@@ -543,6 +548,27 @@ struct Job {
 }
 
 impl Job {
+    fn new(dir: PathBuf, chat: &str) -> Self {
+        let now = Instant::now();
+        Self {
+            used_us: field(&read(&dir, "cpu.stat"), "usage_usec ").unwrap_or(0),
+            waited: 0.0,
+            waited_us: stalled(&dir, "cpu.pressure"),
+            dir,
+            chat: chat.to_owned(),
+            since: now,
+            empty_since: None,
+            width_lifted: false,
+            busy_at: now,
+            memory: 0,
+            cores: 0.0,
+            paused: None,
+            before: 0,
+            turned: now,
+            pauses: 0,
+        }
+    }
+
     /// Made by `zeron-check`, which also ends it.
     fn is_check(&self) -> bool {
         self.dir
@@ -607,13 +633,10 @@ fn step(jobs: &[Job], memory: &Memory, calm: Duration) -> Option<Step> {
     // One turn at a time, and the one that has waited longest first. If memory
     // runs short again the next looks pause the newest, as above. That needs some
     // room to act in, so no turns at the edge.
-    let (next, since) = jobs
-        .iter()
-        .enumerate()
-        .filter(|(_, job)| job.paused.is_some())
-        .map(|(i, job)| (i, job.turned))
-        .min_by_key(|(_, since)| *since)?;
-    (since.elapsed() >= TURN && calm >= COMING_BACK && !memory.critical())
+    let next = (0..jobs.len())
+        .filter(|i| jobs[*i].paused.is_some())
+        .min_by_key(|i| jobs[*i].turned)?;
+    (jobs[next].turned.elapsed() >= TURN && calm >= COMING_BACK && !memory.critical())
         .then_some(Step::Resume(next))
 }
 
@@ -752,31 +775,11 @@ impl Watcher {
         let now = Instant::now();
         let mut present = HashSet::new();
         for chat in children(&self.groups.root.join("work")) {
-            let name = chat
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
+            let name = folder_name(&chat);
             for dir in children(&chat) {
                 present.insert(dir.clone());
                 if !self.jobs.iter().any(|job| job.dir == dir) {
-                    self.jobs.push(Job {
-                        used_us: field(&read(&dir, "cpu.stat"), "usage_usec ").unwrap_or(0),
-                        waited: 0.0,
-                        waited_us: stalled(&dir, "cpu.pressure"),
-                        dir,
-                        chat: name.clone(),
-                        since: now,
-                        empty_since: None,
-                        width_lifted: false,
-                        busy_at: now,
-                        memory: 0,
-                        cores: 0.0,
-                        paused: None,
-                        before: 0,
-                        turned: now,
-                        pauses: 0,
-                    });
+                    self.jobs.push(Job::new(dir, &name));
                 }
             }
         }
@@ -815,35 +818,26 @@ impl Watcher {
     }
 
     fn share(&mut self) {
-        let mut chats: Vec<(String, f64, usize)> = Vec::new();
+        let mut chats: BTreeMap<String, (f64, usize)> = BTreeMap::new();
         for job in &self.jobs {
             if job.paused.is_some() || job.empty_since.is_some() {
                 continue;
             }
-            let busy = usize::from(job.cores > HEAVY);
-            match chats.iter_mut().find(|(chat, ..)| *chat == job.chat) {
-                Some((_, wants, jobs)) => {
-                    *wants += job.cores + job.waited;
-                    *jobs += busy;
-                }
-                None => chats.push((job.chat.clone(), job.cores + job.waited, busy)),
-            }
+            let (wants, busy) = chats.entry(job.chat.clone()).or_default();
+            *wants += job.cores + job.waited;
+            *busy += usize::from(job.cores > HEAVY);
         }
-        let wants: Vec<f64> = chats.iter().map(|(_, wants, _)| *wants).collect();
+        let wants: Vec<f64> = chats.values().map(|(wants, _)| *wants).collect();
         let (each, next) = shares(self.groups.cores, &wants);
         let least = AGENT_CORES.min(self.groups.cores);
         for dir in children(&self.groups.root.join("agents")) {
-            let name = dir
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            let working = chats.iter().position(|(chat, ..)| *chat == name);
+            let name = folder_name(&dir);
+            let working = chats.keys().position(|chat| *chat == name);
             let (own, coming) = match working {
-                Some(i) => (each[i], each[i] / (chats[i].2 + 1) as f64),
+                Some(i) => (each[i], each[i] / (chats[&*name].1 + 1) as f64),
                 None => (next, next),
             };
-            self.limit(self.groups.root.join("work").join(&name), quota(own, 0.1));
+            self.limit(self.groups.root.join("work").join(&*name), quota(own, 0.1));
             // What a tool the agent starts now reads as its number of cores,
             // and rounds to whole ones.
             self.limit(dir, quota(coming.max(least), 1.0));
@@ -907,21 +901,17 @@ impl Watcher {
         lock(&AGENTS).retain(|(pid, start)| Process::read(*pid).is_some_and(|p| p.start == *start));
         let mut entered = lock(&self.groups.entered);
         for dir in children(&self.groups.root.join("agents")) {
-            let name = dir
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            let work = self.groups.root.join("work").join(&name);
+            let name = folder_name(&dir);
+            let work = self.groups.root.join("work").join(&*name);
             if populated(&dir) || populated(&work) {
-                entered.insert(name, Instant::now());
+                entered.insert(name.into_owned(), Instant::now());
             } else if entered
-                .get(&name)
+                .get(&*name)
                 .is_none_or(|at| at.elapsed() > EMPTY_CHAT)
                 && std::fs::remove_dir(&work).is_ok()
                 && std::fs::remove_dir(&dir).is_ok()
             {
-                entered.remove(&name);
+                entered.remove(&*name);
                 self.used.remove(&dir);
                 self.limits.remove(&dir);
                 self.limits.remove(&work);
@@ -1039,21 +1029,11 @@ mod tests {
 
     fn job(memory: u64, cores: f64, paused: Option<u64>) -> Job {
         Job {
-            dir: PathBuf::new(),
-            chat: "chat-a".into(),
-            since: Instant::now(),
-            empty_since: None,
-            width_lifted: false,
-            busy_at: Instant::now(),
             memory,
             cores,
-            used_us: 0,
-            waited: 0.0,
-            waited_us: 0,
             paused,
-            before: 0,
-            turned: Instant::now(),
             pauses: 1,
+            ..Job::new(PathBuf::new(), "chat-a")
         }
     }
 

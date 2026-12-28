@@ -74,11 +74,6 @@ function M.doing(said: string?): string?
 	return if key then `{locale.s(key)} {rest}` else said
 end
 
-local function clock(secs: number): string
-	local s = math.max(0, math.floor(secs))
-	return if s >= 3600 then string.format("%d:%02d:%02d", s // 3600, s // 60 % 60, s % 60) else string.format("%d:%02d", s // 60, s % 60)
-end
-
 local function mark(now: () -> Row): Node
 	return ui.div {
 		relative = true,
@@ -178,7 +173,7 @@ local function row(now: () -> Row, on_open: ((chat: string, title: string) -> ()
 			ui.text {
 				function(): string
 					local r = now()
-					return if r.since then clock(seconds() - r.since) else locale.elapsed(r.took or 0)
+					return if r.since then locale.timer(seconds() - r.since) else locale.elapsed(r.took or 0)
 				end,
 				class = "delegated-time",
 				shrink = 0,
@@ -210,9 +205,6 @@ end
 M.Delegation = ui.component(function(props: Props): Node
 	local key = props.key
 	local rows = ui.computed(props.rows)
-	local count = ui.computed(function(): number
-		return #rows:get()
-	end)
 	local open = ui.computed(function(): boolean
 		return FOLDED:get()[key] ~= true
 	end)

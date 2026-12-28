@@ -45,6 +45,23 @@ return function(zeron: any)
         return nil
     end
     M.message = Project.message
+    -- Keeps `terminal` the one the run of service `which()` has (started
+    -- again, it has another: followed), or `problem` why it isn't there.
+    function M.follow(m: any,which: () -> string,terminal: any,problem: any,watch: boolean?)
+        local read=""
+        ui.effect(function()
+            local id=which()
+            local run=m.run(id)
+            local key=if run and run.terminal then `{id}:{run.terminal.id}` else ""
+            if key==read then return end
+            read=key;terminal:set(nil);problem:set("")
+            if key~="" then
+                m.call("ProjectServiceTerminal",{serviceId=id,watch=watch}):after(function(value: any)
+                    if read==key then terminal:set(value) end
+                end,function(e: any) if read==key then problem:set(M.message(e)) end end)
+            end
+        end)
+    end
     -- "2h 14m", "6m", "12s": how long since a moment in Unix seconds.
     function M.age(since: number?): string
         if not since then return "" end

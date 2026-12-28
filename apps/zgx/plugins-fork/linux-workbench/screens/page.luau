@@ -45,8 +45,6 @@ export type Props = {
 -- off its right while no chat list is there.
 local WINDOW_EDGE = 6
 local FILES_MIN, FILES_W = fit.RIGHT_PANE_MIN, 660
--- The page and the panel share one sheet: a hairline between them, no gap.
-local INSET = 0
 local COMPOSER_ROOM = 130
 fit.page_holds(function(): number
 	return fit.floor_of(splits.across:get(), splits.GAP)
@@ -725,7 +723,7 @@ return function(props: Props): Node
 				page_hold:set(held_from.w)
 			else
 				local whole = area + base + off:peek()
-				page_hold:set(math.max(whole - to - (if to > 0 then INSET else 0), 0))
+				page_hold:set(math.max(whole - to, 0))
 			end
 		end
 		if to == base and not moved then

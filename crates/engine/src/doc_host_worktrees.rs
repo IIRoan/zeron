@@ -3,12 +3,6 @@
 //! the person, never into the project's own folder.
 use super::*;
 
-/// A chat's worktree on its way, for a Stop to end.
-#[derive(Default)]
-pub(super) struct WorktreeSend {
-    stop: CancellationToken,
-}
-
 impl DocHost {
     /// Why this chat has no folder to run in. None when it has one.
     fn homeless(&self, chat_id: &str) -> Option<String> {
@@ -169,9 +163,8 @@ impl DocHost {
 
     /// From here a Stop ends the worktree's setup, and the message with it.
     pub(super) fn begin_worktree_send(&self, chat_id: &str) -> CancellationToken {
-        let send = WorktreeSend::default();
-        let stop = send.stop.clone();
-        lock(&self.inner.worktree_sends).insert(chat_id.to_owned(), send);
+        let stop = CancellationToken::new();
+        lock(&self.inner.worktree_sends).insert(chat_id.to_owned(), stop.clone());
         stop
     }
 
@@ -180,8 +173,8 @@ impl DocHost {
     }
 
     pub(super) fn stop_worktree_send(&self, chat_id: &str) {
-        if let Some(send) = lock(&self.inner.worktree_sends).get(chat_id) {
-            send.stop.cancel();
+        if let Some(stop) = lock(&self.inner.worktree_sends).get(chat_id) {
+            stop.cancel();
         }
     }
 

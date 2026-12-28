@@ -207,10 +207,6 @@ local function theme_items(): { Item }
 end
 
 local plugin_pages = ui.shared("plugins.pages", {} :: { any })
-local function key_of(id: string): string?
-	local combo = keys.combo(id)
-	return if combo ~= "" then combo else nil
-end
 local menu_commands = ui.shared("app.menu_commands", {} :: { any })
 local LISTED: { [string]: boolean } = {
 	["shell.new_chat"] = true,
@@ -435,7 +431,7 @@ local function root(): { Item }
 				label = locale.s("shell.palette.commit"),
 				section = locale.s("shell.palette.actions"),
 				icon = "git-commit",
-				shortcut = key_of("shell.source_control"),
+				shortcut = keys.shortcut("shell.source_control"),
 				keywords = "git source control changes stage push",
 				run = function()
 					turns.review(id, "working")
@@ -466,7 +462,7 @@ local function root(): { Item }
 		label = locale.s("shell.palette.reload_zeron"),
 		section = locale.s("shell.palette.app"),
 		icon = "restart",
-		shortcut = key_of("shell.reload"),
+		shortcut = keys.shortcut("shell.reload"),
 		keywords = "reload restart relaunch refresh quit app",
 		run = function()
 			host.invoke("app.relaunch")
@@ -477,7 +473,7 @@ local function root(): { Item }
 		label = locale.s("shell.palette.reload_interface"),
 		section = locale.s("shell.palette.app"),
 		icon = "refresh",
-		shortcut = key_of("shell.reload_interface"),
+		shortcut = keys.shortcut("shell.reload_interface"),
 		keywords = "reload refresh scripts ui window",
 		run = function()
 			host.invoke("app.reload_interface")

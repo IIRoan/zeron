@@ -271,14 +271,17 @@ ui.effect(function()
 		trees:set(out)
 	end
 end)
+-- (A list with nothing to change comes back as it was.)
+local function put(list: { Node }, out: { Node })
+	if out ~= list then
+		trees:set(out)
+	end
+end
 ui.effect(function()
 	local id = M.focused:get()
 	if id then
 		local list = trees:peek()
-		local out = list_of.opened(list, id)
-		if out ~= list then
-			trees:set(out)
-		end
+		put(list, list_of.opened(list, id))
 	end
 end)
 -- (A new chat has the preview's place.)
@@ -299,10 +302,7 @@ ui.effect(function()
 end)
 ui.effect(function()
 	local list = trees:get()
-	local out = list_of.one_preview(list, M.focused:peek())
-	if out ~= list then
-		trees:set(out)
-	end
+	put(list, list_of.one_preview(list, M.focused:peek()))
 end)
 
 -- Tabs outlive the window, not their chats: an archived chat's goes at once, and one no longer listed once it has been missing a while
@@ -366,10 +366,7 @@ ui.effect(function()
 		again = true
 		return false
 	end
-	local out = list_of.pruned(list, gone)
-	if out ~= list then
-		trees:set(out)
-	end
+	put(list, list_of.pruned(list, gone))
 	for _, sweep in M.sweeps do
 		sweep(gone)
 	end
@@ -407,9 +404,7 @@ ui.effect(function()
 			end
 		end
 	end
-	if out ~= list then
-		trees:set(out)
-	end
+	put(list, out)
 end)
 function M.pinned(key: string): boolean
 	local t = tab_with_key(trees:get(), key)
@@ -421,10 +416,7 @@ function M.preview(key: string): boolean
 end
 function M.keep(key: string)
 	local list = trees:peek()
-	local out = list_of.kept(list, key)
-	if out ~= list then
-		trees:set(out)
-	end
+	put(list, list_of.kept(list, key))
 end
 -- A message sent in the preview keeps it (screens/chat/store's `sent`).
 local sent = ui.shared("chat.sent", "")
@@ -470,10 +462,8 @@ local function remember(gone: { list_of.Closed })
 	M.closed:set(stack)
 end
 
-function M.close_tabs(keys: { string }, focus: ((key: string) -> string)?)
-	local list, gone = list_of.closed(trees:peek(), keys, focus or function(key: string): string
-		return M.panes(key)[1] or ""
-	end)
+function M.close_tabs(keys: { string }, focus: (key: string) -> string)
+	local list, gone = list_of.closed(trees:peek(), keys, focus)
 	remember(gone)
 	trees:set(list)
 end

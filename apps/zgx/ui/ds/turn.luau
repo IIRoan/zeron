@@ -39,7 +39,6 @@ export type Actions = {
 	access: (() -> string?)?,
 	on_review: ((message: string) -> ())?,
 	can_review: (() -> boolean)?,
-	review_keys: string?,
 	-- Sends the prompt before this reply again, as a new turn.
 	on_again: ((message: string) -> ())?,
 	-- Goes on with a turn the person stopped.
@@ -175,7 +174,6 @@ local function Summary(props: { message: string, changed: () -> Changed?, now: (
 			return Button {
 				locale.t("ds.turn.review"),
 				tone = "secondary",
-				keys = actions.review_keys,
 				on_click = function()
 					(actions.on_review :: (string) -> ())(props.message)
 				end,
@@ -313,10 +311,8 @@ M.Foot = ui.component(function(props: FootProps): Node
 				if n.at then
 					table.insert(parts, n.at)
 				end
-				if not changed:get() then
-					if n.worked then
-						table.insert(parts, locale.elapsed(n.worked))
-					end
+				if n.worked and not changed:get() then
+					table.insert(parts, locale.elapsed(n.worked))
 				end
 				local mode = if last() and actions.access then actions.access() else nil
 				if mode then

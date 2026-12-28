@@ -188,7 +188,7 @@ end
 local chat_store = store :: any
 local approve = chat_store.approve
 for name, f in chat_store do
-	if type(f) == "function" and name ~= "new_id" then
+	if type(f) == "function" and name ~= "new_id" and name ~= "page_picks" then
 		chat_store[name] = function() end
 	end
 end

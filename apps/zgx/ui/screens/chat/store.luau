@@ -218,6 +218,21 @@ function M.answer(id: string, request: string, answer: { values: { string }, tex
 	}))
 end
 
+-- What was picked on the page for a chat since it last ran, as its composer sends it.
+function M.page_picks(id: string): { [string]: any }
+	local out: { [string]: any } = table.clone(shared.picks:peek()[id] or {})
+	if out.model then
+		for _, m in M.catalog:peek().models do
+			if m.value == out.model then
+				out.harness = m.harness
+				break
+			end
+		end
+		out.harness = out.harness or string.match(out.model, "^([^/]+)/")
+	end
+	return out
+end
+
 function M.configure(id: string, patch: { [string]: any })
 	local args = table.clone(patch)
 	args.id = id

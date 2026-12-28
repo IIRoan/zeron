@@ -589,8 +589,6 @@ impl EngineRpc {
             branch,
             space_id: Some(space_id),
             temporary,
-            name: None,
-            new_branch: None,
         })
     }
 

@@ -311,6 +311,7 @@ return function(zeron: any, auth: any)
 	local M = {}
 	M.task = gh.task
 	M.parse = parse
+	M.encoded = encoded
 
 	local function failed(why: string): Gh.Task
 		return gh.task(function(_resolve, reject)

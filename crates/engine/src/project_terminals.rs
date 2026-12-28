@@ -438,10 +438,7 @@ impl ProjectTerminals {
                         restarts: 0,
                         message: Some(error.to_string()),
                         terminal: None,
-                        readiness: None,
-                        since: None,
-                        cause: None,
-                        ports: Vec::new(),
+                        ..Default::default()
                     },
                 );
                 return Err(error);
@@ -465,10 +462,7 @@ impl ProjectTerminals {
                 restarts: 0,
                 message: None,
                 terminal: Some(session.clone()),
-                readiness: None,
-                since: None,
-                cause: None,
-                ports: Vec::new(),
+                ..Default::default()
             },
         );
         let weak = Arc::downgrade(&self.inner);
@@ -1522,10 +1516,7 @@ impl ProjectTerminals {
                             restarts: previous.as_ref().map_or(0, |run| run.restarts),
                             message: (!token.is_cancelled()).then(|| error.to_string()),
                             terminal: previous.and_then(|run| run.terminal),
-                            readiness: None,
-                            since: None,
-                            cause: None,
-                            ports: Vec::new(),
+                            ..Default::default()
                         },
                     );
                 }
@@ -2038,10 +2029,8 @@ async fn supervise(
                         }
                     }),
                     terminal: Some(session.clone()),
-                    readiness: None,
-                    since: None,
                     cause,
-                    ports: Vec::new(),
+                    ..Default::default()
                 },
             );
             if !retry {
@@ -2096,10 +2085,7 @@ async fn supervise(
                                 restarts,
                                 message: None,
                                 terminal: Some(next.clone()),
-                                readiness: None,
-                                since: None,
-                                cause: None,
-                                ports: Vec::new(),
+                                ..Default::default()
                             },
                         );
                         Some(next)
@@ -2117,10 +2103,7 @@ async fn supervise(
                                 restarts,
                                 message: Some(error.to_string()),
                                 terminal: Some(failed),
-                                readiness: None,
-                                since: None,
-                                cause: None,
-                                ports: Vec::new(),
+                                ..Default::default()
                             },
                         );
                         None

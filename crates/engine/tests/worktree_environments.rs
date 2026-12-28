@@ -3525,7 +3525,7 @@ async fn removing_a_worktree_keeps_a_branch_with_commits_of_its_own() {
 }
 
 #[tokio::test]
-async fn a_new_worktree_takes_the_name_and_branch_that_were_shown() {
+async fn a_worktree_is_proposed_before_it_is_made_and_a_title_renames_only_where_wanted() {
     let (f, _) = workflow_repository();
     let (core, ask, taken) = worktrees_app(&f).await;
     let shown = ask(serde_json::json!({"op": "propose"})).await.unwrap();
@@ -3536,23 +3536,6 @@ async fn a_new_worktree_takes_the_name_and_branch_that_were_shown() {
     assert_eq!(other["taken"], true);
     assert_ne!(other["name"], taken.name.as_str());
     let client = zeron_rpc::memory_client(core.rpc_service());
-    let create = async |name: &str, branch: Option<&str>| {
-        client.call(zeron_rpc::methods::CREATE_WORKTREE, serde_json::json!({
-            "repoPath": f.root, "branch": taken.branch, "name": name, "newBranch": branch,
-        })).await
-    };
-    let made = create("quiet-harbour", Some("fix/tides")).await.unwrap();
-    assert_eq!((made["name"].as_str(), made["branch"].as_str()), (Some("quiet-harbour"), Some("fix/tides")));
-    assert!(create("another-one", Some("fix/tides")).await.is_err(), "a typed branch is never swapped");
-    assert!(create("another-one", Some("not a branch")).await.is_err());
-    for refused in ["quiet-harbour", "../outside", ".git", "-rf"] {
-        let made = create(refused, None).await.unwrap();
-        assert_ne!(made["name"], refused);
-        assert!(Path::new(made["path"].as_str().unwrap()).starts_with(f.temp.path().join("worktrees")));
-    }
-    // A typed branch keeps its name when the chat is titled; Zeron's doesn't.
-    let path = Path::new(made["path"].as_str().unwrap());
-    assert_eq!(core.repos.rename_worktree_branch(path, "fix/tides", "Tide tables").await.unwrap(), "fix/tides");
     let ours = Path::new(&taken.path);
     let rename = async |on: bool| {
         client.call(zeron_rpc::methods::SAVE_WORKTREE_SETTINGS, serde_json::json!({

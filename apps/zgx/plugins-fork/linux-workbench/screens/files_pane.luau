@@ -24,13 +24,13 @@
 -- back to the file. Whether the tree stands beside the file (`shown`) is
 -- left as it was, so widening brings it back if it was out. With no file
 -- at all, the tree shows whatever `shown` says: never an empty file.
--- (The Linux fork's copy of ds/files_pane: its own file viewer, which
--- adds workspace search, ../ui/file_viewer.)
+-- (The Linux fork's copy of ds/files_pane: its Code search takes the
+-- tree's place, and each keeps the width it was dragged to.)
 --
 -- `FilesPane { shown = state, tree = { FileTree's props }, viewer = { FileViewer's props }, head = "line" }`.
 
 local FileTree = require("@ds/file_tree")
-local FileViewer = require("../ui/file_viewer")
+local FileViewer = require("@ds/file_viewer")
 local SidebarIcon = require("@ds/sidebar_icon")
 local IconButton = require("@ds/icon_button").IconButton
 local motion = require("@ds/motion")
@@ -78,10 +78,7 @@ local made = ui.component(function(props: Props): Node
 		local kept = (if search then Search.search_w else Search.tree_w):get()
 		return if kept > 0 then kept else (props.width or num(if search then "zeron.files.search" else "zeron.files.tree", 248))
 	end
-	-- (The Linux fork's: no band at all (`head = "none"`), its toggle the
-	-- caller's to place, by `commands.toggle`.)
-	local bare = props.head == "none"
-	local head_h = if bare then 0 else num(if props.head == "stack" then "zeron.files.stack" else "zeron.files.head", 36)
+	local head_h = num(if props.head == "stack" then "zeron.files.stack" else "zeron.files.head", 36)
 	local square = num("zeron.icon_button.md", 24)
 	local pad = num("space.2", 8)
 	local lead_w = pad + square
@@ -209,10 +206,7 @@ local made = ui.component(function(props: Props): Node
 			end
 			return opened and opened(path)
 		end
-		tp.head = if bare then nil else head_h
-		if bare then
-			tp.search = false
-		end
+		tp.head = head_h
 		tp.lead = toggle_w
 		tp.head_cut = function(): number
 			return toggle_w() - (dock_w:get() - tree_now())
@@ -244,7 +238,7 @@ local made = ui.component(function(props: Props): Node
 				return Search.mode:get()
 			end, function(mode: string): Node
 				-- (Files and Code take each other's place with a fade.)
-				return if mode == "code" then require("./code_search")({ head = if bare then nil else head_h, lead = if bare then nil else toggle_w, open = props.open_at }) else FileTree(tree_props())
+				return if mode == "code" then require("./code_search")({ head = head_h, lead = toggle_w, open = props.open_at }) else FileTree(tree_props())
 			end, require("../ui/fork_motion").swap { w_full = true, h_full = true }),
 			-- Its edge, from under the band (the band's hairline runs across
 			-- both heads).
@@ -365,11 +359,9 @@ local made = ui.component(function(props: Props): Node
 	box[#box + 1] = FileViewer(viewer_props)
 	-- (Last: before the file, its `z` drew it over the file's head, but the
 	-- head took its clicks, and the tree couldn't be brought back.)
-	if not bare then
-		box[#box + 1] = ui.show(function(): boolean
-			return not alone()
-		end, toggle_button)
-	end
+	box[#box + 1] = ui.show(function(): boolean
+		return not alone()
+	end, toggle_button)
 	return ui.row(box)
 end)
 

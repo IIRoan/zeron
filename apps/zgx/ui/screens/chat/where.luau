@@ -907,26 +907,6 @@ function M.bind(c: Choices)
 			c.branch:set(nil)
 			reread:set(reread:peek() + 1)
 		end,
-		-- Where it would work, said: the page's header says it too.
-		at = function(): { branch: string?, checkout: string? }
-			local p = here()
-			local kind = c.checkout:get()
-			if not p then
-				return { branch = c.branch:get() }
-			elseif kind == "local" then
-				local ref = main_ref()
-				return { branch = if ref then ref.name else nil, checkout = ui.t("ds.where.main"):get() }
-			elseif kind == "existing" then
-				for _, item in worktrees:get() do
-					if item.value == existing:get() then
-						return { branch = item.hint, checkout = item.label }
-					end
-				end
-			end
-			local now, own = proposal:get(), typed_branch()
-			local name = if wanted:get() ~= "" then wanted:get() elseif now then now.name else ""
-			return { branch = if own ~= "" then own elseif name ~= "" and now then now.prefix .. name else c.branch:get(), checkout = if name ~= "" then name else nil }
-		end,
 	}
 end
 

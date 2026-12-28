@@ -358,11 +358,6 @@ local ACTED: { [string]: string } = {
 }
 local HARNESS: { [string]: string } = { ["claude-code"] = "Claude", codex = "Codex", cursor = "Cursor", grok = "Grok", opencode = "OpenCode" }
 
--- Whether an agent is acting on a tab now (tracked): its tab says so.
-function M.driven(id: string): boolean
-	return Agents.driving(id) ~= nil and Agents.enabled(id)
-end
-
 -- What a page that turned out to be a file says (WebKit stops a load it
 -- can't show: a download, a zip), as the shipping app's "This file can't
 -- be previewed here".

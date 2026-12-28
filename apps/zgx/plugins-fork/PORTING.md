@@ -236,9 +236,11 @@ zgx. Engine-side work needs no port: zgx runs the same engine.
   so any turn state said in words failed the transcript). Drop it when
   upstream fixes the same; `fork_tests` covers it.
 
-- Files outside the checkout (absolute links in a chat) are read-only in
-  Linux Workbench's `ui/file_viewer.luau` too. The fork's own change to
-  `ui/ds/file_viewer.luau` had never reached it: `sync-zgx-fork.py` carries
+- Linux Workbench's files pane shows a file in Zeron's own
+  `ui/ds/file_viewer.luau`, with three props only it gives: `notice`,
+  `find_open` and `reveal_for`. Its copy is gone: the fork's own change to
+  the stock one (files outside the checkout, absolute links in a chat, are
+  read-only) had never reached it, as `sync-zgx-fork.py` carries
   only upstream's changes, and `--check` compares recorded commits. **A fork
   change to a stock file that `upstream-copies.txt` lists goes into its copy
   by hand, in the same commit.**
@@ -267,12 +269,12 @@ the beta's copies alone:
   with `git merge-file`: base = the upstream file at the commit it was last
   merged from, theirs = the file in the release, ours = the copy. The
   copies and their commits are listed in `upstream-copies.txt`: Linux
-  Workbench's screen overrides and its `ds/` copies, Zeron Git's copy of
-  the stock Git plugin and of `ds/git`, `ds/git_changes` and
-  `ds/context_menu`, and Project Services' `ds/dialog`. Each line's commit
+  Workbench's screen overrides and its `ds/files_pane`, Zeron Git's copy of
+  the stock Git plugin and of `ds/git` and `ds/git_changes`, and Project
+  Services' `ds/dialog`. Each line's commit
   moves to the release.
-- Shared modules such as the SDK and the Git context menu are distributed
-  at packaging time according to `shared-files.txt`.
+- Shared modules such as the SDK are distributed at packaging time
+  according to `shared-files.txt`.
 - If upstream moved its zgx pin, the zgx fork (branch `zeron-fork` of
   `~/Documents/zgx`) is rebased onto the new pin. The old commit stays as
   `backup/zeron-fork-<commit>`, and `Cargo.toml`'s

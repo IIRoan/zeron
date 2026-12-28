@@ -19,7 +19,7 @@ local control = require("@self/control")
 local M = {}
 
 -- A row's height, one line and two; the room its lead glyph takes across.
-M.SLOT, M.TALL, M.LEAD, M.OPTICAL = 34, 54, 32, 0
+M.SLOT, M.TALL, M.LEAD = 34, 54, 32
 
 export type Session = {
 	id: string,
@@ -366,7 +366,7 @@ function M.on_tree(body: Node, now_tree: () -> Tree?, lead_at: () -> number, gap
 				local x = t.trunk()
 				c:fill(tree_line.branch {
 					x = x,
-					mid = M.SLOT / 2 + M.OPTICAL,
+					mid = M.SLOT / 2,
 					tip = M.gutter(t) + lead_at() - M.BREAK,
 					h = h,
 					bend = M.BEND,
@@ -683,7 +683,6 @@ function M.Frame(r: FrameProps): Node
 			overflow = if leads then "hidden" else nil,
 			color = "$text.secondary",
 			ui.div {
-				y = M.OPTICAL,
 				opacity = if leads
 					then function(): number
 						return if leads() then 1 else 0
@@ -792,7 +791,7 @@ function M.Row(props: RowProps): Node
 			items = "center",
 			ui.show(props.title_lead_shown or function(): boolean
 				return true
-			end, ui.div { shrink = 0, y = M.OPTICAL, props.title_lead }),
+			end, ui.div { shrink = 0, props.title_lead }),
 			title,
 		}
 	end

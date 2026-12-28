@@ -4536,8 +4536,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 					badges = badges,
 				},
 			}
-			-- The gallery's gutters: a side pane's tighter than the window's.
-			local px = if narrow then "$space.4" else "$space.6"
+			-- The gallery's gutters: a side pane's (4) tighter than the window's (6).
 			if not narrow then
 				local top = ui.column { w_full = true, shrink = 0, head, ui.div { w_full = true, px = "$space.2", tabs } }
 				if fixed then
@@ -4559,7 +4558,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 						grow = 1,
 						min_h = 0,
 						offset = scroll,
-						ui.column { w_full = true, items = "center", px = px, pt = "$space.4", pb = "$space.6", ui.column { w_full = true, max_w = 1040, tab_content(d, narrow) } },
+						ui.column { w_full = true, items = "center", px = "$space.6", pt = "$space.4", pb = "$space.6", ui.column { w_full = true, max_w = 1040, tab_content(d, false) } },
 					},
 				}
 			end
@@ -4571,7 +4570,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 						w_full = true,
 						grow = 1,
 						min_h = 0,
-						px = px,
+						px = "$space.4",
 						pt = "$space.4",
 						pb = "$space.4",
 						gap = "$space.5",
@@ -4582,7 +4581,6 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 					if review then review_bar(d, true) else nil,
 				}
 			end
-			local content = tab_content(d, narrow)
 			return ui.scroll {
 				ref = page_ref,
 				w_full = true,
@@ -4595,13 +4593,13 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 				-- the tabs change.)
 				ui.column {
 					w_full = true,
-					px = px,
+					px = "$space.4",
 					pt = "$space.4",
 					pb = "$space.6",
 					gap = "$space.5",
 					head,
 					tabs,
-					content,
+					tab_content(d, true),
 				},
 			}
 		end

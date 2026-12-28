@@ -217,20 +217,17 @@ return ui.component(function(props: { head: number?, lead: (() -> number)?, open
 	end
 	-- Files in the order their matches came, each then its lines.
 	local rows = ui.computed(function(): { any }
+		local hits = matches()
 		local by: { [string]: { any } } = {}
-		local order: { string } = {}
-		for _, m in matches() do
-			if not by[m.path] then
-				by[m.path] = {}
-				table.insert(order, m.path)
-			end
+		for _, m in hits do
+			by[m.path] = by[m.path] or {}
 			table.insert(by[m.path], m)
 		end
 		local shut = collapsed:get()
 		local with = if replacing() then S.with:get() else nil
 		local keep = S.keep_case:get()
 		local out = {}
-		for _, path in order do
+		for _, path in files_in(hits) do
 			table.insert(out, { key = `f:{path}`, path = path, count = #by[path] })
 			if not shut[path] then
 				for _, m in by[path] do
@@ -835,9 +832,7 @@ return ui.component(function(props: { head: number?, lead: (() -> number)?, open
 				line_height = "$font.line.sm",
 				color = "$danger",
 			}),
-			fm.show(function(): boolean
-				return S.filters_open:get()
-			end, ui.column {
+			fm.show(S.filters_open, ui.column {
 				id = "fork-code-search-filters",
 				w_full = true,
 				shrink = 0,
@@ -871,12 +866,7 @@ return ui.component(function(props: { head: number?, lead: (() -> number)?, open
 				end,
 				size = "sm",
 				keys = "alt+cmd+enter",
-				label = function(): string
-					return t(if S.with:get() == "" then "replace.delete_all" else "replace.all")
-				end,
-				busy = function(): boolean
-					return busy:get()
-				end,
+				busy = busy,
 				disabled = stale,
 				on_click = function()
 					replace()

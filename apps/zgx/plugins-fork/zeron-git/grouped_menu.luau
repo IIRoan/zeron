@@ -1,4 +1,4 @@
-local ContextMenu=require("./ui/context_menu")
+local ContextMenu=require("@ds/context_menu")
 local IconButton=require("@ds/icon_button").IconButton
 local commands=require("./command_items")
 local Branches=require("./branches")

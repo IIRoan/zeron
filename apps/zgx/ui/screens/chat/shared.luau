@@ -21,8 +21,6 @@ M.atoms = ui.shared("chat.composer.atoms", {} :: { ComposerAtoms.AtomEntry })
 M.cargo = ui.shared("chat.composer.cargo", {} :: { any })
 M.quotes = ui.shared("chat.composer.quotes", {} :: { [string]: string })
 M.chosen = ui.shared("chat.composer.chosen", {} :: { [string]: boolean })
--- What the composer is set to now, for the page's header on a new chat.
-M.target = ui.shared("chat.composer.target", {} :: { project: string?, branch: string?, model: string? })
 M.picks = ui.shared("chat.composer.picks", {} :: { [string]: { [string]: any } })
 M.offset = ui.shared("chat.transcript.offset", 1e9)
 M.shown = ui.shared("chat.transcript.session", nil :: string?)

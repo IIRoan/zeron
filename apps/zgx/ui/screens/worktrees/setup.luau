@@ -90,20 +90,18 @@ function M.steps(snapshot: any, base: string?): { Step }
 end
 
 -- Which of them the engine's words for its step name.
-local SAID: { [string]: { string } } = {
-	["Waiting for project services"] = { "databases" },
-	["Preparing environment files"] = { "env" },
-	["Copying node_modules"] = { "copy" },
-	["Linking node_modules"] = { "link" },
-	["Installing dependencies"] = { "install" },
-	["Running setup workflow"] = { "script" },
+local SAID: { [string]: string } = {
+	["Waiting for project services"] = "databases",
+	["Preparing environment files"] = "env",
+	["Copying node_modules"] = "copy",
+	["Linking node_modules"] = "link",
+	["Installing dependencies"] = "install",
+	["Running setup workflow"] = "script",
 }
 function M.place(steps: { Step }, said: string?, was: number): number
-	for _, key in SAID[said or ""] or {} do
-		for i, step in steps do
-			if step.key == key then
-				return i
-			end
+	for i, step in steps do
+		if step.key == SAID[said or ""] then
+			return i
 		end
 	end
 	return was
@@ -354,6 +352,8 @@ local Panel = ui.component(function(props: { chat: string }): Node
 			end
 			return if c.phase == "preparing" then "working" else "failed"
 		end
+		local detail = mono(step.detail or "")
+		detail.grow, detail.min_w, detail.truncate = 1, 0, true
 		return ui.row {
 			w_full = true,
 			h = "$zeron.size.row",
@@ -374,11 +374,7 @@ local Panel = ui.component(function(props: { chat: string }): Node
 					return if k == "working" or k == "failed" then "$text.primary" else "$text.tertiary"
 				end,
 			},
-			ui.text((function()
-				local t = mono(step.detail or "")
-				t.grow, t.min_w, t.truncate = 1, 0, true
-				return t
-			end)()),
+			ui.text(detail),
 			ui.show(function(): boolean
 				return kind() == "working"
 			end, ui.text(mono(function(): string
@@ -392,6 +388,9 @@ local Panel = ui.component(function(props: { chat: string }): Node
 	local rows = {}
 	for i, step in if c then c.steps else {} do
 		table.insert(rows, step_row(step, i))
+	end
+	local function title(): string
+		return s(`setup_title_{phase()}`, { name = data.folder(if c then c.path else "") })
 	end
 	return ui.column {
 		id = "worktree-setup",
@@ -407,9 +406,7 @@ local Panel = ui.component(function(props: { chat: string }): Node
 		end,
 		bg = "$surface.raised",
 		ui.button {
-			label = function(): string
-				return s(`setup_title_{phase()}`, { name = data.folder(if c then c.path else "") })
-			end,
+			label = title,
 			w_full = true,
 			h = "$zeron.size.bar",
 			px = "$space.3",
@@ -430,9 +427,7 @@ local Panel = ui.component(function(props: { chat: string }): Node
 				end,
 			},
 			ui.text {
-				function(): string
-					return s(`setup_title_{phase()}`, { name = data.folder(if c then c.path else "") })
-				end,
+				title,
 				literal = true,
 				grow = 1,
 				min_w = 0,

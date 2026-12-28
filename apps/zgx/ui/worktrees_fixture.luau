@@ -6,7 +6,6 @@ local data = require("@app/screens/worktrees/data")
 local actions = require("@app/screens/worktrees/actions")
 local pane = require("@app/screens/worktrees/pane")
 local setup = require("@app/screens/worktrees/setup")
-local route = require("@app/screens/shell/route")
 local sessions: any = require("@account/sessions")
 
 local calls = ui.state("calls", {} :: { string })

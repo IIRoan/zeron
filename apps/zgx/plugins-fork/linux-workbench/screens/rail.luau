@@ -30,7 +30,6 @@ local function enabled(id: string): boolean
 	end
 	return false
 end
-M.enabled = enabled
 
 local function panel(): any
 	return require("@app/screens/panel")
@@ -357,8 +356,4 @@ function M.Rail(): Node
 	}
 end
 
-return setmetatable(M, {
-	__call = function(_, _props: any): Node
-		return M.Rail()
-	end,
-})
+return M

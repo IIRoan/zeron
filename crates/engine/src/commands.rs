@@ -6,7 +6,7 @@ use futures::StreamExt as _;
 use futures::stream::BoxStream;
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, Semaphore, watch};
 use zeron_harness::process::{Command, Stdio, owned};
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -37,38 +37,11 @@ pub struct Commands {
 struct Inner {
     shell: String,
     kind: ShellKind,
-    /// How many commands each chat waits for.
-    running: Mutex<HashMap<Option<String>, usize>>,
+    /// Each chat's places for commands it waits for.
+    running: Mutex<HashMap<Option<String>, Arc<Semaphore>>>,
     background: Mutex<HashMap<String, Arc<Background>>>,
     changes: watch::Sender<u64>,
     followers: Mutex<HashMap<(String, Option<String>), tokio::task::AbortHandle>>,
-}
-
-/// One of a chat's places for commands it waits for.
-struct Slot(Arc<Inner>, Option<String>);
-
-impl Slot {
-    fn take(inner: &Arc<Inner>, chat: Option<&str>) -> Option<Self> {
-        let chat = chat.map(str::to_owned);
-        let mut running = lock(&inner.running);
-        let mine = running.entry(chat.clone()).or_default();
-        (*mine < MAX_RUNNING).then(|| {
-            *mine += 1;
-            Self(inner.clone(), chat)
-        })
-    }
-}
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        let mut running = lock(&self.0.running);
-        if let Some(mine) = running.get_mut(&self.1) {
-            *mine -= 1;
-            if *mine == 0 {
-                running.remove(&self.1);
-            }
-        }
-    }
 }
 
 impl Default for Commands {
@@ -204,7 +177,11 @@ impl Commands {
             .values()
             .filter(|c| c.ended().is_none())
             .count();
-        lock(&self.inner.running).values().sum::<usize>() + background
+        let waited_for = lock(&self.inner.running)
+            .values()
+            .map(|places| MAX_RUNNING - places.available_permits())
+            .sum::<usize>();
+        waited_for + background
     }
 
     pub async fn run(
@@ -217,7 +194,16 @@ impl Commands {
         if command.trim().is_empty() {
             return Err("The command is empty".into());
         }
-        let _slot = Slot::take(&self.inner, chat).ok_or_else(|| {
+        let _place = {
+            let mut running = lock(&self.inner.running);
+            // (Chats that wait for nothing any more.)
+            running.retain(|_, places| places.available_permits() < MAX_RUNNING);
+            let places = running
+                .entry(chat.map(str::to_owned))
+                .or_insert_with(|| Arc::new(Semaphore::new(MAX_RUNNING)));
+            places.clone().try_acquire_owned()
+        }
+        .map_err(|_| {
             format!(
                 "{MAX_RUNNING} commands are already running in this chat: wait for one to finish"
             )

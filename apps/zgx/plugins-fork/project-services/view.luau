@@ -6,7 +6,7 @@ local StatusGlyph = require("@ds/status_glyph")
 local PaneChrome = require("@ds/pane")
 local EmptyState = require("@ds/empty_state")
 local Project = require("./fork_project")
-local ContextMenu = require("./ui/context_menu")
+local ContextMenu = require("@ds/context_menu")
 local TextField = require("@ds/text_field")
 local fm = require("./fork_motion")
 local Notice = require("./fork_notice")
@@ -25,7 +25,6 @@ return function(zeron: any, Model: any)
         local editor_kind = ui.use_state("services")
         local terminal = ui.use_state(nil :: any)
         local output_error = ui.use_state("")
-        local output_key = ""
         local filter=ui.use_state("")
         -- The actions menu, opened by its button as upstream's ⋯ menus are
         -- (the menu's `open`): under it, its first item lit for the keys.
@@ -64,7 +63,7 @@ return function(zeron: any, Model: any)
         end
         local function ink(id: string): string
             local run=m.run(id)
-            if run and (run.status=="failed" or run.readiness=="notReady") then return "$danger" end
+            if Model.reason(run)~="" then return "$danger" end
             if m.service_busy(id) then return "$warning" end
             return if Model.known_up(run) then "$success" else "$text.tertiary"
         end
@@ -78,25 +77,14 @@ return function(zeron: any, Model: any)
             return StatusGlyph {kind=function(): any
                 local run=m.run(id)
                 if m.service_busy(id) then return "working" end
-                if run and (run.status=="failed" or run.readiness=="notReady") then return "failed" end
+                if Model.reason(run)~="" then return "failed" end
                 return if Model.known_up(run) then "running" else "idle"
             end}
         end
         local function checkout_name(): string
             return if p.context.scope.cwd==p.context.root then "main checkout" else string.match(p.context.scope.cwd,"([^/]+)/*$") or p.context.scope.cwd
         end
-        ui.effect(function()
-            local id=m.selected:get()
-            local run=m.run(id)
-            local key=if run and run.terminal then `{id}:{run.terminal.id}` else ""
-            if key==output_key then return end
-            output_key=key;terminal:set(nil);output_error:set("")
-            if key~="" then
-                m.call("ProjectServiceTerminal",{serviceId=id}):after(function(value: any)
-                    if output_key==key then terminal:set(value) end
-                end,function(e: any) if output_key==key then output_error:set(Model.message(e)) end end)
-            end
-        end)
+        Model.follow(m,function() return m.selected:get() end,terminal,output_error)
         local visible=ui.computed(function()
             local snapshot=m.snapshot:get();local list={};local q=string.lower(filter:get())
             for _,service in (snapshot and snapshot.config.services) or {} do

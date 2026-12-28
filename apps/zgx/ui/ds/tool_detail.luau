@@ -1428,13 +1428,6 @@ M.ToolDetail = ui.component(function(props: { tool: () -> Tool, embedded: boolea
 		local t = now()
 		return ref_affordance(t.output_ref, "output", t.output_bytes)
 	end
-	local function combined_affordance(): (string?, string?)
-		local dr, dl = diff_affordance()
-		if dr then
-			return dr, dl
-		end
-		return output_affordance()
-	end
 	local function has_call_block(): boolean
 		return call_needs_block(now(), embedded)
 	end

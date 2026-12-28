@@ -9,6 +9,7 @@ local locale = require("@ds/locale")
 local model = require("@ds/tab_model")
 local motion = require("@ds/motion")
 local status = require("@ds/status")
+local TabMenu = require("@app/screens/panel/tab_menu")
 local boundary = require("@app/screens/shell/boundary")
 local fit = require("@app/screens/shell/fit")
 local keys = require("@app/screens/shell/keys")
@@ -294,15 +295,10 @@ local function toggle_pin(key: string)
 	end
 end
 
-local function shortcut(id: string): string?
-	local combo = keys.combo(id)
-	return if combo ~= "" then combo else nil
-end
-
 local function menu(id: string): { any }
 	if id == NEW then
 		return {
-			{ label = locale.s("panel.tab.reopen"), icon = "restart", shortcut = shortcut("shell.reopen_tab"), disabled = #splits.closed:peek() == 0, on_select = splits.reopen },
+			{ label = locale.s("panel.tab.reopen"), icon = "restart", shortcut = keys.shortcut("shell.reopen_tab"), disabled = #splits.closed:peek() == 0, on_select = splits.reopen },
 		}
 	end
 	local function entry(label: string, on_select: () -> (), more: { [string]: any }?): any
@@ -322,27 +318,25 @@ local function menu(id: string): { any }
 	if not page then
 		table.insert(out, entry(if pinned then "shell.tabs.unpin" else "shell.tabs.pin", function()
 			toggle_pin(id)
-		end, { icon = "pin", shortcut = shortcut("shell.pin") }))
+		end, { icon = "pin", shortcut = keys.shortcut("shell.pin") }))
 		table.insert(out, entry("shell.tabs.split_right", function()
 			go(id)
 			M.split_right()
-		end, { icon = "split-columns", shortcut = shortcut("shell.split_right") }))
+		end, { icon = "split-columns", shortcut = keys.shortcut("shell.split_right") }))
 		table.insert(out, { separator = true })
 	end
-	table.insert(out, entry("panel.tab.close", function()
-		close(id)
-	end, { icon = "close-thin", shortcut = shortcut("shell.close") }))
-	table.insert(out, entry("panel.tab.close_others", function()
-		close_many(others(id))
-	end))
-	table.insert(out, entry("panel.tab.close_left", function()
-		close_many(others(id, "left"))
-	end))
-	table.insert(out, entry("panel.tab.close_right", function()
-		close_many(others(id, "right"))
-	end))
-	table.insert(out, { separator = true })
-	table.insert(out, entry("panel.tab.reopen", splits.reopen, { icon = "restart", shortcut = shortcut("shell.reopen_tab"), disabled = #splits.closed:peek() == 0 }))
+	for _, e in TabMenu.entries({
+		close = function()
+			close(id)
+		end,
+		close_side = function(side: string?)
+			close_many(others(id, side))
+		end,
+		reopen = if #splits.closed:peek() > 0 then splits.reopen :: any else nil,
+	}) do
+		table.insert(out, e)
+	end
+	table.insert(out, #out, { separator = true })
 	if page then
 		return out
 	end
@@ -377,12 +371,7 @@ local function mark(chat: () -> string?): Node
 			return ds.Icon { name = "side-chat", size = 16 }
 		end
 		local function now(): any
-			for _, p in sessions.projects:get() do
-				if p.id == which then
-					return p
-				end
-			end
-			return nil
+			return checkouts.project(which)
 		end
 		local function of(field: string): () -> string?
 			return function(): string?

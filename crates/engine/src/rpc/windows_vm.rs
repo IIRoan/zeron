@@ -12,7 +12,7 @@ use zeron_rpc::{Caller, RpcError, RpcReply, methods, parse_params};
 
 use super::EngineRpc;
 use crate::EngineError;
-use crate::windows_vm::history::{self, By, Outcome};
+use crate::windows_vm::history::{self, By, Outcome, recorded};
 use crate::windows_vm::link::{self, Held, Link};
 use crate::windows_vm::{self, WindowsVm, live};
 
@@ -97,27 +97,6 @@ struct ChatParams {
     text: Option<String>,
     #[serde(default)]
     keys: Vec<String>,
-}
-
-/// `work` as a step of the VM's history.
-async fn recorded<T>(
-    by: &By,
-    kind: &str,
-    command: Option<&str>,
-    work: impl Future<Output = Result<T, EngineError>>,
-    outcome: impl FnOnce(&T) -> Outcome,
-) -> Result<T, EngineError> {
-    let step = history::begin(by, kind, command);
-    let result = work.await;
-    step.end(match &result {
-        Ok(value) => outcome(value),
-        Err(error) => Outcome {
-            failed: true,
-            output: error.to_string(),
-            ..Default::default()
-        },
-    });
-    result
 }
 
 /// `work` to its end, also when who asked is gone by then (the app closed): a
@@ -226,10 +205,7 @@ impl EngineRpc {
         space: &Space,
         chat: Option<&str>,
     ) -> Result<(), RpcError> {
-        if live::state()
-            .await
-            .is_ok_and(|now| now["state"] == "running")
-        {
+        if live::running().await {
             return Ok(());
         }
         self.start_vm(vm, by, space, chat)
@@ -250,10 +226,7 @@ impl EngineRpc {
         let (this, vm, by) = (self.clone(), vm.clone(), by.clone());
         let (space, chat) = (space.clone(), chat.map(str::to_owned));
         to_the_end(async move {
-            if live::state()
-                .await
-                .is_ok_and(|now| now["state"] == "running")
-            {
+            if live::running().await {
                 return windows_vm::start(&vm).await;
             }
             let chosen = vm.services.clone();

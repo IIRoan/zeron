@@ -9,7 +9,6 @@ local Checkbox = require("@ds/checkbox")
 local ListRow = require("@ds/list_row").ListRow
 local StatusGlyph = require("@ds/status_glyph")
 local MenuAt = require("@ds/menu_at")
-local locale = require("@ds/locale")
 local SessionRow = require("@ds/session_row")
 local sessions = require("@account/sessions")
 local look = require("@app/screens/shell/project_look")
@@ -569,6 +568,14 @@ local function checkout_row(p: sessions.Project, now: State<Row>, open: State<st
 	}
 end
 
+local function checkout_rows(p: sessions.Project, of: () -> { Row }, open: State<string>, box: any): Node
+	return ui.each(ui.computed(of), function(_: Row, _i: number, now: State<Row>): Node
+		return checkout_row(p, now, open, box)
+	end, { key = function(row: Row): string
+		return row.path
+	end })
+end
+
 -- Another project, folded: what is in use there and what is most pressing.
 -- Opened, its checkouts are read and listed under it.
 local function other_project(p: sessions.Project, open: State<string>, box: any): Node
@@ -652,14 +659,10 @@ local function other_project(p: sessions.Project, open: State<string>, box: any)
 					local list = data.list(p.id)
 					return list ~= nil and list.error ~= nil
 				end, ui.text { t("unread_list"), px = "$space.2", py = "$space.1", text_size = "$font.size.sm", color = "$text.tertiary" }),
-				ui.each(ui.computed(function(): { Row }
+				checkout_rows(p, function(): { Row }
 					local list = data.list(p.id)
 					return if list then list.rows else {}
-				end), function(_: Row, _i: number, now: State<Row>): Node
-					return checkout_row(p, now, open, box)
-				end, { key = function(row: Row): string
-					return row.path
-				end }),
+				end, open, box),
 			}
 		end),
 	}
@@ -738,13 +741,6 @@ local View = ui.component(function(props: { project: string }): Node
 			n += if M.spare(row, #data.chats_in(p.device, row.path)) then 1 else 0
 		end
 		return n
-	end
-	local function rows(of: () -> { Row }): Node
-		return ui.each(ui.computed(of), function(_: Row, _i: number, now: State<Row>): Node
-			return checkout_row(p, now, open, box)
-		end, { key = function(row: Row): string
-			return row.path
-		end })
 	end
 	return ui.column {
 		ref = box,
@@ -857,7 +853,7 @@ local View = ui.component(function(props: { project: string }): Node
 						head("head_size", 48),
 						head("head_used", 32),
 					}),
-					rows(used),
+					checkout_rows(p, used, open, box),
 					ui.show(function(): boolean
 						return #idle() > 0
 					end, ui.row {
@@ -867,7 +863,7 @@ local View = ui.component(function(props: { project: string }): Node
 						items = "center",
 						ui.text { t("no_open_chats"), text_size = "$font.size.sm", color = "$text.tertiary" },
 					}),
-					rows(idle),
+					checkout_rows(p, idle, open, box),
 					ui.show(function(): boolean
 						return #others:get() > 0
 					end, ui.row {

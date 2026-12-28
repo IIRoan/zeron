@@ -121,7 +121,6 @@ export type Props = {
 	reopen: ((n: number) -> ())?,
 	-- After the tabs: the "+".
 	tail: Node?,
-	tail_w: number?,
 	-- What the tabs belong to: they don't rise as this changes.
 	scope: (() -> string)?,
 }
@@ -264,7 +263,7 @@ local function face(props: Props, id: string, lit: (() -> boolean)?, closes: (()
 end
 
 -- The list behind "4 more": what isn't shown, what is, what was closed.
-local function more_menu(props: Props, open: State<boolean>, anchor: any, hidden: () -> { string }, shown: () -> { string }, go: (string) -> ()): Node
+local function more_menu(props: Props, open: State<boolean>, anchor: any, hidden: () -> { string }, shown: () -> { string }): Node
 	return ui.popover(Menu.panel {
 		open = open,
 		anchor = anchor,
@@ -318,7 +317,7 @@ local function more_menu(props: Props, open: State<boolean>, anchor: any, hidden
 				end
 				open:set(false)
 				if r.id then
-					go(r.id)
+					props.go(r.id)
 				elseif r.n and props.reopen then
 					props.reopen(r.n)
 				end
@@ -409,7 +408,7 @@ M.Bar = ui.component(function(props: Props): Node
 	local held_w = 0
 	local mounted = ui.use_state(0)
 	local refs: { [string]: any } = {}
-	local tail_w = if props.tail then (props.tail_w or M.H) + GAP else 0
+	local tail_w = if props.tail then M.H + GAP else 0
 
 	local function is_pinned(id: string): boolean
 		return props.pinned ~= nil and props.pinned(id)
@@ -675,10 +674,6 @@ M.Bar = ui.component(function(props: Props): Node
 		settled = true
 	end)
 
-	local function go(id: string)
-		props.go(id)
-	end
-
 	local function tab(id: string): Node
 		local hovered = ui.use_state(false)
 		-- (An icon pressed to open its tool is no × under the same pointer: it comes as the pointer comes back.)
@@ -773,7 +768,7 @@ M.Bar = ui.component(function(props: Props): Node
 				if on_cross then
 					props.close(id)
 				else
-					go(id)
+					props.go(id)
 				end
 			end,
 			on_double_click = if props.keep
@@ -1015,7 +1010,7 @@ M.Bar = ui.component(function(props: Props): Node
 		end,
 		more_menu(props, more_open, trigger, hidden, function(): { string }
 			return fitted:get().shown
-		end, go)
+		end)
 	)
 
 	return ui.row {

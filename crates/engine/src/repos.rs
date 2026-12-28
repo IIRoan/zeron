@@ -1520,15 +1520,7 @@ impl Repos {
             .git(&["worktree", "list", "--porcelain", "-z"], Some(repo_path))
             .await
             .unwrap_or_default();
-        let (mut at, mut checkout) = (None, None);
-        for field in list.split('\0') {
-            if let Some(path) = field.strip_prefix("worktree ") {
-                at = Some(path.to_owned());
-            } else if field.strip_prefix("branch refs/heads/") == Some(own) {
-                checkout = at.take();
-            }
-        }
-        Some(Problem::Exists { checkout })
+        Some(Problem::Exists { checkout: checked_out_at(&list, own) })
     }
 
     /// A branch made for a worktree that then failed: gone while it is still
@@ -2242,6 +2234,13 @@ impl Repos {
             )),
         }
     }
+}
+
+/// Where `branch` is checked out, by `git worktree list --porcelain -z`.
+pub(crate) fn checked_out_at(list: &str, branch: &str) -> Option<String> {
+    let on = format!("branch refs/heads/{branch}");
+    let entry = list.rsplit("\0\0").find(|entry| entry.split('\0').any(|field| field == on))?;
+    entry.strip_prefix("worktree ")?.split('\0').next().map(str::to_owned)
 }
 
 /// One plain folder name, which is also the end of a branch name.
@@ -3182,6 +3181,26 @@ mod tests {
             Repos::with_worktrees_root(&tmp.path().join("data2"), "test", code.join("wt"));
         let worktree = sibling.create_worktree(&repo, "main").await.unwrap();
         assert!(Path::new(&worktree.path).starts_with(code.join("wt").join("comet")));
+    }
+
+    #[tokio::test]
+    async fn a_new_worktree_takes_the_name_and_branch_that_were_shown() {
+        let (tmp, repos, repo) = two_step_fixture(0).await;
+        let create = async |name: &str, branch: Option<&str>| {
+            repos.create_worktree_as(&repo, "main", Some(name), branch).await
+        };
+        let made = create("quiet-harbour", Some("fix/tides")).await.unwrap();
+        assert_eq!((&*made.name, &*made.branch), ("quiet-harbour", "fix/tides"));
+        assert!(create("another-one", Some("fix/tides")).await.is_err(), "a typed branch is never swapped");
+        assert!(create("another-one", Some("not a branch")).await.is_err());
+        for refused in ["quiet-harbour", "../outside", ".git", "-rf"] {
+            let made = create(refused, None).await.unwrap();
+            assert_ne!(made.name, refused);
+            assert!(Path::new(&made.path).starts_with(tmp.path().join("worktrees")));
+        }
+        // A typed branch keeps its name when the chat is titled.
+        let path = Path::new(&made.path);
+        assert_eq!(repos.rename_worktree_branch(path, "fix/tides", "Tide tables").await.unwrap(), "fix/tides");
     }
 
     async fn two_step_fixture(hook_exit: u8) -> (tempfile::TempDir, Repos, PathBuf) {

@@ -1,5 +1,3 @@
-local prefers = require("@self/prefers")
-
 local glass_tint = require("@self/glass_tint")
 
 local M = {}
@@ -29,12 +27,6 @@ function M.solid_theme(): { [string]: any }?
 	return out
 end
 
-local ok, shared = pcall(ui.shared, "system.reduced_transparency", false)
-local system_solid: State<boolean>? = if ok then shared :: any else nil
-
-local ok_blur, popups_blur = pcall(ui.shared, "system.popups_blur", true)
-local menus_blur: State<boolean>? = if ok_blur then popups_blur :: any else nil
-
 -- Graphite is opaque everywhere: while any blur is on screen zgx redraws the
 -- whole window every frame, a streamed reply's included.
 function M.see_through(): boolean
@@ -42,7 +34,7 @@ function M.see_through(): boolean
 end
 
 function M.menus_see_through(): boolean
-	return M.see_through() and not (menus_blur ~= nil and menus_blur:get() == false)
+	return M.see_through()
 end
 
 function M.pick(tint: string, solid: string): () -> string

@@ -1695,9 +1695,6 @@ return ui.component(function(props: Props): Node
 			local said = string.sub(view.text, from + 1, to)
 			return if #said <= 200 and not string.find(said, "\n", 1, true) then said else ""
 		end
-		c.marks = function(): { [number]: string }
-			return marks
-		end
 	end
 	local function commit_goto()
 		local text = goto_text:peek()

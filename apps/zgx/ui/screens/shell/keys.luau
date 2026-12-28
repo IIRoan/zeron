@@ -82,6 +82,11 @@ function M.combo(id: string): string
 	local k = by_id[id]
 	return if k then k.key else ""
 end
+-- For a menu's row: nil without one.
+function M.shortcut(id: string): string?
+	local combo = M.combo(id)
+	return if combo ~= "" then combo else nil
+end
 function M.key(id: string): () -> string
 	return function(): string
 		return M.combo(id)

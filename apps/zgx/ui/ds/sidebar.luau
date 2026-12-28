@@ -5,7 +5,6 @@ local status = require("@self/status")
 local FadeText = require("@self/fade_text")
 local Tooltip = require("@self/tooltip")
 local island = require("@self/island")
-local TitleBar = require("@self/title_bar")
 local Tile = require("@self/tile")
 local Surface = require("@self/surface")
 local Avatar = require("@self/avatar")
@@ -142,7 +141,6 @@ local LEAD = SessionRow.LEAD
 local MIN_W, MAX_W = 240, 400
 local TALL = SessionRow.TALL
 local TITLE = SessionRow.TITLE
-local OPTICAL = SessionRow.OPTICAL
 -- Between the head, the pages and each group.
 local SPACE = 14
 local FLY_ROW = WIDE - PAD * 2
@@ -181,10 +179,6 @@ local function pressing(sessions: { Session }): status.Kind?
 	return best
 end
 
--- (Rows stand one on the next, as every list's.)
-local function list_gap(): number
-	return 0
-end
 local function words_inset(): number
 	return (ui.theme.get("space.2") :: number?) or 8
 end
@@ -976,7 +970,6 @@ return ui.component(function(props: Props): Node
 				overflow = if leads then "hidden" else nil,
 				color = "$text.secondary",
 				ui.div {
-					y = if railed() and not r.wide then 0 else OPTICAL,
 					if leads
 						then ui.div(fades({ r.lead }, leads))
 						else r.lead,
@@ -1098,7 +1091,7 @@ return ui.component(function(props: Props): Node
 		return (LEAD - 16) / 2
 	end
 	local function on_tree(body: Node, now_tree: () -> Tree?): Node
-		return SessionRow.on_tree(body, now_tree, lead_at, list_gap())
+		return SessionRow.on_tree(body, now_tree, lead_at)
 	end
 	local card: { hide: (boolean?) -> (), rest: (string, Ref) -> (), leave: (string) -> () }
 	do
@@ -1333,7 +1326,7 @@ return ui.component(function(props: Props): Node
 					end
 					local hue, src, emoji = look(p)
 					return Tile { label = p.name, hue = hue, src = src, emoji = emoji, size = 16, project = p.id }
-				end, { shrink = 0, y = OPTICAL })
+				end, { shrink = 0 })
 			end),
 			title,
 		}
@@ -1537,7 +1530,7 @@ return ui.component(function(props: Props): Node
 					return nil
 				end
 				local from = if list_now then list_now() else list :: string
-				dnd.start({ id = s.id, list = from, index = if at then at() else 1, h = session_h(cur(), by_here:peek()) + list_gap() })
+				dnd.start({ id = s.id, list = from, index = if at then at() else 1, h = session_h(cur(), by_here:peek()) })
 				split_dragging:set(true)
 				return { session = s.id }
 			end,
@@ -1592,7 +1585,7 @@ return ui.component(function(props: Props): Node
 					local heights: { number } = {}
 					local out: Laid = { ids = ids, heights = heights, total = 0 }
 					for i, s in list do
-						local h = session_h(s, by) + (if i < #list then list_gap() else 0)
+						local h = session_h(s, by)
 						out.ids[i], out.heights[i] = s.id, h
 						out.total += h
 					end
@@ -2395,7 +2388,6 @@ return ui.component(function(props: Props): Node
 		local placed = placed_in(p)
 		local items: { Item } = {}
 		local counts: { [string]: number } = {}
-		local gap_after = list_gap()
 		local function add(it: Item)
 			table.insert(items, it)
 		end
@@ -2462,7 +2454,7 @@ return ui.component(function(props: Props): Node
 					last = i == #sessions and not tail,
 					trunk = trunk,
 					base = function(): number
-						return session_h(s, row_by) + gap_after
+						return session_h(s, row_by)
 					end,
 				})
 			end
@@ -2473,7 +2465,7 @@ return ui.component(function(props: Props): Node
 			counts[list] = j
 		end
 		local function title_h(): number
-			return TITLE + gap_after
+			return TITLE
 		end
 		-- The room over a block (a title, a group), the list's first aside. (A
 		-- drop on it goes where the block before it would take it.)
@@ -2487,7 +2479,7 @@ return ui.component(function(props: Props): Node
 		end
 		local function drop_row(chain: { Fold }, place: string, text: string)
 			add({ kind = "drop", key = `drop:{place}`, place = place, chain = chain, text = text, base = function(): number
-				return SLOT + gap_after
+				return SLOT
 			end })
 		end
 
@@ -2660,7 +2652,7 @@ return ui.component(function(props: Props): Node
 					sessions_rows("archived", { table.unpack(stored, 1, n) }, "none", { af }, "archived")
 					if #stored > n then
 						add({ kind = "more", key = "more:archived", place = "archived", chain = { af }, n = #stored - n, base = function(): number
-							return SLOT + gap_after
+							return SLOT
 						end })
 					end
 				end
@@ -2713,7 +2705,7 @@ return ui.component(function(props: Props): Node
 					room(g.key, chain)
 				end
 				add({ kind = "group", key = `group:{g.key}`, place = "regular", chain = chain, g = g, trunk = outer, base = function(): number
-					return SLOT + gap_after
+					return SLOT
 				end })
 				local function trunk(): number
 					local from = if outer then outer() + SessionRow.BEND + SessionRow.REACH else 0
@@ -2767,7 +2759,7 @@ return ui.component(function(props: Props): Node
 					end
 					if paged then
 						add({ kind = "pager", key = `more:{pkey}`, pkey = pkey, place = "regular", chain = inside, g = g, n = past, trunk = trunk, last = true, base = function(): number
-							return SLOT + gap_after
+							return SLOT
 						end })
 					end
 					for i, span in spans do
@@ -2824,7 +2816,7 @@ return ui.component(function(props: Props): Node
 				end, paged)
 				if paged then
 					add({ kind = "pager", key = `more:{g.key}`, place = "regular", chain = inside, g = g, n = past, trunk = own_trunk, last = true, base = function(): number
-						return SLOT + gap_after
+						return SLOT
 					end })
 				end
 			end
@@ -2839,7 +2831,7 @@ return ui.component(function(props: Props): Node
 				local ef = fold.empties()
 				room("empties", base)
 				add({ kind = "empties", key = "empties", place = "regular", chain = base, n = #empties, gs = empties, base = function(): number
-					return TITLE + gap_after
+					return TITLE
 				end })
 				if ef.present then
 					local inner = table.clone(base)
@@ -2862,7 +2854,7 @@ return ui.component(function(props: Props): Node
 				sessions_rows("archived", { table.unpack(shelf, 1, n) }, "none", { af }, "archived")
 				if #shelf > n then
 					add({ kind = "more", key = "more:archived", place = "archived", chain = { af }, n = #shelf - n, base = function(): number
-						return SLOT + gap_after
+						return SLOT
 					end })
 				end
 			end
@@ -3277,7 +3269,7 @@ return ui.component(function(props: Props): Node
 		if tree_of then
 			header = SessionRow.on_tree(header, tree_of, function(): number
 				return if g.shows_tile == nil or g.shows_tile() then (LEAD - 16) / 2 else words_inset()
-			end, list_gap())
+			end)
 		end
 		return header
 	end
@@ -3498,10 +3490,9 @@ return ui.component(function(props: Props): Node
 			end
 		end)
 		local base_heights = ui.computed(function(): { compact_slot: number?, room_h: number, items: { number }? }
-			local gap_after = list_gap()
 			local room_h = SPACE
 			if compact:get() then
-				return { compact_slot = SLOT + gap_after, room_h = room_h, items = nil }
+				return { compact_slot = SLOT, room_h = room_h, items = nil }
 			end
 			local s = sh:get()
 			local show_loc = details.location:get()
@@ -3514,7 +3505,7 @@ return ui.component(function(props: Props): Node
 					local stored = ix.archived[sess.id]
 					local proj = ix.project_of[sess.id] or (if stored and stored.project then ix.by_project[stored.project] else nil)
 					local det = SessionRow.detail(if proj then proj.name else nil, elsewhere(sess), sess.branch, it.by :: Organize, show_loc, show_br)
-					out[i] = (if det == "" then SLOT else TALL) + gap_after
+					out[i] = if det == "" then SLOT else TALL
 				elseif it.kind == "gap" then
 					out[i] = 0
 				elseif it.kind == "room" then

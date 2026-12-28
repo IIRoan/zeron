@@ -52,13 +52,24 @@ return ui.component(function(_: any): Node
 		fork_layout.open_shell()
 		levels.take("dock")
 	end
-	-- Asks before it ends something running; `last` once it's gone.
+	-- Asks before it ends something running.
+	local function ask_first(k: string, tab: any, go: () -> ())
+		Terminal.closing(tab, function(busy: boolean)
+			if busy then
+				dialogs.ask { tab = tab.id, title = TermTab.title(tab), why = "running", yes = go, still = function(): boolean
+					return state.find(k, tab.id) ~= nil
+				end }
+			else
+				go()
+			end
+		end)
+	end
 	local function close(id: string)
 		local k, tab = key(), find(id)
 		if not tab then
 			return
 		end
-		local function go()
+		ask_first(k, tab, function()
 			local now = state.find(k, id)
 			if now then
 				Terminal.close(now)
@@ -66,16 +77,6 @@ return ui.component(function(_: any): Node
 			end
 			if #state.of(k).tabs == 0 and k == key() then
 				hide()
-			end
-		end
-		local function still(): boolean
-			return state.find(k, id) ~= nil
-		end
-		Terminal.closing(tab, function(busy: boolean)
-			if busy then
-				dialogs.ask { tab = id, title = TermTab.title(tab), why = "running", yes = go, still = still }
-			else
-				go()
 			end
 		end)
 	end
@@ -201,21 +202,12 @@ return ui.component(function(_: any): Node
 					fork_layout.give_back(id)
 				end },
 				{ label = locale.s("panel.tab.restart"), icon = "refresh", on_select = function()
-					local function again()
+					ask_first(k, tab, function()
 						local now = state.find(k, id)
 						if now then
 							Terminal.close(now)
 							state.again(k, id)
 							levels.take("dock")
-						end
-					end
-					Terminal.closing(tab, function(busy: boolean)
-						if busy then
-							dialogs.ask { tab = id, title = TermTab.title(tab), why = "running", yes = again, still = function(): boolean
-								return state.find(k, id) ~= nil
-							end }
-						else
-							again()
 						end
 					end)
 				end },

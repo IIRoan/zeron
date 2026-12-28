@@ -8,6 +8,7 @@ local TermTab = require("@app/screens/panel/terminal_tab")
 local control = require("@ds/control")
 local store = require("@app/screens/chat/store")
 local sessions = require("@account/sessions")
+local checkouts = require("@app/screens/worktrees/data")
 
 type Tab = state.Tab
 
@@ -169,12 +170,7 @@ M.Terminal = ui.component(function(props: Props): Node
 		end
 		for _, c in sessions.now:get().chats do
 			if c.id == id then
-				for _, p in sessions.projects:get() do
-					if p.id == c.project then
-						return store.awaits_worktree(c, p)
-					end
-				end
-				return store.awaits_worktree(c, nil)
+				return store.awaits_worktree(c, checkouts.project(c.project))
 			end
 		end
 		return false

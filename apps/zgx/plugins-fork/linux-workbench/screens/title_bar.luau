@@ -47,10 +47,10 @@ local function toggle(props: { [any]: any }): Node
 	props.tooltip_side = "bottom"
 	props.selected = lit
 	props.color = function(): string
-		return if lit() then "$text.primary" else "$text.secondary"
+		return if lit:get() then "$text.primary" else "$text.secondary"
 	end
 	props.bg = function(): string
-		return if lit() then "$selection.item" else "#00000000"
+		return if lit:get() then "$selection.item" else "#00000000"
 	end
 	return ds.IconButton(props)
 end
@@ -83,9 +83,7 @@ local function session_details(): Node
 				id = "titlebar-session-details",
 				label = name,
 				tooltip = name,
-				lit = function(): boolean
-					return details.shown:get()
-				end,
+				lit = details.shown,
 				on_click = details.toggle,
 				columns_glyph('<path d="M13 8.5h4.5v3.5H13z"/>', details.shown),
 			},
@@ -120,14 +118,11 @@ local function session_details(): Node
 end
 
 return function(props: Props): Node
-	-- The window's own buttons (zgx draws them over the bar), on the side the
-	-- desktop asks: the room they take at each end.
-	local function buttons(side: "left" | "right"): number
+	-- The window's own buttons (zgx draws them over the bar), where the desktop
+	-- asks for them at the right: the room they take.
+	local function buttons(): number
 		local controls, area = ui.window.controls:get(), ui.window.titlebar_area:get()
-		if not controls or not area or (controls.x < area.x) ~= (side == "left") then
-			return 0
-		end
-		return if side == "left" then math.max(controls.x + controls.width - fork_layout.RAIL, 0) else controls.width
+		return if controls and area and controls.x >= area.x then controls.width else 0
 	end
 	local list_shown = ui.computed(function(): boolean
 		return not props.collapsed:get()
@@ -158,7 +153,7 @@ return function(props: Props): Node
 			items = "center",
 			-- (As wide as the chat list under it, which its controls stand over.)
 			min_w = function(): number
-				return view.sidebar_shown:get() - (if buttons("right") > 0 then buttons("right") + 9 else 8)
+				return view.sidebar_shown:get() - (if buttons() > 0 then buttons() + 9 else 8)
 			end,
 			ui.show(function(): boolean
 				local name = route.chat:get().name
@@ -167,9 +162,7 @@ return function(props: Props): Node
 				id = "titlebar-panel",
 				label = ui.t("shell.title_bar.panel"),
 				tooltip = tip("shell.title_bar.panel", "shell.toggle_files"),
-				lit = function(): boolean
-					return panel_shown:get()
-				end,
+				lit = panel_shown,
 				on_click = function()
 					if route.current:peek().name == "settings" then
 						route.leave_settings()
@@ -187,15 +180,13 @@ return function(props: Props): Node
 				id = "titlebar-list",
 				label = ui.t("ds.title_bar.toggle_sidebar"),
 				tooltip = tip("shell.title_bar.list", "shell.toggle_sidebar"),
-				lit = function(): boolean
-					return list_shown:get()
-				end,
+				lit = list_shown,
 				on_click = fit.toggle_sidebar,
 				columns_glyph('<path d="M15 4v16M17.5 8.5h.5M17.5 12h.5"/>', list_shown),
 			},
 		},
 		ui.show(function(): boolean
-			return buttons("right") > 0
+			return buttons() > 0
 		end, ui.row {
 			shrink = 0,
 			h_full = true,
@@ -203,7 +194,7 @@ return function(props: Props): Node
 			pl = "$space.2",
 			ui.div { w = 1, h = 16, bg = "$border" },
 			ui.div { w = function(): number
-				return ui.raw(buttons("right"), "the window's own buttons")
+				return ui.raw(buttons(), "the window's own buttons")
 			end },
 		}, ui.div { w = 8, shrink = 0 }),
 	}

@@ -1398,11 +1398,6 @@
         "terms": "accent colour color links dots highlights colorful tint",
         "description": "Links, the working dot, find highlights, @files, list markers, quotes and inline code use your accent color."
       },
-      "glass": {
-        "label": "Frosted glass",
-        "terms": "glass translucent opaque transparency blur vibrancy material",
-        "description": "The desktop shows through the window. Off, it's solid."
-      },
       "font_default": "Default ({name})",
       "font_search": "Search fonts",
       "font_none": "No fonts match.",
@@ -2932,7 +2927,6 @@
       "show_details": "Show chat details",
       "panel": "Panel",
       "panel_tooltip": "Panel  {key}",
-      "search": "Search or run a command",
       "list": "Chat list"
     },
     "page": {
@@ -3182,14 +3176,8 @@
       }
     },
     "header": {
-      "project": "Project: {name}",
-      "worktree": "Worktree",
-      "worktree_tip": "Runs in its own worktree: {path}",
-      "branch_tip": "Open Source control on this branch",
-      "model_tip": "Choose model",
       "more": "Chat actions",
       "page_more": "Page actions",
-      "checkout": "Checkout {name}",
       "fork": "Fork chat"
     },
     "tabs": {
@@ -3388,7 +3376,6 @@
       "subagent": "Subagent",
       "need_conversation": "Start a conversation before creating a side chat.",
       "new_side_chat": "New side chat",
-      "side_chat": "Side chat",
       "couldnt_create": "Couldn't create the side chat.",
       "fork": "Fork",
       "read_only": "Subagents take no messages. Write in the main chat."
@@ -3645,13 +3632,10 @@
       "browser": "Browser",
       "files": "Files",
       "terminal": "Terminal {n}",
-      "actions": "Tab actions",
       "close": "Close tab",
-      "close_tooltip": "Close tab  {key}",
       "close_others": "Close other tabs",
       "close_left": "Close tabs to the left",
       "close_right": "Close tabs to the right",
-      "unsaved": "Unsaved changes",
       "reopen": "Reopen closed tab",
       "rename": "Rename tab",
       "name": "Name",
@@ -4753,18 +4737,11 @@
     "archived_one": "Archived “{title}”",
     "archived_some": "{n, plural, one {# chat} other {# chats}} archived",
     "undo_archive": "Undo",
-    "services": "Services",
-    "services_running": "Running",
-    "services_failed": "One failed",
     "services_running_in": "Services are running in {name}",
     "services_failed_in": "A service failed in {name}",
-    "last_used": "Last used",
     "other_projects": "Other projects",
     "in_use": "{n, plural, one {# checkout in use} other {# checkouts in use}}",
     "known": "{n, plural, one {# checkout} other {# checkouts}}",
-    "no_changes": "Nothing uncommitted",
-    "some_changes": "{n, plural, one {# uncommitted change} other {# uncommitted changes}}",
-    "changes": "Changes",
     "archived_kept": "Archived, but {name} was kept",
     "adrift": "{n, plural, one {This worktree isn't on a branch. Create one for its # commit first.} other {This worktree isn't on a branch. Create one for its # commits first.}}",
     "delete_adrift": "{n, plural, one {{names} has commits but isn't on a branch, so the worktree is kept} other {{names} have commits but aren't on a branch, so the worktrees are kept}}",

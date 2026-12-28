@@ -12,6 +12,8 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::EngineError;
+
 /// Steps kept.
 const KEPT: usize = 400;
 /// Of those, how many of the latest keep their picture.
@@ -148,11 +150,7 @@ fn end_of(text: &str) -> &str {
     if text.len() <= SHOWN {
         return text;
     }
-    let mut start = text.len() - SHOWN;
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
-    let end = &text[start..];
+    let end = &text[text.ceil_char_boundary(text.len() - SHOWN)..];
     end.split_once('\n')
         .map_or(end, |(_, rest)| if rest.is_empty() { end } else { rest })
 }
@@ -191,6 +189,27 @@ pub fn begin(by: &By, kind: &str, command: Option<&str>) -> Running {
         id: Some(id),
         began: Instant::now(),
     }
+}
+
+/// `work` as a step.
+pub async fn recorded<T>(
+    by: &By,
+    kind: &str,
+    command: Option<&str>,
+    work: impl Future<Output = Result<T, EngineError>>,
+    outcome: impl FnOnce(&T) -> Outcome,
+) -> Result<T, EngineError> {
+    let step = begin(by, kind, command);
+    let result = work.await;
+    step.end(match &result {
+        Ok(value) => outcome(value),
+        Err(error) => Outcome {
+            failed: true,
+            output: error.to_string(),
+            ..Default::default()
+        },
+    });
+    result
 }
 
 impl Running {

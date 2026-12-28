@@ -356,27 +356,6 @@ local function copy_command_text(t: Tool): string
 	return ""
 end
 
-local function target_line(now: () -> Tool): Node
-	return ui.row {
-		shrink = 1,
-		min_w = 0,
-		overflow = "hidden",
-		items = "center",
-		fade_x = { 0, 24 },
-		fade_overflow = true,
-		ui.text {
-			function(): string
-				return line_of(now())
-			end,
-			shrink = 0,
-			literal = true,
-			font = "$font.mono",
-			text_size = "$font.size.sm",
-			color = "$text.primary",
-		},
-	}
-end
-
 local CALLS_OPEN = ui.state("activity_calls_open", {} :: { [string]: boolean })
 -- A thought's words, shown or not; without a choice, while it is written.
 local THOUGHTS_SHOWN = ui.state("activity_thoughts_shown", {} :: { [string]: boolean })
@@ -696,7 +675,6 @@ local function thought_row(
 end
 
 local OPENS: { [string]: boolean } = { exec = true, read = true, edit = true, write = true, search = true, glob = true, web = true }
-local COUNTS: { [string]: boolean } = { edit = true, write = true }
 
 local REVIEW_TONE: { [string]: string } = {
 	reviewing = "$text.tertiary",

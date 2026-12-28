@@ -1398,11 +1398,6 @@
         "terms": "强调色 颜色 链接 圆点 高亮 accent color",
         "description": "链接、工作中的圆点、查找高亮、@ 文件、列表标记、引用和行内代码使用强调色。"
       },
-      "glass": {
-        "label": "毛玻璃",
-        "terms": "玻璃 半透明 不透明 透明 模糊 材质 glass translucent opaque transparency blur vibrancy material",
-        "description": "透过窗口显示桌面。关闭时窗口不透明。"
-      },
       "font_default": "默认（{name}）",
       "font_search": "搜索字体",
       "font_none": "没有匹配的字体。",
@@ -2932,7 +2927,6 @@
       "show_details": "显示对话详情",
       "panel": "面板",
       "panel_tooltip": "面板  {key}",
-      "search": "搜索或运行命令",
       "list": "对话列表"
     },
     "page": {
@@ -3182,14 +3176,8 @@
       }
     },
     "header": {
-      "project": "项目：{name}",
-      "worktree": "工作树",
-      "worktree_tip": "在自己的工作树中运行：{path}",
-      "branch_tip": "在此分支上打开源代码管理",
-      "model_tip": "选择模型",
       "more": "对话操作",
       "page_more": "页面操作",
-      "checkout": "检出 {name}",
       "fork": "分叉对话"
     },
     "tabs": {
@@ -3388,7 +3376,6 @@
       "subagent": "子智能体",
       "need_conversation": "开始对话后才能创建侧边对话。",
       "new_side_chat": "新建侧边对话",
-      "side_chat": "侧边对话",
       "couldnt_create": "无法创建侧边对话。",
       "fork": "分叉",
       "read_only": "子代理不接收消息，请在主对话中书写。"
@@ -3645,13 +3632,10 @@
       "browser": "浏览器",
       "files": "文件",
       "terminal": "终端 {n}",
-      "actions": "标签页操作",
       "close": "关闭标签页",
-      "close_tooltip": "关闭标签页  {key}",
       "close_others": "关闭其他标签页",
       "close_left": "关闭左侧标签页",
       "close_right": "关闭右侧标签页",
-      "unsaved": "未保存的更改",
       "reopen": "重新打开已关闭的标签页",
       "rename": "重命名标签页",
       "name": "名称",
@@ -4753,18 +4737,11 @@
     "archived_one": "已归档“{title}”",
     "archived_some": "已归档 {n} 个对话",
     "undo_archive": "撤销",
-    "services": "服务",
-    "services_running": "运行中",
-    "services_failed": "有一个失败",
     "services_running_in": "{name} 中的服务正在运行",
     "services_failed_in": "{name} 中有服务失败",
-    "last_used": "上次使用",
     "other_projects": "其他项目",
     "in_use": "{n} 个检出在使用中",
     "known": "{n} 个检出",
-    "no_changes": "没有未提交的更改",
-    "some_changes": "{n} 处未提交的更改",
-    "changes": "更改",
     "archived_kept": "已归档，但保留了 {name}",
     "adrift": "{n, plural, other {此工作树不在任何分支上。请先为其中的 # 个提交创建分支。}}",
     "delete_adrift": "{n, plural, other {{names} 有提交但不在任何分支上，因此会保留工作树}}",

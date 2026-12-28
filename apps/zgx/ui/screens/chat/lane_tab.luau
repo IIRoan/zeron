@@ -975,7 +975,7 @@ function M.dock_height(slot: string): State<number>
 end
 
 -- What this tab is, and whose.
-local function bar(tab: any, model: () -> string?): Node
+local function bar(tab: any, model: (() -> string?)?): Node
 	local chat = tab.chat
 	local function is_fork(): boolean
 		return lanes.forked:get()[chat] ~= nil
@@ -988,7 +988,7 @@ local function bar(tab: any, model: () -> string?): Node
 		if title then
 			table.insert(out, locale.s(if tab.kind == "subagent" then "chat.lane_tab.of" elseif is_fork() then "chat.lane_tab.fork_of" else "chat.lane_tab.beside", { title = title }))
 		end
-		local m = if tab.kind == "subagent" then model() else nil
+		local m = if model then model() else nil
 		if m then
 			table.insert(out, m)
 		end
@@ -1238,9 +1238,7 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 		on_mention = quote,
 		on_attach = attach_quote,
 		find = if split then nil else find.marks(),
-		turn_state = if tab.kind == "subagent" then nil else TurnGlue.of(function(): any
-			return view.session:get()
-		end),
+		turn_state = if tab.kind == "subagent" then nil else TurnGlue.of(chat_session),
 		on_retry = function(message: string)
 			store.retry(chat, message)
 		end,
@@ -1332,9 +1330,7 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 		grow = 1,
 		w_full = true,
 		min_h = 0,
-		if split then nil else bar(tab, function(): string?
-			return nil
-		end),
+		if split then nil else bar(tab),
 		ui.presence(function(): string
 			return if kind:get() == "fork" then "fork" else "chat"
 		end, function(k: string): Node

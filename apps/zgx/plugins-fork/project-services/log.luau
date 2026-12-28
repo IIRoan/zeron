@@ -19,7 +19,7 @@ return function(zeron: any,Model: any)
     -- What its tab says of it.
     local function dot(m: any,id: string): string?
         local run=m.run(id)
-        if run and (run.status=="failed" or run.readiness=="notReady") then return "failed" end
+        if Model.reason(run)~="" then return "failed" end
         return if Model.known_up(run) then "running" else nil
     end
     -- Beside the dock's tabs while one of them is a log: how the services go, tabs not in front too.
@@ -53,20 +53,9 @@ return function(zeron: any,Model: any)
         local box=ui.ref()
         local terminal=ui.use_state(nil :: any)
         local problem=ui.use_state("")
-        local read=""
         ui.after(0,function() m.refresh() end)
         ui.every(2000,function() if Project.showing(zeron,box) then m.refresh() end end)
-        -- (Started again, it has another terminal: followed.)
-        ui.effect(function()
-            local run=m.run(id);local now=if run and run.terminal then run.terminal.id else ""
-            if now==read then return end
-            read=now;terminal:set(nil);problem:set("")
-            if now~="" then
-                m.call("ProjectServiceTerminal",{serviceId=id,watch=true}):after(function(value: any)
-                    if read==now then terminal:set(value) end
-                end,function(e: any) if read==now then problem:set(Model.message(e)) end end)
-            end
-        end)
+        Model.follow(m,function() return id end,terminal,problem,true)
         local function service(): any
             local snapshot=m.snapshot:get()
             for _,s in (snapshot and snapshot.config.services) or {} do if s.id==id then return s end end

@@ -80,7 +80,7 @@ return function(zeron: any)
 	local function told(s: any): any
 		return {
 			id = s.id, at = s.at, who = s.who, agent = s.agent, name = if s.who == "agent" then AGENTS[s.agent or ""] or "An agent" else nil,
-			kind = s.kind, command = s.command, failed = s.failed, exit = s.exit, output = s.output, running = s.running,
+			kind = s.kind, command = s.command, failed = s.failed, output = s.output, running = s.running,
 			has_image = s.hasImage, took = s.took, chat = s.chat, chat_title = s.chatTitle,
 		}
 	end
@@ -297,11 +297,11 @@ return function(zeron: any)
 
 		-- The chat this panel is in (its view says so): what it starts runs in that chat's folder.
 		m.chat = nil :: string?
-		-- Who has Windows, or nil: `mine` when it is `chat` (two panels side by side share this model), `kept` when the person gave it.
+		-- Who has Windows, or nil: `mine` when it is `chat` (two panels side by side share this model).
 		function m.link(chat: string?): any?
 			local l = (m.reply:get() or {}).link
 			if not l then return nil end
-			return { mine = l.chat == (chat or m.chat), title = l.title or AGENTS[l.agent or ""] or "Another chat", agent = l.agent, kept = l.kept == true, working = l.working == true }
+			return { mine = l.chat == (chat or m.chat), title = l.title or AGENTS[l.agent or ""] or "Another chat", working = l.working == true }
 		end
 		function m.take(chat: string?)
 			local to = chat or m.chat
@@ -398,8 +398,6 @@ return function(zeron: any)
 				step = if m.busy:get() == "restart" then "restarting" else v.step,
 				step_since = if m.busy:get() == "restart" then m.began else v.stepSince,
 				usual_start = v.usualStart,
-				signed_in = v.signedIn,
-				uptime = health and health.uptimeSeconds,
 			}
 		end
 
@@ -462,10 +460,9 @@ return function(zeron: any)
 			local down = services(function(r) return off(r) and r.status ~= "failed" end) or {}
 			local all = services(function() return true end) or {}
 			if #down > 0 then
-				local some = `{table.concat(down, ", ", 1, math.max(1, #down - 1))}{if #down > 1 then ` and {down[#down]}` else ""}`
 				table.insert(out, {
 					id = "off", quiet = true,
-					text = if #down == #all then "Services are off" else `{some} {if #down == 1 then "is" else "are"} off`,
+					text = if #down == #all then "Services are off" else `{M.listed(down)} {if #down == 1 then "is" else "are"} off`,
 					action = { label = if #down == 1 then `Start {down[1]}` else "Start services", run = function() m.start_services() end },
 				})
 			elseif services_known and #all == 0 and v.answering then

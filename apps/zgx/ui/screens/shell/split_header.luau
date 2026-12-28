@@ -6,8 +6,8 @@ local Tooltip = require("@ds/tooltip")
 local locale = require("@ds/locale")
 local boundary = require("@app/screens/shell/boundary")
 local look = require("@app/screens/shell/project_look")
-local sessions = require("@account/sessions")
 local splits = require("@app/screens/shell/split")
+local checkouts = require("@app/screens/worktrees/data")
 
 -- A bar's height (`zeron.size.bar`), for the page: it sets the chat under it.
 local H = 40
@@ -17,25 +17,9 @@ local Header = ui.component(function(props: { chat: string, focused: () -> boole
 	local id = props.chat
 	local held = ui.use_state(false)
 	local more = ui.ref()
-	local function chat(): any
-		local now = sessions.now:get()
-		for _, list in { now.chats, now.archived or {} } do
-			for _, c in list do
-				if c.id == id then
-					return c
-				end
-			end
-		end
-		return nil
-	end
 	local function project(): any
-		local c = chat()
-		for _, p in if c then sessions.projects:get() else {} do
-			if p.id == c.project then
-				return p
-			end
-		end
-		return nil
+		local c = checkouts.chat(id)
+		return if c then checkouts.project(c.project) else nil
 	end
 	local function of(field: string): () -> string?
 		return function(): string?
@@ -90,7 +74,7 @@ local Header = ui.component(function(props: { chat: string, focused: () -> boole
 		},
 		ui.text {
 			function(): string
-				local c = chat()
+				local c = checkouts.chat(id)
 				return if c then c.title else ""
 			end,
 			literal = true,

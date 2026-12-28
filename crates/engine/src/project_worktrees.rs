@@ -8,12 +8,13 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use zeron_proto::{WorktreeFinish, WorktreeOverview, WorktreeProposal};
+use zeron_proto::{WorktreeEnvironmentEntry, WorktreeFinish, WorktreeOverview, WorktreeProposal};
 
 use crate::checkout_git::{publish, run, state, text};
+use crate::repos::checked_out_at;
 use crate::{EngineError, Repos};
 
 const FILES_SHOWN: usize = 50;
@@ -25,6 +26,21 @@ fn fail(message: impl Into<String>) -> EngineError {
 
 fn folder_name(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
+}
+
+/// The checkout at `path` before git is asked about it.
+fn unread(row: WorktreeEnvironmentEntry, path: &Path, main: bool, base: String) -> WorktreeOverview {
+    WorktreeOverview {
+        name: folder_name(path),
+        main,
+        path: row.path,
+        branch: row.branch,
+        managed: row.managed,
+        missing: row.missing,
+        state: row.state,
+        base,
+        ..Default::default()
+    }
 }
 
 /// `git status --porcelain=v1 -z`: the changed files and how many conflict.
@@ -131,17 +147,7 @@ impl Repos {
             let (base, main) = (base.clone(), &main);
             async move {
                 let path = PathBuf::from(&row.path);
-                let mut entry = WorktreeOverview {
-                    name: folder_name(&path),
-                    main: path.canonicalize().is_ok_and(|p| &p == main),
-                    path: row.path,
-                    branch: row.branch,
-                    managed: row.managed,
-                    missing: row.missing,
-                    state: row.state,
-                    base,
-                    ..Default::default()
-                };
+                let mut entry = unread(row, &path, path.canonicalize().is_ok_and(|p| &p == main), base);
                 if !entry.missing
                     && let Err(error) = self.read_overview(&path, &mut entry).await
                 {
@@ -169,17 +175,8 @@ impl Repos {
                 path == wanted || path.canonicalize().is_ok_and(|p| p == wanted)
             })
             .ok_or_else(|| fail("That folder isn't a checkout of this project."))?;
-        let mut entry = WorktreeOverview {
-            name: folder_name(&wanted),
-            main: std::fs::canonicalize(root)? == wanted,
-            path: row.path,
-            branch: row.branch,
-            managed: row.managed,
-            missing: row.missing,
-            state: row.state,
-            base: self.base_branch(root).await?,
-            ..Default::default()
-        };
+        let main = std::fs::canonicalize(root)? == wanted;
+        let mut entry = unread(row, &wanted, main, self.base_branch(root).await?);
         if !entry.missing {
             let files = self.read_overview(&wanted, &mut entry).await?;
             entry.files = files.into_iter().take(FILES_SHOWN).collect();
@@ -230,28 +227,25 @@ impl Repos {
         Ok(files)
     }
 
+    async fn own_checkout(&self, root: &Path, path: &Path) -> Result<PathBuf, EngineError> {
+        let found = self.workspace_checkout(root, path).await;
+        found.ok_or_else(|| fail("That folder isn't a checkout of this project."))
+    }
+
     /// The folder's size on disk, counted at most once a minute.
     pub(crate) async fn worktree_size(&self, root: &Path, path: &Path) -> Result<u64, EngineError> {
-        static SIZES: Mutex<Option<HashMap<PathBuf, (Instant, u64)>>> = Mutex::new(None);
-        let path = self
-            .workspace_checkout(root, path)
-            .await
-            .ok_or_else(|| fail("That folder isn't a checkout of this project."))?;
+        static SIZES: LazyLock<Mutex<HashMap<PathBuf, (Instant, u64)>>> = LazyLock::new(Default::default);
+        let path = self.own_checkout(root, path).await?;
         tokio::task::spawn_blocking(move || {
-            let kept = |sizes: &mut Option<HashMap<PathBuf, (Instant, u64)>>| {
-                let sizes = sizes.get_or_insert_default();
-                sizes.retain(|_, (at, _)| at.elapsed() < SIZE_KEPT);
-                sizes.get(&path).map(|(_, size)| *size)
-            };
-            if let Some(size) = kept(&mut SIZES.lock().unwrap_or_else(|e| e.into_inner())) {
-                return size;
+            let sizes = || SIZES.lock().unwrap_or_else(|e| e.into_inner());
+            let mut kept = sizes();
+            kept.retain(|_, (at, _)| at.elapsed() < SIZE_KEPT);
+            if let Some((_, size)) = kept.get(&path) {
+                return *size;
             }
+            drop(kept);
             let size = folder_size(&path);
-            SIZES
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get_or_insert_default()
-                .insert(path, (Instant::now(), size));
+            sizes().insert(path, (Instant::now(), size));
             size
         })
         .await
@@ -297,10 +291,7 @@ impl Repos {
 
     /// The branch and base of a worktree that is ready to be finished.
     async fn finishing(&self, root: &Path, path: &Path) -> Result<(PathBuf, String, String), EngineError> {
-        let path = self
-            .workspace_checkout(root, path)
-            .await
-            .ok_or_else(|| fail("That folder isn't a checkout of this project."))?;
+        let path = self.own_checkout(root, path).await?;
         if path == std::fs::canonicalize(root)? {
             return Err(fail("This is the project's main checkout, not a worktree."));
         }
@@ -339,10 +330,7 @@ impl Repos {
 
     /// Back to before a merge that stopped on conflicts.
     pub(crate) async fn abort_merge(&self, root: &Path, path: &Path) -> Result<(), EngineError> {
-        let path = self
-            .workspace_checkout(root, path)
-            .await
-            .ok_or_else(|| fail("That folder isn't a checkout of this project."))?;
+        let path = self.own_checkout(root, path).await?;
         run(&path, &["merge", "--abort"], None).await.map(drop)
     }
 
@@ -401,15 +389,7 @@ impl Repos {
     /// folder has changes: moving the branch would move files under them.
     pub(crate) async fn base_checkout(&self, root: &Path, base: &str) -> Result<Option<PathBuf>, EngineError> {
         let list = text(root, &["worktree", "list", "--porcelain", "-z"]).await?;
-        let (mut path, mut found) = (None, None);
-        for field in list.split('\0') {
-            if let Some(at) = field.strip_prefix("worktree ") {
-                path = Some(PathBuf::from(at));
-            } else if field.strip_prefix("branch refs/heads/") == Some(base) {
-                found = path.take();
-            }
-        }
-        let Some(checkout) = found else { return Ok(None) };
+        let Some(checkout) = checked_out_at(&list, base).map(PathBuf::from) else { return Ok(None) };
         let (files, _) = status(&checkout).await?;
         if !files.is_empty() || state(&checkout).await?.operation.is_some() {
             return Err(fail(format!(

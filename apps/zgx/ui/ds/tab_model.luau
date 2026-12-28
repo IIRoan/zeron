@@ -136,10 +136,10 @@ function M.at(list: { string }, n: number): string?
 	return if n == 9 then list[#list] else list[n]
 end
 
-function M.touch(recent: { string }, id: string, cap: number?): { string }
+function M.touch(recent: { string }, id: string): { string }
 	local out = { id }
 	for _, k in recent do
-		if k ~= id and #out < (cap or 64) then
+		if k ~= id and #out < 64 then
 			table.insert(out, k)
 		end
 	end

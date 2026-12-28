@@ -175,7 +175,9 @@ local function kept(at: Target?): string?
 	return if row and adrift(at) == 0 then row.kept else nil
 end
 
-local function remove(at: Target, forced: boolean, chats: boolean, failed: ((why: string) -> ())?)
+-- (`merged`: its commits are in the base now, so its branch goes too, and the
+-- merge has said so already.)
+local function remove(at: Target, forced: boolean, failed: ((why: string) -> ())?, merged: boolean?)
 	local here = route.current:peek()
 	local ids: { string }, opened = {}, nil :: string?
 	for _, c in data.chats_in(at.project.device, at.path) do
@@ -189,16 +191,16 @@ local function remove(at: Target, forced: boolean, chats: boolean, failed: ((why
 		repoPath = at.project.path,
 		worktreePath = at.path,
 		force = forced,
-		deleteBranch = false,
-		archiveSessions = chats,
+		deleteBranch = merged == true,
+		archiveSessions = true,
 	}, function()
 		if opened then
 			route.new_chat()
 		end
 		data.refresh(at.project.id)
-		if chats and #ids > 0 then
+		if #ids > 0 then
 			M.archived_toast(ids, opened, s("archived_removed", { name = at.name }), at)
-		else
+		elseif not merged then
 			ds.toast.show { title = s("removed", { name = at.name }), tone = "success" }
 		end
 	end, function(why: string)
@@ -243,7 +245,7 @@ function M.archive(id: string, plain: () -> ())
 			if wanted == "remove" and row.changes == 0 then
 				-- (Nobody was asked, so nothing may stand in its way: what
 				-- can't be removed is kept.)
-				remove(to, false, true, function(why: string)
+				remove(to, false, function(why: string)
 					plain()
 					ds.toast.show { title = s("archived_kept", { name = to.name }), body = why, tone = "warning", duration = 0 }
 				end)
@@ -418,7 +420,7 @@ local function archive_dialog(): Node
 					end)
 				end
 				if choice == "remove" then
-					remove(now, discard:peek(), true)
+					remove(now, discard:peek())
 				else
 					plain_archive(now.chat)
 				end
@@ -502,39 +504,25 @@ function M.deleting(ids: { string })
 	end
 end
 
-local function delete_changes(): (number, { string })
-	local n, names = 0, {}
+-- What becomes of one: only a clean worktree goes with its chats unasked.
+local function fate(at: Target): string
+	return if adrift(at) > 0 then "adrift" elseif kept(at) then "kept" elseif changes_of(at) > 0 then "changes" else "clean"
+end
+-- Those of one fate: their names, their changes, and why they are kept (in
+-- the names' order).
+local function those(what: string): ({ string }, number, { string })
+	local names, n, why = {}, 0, {}
 	for _, at in deleting:get() do
-		if changes_of(at) > 0 and adrift(at) == 0 and not kept(at) then
+		if fate(at) == what then
+			table.insert(names, at.name)
+			table.insert(why, kept(at) or "")
 			n += changes_of(at)
-			table.insert(names, at.name)
 		end
 	end
-	table.sort(names)
-	return n, names
-end
-
-local function delete_adrift(): { string }
-	local names = {}
-	for _, at in deleting:get() do
-		if adrift(at) > 0 then
-			table.insert(names, at.name)
-		end
+	if what ~= "kept" then
+		table.sort(names)
 	end
-	table.sort(names)
-	return names
-end
-
-local function delete_kept(): ({ string }, { string })
-	local names, why = {}, {}
-	for _, at in deleting:get() do
-		local said = kept(at)
-		if said then
-			table.insert(names, at.name)
-			table.insert(why, said)
-		end
-	end
-	return names, why
+	return names, n, why
 end
 
 function M.delete_choice(id: string): string?
@@ -553,43 +541,33 @@ function M.delete_notes(): Node
 		w_full = true,
 		gap = "$space.3",
 		ui.show(function(): boolean
-			local clean = false
-			for _, at in deleting:get() do
-				clean = clean or (changes_of(at) == 0 and adrift(at) == 0 and not kept(at))
-			end
-			return clean
+			return #those("clean") > 0
 		end, text(function(): string
-			local names = {}
-			for _, at in deleting:get() do
-				if changes_of(at) == 0 and adrift(at) == 0 and not kept(at) then
-					table.insert(names, at.name)
-				end
-			end
-			table.sort(names)
+			local names = those("clean")
 			return s("delete_removes", { n = #names, names = table.concat(names, ", ") })
 		end)),
 		ui.show(function(): boolean
-			return #delete_adrift() > 0
+			return #those("adrift") > 0
 		end, function(): Node
 			return Banner.Callout {
 				tone = "warning",
 				title = function(): string
-					local names = delete_adrift()
+					local names = those("adrift")
 					return s("delete_adrift", { n = #names, names = table.concat(names, ", ") })
 				end,
 			}
 		end),
 		ui.show(function(): boolean
-			return #delete_kept() > 0
+			return #those("kept") > 0
 		end, function(): Node
 			return Banner.Callout {
 				tone = "warning",
 				title = function(): string
-					local names = delete_kept()
+					local names = those("kept")
 					return s("delete_kept", { n = #names, names = table.concat(names, ", ") })
 				end,
 				body = function(): string
-					local _, why = delete_kept()
+					local _, _, why = those("kept")
 					return table.concat(why, "\n")
 				end,
 			}
@@ -611,7 +589,7 @@ function M.delete_notes(): Node
 			return table.concat(said, " ")
 		end)),
 		ui.show(function(): boolean
-			return (delete_changes()) > 0
+			return #those("changes") > 0
 		end, function(): Node
 			return ui.column {
 				w_full = true,
@@ -619,14 +597,15 @@ function M.delete_notes(): Node
 				Banner.Callout {
 					tone = "warning",
 					title = function(): string
-						local n, names = delete_changes()
+						local names, n = those("changes")
 						return s("delete_keeps", { n = n, names = table.concat(names, ", ") })
 					end,
 				},
 				Checkbox {
 					value = delete_discard,
 					label = function(): string
-						return s("delete_discard", { n = (delete_changes()) })
+						local _, n = those("changes")
+						return s("delete_discard", { n = n })
 					end,
 					description = t("ignored_too"),
 				},
@@ -668,7 +647,7 @@ local function remove_dialog(): Node
 			on_click = function()
 				local now = removing:peek()
 				if now then
-					remove(now, discard:peek(), true)
+					remove(now, discard:peek())
 				end
 			end,
 		},
@@ -982,29 +961,7 @@ local function merge_dialog(): Node
 						tone = if answer.pushError then "warning" else "success",
 					}
 					if merge_after:peek() == "remove" then
-						local open, opened = route.current:peek().session, nil :: string?
-						local gone: { string } = {}
-						for _, c in data.chats_in(now.project.device, now.path) do
-							table.insert(gone, c.id)
-							opened = if c.id == open then c.id else opened
-						end
-						-- Its commits are in the base now, so its branch goes too.
-						data.call(now.project.device, "DeleteWorktree", {
-							spaceId = now.project.id,
-							repoPath = now.project.path,
-							worktreePath = now.path,
-							force = false,
-							deleteBranch = true,
-							archiveSessions = true,
-						}, function()
-							if opened then
-								route.new_chat()
-							end
-							data.refresh(now.project.id)
-							M.archived_toast(gone, opened, s("archived_removed", { name = now.name }), now)
-						end, function(why: string)
-							complain(s("couldnt_remove", { name = now.name }), why)
-						end)
+						remove(now, false, nil, true)
 					end
 				end, function(why: string)
 					busy:set(false)

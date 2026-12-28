@@ -1710,7 +1710,7 @@ fn a_long_diff_line_scrolls_sideways_to_its_end() {
     let root = std::env::temp_dir().join(format!("zeron-fork-sideways-{}-{}", std::process::id(), rand_suffix()));
     let ui_copy = root.join("ui");
     std::fs::create_dir_all(&ui_copy).unwrap();
-    for name in ["git_changes.luau", "git.luau", "context_menu.luau"] {
+    for name in ["git_changes.luau", "git.luau"] {
         std::fs::copy(dir().join("zeron-git/ui").join(name), ui_copy.join(name)).unwrap();
     }
     lend_themes(&root);
@@ -2303,12 +2303,11 @@ fn a_side_gaining_focus_keeps_its_composer_and_where_it_works() {
 }
 
 /// A file outside the checkout (an absolute link in a chat) opens to read:
-/// the Workbench's own file viewer keeps it as Zeron's does.
+/// the file viewer, Zeron's and the Workbench's, keeps it from being edited.
 #[test]
 fn a_file_outside_the_checkout_is_read_only_in_the_workbench_viewer() {
     let root = std::env::temp_dir().join(format!("zeron-fork-readonly-{}-{}", std::process::id(), rand_suffix()));
     std::fs::create_dir_all(root.join("ds/themes")).unwrap();
-    std::fs::copy(dir().join("linux-workbench/ui/file_viewer.luau"), root.join("file_viewer.luau")).unwrap();
     for theme in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/ds/themes")).unwrap().flatten() {
         std::fs::copy(theme.path(), root.join("ds/themes").join(theme.file_name())).unwrap();
     }
@@ -2317,7 +2316,7 @@ fn a_file_outside_the_checkout_is_read_only_in_the_workbench_viewer() {
         &entry,
         r#"
 require("@ds").setup()
-local Viewer = require("./file_viewer")
+local Viewer = require("@ds/file_viewer")
 local saved = ui.state("saved", "")
 local function view(id: string, readonly: boolean): Node
 	return ui.div { id = id, w = 500, h = 200, Viewer {

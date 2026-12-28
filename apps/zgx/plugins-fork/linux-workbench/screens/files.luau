@@ -631,7 +631,23 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 					v.active:set(to)
 				end
 			end,
-			reveal_line = reveal_line,
+			-- A line asked for, an editor's only once its file is the one
+			-- showing: the editor it replaces stays while it fades (`mode =
+			-- "wait"`), and took the line itself, the new file opening at its top.
+			reveal_for = function(path: string): State<any>
+				local reveal = ui.use_state(nil :: any)
+				ui.effect(function()
+					local at = reveal_line:get()
+					local d = v.doc:get()
+					if at ~= nil and d and d.path == path then
+						ui.batch(function()
+							reveal_line:set(nil)
+							reveal:set(at)
+						end)
+					end
+				end)
+				return reveal
+			end,
 			escape_hint = props.escape_hint,
 			code_size = function(): number?
 				local size = (prefs :: any).code_font_size

@@ -29,7 +29,6 @@ local EmptyState = require("@ds/empty_state")
 local Notice = require("./fork_notice")
 local progress = require("@ds/progress")
 local git = require("@ds/git")
-local Badge = require("@ds/badge")
 local Settings = require("@ds/settings")
 local skeleton = require("@ds/skeleton")
 local ModelPicker = require("@ds/model_picker")
@@ -1350,8 +1349,6 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 		}
 	end)
 
-	local STATE_ICON: { [string]: string } = { open = "pull-request", draft = "pull-request-draft", merged = "git-merge", closed = "pull-request-closed" }
-
 	local function repo_of(url: string?): string?
 		local owner, name = pulls.parse(url or "")
 		return if owner then `{owner}/{name}` else nil
@@ -2107,9 +2104,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 				end
 				return out
 			end)()),
-			ui.show(function(): boolean
-				return loading:get()
-			end, ui.column {
+			ui.show(loading, ui.column {
 				w_full = true,
 				role = "status",
 				label = zeron.s("home.loading"),
@@ -2138,9 +2133,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 			end, ui.column {
 				w_full = true,
 				gap = "$space.1",
-				ui.show(function(): boolean
-					return #chats_done:get() > 0
-				end, ui.row {
+				ui.row {
 					role = "button",
 					focusable = true,
 					cursor = "pointer",
@@ -2176,7 +2169,7 @@ return function(zeron: any, auth: any, pulls: any, ask: any, Viewer: any)
 						text_size = "$font.size.md",
 						color = "$text.secondary",
 					},
-				}),
+				},
 				ui.show(function(): boolean
 					return show_done:get() == true
 				end, card(ui.each(chats_done, chat_group, { key = chat_key, w_full = true }))),

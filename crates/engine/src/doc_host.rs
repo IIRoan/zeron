@@ -308,7 +308,8 @@ struct DocHostInner {
     transfers: watch::Sender<Vec<zeron_proto::TransferProgress>>,
     connectivity_grace: Mutex<DegradeGrace>,
     executing: Mutex<HashSet<String>>,
-    worktree_sends: Mutex<HashMap<String, worktrees::WorktreeSend>>,
+    /// Chats' worktrees on their way, for a Stop to end.
+    worktree_sends: Mutex<HashMap<String, CancellationToken>>,
     links: OnceLock<Arc<zeron_rpc::LinkCache>>,
     http: reqwest::Client,
     held_active: Mutex<HashSet<String>>,

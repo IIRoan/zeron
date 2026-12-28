@@ -15,28 +15,19 @@ local function repository(url: any): string?
 	return if owner and name then `{owner}/{(string.gsub(name, "%.git$", ""))}` else nil
 end
 
-local function encoded(s: string): string
-	return (string.gsub(s, "[^%w%-%._~/]", function(c: string): string
-		return string.format("%%%02X", string.byte(c))
-	end))
-end
-
-local M = {}
-
--- GitHub's page that opens a pull request for a branch pushed ahead of its base.
-function M.compare_url(b: any): string?
-	local repo = repository(b.remote_url)
-	if not repo or not b.branch or not b.upstream or (b.base_ahead or 0) <= 0 then
-		return nil
+return function(zeron: any, Auth: any, pulls: any, review: any): () -> Node
+	-- GitHub's page that opens a pull request for a branch pushed ahead of its base.
+	local function compare_url(b: any): string?
+		local repo = repository(b.remote_url)
+		if not repo or not b.branch or not b.upstream or (b.base_ahead or 0) <= 0 then
+			return nil
+		end
+		local base = if b.base then string.match(b.base, "^[^/]+/(.+)$") or b.base else "main"
+		if base == b.branch then
+			return nil
+		end
+		return `https://github.com/{repo}/compare/{pulls.encoded(base)}...{pulls.encoded(b.branch)}?expand=1`
 	end
-	local base = if b.base then string.match(b.base, "^[^/]+/(.+)$") or b.base else "main"
-	if base == b.branch then
-		return nil
-	end
-	return `https://github.com/{repo}/compare/{encoded(base)}...{encoded(b.branch)}?expand=1`
-end
-
-function M.new(zeron: any, Auth: any, review: any): () -> Node
 	return function(): Node
 		local branch = zeron.live("git_branch")
 		local pr = ui.use_state(nil :: any)
@@ -68,10 +59,10 @@ function M.new(zeron: any, Auth: any, review: any): () -> Node
 			if pr:get() then
 				return "pr"
 			end
-			return if M.compare_url(branch()) then "create" else nil
+			return if compare_url(branch()) then "create" else nil
 		end
 		return ui.presence(which, function(kind: string): Node
-			local function row(icon: string, ink: string, words: () -> string, note: () -> string, action: Node): Node
+			local function row(ink: string, words: string, note: string | () -> string, action: Node): Node
 				return ui.row {
 					id = "pr-review-branch",
 					w_full = true,
@@ -82,7 +73,7 @@ function M.new(zeron: any, Auth: any, review: any): () -> Node
 					items = "center",
 					rounded = "$radius.md",
 					bg = "$hover",
-					ui.div { shrink = 0, color = ink, Icon { name = icon :: any, size = 16 } },
+					ui.div { shrink = 0, color = ink, Icon { name = "pull-request", size = 16 } },
 					FadeText { words, literal = true, shrink = 1, text_size = "$font.size.sm", color = "$text.primary" },
 					ui.text { note, literal = true, grow = 1, min_w = 0, truncate = true, text_size = "$font.size.sm", color = "$text.tertiary" },
 					action,
@@ -91,11 +82,7 @@ function M.new(zeron: any, Auth: any, review: any): () -> Node
 			if kind == "pr" then
 				local now = pr:peek()
 				local state = if now.isDraft then "draft" else string.lower(now.state or "open")
-				return row("pull-request", `$zeron.pr.{state}`, function(): string
-					return `#{now.number} {now.title or ""}`
-				end, function(): string
-					return ""
-				end, Button {
+				return row(`$zeron.pr.{state}`, `#{now.number} {now.title or ""}`, "", Button {
 					zeron.t("branch.review"),
 					id = "pr-review-branch-review",
 					size = "sm",
@@ -105,9 +92,7 @@ function M.new(zeron: any, Auth: any, review: any): () -> Node
 					end,
 				})
 			end
-			return row("pull-request", "$text.tertiary", function(): string
-				return zeron.s("branch.none")
-			end, function(): string
+			return row("$text.tertiary", zeron.s("branch.none"), function(): string
 				local b = branch() or {}
 				return zeron.s("branch.ahead", { n = b.base_ahead or 0, base = b.base or "" })
 			end, Button {
@@ -116,7 +101,7 @@ function M.new(zeron: any, Auth: any, review: any): () -> Node
 				size = "sm",
 				tone = "secondary",
 				on_click = function()
-					local url = M.compare_url(branch())
+					local url = compare_url(branch())
 					if url then
 						zeron.open_url(url)
 					end
@@ -125,5 +110,3 @@ function M.new(zeron: any, Auth: any, review: any): () -> Node
 		end, { w_full = true })
 	end
 end
-
-return M
