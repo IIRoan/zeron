@@ -249,9 +249,7 @@ pub fn tool_fields(part: &Json) -> Vec<(&'static str, Value)> {
         if let Some(n) = part["outputLines"].as_u64() {
             fields.push(("output_lines", Value::Num(n as f64)));
         }
-        if let Some(doc) = text("chat") {
-            fields.push(("chat", Value::from(doc)));
-        }
+        fields.push(("chat", crate::chat::row_doc()));
     }
     if let Some(key) = text("executionKey") {
         fields.push(("execution_key", Value::from(key)));

@@ -111,4 +111,13 @@ log = os.open(logs / 'app.log', os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
 os.dup2(log, 1)
 os.dup2(log, 2)
 os.close(log)
-os.execve(str(app), [str(app), *args], env)
+# The window's memory is never swapped out: a chat not looked at for a while
+# would freeze the window until it is read back. Where systemd can't, it opens
+# as it is.
+kept = ['systemd-run', '--user', '--scope', '--quiet', '--collect', '--property=MemorySwapMax=0', '--']
+try:
+    subprocess.run([*kept, 'true'], env=env, timeout=5, check=True)
+except (OSError, subprocess.SubprocessError):
+    kept = []
+command = [*kept, str(app), *args]
+os.execvpe(command[0], command, env)

@@ -83,6 +83,7 @@ struct Entry {
     json: Option<Json>,
     sum: u64,
     patched: Option<std::collections::HashSet<String>>,
+    head: Option<LiveHead>,
     kept_sum: std::cell::Cell<Option<u64>>,
     kept_bytes: std::cell::Cell<Option<usize>>,
 }
@@ -94,6 +95,7 @@ impl Entry {
             json: Some(json),
             sum: 0,
             patched: None,
+            head: None,
             kept_sum: std::cell::Cell::new(None),
             kept_bytes: std::cell::Cell::new(None),
         }
@@ -3781,7 +3783,7 @@ impl View {
                     (Some(row), _) => row.clone(),
                     (None, Some(json)) => {
                         let patched = e.patched.take();
-                        let row = trusting(patched.as_ref(), || built_for(json, &context, at < whole_from));
+                        let row = trusting(patched.as_ref(), &mut e.head, || built_for(json, &context, at < whole_from));
                         built.insert(e.id.clone(), row.clone());
                         e.patched = Some(std::collections::HashSet::new());
                         row
@@ -5465,6 +5467,11 @@ pub(crate) fn built_entry(
             doc.clone_into(row);
         }
     });
+    ROW_DEVICE.with_borrow_mut(|row| {
+        if row.as_deref() != device {
+            *row = device.map(str::to_owned);
+        }
+    });
     if settled {
         ROW_BUILD.set(Some(RowBuild::default()));
     } else {
@@ -5474,10 +5481,7 @@ pub(crate) fn built_entry(
             return Some(row);
         }
     }
-    let mut row = match with_host(entry, doc, device) {
-        Some(entry) => message(&entry, model),
-        None => message(entry, model),
-    };
+    let mut row = message(entry, model);
     if !settled && let Some(row) = &row {
         live_row_keep(entry, row, model);
     }
@@ -5493,10 +5497,17 @@ pub(crate) fn built_entry(
 thread_local! {
     /// The document whose rows are being built.
     static ROW_DOC: RefCell<String> = const { RefCell::new(String::new()) };
+    /// And the device it is on, if not this one.
+    static ROW_DEVICE: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// The document whose rows are being built, for a step whose output or change is asked for by it.
+pub(crate) fn row_doc() -> Value {
+    ROW_DOC.with_borrow(|doc| Value::from(doc.as_str()))
 }
 
 struct LiveRow {
-    ids: Vec<Rc<str>>,
+    /// The last group's parts, by id.
     at: rustc_hash::FxHashMap<Rc<str>, usize>,
     tail: usize,
     tallies: Vec<Tally>,
@@ -5525,12 +5536,13 @@ pub(crate) fn built_whole<T>(build: impl FnOnce() -> T) -> T {
 pub(crate) fn live_row_hits() -> u64 {
     LIVE_ROW_HITS.get()
 }
+
 const LIVE_ROWS_MOST: usize = 16;
 
 fn plain_part(p: &Json) -> bool {
     match p["kind"].as_str() {
         Some("tool") => {
-            !display_tool(p) && !is_agent(p) && delegating_part(p).is_none() && p["outputTruncated"].as_bool() != Some(true)
+            !display_tool(p) && !is_agent(p) && delegating_part(p).is_none()
         }
         Some("reasoning") => !p["text"].as_str().unwrap_or_default().trim().is_empty(),
         _ => false,
@@ -5624,17 +5636,9 @@ fn live_row_keep(entry: &Json, row: &Value, model: Option<&str>) {
     if made.as_ref() != blocks.last() {
         return;
     }
-    let ids: Vec<Rc<str>> = parts
-        .iter()
-        .map(|p| Rc::from(p["id"].as_str().unwrap_or_default()))
-        .collect();
-    let at = ids
-        .iter()
-        .enumerate()
-        .map(|(i, id)| (id.clone(), i))
-        .collect();
+    // (The last group's alone: what comes before it is never patched here.)
+    let at = (tail..parts.len()).map(|i| (Rc::from(parts[i]["id"].as_str().unwrap_or_default()), i)).collect();
     let kept = LiveRow {
-        ids,
         at,
         tail,
         tallies,
@@ -5675,7 +5679,7 @@ fn live_row_patched(entry: &Json, model: Option<&str>) -> Option<Value> {
         PATCHED.with_borrow(|p| p.as_ref().map(|p| p.iter().cloned().collect()))?;
     LIVE_ROWS.with_borrow_mut(|rows| {
         let row = rows.get_mut(id)?;
-        let was = row.ids.len();
+        let was = row.tail + row.tallies.len();
         if parts.len() < was {
             return None;
         }
@@ -5712,8 +5716,7 @@ fn live_row_patched(entry: &Json, model: Option<&str>) -> Option<Value> {
                 row.tools[first_tool + j] = value;
             } else {
                 let pid: Rc<str> = Rc::from(parts[at]["id"].as_str().unwrap_or_default());
-                row.at.insert(pid.clone(), at);
-                row.ids.push(pid);
+                row.at.insert(pid, at);
                 row.tallies.push(tally.clone());
                 row.tools.push(value);
             }
@@ -5797,9 +5800,11 @@ thread_local! {
     static COMPACT_ANYWAY: Cell<bool> = const { Cell::new(false) };
 }
 
-pub(crate) fn trusting<T>(patched: Option<&std::collections::HashSet<String>>, build: impl FnOnce() -> T) -> T {
+pub(crate) fn trusting<T>(patched: Option<&std::collections::HashSet<String>>, head: &mut Option<LiveHead>, build: impl FnOnce() -> T) -> T {
     PATCHED.set(patched.map(|patched| patched.iter().cloned().collect()));
+    LIVE_HEAD.set(head.take());
     let made = build();
+    *head = LIVE_HEAD.take();
     PATCHED.set(None);
     made
 }
@@ -5960,7 +5965,9 @@ fn apply_counted(entries: &mut Vec<Entry>, frame: &mut Json, counted: bool) -> R
             .iter_mut()
             .find(|e| add["entry"].as_str() == Some(&*e.id))
             .ok_or(())?;
-        entry.patched = None;
+        if let Some(patched) = &mut entry.patched {
+            patched.insert(add["part"].as_str().ok_or(())?.to_owned());
+        }
         let entry = entry.json_mut().ok_or(())?;
         let streaming = entry["status"].as_str() == Some("streaming");
         let part = entry["parts"]
@@ -6027,27 +6034,6 @@ fn apply_counted(entries: &mut Vec<Entry>, frame: &mut Json, counted: bool) -> R
     })
 }
 
-fn with_host(entry: &Json, doc: &str, device: Option<&str>) -> Option<Json> {
-    let parts = entry["parts"].as_array()?;
-    let visual = |p: &Json| device.is_some() && p["kind"].as_str() == Some("visual");
-    let cut = |p: &Json| p["kind"].as_str() == Some("tool") && p["outputTruncated"].as_bool() == Some(true);
-    if !parts.iter().any(|p| visual(p) || cut(p)) {
-        return None;
-    }
-    let mut entry = entry.clone();
-    for part in entry["parts"].as_array_mut().into_iter().flatten() {
-        if visual(part)
-            && let Some(device) = device
-        {
-            part["device"] = Json::String(device.to_owned());
-        }
-        if cut(part) {
-            part["chat"] = Json::String(doc.to_owned());
-        }
-    }
-    Some(entry)
-}
-
 pub(crate) fn host_of(doc: &str) -> Option<String> {
     let chats = CHATS.with(Rc::clone);
     let source = doc.split_once("--sub--").map_or(doc, |(chat, _)| chat);
@@ -6056,7 +6042,12 @@ pub(crate) fn host_of(doc: &str) -> Option<String> {
 
 fn entry_text(entry: &Json) -> String {
     let mut out = String::new();
-    for p in entry["parts"].as_array().into_iter().flatten() {
+    add_text(&mut out, entry["parts"].as_array().into_iter().flatten());
+    out
+}
+
+fn add_text<'a>(out: &mut String, parts: impl Iterator<Item = &'a Json>) {
+    for p in parts {
         let words = match p["kind"].as_str() {
             Some("text") => p["text"].as_str().unwrap_or_default().to_owned(),
             Some("error") => format!("> {}", p["message"].as_str().unwrap_or_default()),
@@ -6070,7 +6061,6 @@ fn entry_text(entry: &Json) -> String {
         }
         out.push_str(&words);
     }
-    out
 }
 
 fn image_note_only(entry: &Json) -> bool {
@@ -6126,6 +6116,8 @@ fn subagents_in(message: &Value) -> Option<Rc<[Value]>> {
     let Some(Value::List(tools)) = message.field("tools") else { return None };
     let found: Vec<Value> = tools
         .iter()
+        // (Of a turn's thousands of steps, the few that started one.)
+        .filter(|tool| tool.field("subagent").is_some() || tool.field("workflow").is_some())
         .flat_map(|tool| {
             let phases = tool.field("workflow").map_or(Vec::new(), |run| list_of(run, "phases"));
             let agents = phases.iter().flat_map(|phase| list_of(phase, "agents"));
@@ -6218,23 +6210,16 @@ pub(crate) fn message(entry: &Json, model: Option<&str>) -> Option<Value> {
         "assistant" => {
             let streaming = entry["status"].as_str() == Some("streaming");
             let created = entry["createdAt"].as_f64().unwrap_or(0.) / 1000.;
-            let tools: Vec<Value> = entry["parts"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|p| !display_tool(p) && delegating_part(p).is_none())
-                .filter_map(tool)
-                .collect();
-            let shown = blocks(entry);
-            if !streaming && matches!(&shown, Value::List(list) if list.is_empty()) {
+            let Shown { text, tools, blocks } = shown_of(entry, streaming);
+            if !streaming && blocks.is_empty() {
                 return None;
             }
             let mut fields = vec![
                 ("id", Value::from(id)),
                 ("role", Value::from("assistant")),
-                ("text", Value::from(entry_text(entry).as_str())),
+                ("text", Value::from(text.as_str())),
                 ("tools", Value::List(tools.into())),
-                ("blocks", shown),
+                ("blocks", Value::List(blocks.into())),
                 ("streaming", Value::Bool(streaming)),
                 ("started", Value::Num(created)),
             ];
@@ -6357,6 +6342,84 @@ fn reply_copy_text(entry: &Json) -> String {
         .join("\n\n")
 }
 
+/// What a reply shows of its parts, or of a run of them.
+#[derive(Clone, Default)]
+struct Shown {
+    text: String,
+    tools: Vec<Value>,
+    blocks: Vec<Value>,
+}
+
+impl Shown {
+    fn add(&mut self, parts: &[&Json], run: std::ops::Range<usize>, asked: &[Asked], streaming: bool) {
+        let of_run = || parts[run.clone()].iter().copied();
+        add_text(&mut self.text, of_run());
+        self.tools.extend(of_run().filter(|p| !display_tool(p) && delegating_part(p).is_none()).filter_map(tool));
+        self.blocks.extend(blocks_between(parts, run.clone(), asked, streaming));
+    }
+}
+
+/// A running reply up to its newest words, kept with its entry. Words end every group, so nothing
+/// that comes after them changes what stands before: only an ask or a picture shown can, and then
+/// it is made again. A turn runs to thousands of steps, and each of them once built them all again.
+#[derive(Default)]
+pub(crate) struct LiveHead {
+    parts: usize,
+    shown: Shown,
+}
+
+thread_local! {
+    /// The one of the entry being built (`trusting`).
+    static LIVE_HEAD: RefCell<Option<LiveHead>> = const { RefCell::new(None) };
+}
+
+fn has_words(part: &Json) -> bool {
+    part["kind"].as_str() == Some("text") && !part["text"].as_str().unwrap_or_default().trim().is_empty()
+}
+
+impl LiveHead {
+    /// Whether it is still how `parts` begin: nothing but what comes after it was patched since.
+    fn stands(&self, parts: &[&Json]) -> bool {
+        let Some(after) = parts.get(self.parts..) else { return false };
+        let ids: rustc_hash::FxHashSet<&str> = after.iter().filter_map(|p| p["id"].as_str()).collect();
+        after.first().is_some_and(|p| has_words(p))
+            && !after.iter().any(|p| p["kind"].as_str() == Some("input") || display_tool(p))
+            && PATCHED.with_borrow(|patched| patched.as_ref().is_some_and(|patched| patched.iter().all(|id| ids.contains(id.as_str()))))
+    }
+
+    /// Whether every ask before `to` is answered, and about a step before it.
+    fn asks_settled(parts: &[&Json], to: usize) -> bool {
+        parts[..to].iter().filter(|p| p["kind"].as_str() == Some("input")).all(|ask| {
+            ask["resolved"].as_bool() == Some(true)
+                && ask["questions"][0]["about"]["tool"].as_str().is_none_or(|step| parts[..to].iter().any(|p| p["id"].as_str() == Some(step)))
+        })
+    }
+}
+
+fn shown_of(entry: &Json, streaming: bool) -> Shown {
+    let parts: Vec<&Json> = entry["parts"].as_array().into_iter().flatten().collect();
+    let keeps = streaming && !LIVE_ROWS_OFF.get();
+    let mut head = if keeps { LIVE_HEAD.take().filter(|head| head.stands(&parts)).unwrap_or_default() } else { LiveHead::default() };
+    if head.parts > 0 {
+        LIVE_ROW_HITS.set(LIVE_ROW_HITS.get() + 1);
+    }
+    let asked = if head.parts == 0 { answered_asks(&parts) } else { Vec::new() };
+    let newest = parts[head.parts..].iter().rposition(|p| has_words(p)).map(|at| head.parts + at);
+    let newest = newest.filter(|&at| keeps && at > 0 && (head.parts > 0 || LiveHead::asks_settled(&parts, at)));
+    let Some(at) = newest else {
+        let mut shown = Shown::default();
+        shown.add(&parts, 0..parts.len(), &asked, streaming);
+        return shown;
+    };
+    head.shown.add(&parts, head.parts..at, &asked, streaming);
+    head.parts = at;
+    let mut shown = head.shown.clone();
+    shown.add(&parts, at..parts.len(), &asked, streaming);
+    LIVE_HEAD.set(Some(head));
+    shown
+}
+
+#[cfg(test)]
 fn blocks(entry: &Json) -> Value {
     let parts: Vec<&Json> = entry["parts"].as_array().into_iter().flatten().collect();
     blocks_of(&parts, entry["status"].as_str() == Some("streaming"))
@@ -6537,9 +6600,11 @@ fn asking_step<'a>(parts: &[&'a Json], at: usize, taken: &[&str]) -> Option<&'a 
         .or_else(|| before.first().copied().filter(|_| !open))
 }
 
+type Asked<'a> = (&'a str, &'static str, String);
+
 /// What came of each ask, by the step it was about: a tag, and the words of
 /// an answer.
-fn answered_asks<'a>(parts: &[&'a Json]) -> Vec<(&'a str, &'static str, String)> {
+fn answered_asks<'a>(parts: &[&'a Json]) -> Vec<Asked<'a>> {
     let mut taken: Vec<&'a str> = Vec::new();
     parts
         .iter()
@@ -6570,8 +6635,12 @@ fn asks_for_plan(questions: &[Json]) -> bool {
 }
 
 fn blocks_of(parts: &[&Json], streaming: bool) -> Value {
+    Value::List(blocks_between(parts, 0..parts.len(), &answered_asks(parts), streaming).into())
+}
+
+/// The blocks of a run of `parts`: all of them, or one that begins or ends at words (`LiveHead`).
+fn blocks_between(parts: &[&Json], run: std::ops::Range<usize>, asked: &[Asked], streaming: bool) -> Vec<Value> {
     let last_ix = parts.len().saturating_sub(1);
-    let asked = answered_asks(parts);
     let mut out: Vec<Value> = Vec::new();
     let mut group: Vec<&Json> = Vec::new();
     let mut group_last = 0usize;
@@ -6609,7 +6678,8 @@ fn blocks_of(parts: &[&Json], streaming: bool) -> Value {
     };
     let mut pictures: Vec<&Json> = Vec::new();
     let mut handed: Vec<&Json> = Vec::new();
-    for (ix, &part) in parts.iter().enumerate() {
+    for ix in run {
+        let part = parts[ix];
         let kind = part["kind"].as_str();
         let handing = delegating_part(part).map(|(way, _)| way);
         let blank = kind == Some("reasoning") && part["text"].as_str().unwrap_or_default().trim().is_empty();
@@ -6683,7 +6753,7 @@ fn blocks_of(parts: &[&Json], streaming: bool) -> Value {
     out.extend(delegated_block(&mut handed));
     flush(&mut out, &mut group, group_last);
     out.extend(images_block(&mut pictures));
-    Value::List(out.into())
+    out
 }
 
 fn compact_blocks(entry: &Json) -> Option<Value> {
@@ -6851,7 +6921,7 @@ fn visual_block(part: &Json) -> Value {
         ("kind", Value::from("visual")),
         ("path", field("path")),
         ("title", field("title")),
-        ("device", field("device")),
+        ("device", ROW_DEVICE.with_borrow(|on| on.as_deref().map_or(Value::Nil, Value::from))),
     ])
 }
 
@@ -7323,7 +7393,7 @@ fn tool_row(part: &Json, live: bool) -> Option<Value> {
     if let Some(stats) = stats.filter(|s| !s.is_empty()) {
         // (Opened, it asks its device for the change by these.)
         if matches!(kind, "edit" | "write") && !fields.iter().any(|(k, _)| *k == "chat") {
-            fields.push(("chat", ROW_DOC.with_borrow(|doc| Value::from(doc.as_str()))));
+            fields.push(("chat", row_doc()));
         }
         let sum = |k: &str| stats.iter().filter_map(|s| s[k].as_f64()).sum::<f64>();
         fields.push(("added", Value::Num(sum("additions"))));
@@ -7864,7 +7934,7 @@ pub(crate) fn draft_of(e: &Json) -> Value {
             LIVE_ROWS.with_borrow(|rows| {
                 let row = rows.get(id)?;
                 let last = parts.last()?["id"].as_str()?;
-                (row.ids.len() == parts.len() && row.ids.last().is_some_and(|l| **l == *last))
+                (row.tail + row.tallies.len() == parts.len() && row.at.get(last) == Some(&(parts.len() - 1)))
                     .then_some(row.last_text)
             })
         });
@@ -10542,10 +10612,10 @@ mod tests {
         assert_eq!(list[1].field("kind"), Some(&Value::from("visual")));
         assert_eq!(list[1].field("id"), Some(&Value::from("v:1")));
         assert!(list[1].field("device").is_none_or(|d| *d == Value::Nil), "this device's: no device");
-        assert!(with_host(&entry, "c1", None).is_none());
-        let remote = with_host(&entry, "c1", Some("dev-2")).expect("it has a visual");
-        let shown = blocks(&remote);
-        assert_eq!(shown.list()[1].field("device"), Some(&Value::from("dev-2")));
+        let remote = built_entry(&entry, "c1", Some("dev-2"), None).expect("a reply");
+        assert_eq!(remote.field("blocks").unwrap().list()[1].field("device"), Some(&Value::from("dev-2")));
+        let here = built_entry(&entry, "c1", None, None).expect("a reply");
+        assert!(here.field("blocks").unwrap().list()[1].field("device").is_none_or(|d| *d == Value::Nil));
     }
 
     #[test]
@@ -10561,15 +10631,15 @@ mod tests {
         };
         let entry = json!({ "id": "a1", "role": "assistant", "status": "complete",
                             "parts": [exec("t1", true), exec("t2", false)] });
-        let stamped = with_host(&entry, "c1--sub--x", None).expect("a cut output");
-        let row = tool(&stamped["parts"][0]).unwrap();
+        let built = built_entry(&entry, "c1--sub--x", None, None).expect("a reply");
+        let rows = built.field("tools").unwrap().list();
+        let row = &rows[0];
         assert_eq!(row.field("chat"), Some(&Value::from("c1--sub--x")));
         assert_eq!(row.field("output_truncated"), Some(&Value::Bool(true)));
         assert!(matches!(row.field("output_lines"), Some(Value::Num(n)) if *n == 300.0));
         assert!(matches!(row.field("exit_code"), Some(Value::Num(n)) if *n == 2.0));
-        let whole = tool(&stamped["parts"][1]).unwrap();
+        let whole = &rows[1];
         assert!(whole.field("chat").is_none() && whole.field("output_truncated").is_none());
-        assert!(with_host(&json!({ "parts": [exec("t2", false)] }), "c1", None).is_none());
     }
 
     #[test]
