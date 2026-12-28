@@ -664,6 +664,7 @@ return ui.component(function(props: Props): Node
 				fraction = function(): number
 					return used(in_use())
 				end,
+				size = 16, -- as the context's beside it
 			},
 		})
 	end
