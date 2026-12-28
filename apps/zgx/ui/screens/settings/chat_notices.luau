@@ -26,7 +26,14 @@ local function heed(prefs: any)
 		quiet:set(prefs.quiet)
 	end
 end
-host.call("notifications.get"):after(heed, function() end)
+-- Asked once a window: a reload keeps what it heard.
+local asked = ui.state("settings_quiet_asked", false)
+if not asked:peek() then
+	asked:set(true)
+	host.call("notifications.get"):after(heed, function()
+		asked:set(false)
+	end)
+end
 function M.tells(id: string, about: "done" | "needs"): boolean
 	return table.find(quiet:get()[id] or {}, about) == nil
 end

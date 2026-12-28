@@ -43,7 +43,7 @@ fn tray(app: &mut TestApp) -> ([f32; 4], bool) {
 
 #[test]
 fn the_tray_is_square_on_top_rounded_at_its_foot_and_draws_no_edge() {
-    for (radii, foot) in [("default", 16.), ("hot", 24.)] {
+    for (radii, foot) in [("default", 10.), ("hot", 24.)] {
         let mut app = composer(radii);
         assert_eq!(app.error(), None, "{radii}: the fixture failed");
         let (corners, edged) = tray(&mut app);

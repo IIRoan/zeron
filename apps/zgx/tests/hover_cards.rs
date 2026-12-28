@@ -103,7 +103,8 @@ fn a_hover_card_wears_the_menus_surface_and_nothing_else_frames_it() {
     }
     for needle in ["bg =", "border =", "shadow =", "backdrop_blur =", "rounded ="] {
         for (n, line) in frame.lines().enumerate() {
-            if code_has(line, needle) {
+            // (A tip's corners are smaller than a card's.)
+            if code_has(line, needle) && !line.contains(r#"props.rounded or "$radius.md""#) {
                 wrong.push(format!("ds/hover_card.luau:{}: `{}`: the frame is the menus' glass alone", n + 1, line.trim()));
             }
         }

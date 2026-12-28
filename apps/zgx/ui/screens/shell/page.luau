@@ -1567,7 +1567,7 @@ return function(props: Props): Node
 				local toggle = 34 + 8 - 10 + ds.TitleBar.actions_right()
 				local right = if shown:get() then toggle + EXPAND + 8 else toggle
 				local button = updates.width()
-				return if button > 0 then right + button + 8 else right
+				return ui.raw(if button > 0 then right + button + 8 else right, "off the controls at the right")
 			end,
 		},
 		ui.show(updates.shown, ui.div {

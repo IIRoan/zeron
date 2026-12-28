@@ -20,15 +20,30 @@ fn mount_fixture() -> TestApp {
     app
 }
 
+/// `words` stand in an opened step: not on a closed row, which shows a one-line result at its side.
+fn opened(app: &mut TestApp, words: &str) -> bool {
+    let mut row: Option<usize> = None;
+    for line in app.tree().lines() {
+        let depth = line.len() - line.trim_start().len();
+        row = row.filter(|at| depth > *at);
+        if row.is_none() && line.contains(" button \"") {
+            row = Some(depth);
+        } else if row.is_none() && line.contains(words) {
+            return true;
+        }
+    }
+    false
+}
+
 #[test]
 fn tool_detail_short_truncated_execution_key_and_sparse_blob() {
     let mut app = mount_fixture();
 
-    app.click(r#"role:button "Ran 8 commands · edited 1 file · 1 failed""#);
+    app.click(r#"role:button "Worked · ran 8 commands · edited 1 file · 1 failed""#);
     app.frames(25);
     assert_eq!(app.error(), None, "activity group with duplicate and missing ids errored");
 
-    app.click(r#"role:button "Ran 2 commands""#);
+    app.click(r#"role:button "Worked · ran 2 commands""#);
     app.frames(20);
     assert_eq!(app.error(), None, "second activity group errored");
 
@@ -38,7 +53,7 @@ fn tool_detail_short_truncated_execution_key_and_sparse_blob() {
     let tree = app.tree();
     assert!(tree.contains("no-id-ok"));
     assert!(
-        !tree.contains("other-group-secret"),
+        !opened(&mut app, "other-group-secret"),
         "missing-id tool expansion leaked across activity groups:\n{tree}"
     );
     assert!(
@@ -56,8 +71,8 @@ fn tool_detail_short_truncated_execution_key_and_sparse_blob() {
     app.click(r#"role:button "Ran other group missing id""#);
     app.frames(15);
     assert_eq!(app.error(), None, "opening first missing-id row in second group errored");
-    assert!(app.tree().contains("other-group-secret"));
-    assert!(!app.tree().contains("missing-second-output"));
+    assert!(opened(&mut app, "other-group-secret"));
+    assert!(!opened(&mut app, "missing-second-output"));
 
     app.host
         .set_state("ui_errors_missing_mode", Value::from("second_only"))
@@ -74,7 +89,7 @@ fn tool_detail_short_truncated_execution_key_and_sparse_blob() {
         "surviving missing-id row missing:\n{tree}"
     );
     assert!(
-        !tree.contains("missing-second-output"),
+        !opened(&mut app, "missing-second-output"),
         "surviving missing-id row inherited removed row expansion:\n{tree}"
     );
 
@@ -85,7 +100,7 @@ fn tool_detail_short_truncated_execution_key_and_sparse_blob() {
     assert_eq!(app.error(), None, "switching to identical anonymous rows errored");
     app.click(r#"role:button "Ran same anon" [1]"#);
     app.frames(15);
-    assert!(app.tree().contains("same-anon-out"));
+    assert!(opened(&mut app, "same-anon-out"));
 
     app.host
         .set_state("ui_errors_missing_mode", Value::from("identical_one"))
@@ -93,21 +108,21 @@ fn tool_detail_short_truncated_execution_key_and_sparse_blob() {
     app.frames(20);
     assert_eq!(app.error(), None, "shrinking identical anonymous rows errored");
     assert!(
-        !app.tree().contains("same-anon-out"),
+        !opened(&mut app, "same-anon-out"),
         "ambiguous shrink of identical anonymous rows inherited expansion:\n{}",
         app.tree()
     );
 
     app.click(r#"role:button "Ran same anon""#);
     app.frames(15);
-    assert!(app.tree().contains("same-anon-out"));
+    assert!(opened(&mut app, "same-anon-out"));
     app.host
         .set_state("ui_errors_missing_mode", Value::from("same_sig_diff_output"))
         .unwrap();
     app.frames(20);
     assert_eq!(app.error(), None, "replacing anonymous row with same-sig different-output row errored");
     assert!(
-        !app.tree().contains("replaced-invocation-out"),
+        !opened(&mut app, "replaced-invocation-out"),
         "same-signature replacement with different output inherited expansion:\n{}",
         app.tree()
     );

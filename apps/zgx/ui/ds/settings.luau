@@ -356,7 +356,11 @@ local function Said(props: RowProps): Node
 		words = PrivateText(style)
 	elseif props.truncate then
 		style.min_w = 0
-		words = ui.row { w_full = true, tooltip = Tooltip.of(text), FadeText(style) }
+		words = ui.row {
+			w_full = true,
+			tooltip = Tooltip.of(text),
+			FadeText(style),
+		}
 	else
 		style.literal, style.wrap = true, true
 		words = ui.text(style)

@@ -326,6 +326,7 @@ fn voice_page_turned_off_mid_download_cancels_it() {
 fn dictation_waveform_follows_levels_with_no_script_between_slots() {
     let (mut a, _) = at("dictation_fixture.luau", ultra());
     let levels = a.host.shared("dictation_levels", Value::Nil);
+    a.frames(5);
     let before = a.calls();
     a.frames(30);
     assert_eq!(a.calls() - before, 0, "idle frames call scripts");

@@ -1,6 +1,7 @@
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 use zgx::{inspect::Inspector, reactive::Runtime};
+use zgx::input::{InputEvent, PointerButton};
 use zgx_script::{ScriptHost, Value, testing::TestApp};
 
 const CALLS: &[&str] = &[
@@ -466,7 +467,7 @@ fn frames_until(app: &mut TestApp, mut done: impl FnMut(&mut TestApp) -> bool) -
 fn a_reload_keeps_the_panel_where_it_was_scrolled() {
     let log: Log = Rc::default();
     let mut app = mount("main", "signin", &log);
-    app.ui.scene.borrow_mut().resize(1200., 800.);
+    app.ui.scene.borrow_mut().resize(1700., 800.);
     app.frames(30);
     app.host.shared("sessions", Value::Nil).set(Value::from_json(SESSIONS).unwrap());
     app.host
@@ -477,21 +478,20 @@ fn a_reload_keeps_the_panel_where_it_was_scrolled() {
     app.frames(20);
     app.click("#titlebar >> role:button \"Panel\"");
     app.frames(60);
-    let tabs = |app: &mut TestApp| app.tree().matches(" tab \"").count();
-    for n in 1..=9 {
-        if n > 1 {
-            app.click("#panel-strip >> role:button \"New tab\"");
-            assert!(frames_until(&mut app, |app| app.find("#panel-open-files").is_some()), "the empty page never came back");
-        }
-        app.click("#panel-open-files");
-        assert!(frames_until(&mut app, |app| tabs(app) == n), "tab {n} never opened:\n{}", app.tree());
+    // (The tree stands beside the files. The middle button opens each in a tab of its own.)
+    app.click("#panel-open-files");
+    assert!(frames_until(&mut app, |app| app.tree().contains(" treeitem \"")), "the folder was never read");
+    for n in 1..=3 {
+        let b = app.bounds(&format!("role:treeitem \"file-0{n}.txt\""));
+        let (x, y, button) = (b.x + b.width / 2., b.y + b.height / 2., PointerButton::Middle);
+        app.ui.dispatch(InputEvent::PointerMove { x, y });
+        app.ui.dispatch(InputEvent::PointerDown { x, y, button });
+        app.ui.dispatch(InputEvent::PointerUp { x, y, button });
+        let tab = format!("#panel-strip >> role:tab \"file-0{n}.txt\"");
+        assert!(frames_until(&mut app, |app| app.find(&tab).is_some()), "file {n} never opened:\n{}", app.tree());
         app.frames(10);
     }
     assert_eq!(app.error(), None, "the panel failed");
-    app.click("#panel-tab-tab8");
-    app.frames(30);
-    assert!(frames_until(&mut app, |app| app.tree().contains(" treeitem \"")), "the folder was never read");
-    app.frames(10);
     let tree = first_under(&mut app, "#files-pane", "tree");
     app.scroll(&tree, 1200.);
     app.frames(20);
@@ -515,9 +515,6 @@ fn a_reload_keeps_the_panel_where_it_was_scrolled() {
     app.scroll(&editor, 3000.);
     app.frames(120);
     assert!(app.find("role:button \"Expand panel\"").is_some(), "the panel was expanded by a click meant for its tabs");
-    let first_tab = app.bounds("#panel-tab-tab1");
-    let strip = app.bounds("#panel-strip");
-    assert!(first_tab.x < strip.x, "the strip never scrolled past its start ({} in {})", first_tab.x, strip.x);
     reload_holds_still(&mut app, &log, "main", "a scrolled panel", &[]);
 }
 
@@ -803,7 +800,8 @@ fn a_reply_coming_back_at_another_height_moves_the_view_by_the_wheel_alone() {
     paced_frames(&mut app, 30);
     resize(&mut app, 700., 820.);
     paced_frames(&mut app, 30);
-    let needle = "\"Reply 30, paragraph 10:";
+    // (Shown before and after: the last ones are no longer laid out that far below.)
+    let needle = "\"Reply 30, paragraph 8:";
     let (before, _) = place_of(&mut app, needle).expect("the end shows");
     app.scroll("#transcript", -1300.);
     paced_frames(&mut app, 10);

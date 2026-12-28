@@ -72,7 +72,7 @@ fn a_thought_being_written_fades_its_words_in() {
     assert!(app.host.run_command("thought_written"));
     app.frames(30);
     assert_eq!(app.error(), None);
-    app.click("role:button ~\"Thought process\"");
+    app.click("role:button ~\"Thought for\"");
     app.frames(30);
     assert!(app.find("~\"Then the host.\"").is_some(), "the row keeps the words:\n{}", app.tree());
 }
