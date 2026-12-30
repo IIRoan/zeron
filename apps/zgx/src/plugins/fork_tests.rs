@@ -769,6 +769,55 @@ fn step(app: &mut TestApp, name: &str) {
 }
 
 #[test]
+fn pr_review_since_last_look_tracks_pushes_and_ignores_late_comparisons() {
+    let mut app = review_app(r#"
+world.view = "tab"
+local baseline, b, c = string.rep("f", 40), string.rep("b", 40), string.rep("c", 40)
+world.stored = { seen_heads = { [world.pr.url] = { head = baseline } } }
+function world.compare(path)
+    local prefix = `repos/acme/atlas/compare/{baseline}...`
+    assert(string.sub(path, 1, #prefix) == prefix, path)
+    local head = string.sub(path, #prefix + 1)
+    local files = { { filename = "src/sync/queue.ts" } }
+    if head == c then table.insert(files, { filename = "src/sync/added.ts" }) end
+    return { files = files }
+end
+local older
+function steps.push_b()
+    world.hold.compare = true
+    world.pr = table.clone(world.pr)
+    world.pr.headRefOid = b
+end
+function steps.push_c()
+    older = assert(world.held.compare)
+    world.pr = table.clone(world.pr)
+    world.pr.headRefOid = c
+    world.pr.files = { world.pr.files[1], world.pr.files[2], world.file("src/sync/added.ts") }
+    world.diff ..= world.patch({ { path = "src/sync/added.ts", lines = { "added line" } } })
+end
+function steps.newer() assert(world.asked.compare == 3); world.held.compare() end
+function steps.older() older() end
+"#, 1200.);
+    app.click("role:tab \"Code\"");
+    app.frames(30);
+    app.click("role:button \"Since last look · 1\"");
+    app.frames(20);
+    assert!(shows(&mut app, "old queue line") && !shows(&mut app, "socket line"), "{}", app.tree());
+    for push in ["push_b", "push_c"] {
+        step(&mut app, push);
+        app.click("role:button \"Refresh\"");
+        app.frames(30);
+        assert!(shows(&mut app, "socket line") && !shows(&mut app, "Since last look"), "{}", app.tree());
+    }
+    assert!(shows(&mut app, "added line"), "{}", app.tree());
+    for reply in ["newer", "older"] {
+        step(&mut app, reply);
+        assert!(shows(&mut app, "Since last look · 2"), "{}", app.tree());
+        assert!(shows(&mut app, "added line") && !shows(&mut app, "socket line"), "{}", app.tree());
+    }
+}
+
+#[test]
 fn pr_review_follows_a_push_and_keeps_what_it_showed_when_github_is_away() {
     let mut app = review_app(r#"
 world.view = "tab"
