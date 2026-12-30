@@ -61,14 +61,20 @@ pub enum Delegation {
     #[default]
     Off,
     Parent,
+    Lead,
     Child,
 }
 
 impl Delegation {
+    pub(crate) fn can_delegate(self) -> bool {
+        matches!(self, Self::Parent | Self::Lead)
+    }
+
     pub fn env_value(self) -> Option<&'static str> {
         match self {
             Delegation::Off => None,
             Delegation::Parent => Some("parent"),
+            Delegation::Lead => Some("lead"),
             Delegation::Child => Some("child"),
         }
     }
@@ -76,6 +82,7 @@ impl Delegation {
     fn from_env_value(value: Option<&str>) -> Self {
         match value {
             Some("parent") => Delegation::Parent,
+            Some("lead") => Delegation::Lead,
             Some("child") => Delegation::Child,
             _ => Delegation::Off,
         }

@@ -3,6 +3,23 @@ use serde::{Deserialize, Serialize};
 
 use crate::HarnessId;
 
+/// Opt in on the root chat only. Both levels spend the same budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeamBudget {
+    pub max_agents: u16,
+    pub runtime_secs: u32,
+}
+
+impl TeamBudget {
+    pub fn validate(self) -> Result<(), &'static str> {
+        if !(2..=16).contains(&self.max_agents) || !(1..=3600).contains(&self.runtime_secs) {
+            return Err("A team needs max_agents of 2–16 and runtime_secs of 1–3600");
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DelegationMode {

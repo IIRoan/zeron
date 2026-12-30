@@ -3571,7 +3571,11 @@ impl Inner {
         }
         match self.workspace().and_then(|ws| ws.chat(chat_id).ok().flatten()) {
             Some(chat) if chat.child_kind == Some(zeron_proto::ChildKind::Subagent) => {
-                zeron_mcp::Delegation::Child
+                if self.delegations.get().is_some_and(|tasks| tasks.is_lead(chat_id)) {
+                    zeron_mcp::Delegation::Lead
+                } else {
+                    zeron_mcp::Delegation::Child
+                }
             }
             Some(chat) if chat.parent_chat_id.is_some() => zeron_mcp::Delegation::Off,
             _ => zeron_mcp::Delegation::Parent,

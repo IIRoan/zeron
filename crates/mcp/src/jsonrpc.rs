@@ -64,6 +64,7 @@ at once, `create_chats`') `prompt`, carry on, and when there is nothing else to 
 waiting and Zeron wakes you with the results in one message; don't wait for them or poll. Work with your own child \
 chats. Start a standalone chat, or act on a chat that isn't your child (`peer: true`), only when the person asks or \
 there is no other way.";
+const LEAD: &str = "Another chat delegated this work to you as a team lead. Your final reply goes back to it automatically. You may create subagents with a prompt in this folder, sharing the team's agent and time limits. They cannot delegate further. End your turn to be woken with their results.";
 const DELEGATE: &str = "Another chat delegated this work to you: your final reply goes back to it as your result, by \
 itself, so make that reply complete, and don't message the other chat to report. Ask a question only if you can't go on.";
 
@@ -127,6 +128,10 @@ pub fn cli_instructions(
             out.push_str("\n\n");
             out.push_str(DELEGATES);
         }
+        crate::Delegation::Lead => {
+            out.push_str("\n\n");
+            out.push_str(LEAD);
+        }
         crate::Delegation::Child => {
             out.push_str("\n\n");
             out.push_str(DELEGATE);
@@ -181,6 +186,7 @@ pub(crate) fn instructions(
     let parallel = match delegation {
         crate::Delegation::Off => PARALLEL,
         crate::Delegation::Parent => DELEGATES,
+        crate::Delegation::Lead => LEAD,
         crate::Delegation::Child => DELEGATE,
     };
     if !waits

@@ -129,33 +129,66 @@ function M.tasks(session: string?): { any }
 			table.insert(active, task)
 		end
 	end
+	local function child_task(c: sessions.Child): any
+		local task: any = {
+			id = CHILD .. c.id,
+			kind = "agent",
+			name = c.title,
+			detail = sessions.ran_on(c),
+		}
+		local st = c.status
+		if st == "working" or st == "waiting" or st == "input" then
+			task.since = c.since
+			task.stops = true
+			if st == "input" then
+				task.state = if asks:get()[c.id] == "approval" or asks:get()[c.id] == "plan" then "approval" else "input"
+				task.ask = ask_of(c.id)
+			elseif st == "waiting" then
+				task.state = "waiting"
+			end
+		else
+			task.ended = if st == "failed" then "failed" else "done"
+			task.failed = st == "failed" or nil
+		end
+		return task
+	end
 	local children = table.clone(sessions.children(session))
 	table.sort(children, function(a: any, b: any): boolean
 		return (a.created or 0) < (b.created or 0)
 	end)
 	for _, c in children do
-		if c.child_kind ~= nil then
-			local task: any = {
-				id = CHILD .. c.id,
-				kind = "agent",
-				name = c.title,
-				detail = sessions.ran_on(c),
-			}
-			local st = c.status
-			if st == "working" or st == "waiting" or st == "input" then
-				task.since = c.since
-				task.stops = true
-				if st == "input" then
-					task.state = if asks:get()[c.id] == "approval" or asks:get()[c.id] == "plan" then "approval" else "input"
-					task.ask = ask_of(c.id)
-				elseif st == "waiting" then
-					task.state = "waiting"
+		if c.child_kind == nil then
+			continue
+		end
+		local lead = child_task(c)
+		local group = { lead }
+		if c.child_kind == "subagent" then
+			for _, reviewer in sessions.children(c.id) do
+				if reviewer.child_kind == "subagent" then
+					local task = child_task(reviewer)
+					task.lead = c.title
+					table.insert(group, task)
 				end
-				table.insert(if task.state == "approval" or task.state == "input" then asking else active, task)
-			else
-				task.ended = if st == "failed" then "failed" else "done"
-				task.failed = st == "failed" or nil
-				table.insert(finished, 1, task)
+			end
+		end
+		-- Sort and fold a whole branch together, even as its reviewers finish.
+		local bucket = finished
+		for _, task in group do
+			if task.state == "approval" or task.state == "input" then
+				bucket = asking
+				break
+			elseif not task.ended then
+				bucket = active
+			end
+		end
+		if bucket == finished then
+			for i = #group, 1, -1 do
+				table.insert(finished, 1, group[i])
+			end
+		else
+			for _, task in group do
+				task.keep_visible = task.ended ~= nil
+				table.insert(bucket, task)
 			end
 		end
 	end
@@ -171,6 +204,14 @@ function M.open_task(session: string, ref: string)
 			if c.id == id then
 				M.open(session, { kind = "side_chat", id = c.id, title = c.title })
 				return
+			end
+			if c.child_kind == "subagent" then
+				for _, reviewer in sessions.children(c.id) do
+					if reviewer.id == id and reviewer.child_kind == "subagent" then
+						M.open(session, { kind = "side_chat", id = id, title = reviewer.title })
+						return
+					end
+				end
 			end
 		end
 		return

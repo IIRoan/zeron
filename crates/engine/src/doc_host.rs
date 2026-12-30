@@ -5305,7 +5305,8 @@ impl DocHost {
         }
         let handle = self.open(chat_id)?;
         let _drain = handle.drain_lock.lock().await;
-        if sessions.turn_in_flight(chat_id) {
+        // Stop may have disposed the whole branch while this wake waited for the drain lock.
+        if sessions.turn_in_flight(chat_id) || !sessions.delegations().wake_pending(chat_id, message_id) {
             return Ok(false);
         }
         let item = QueuedMessage::new(message_id, text, self.inner.config.device_id.clone());
@@ -5384,7 +5385,7 @@ impl DocHost {
         let _drain = handle.drain_lock.lock().await;
         let delegated = sessions.stop_delegated(&handle.chat_id);
         for child in &delegated {
-            crate::delegation::interrupt(self, child);
+            crate::delegation::interrupt(self, sessions, child);
         }
         if !sessions.turn_in_flight(&handle.chat_id)
             && !sessions.holds_background_work(&handle.chat_id)

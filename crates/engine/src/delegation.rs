@@ -6,6 +6,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use zeron_doc::{MessagePart, MessageRole, MessageStatus, SessionCommandPayload};
+use zeron_proto::delegation::TeamBudget;
 use zeron_proto::{
     Chat, CohortDisposition, CompletionWake, DelegatedInput, DelegatedStatus, DelegatedTask, DelegatedTaskView,
     DelegationBaseline, DelegationMode, DeliveryState, DoneStatus, HarnessId, Session, SessionStatus, WaitingKind,
@@ -66,6 +67,44 @@ struct State {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     corrections: Vec<DelegatedTask>,
     stopped: Vec<(String, String)>,
+    teams: HashMap<String, Team>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Team {
+    turn: String,
+    budget: TeamBudget,
+    deadline: DateTime<Utc>,
+    // Child -> immediate parent. Settling a task doesn't buy another launch.
+    members: HashMap<String, String>,
+}
+
+impl State {
+    fn open(&self, parent: &str, child: &str) -> bool {
+        self.tasks
+            .iter()
+            .any(|t| t.parent_chat_id == parent && t.child_chat_id == child && t.is_open())
+    }
+
+    fn lead_team(&self, lead: &str) -> Option<&Team> {
+        self.teams.iter().find_map(|(root, team)| {
+            (team.members.get(lead) == Some(root) && team.deadline > Utc::now() && self.open(root, lead))
+                .then_some(team)
+        })
+    }
+
+    fn current_team(&self, root: &str, turn: &str) -> Option<&Team> {
+        self.teams.get(root).filter(|team| {
+            // A wake resumes the same work. Only a fresh request after the
+            // last lead settles can start a different team.
+            team.turn == turn
+                || self.tasks.iter().any(|t| {
+                    t.parent_chat_id == root
+                        && team.members.contains_key(&t.child_chat_id)
+                        && (t.holds_parent() || t.delivery_message_id.as_deref() == Some(turn))
+                })
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -169,17 +208,147 @@ impl Delegations {
         })
     }
 
+    pub(crate) fn check_ordinary_launch(&self, host: &DocHost, root: &str) -> Result<(), String> {
+        if lock(&self.inner.state).teams.contains_key(root) {
+            let turn = current_turn(host, root);
+            if lock(&self.inner.state).current_team(root, &turn).is_some() {
+                return Err("Use the existing team budget for each lead".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_send(&self, origin: &str, target: &str, message: Option<&str>) -> Result<(), String> {
+        let state = lock(&self.inner.state);
+        for (root, team) in &state.teams {
+            if !team.members.contains_key(origin) && !team.members.contains_key(target) {
+                continue;
+            }
+            if team.members.get(target).is_none_or(|p| p != origin)
+                || team.deadline <= Utc::now()
+                || (origin != root && !state.open(root, origin))
+                || !state.tasks.iter().any(|t| {
+                    t.parent_chat_id == origin
+                        && t.child_chat_id == target
+                        && t.is_open()
+                        && Some(t.message_id.as_str()) == message
+                })
+            {
+                return Err("Team messages require an active task from the immediate parent".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn is_lead(&self, chat: &str) -> bool {
+        lock(&self.inner.state).lead_team(chat).is_some()
+    }
+
+    // Reserve before creating the workspace row. Concurrent batches and leads
+    // all contend on the same persisted root budget, including across restarts.
+    pub(crate) fn reserve(
+        &self,
+        root: &str,
+        turn: &str,
+        parent: &str,
+        child: &str,
+        budget: Option<TeamBudget>,
+    ) -> Result<(), String> {
+        let nested = parent != root;
+        self.update(|state| {
+            let now = Utc::now();
+            if state.stopped.contains(&(root.to_owned(), turn.to_owned())) {
+                return Err("This turn was stopped".into());
+            }
+            if nested {
+                if budget.is_some() || !state.open(root, parent) {
+                    return Err("Only an active team lead can delegate one more level".into());
+                }
+            } else {
+                let budget = budget.ok_or("Only a root chat can set the team budget")?;
+                budget.validate()?;
+                if let Some(team) = state.current_team(root, turn) {
+                    if team.budget != budget {
+                        return Err("The shared team budget cannot be changed".into());
+                    }
+                } else {
+                    if state
+                        .tasks
+                        .iter()
+                        .any(|task| task.parent_chat_id == root && task.holds_parent())
+                    {
+                        return Err("Finish existing delegations before starting a team".into());
+                    }
+                    state.teams.insert(
+                        root.to_owned(),
+                        Team {
+                            turn: turn.to_owned(),
+                            budget,
+                            deadline: now + chrono::Duration::seconds(i64::from(budget.runtime_secs)),
+                            members: HashMap::new(),
+                        },
+                    );
+                }
+            }
+            let team = state
+                .teams
+                .get_mut(root)
+                .ok_or("Delegation stops at one level by default")?;
+            if nested && team.members.get(parent).is_none_or(|p| p != root) {
+                return Err("Only a team lead can delegate one more level".into());
+            }
+            if team.deadline <= now {
+                return Err("The team runtime limit was reached".into());
+            }
+            if team.members.len() >= usize::from(team.budget.max_agents) {
+                return Err(format!(
+                    "The team limit of {} agents was reached",
+                    team.budget.max_agents
+                ));
+            }
+            if team.members.contains_key(child) {
+                return Err("That team chat has already been reserved".into());
+            }
+            team.members.insert(child.to_owned(), parent.to_owned());
+            Ok(())
+        })
+    }
+
     pub fn register(&self, new: NewTask) -> Result<DelegatedTask, String> {
         self.register_before_send(new, false)
     }
 
     pub(crate) fn register_before_send(&self, new: NewTask, defer: bool) -> Result<DelegatedTask, String> {
+        self.register_from(new, false, defer)
+    }
+
+    pub(crate) fn register_from(&self, new: NewTask, nested: bool, defer: bool) -> Result<DelegatedTask, String> {
         self.update(|state| {
             let turn = (new.parent_chat_id.clone(), new.parent_turn_id.clone());
             if state.stopped.contains(&turn) {
                 return Err("This turn was stopped: it starts no more work".to_owned());
             }
             let now = Utc::now();
+            let team = if nested {
+                Some(
+                    state
+                        .lead_team(&new.parent_chat_id)
+                        .ok_or("This chat is not an active team lead")?,
+                )
+            } else {
+                let current = state.current_team(&new.parent_chat_id, &new.parent_turn_id);
+                current.or_else(|| {
+                    state
+                        .teams
+                        .get(&new.parent_chat_id)
+                        .filter(|team| team.members.contains_key(&new.child_chat_id))
+                })
+            };
+            if let Some(team) = team
+                && (team.deadline <= now || team.members.get(&new.child_chat_id) != Some(&new.parent_chat_id))
+            {
+                return Err("That launch is outside the team budget".into());
+            }
             let task = DelegatedTask {
                 task_id: uuid::Uuid::new_v4().to_string(),
                 parent_chat_id: new.parent_chat_id,
@@ -256,9 +425,19 @@ impl Delegations {
 
     pub fn views(&self, parent: &str, sessions: &[Session]) -> Vec<DelegatedTaskView> {
         let now = Utc::now();
-        let stopped = lock(&self.inner.state).stopped.clone();
-        self.of_parent(parent)
-            .into_iter()
+        let state = lock(&self.inner.state);
+        let stopped = &state.stopped;
+        let leads: HashSet<_> = state
+            .tasks
+            .iter()
+            .filter(|t| t.parent_chat_id == parent)
+            .map(|t| t.child_chat_id.as_str())
+            .collect();
+        state
+            .tasks
+            .iter()
+            .filter(|t| t.parent_chat_id == parent || leads.contains(t.parent_chat_id.as_str()))
+            .cloned()
             .map(|task| DelegatedTaskView {
                 cohort: if stopped.contains(&(task.parent_chat_id.clone(), task.parent_turn_id.clone())) {
                     CohortDisposition::Stopped
@@ -374,6 +553,15 @@ impl Delegations {
         })
     }
 
+    pub(crate) fn wake_pending(&self, parent: &str, message: &str) -> bool {
+        lock(&self.inner.state).tasks.iter().any(|t| {
+            t.parent_chat_id == parent
+                && t.holds_parent()
+                && (t.delivery_message_id.as_deref() == Some(message)
+                    || t.input.as_ref().and_then(|i| i.message_id.as_deref()) == Some(message))
+        })
+    }
+
     pub fn waiting_on(&self, parent: &str) -> Option<Vec<WaitingOn>> {
         let state = lock(&self.inner.state);
         let mut held = state
@@ -435,6 +623,9 @@ impl Delegations {
 
 fn prune(state: &mut State) {
     let cutoff = Utc::now() - KEEP_SETTLED;
+    state.teams.retain(|root, team| {
+        team.deadline > cutoff || state.tasks.iter().any(|t| t.parent_chat_id == *root && t.holds_parent())
+    });
     state.tasks.retain(|t| t.holds_parent() || t.updated_at > cutoff);
     let mut kept: HashMap<String, usize> = HashMap::new();
     let mut keep: Vec<bool> = state
@@ -585,7 +776,27 @@ impl Supervisor {
                 self.stop(&parent, None);
             }
         }
+        // The supervisor can sleep indefinitely on a quiet chat. Arm it for
+        // the nearest deadline even when no session row is changing.
         for task in self.tasks.held().into_iter().filter(DelegatedTask::is_open) {
+            let deadline = lock(&self.tasks.inner.state)
+                .teams
+                .get(&task.parent_chat_id)
+                .filter(|team| team.members.contains_key(&task.child_chat_id))
+                .map(|team| team.deadline);
+            if let Some(deadline) = deadline {
+                if deadline <= now {
+                    self.settle(
+                        &task.task_id,
+                        DelegatedStatus::Cancelled,
+                        Some("Team runtime limit reached.".into()),
+                    );
+                    interrupt(&self.doc_host, &self.sessions, &task.child_chat_id);
+                    continue;
+                }
+                let left = (deadline - now).to_std().unwrap_or_default();
+                next = Some(next.map_or(left, |delay| delay.min(left)));
+            }
             let child = chats.iter().find(|c| c.id == task.child_chat_id);
             let gone = match child {
                 Some(child) if child.archived => Some("The person archived this chat."),
@@ -607,12 +818,18 @@ impl Supervisor {
                 continue;
             };
             if status.is_settled() {
+                if status != DelegatedStatus::Completed && deadline.is_some() {
+                    self.stop(&task.child_chat_id, None);
+                }
                 self.finalize(task, status);
                 continue;
             }
             lock(&self.tasks.inner.last_live).insert(task.task_id.clone(), now);
             if status != task.status || (!task.saw_active && status == DelegatedStatus::Running) {
                 self.tasks.update_task(&task.task_id, |task| {
+                    if !task.is_open() {
+                        return;
+                    }
                     task.status = status;
                     task.saw_active = true;
                     if status != DelegatedStatus::AwaitingInput {
@@ -624,7 +841,7 @@ impl Supervisor {
                 }
             }
             if status == DelegatedStatus::AwaitingInput && !self.note_question(&task) {
-                next = Some(QUESTION_RETRY);
+                next = Some(next.map_or(QUESTION_RETRY, |delay| delay.min(QUESTION_RETRY)));
             }
         }
         let open_ids: HashSet<String> = self
@@ -645,7 +862,7 @@ impl Supervisor {
 
     fn stop(&self, parent: &str, current_turn: Option<&str>) {
         for task in self.tasks.stop_parent(parent, current_turn) {
-            interrupt(&self.doc_host, &task.child_chat_id);
+            interrupt(&self.doc_host, &self.sessions, &task.child_chat_id);
         }
     }
 
@@ -832,7 +1049,7 @@ impl Supervisor {
         // Save the whole batch together so a restart never sees a partial claim.
         let claimed = self.tasks.update(|state| {
             let batch = state.tasks.iter_mut().filter(|t| told.contains(t.task_id.as_str())).collect::<Vec<_>>();
-            if batch.len() != tasks.len() || batch.iter().any(|t| t.delivery_state != DeliveryState::Pending) {
+            if batch.len() != tasks.len() || batch.iter().any(|t| !t.holds_parent() || t.delivery_state != DeliveryState::Pending) {
                 return false;
             }
             for task in batch {
@@ -900,7 +1117,14 @@ impl Supervisor {
     }
 }
 
-pub(crate) fn interrupt(doc_host: &DocHost, child: &str) {
+pub(crate) fn interrupt(doc_host: &DocHost, sessions: &SessionsEngine, child: &str) {
+    // The lead's own task is closed first, so no more reviewers can start.
+    // Use the ordinary stop path to release a parked lead's held turn as interrupted.
+    if sessions.delegations().waiting_on(child).is_some() {
+        for reviewer in sessions.stop_delegated(child) {
+            interrupt(doc_host, sessions, &reviewer);
+        }
+    }
     if let Err(error) = doc_host.queue_command(child, SessionCommandPayload::Interrupt {}) {
         tracing::warn!(chat = %child, %error, "a delegated chat couldn't be stopped");
     }
