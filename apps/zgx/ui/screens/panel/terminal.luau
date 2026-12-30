@@ -21,6 +21,9 @@ local target_of = files_paths.target_of
 
 -- The launch belongs to the tab, which can move or remount while the engine is answering.
 local starting: { [string]: boolean } = {}
+-- Named state survives Reload Interface. An action can still be running in
+-- the engine when the script that would receive its terminal id is gone.
+local launching = ui.state("terminal_action_launching", {} :: { [string]: boolean })
 local failures = ui.state("terminal_open_failures", {} :: { [string]: { key: string?, text: string? } })
 
 M.title = TermTab.title
@@ -46,6 +49,7 @@ function M.close(tab: Tab)
 	end
 	TermTab.forget(tab.id)
 	starting[tab.id] = nil
+	launching:set_key(tab.id, nil)
 	failures:set_key(tab.id, nil)
 	if tab.terminal then
 		api.close(tab.terminal, tab.device):after(function() end, function() end)
@@ -147,16 +151,25 @@ M.Terminal = ui.component(function(props: Props): Node
 			end, fail)
 		end
 		if not known and run then
+			if launching:peek()[id] then
+				failures:set_key(id, { key = "panel.terminal.interrupted_launch" })
+				return
+			end
 			local home_api = require("@app/screens/panel/home_api")
 			starting[id] = true
+			launching:set_key(id, true)
 			home_api.run_action(run.space, run.chat, device, run.action):after(function(terminal: string)
+				launching:set_key(id, nil)
 				if held(terminal, device, nil) then
 					attach(terminal)
 				else
 					starting[id] = nil
 					api.close(terminal, device):after(function() end, function() end)
 				end
-			end, fail)
+			end, function(err: any)
+				launching:set_key(id, nil)
+				fail(err)
+			end)
 		elseif not known then
 			start()
 		elseif not t0.restored then
@@ -252,6 +265,7 @@ M.Terminal = ui.component(function(props: Props): Node
 						label = ui.t("panel.terminal.retry") :: any,
 						on_click = function()
 							failures:set_key(id, nil)
+							launching:set_key(id, nil)
 							open()
 						end,
 					},

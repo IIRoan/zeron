@@ -1064,6 +1064,34 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    fn reloading_during_a_project_action_never_launches_it_again() {
+        use zgx_script::{ScriptHost, testing::TestApp};
+        let mut app = TestApp::new(|runtime| {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/terminal_fixture.luau");
+            ScriptHost::new(runtime, path)
+        });
+        app.ui.scene.borrow_mut().resize(900., 640.);
+        app.frames(30);
+        let tabs = serde_json::json!({ "chat:chat-1": {
+            "active": "tab1", "visited": ["tab1"],
+            "tabs": [{ "id":"tab1", "kind":"terminal", "run":{"space":"p1","chat":"chat-1","action":"dev"} }]
+        }});
+        app.host.set_state("panel_sessions", crate::plugins::json_value(&tabs)).unwrap();
+        app.frames(30);
+        let runs = |app: &TestApp| app.host.states().into_iter()
+            .find(|(k, _)| k.ends_with("test_terminal_runs")).unwrap().1.as_f64();
+        assert_eq!(runs(&app), Some(1.), "{}", app.tree());
+        app.host.reload().unwrap();
+        app.frames(30);
+        assert_eq!(app.error(), None);
+        assert_eq!(runs(&app), Some(1.), "a reload ran the action again");
+        assert!(app.find("role:button \"Try again\"").is_some(), "{}", app.tree());
+        app.click("role:button \"Try again\"");
+        app.frames(20);
+        assert_eq!(runs(&app), Some(2.));
+    }
+
+    #[test]
     fn a_claim_changes_hands_once_and_a_late_one_is_never_left_with_no_one() {
         use std::time::Duration;
         let dir = std::env::temp_dir().join(format!("zgx-claims-{}", std::process::id()));
