@@ -40,7 +40,7 @@ M.hooks = {
 	title = function(_tab: Tab): string?
 		return nil
 	end,
-	titled = function(_id: string, _title: string) end,
+	watch_title = function(_id: string, _web: any) end,
 }
 
 local enabled = ui.state("browser_agents_enabled", {} :: { [string]: boolean })
@@ -70,15 +70,18 @@ function M.enabled(id: string): boolean
 	return enabled:get()[id] == true
 end
 
-function M.set_enabled(id: string, on: boolean)
-	enabled:set_key(id, if on then true else nil)
-end
-
 -- An agent acting on a tab, from its first action until 2s after its last:
 -- what it did, when, and (a click) where on the page.
 export type Driving = { action: string, at: number, x: number?, y: number? }
 local driving = ui.state("browser_agents_driving", {} :: { [string]: Driving })
 local QUIET = 2000
+
+function M.set_enabled(id: string, on: boolean)
+	enabled:set_key(id, if on then true else nil)
+	if not on then
+		driving:set_key(id, nil)
+	end
+end
 
 function M.driving(id: string): Driving?
 	return driving:get()[id]
@@ -412,16 +415,24 @@ M.Stage = ui.component(function(): Node
 					web:load(url)
 				end)
 			end
+			-- A redirect, link or history step changes the page without an
+			-- explicit navigate command. Keep the strip and reopen URL current.
+			M.hooks.watch_title(t.id, web)
+			ui.effect(function()
+				local url = web.url
+				if type(url) == "string" and api.allowed(url) then
+					local key = state.place_of(t.id)
+					if key then
+						state.set_url(key, t.id, url)
+					end
+				end
+			end)
 			return api.view {
 				web = web,
 				absolute = true,
 				left = 0,
 				top = 0,
 				pointer_events = "none",
-				-- (The tab's title, as the panel's view would say it.)
-				on_title = function(title: string)
-					M.hooks.titled(t.id, title)
-				end,
 				on_new_window = function(url: string)
 					local key = state.place_of(t.id)
 					if key and api.allowed(url) then

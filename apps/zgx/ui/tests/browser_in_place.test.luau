@@ -266,6 +266,7 @@ test("browser: a tab says while an agent acts on it, and Take over turns that of
 	app:frames(20)
 	expect(app:has('role:button "Take over"')).to_be(false)
 	expect((app:state("browser_agents_enabled") or {}).tab1).to_be_nil()
+	expect(app:state("browser_agents_driving").tab1).to_be_nil()
 end)
 
 local function agent_asks(app: any, command: any, tab: string?)
@@ -285,6 +286,7 @@ test("browser: an agent opens a tab of its own, in a session apart from the pers
 	expect(tab_titles(app)).to_be("New tab")
 	agent_asks(app, { action = "new_tab", url = "http://localhost:3000/" })
 	expect(tab_titles(app)).to_be("Page at localhost:3000")
+	expect(web_calls(app)).to_be("load:http://localhost:3000/")
 	local own = strip(app).tabs[1]
 	expect(string.match(own.profile, "^agent%-%d+%-%d+%-%d+$") ~= nil).to_be(true)
 	expect(app:state("browser_agents_enabled")[own.id]).to_be(true)
@@ -351,4 +353,66 @@ test("browser: after Take over a popup stays in the same session with agent cont
 	local popup = strip(app).tabs[2]
 	expect(popup.profile).to_be(own.profile)
 	expect(app:state("browser_agents_enabled")[popup.id]).to_be_nil()
+end)
+
+test("browser: a background redirect updates the tab without disturbing the current page", function()
+	local app = open_panel()
+	open_browser(app)
+	go(app, "example.com")
+	local theirs = strip(app).active
+	agent_asks(app, { action = "new_tab", url = "https://example.org/" })
+	local own = strip(app).tabs[2]
+	expect(app:state(`test_web_profile_panel-browser-{own.id}`)).to_be(own.profile)
+	local redirected = "https://example.org/final"
+	app:set_state(`test_web_url_panel-browser-{own.id}`, redirected)
+	app:set_state(`test_web_title_panel-browser-{own.id}`, "Redirected")
+	app:frames(10)
+	expect(strip(app).active).to_be(theirs)
+	expect(strip(app).tabs[2].url).to_be(redirected)
+	expect(tab_titles(app)).to_be("Page at example.com,Redirected")
+	expect(web_calls(app)).to_be("load:https://example.com/,load:https://example.org/")
+end)
+
+test("browser: closing an active agent tab clears its activity and downloads", function()
+	local app = open_panel()
+	agent_asks(app, { action = "new_tab", url = "https://example.com/" })
+	local id = strip(app).active
+	app:command("test.web_download")
+	app:frames(3)
+	expect(app:state("panel_browser_downloads")[id]).to_be_truthy()
+	agent_asks(app, { action = "close" }, id)
+	expect(app:state("browser_agents_driving")[id]).to_be_nil()
+	expect(app:state("panel_browser_downloads")[id]).to_be_nil()
+	expect(app:state("browser_agents_enabled")[id]).to_be_nil()
+end)
+
+test("browser: project tabs without a chat do not offer agent control", function()
+	local app = open_panel()
+	app:set_state("test_panel_session", {})
+	app:frames(5)
+	open_browser(app)
+	expect(app:has("#panel-browser-agents-tab1")).to_be(false)
+	expect(app:has('role:checkbox "Annotate"')).to_be(true)
+end)
+
+test("browser: a background popup stays behind the current page and respects the agent limit", function()
+	local app = open_panel()
+	open_browser(app)
+	go(app, "example.com")
+	local theirs = strip(app).active
+	for _ = 1, 7 do
+		agent_asks(app, { action = "new_tab", url = "https://example.org/" })
+	end
+	local from = strip(app).tabs[2]
+	app:set_state("test_web_window", "https://example.org/more")
+	app:set_state("test_web_window_from", from.id)
+	app:command("test.web_new_window")
+	app:frames(5)
+	local popup = strip(app).tabs[9]
+	expect(strip(app).active).to_be(theirs)
+	expect(popup.profile).to_be(from.profile)
+	expect(app:state("browser_agents_enabled")[popup.id]).to_be(true)
+	app:command("test.web_new_window")
+	app:frames(5)
+	expect(#strip(app).tabs).to_be(9)
 end)

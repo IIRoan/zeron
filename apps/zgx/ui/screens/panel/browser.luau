@@ -219,6 +219,8 @@ function M.close(tab: Tab)
 		web:close()
 	end)
 	titles:set_key(tab.id, nil)
+	downloads:set_key(tab.id, nil)
+	focused_once:set_key(tab.id, nil)
 	icons:set_key(tab.id, nil)
 	finding:set_key(tab.id, nil)
 	annotating:set_key(tab.id, nil)
@@ -340,10 +342,15 @@ end
 Agents.hooks.title = function(tab: Tab): string?
 	return M.title(tab)
 end
-Agents.hooks.titled = function(id: string, title: string)
-	if title ~= "" then
-		titles:set_key(id, title)
-	end
+Agents.hooks.watch_title = function(id: string, web: any)
+	ui.effect(function()
+		local t = web.title
+		local now = titles:peek()[id]
+		local next_title = if type(t) == "string" and t ~= "" then t else nil
+		if now ~= next_title then
+			titles:set_key(id, next_title)
+		end
+	end)
 end
 
 -- What an agent's action is called, said after the fact.
@@ -513,14 +520,7 @@ Page = ui.component(function(props: Props): Node
 			record(u)
 		end)
 	end)
-	ui.effect(function()
-		local t = web.title
-		local now = titles:peek()[id]
-		local next_title = if type(t) == "string" and t ~= "" then t else nil
-		if now ~= next_title then
-			titles:set_key(id, next_title)
-		end
-	end)
+	Agents.hooks.watch_title(id, web)
 
 	local function stop_annotating()
 		web:run("window.__zeronAnnotator && window.__zeronAnnotator.stop();")
@@ -976,7 +976,7 @@ Page = ui.component(function(props: Props): Node
 		items = "center",
 		-- (Linux fork) Whether this chat's agent may use the tab (the
 		-- engine's browser tools), as the desktop app's bot button.
-		ds.ToggleButton {
+		if string.match(key, "^chat:.+") then ds.ToggleButton {
 			id = `panel-browser-agents-{id}`,
 			on = agents_on,
 			icon = "bot",
@@ -988,7 +988,7 @@ Page = ui.component(function(props: Props): Node
 			on_change = function(on: boolean)
 				Agents.set_enabled(id, on)
 			end,
-		},
+		} else nil,
 		ds.ToggleButton {
 			id = `panel-browser-annotate-{id}`,
 			on = mode,

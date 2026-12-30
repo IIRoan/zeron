@@ -62,8 +62,10 @@ retrying a click or navigation.
 
 ## Implementation
 
-The engine routes commands to a connected Linux window with tabs for the
-chat, falling back to the most recently attached window for a new session.
+When opening an agent tab without a source, the engine prefers a Linux window
+where the chat already has agent tabs. Next it looks for a window with personal
+tabs for the chat. It chooses the most recently attached window to break ties
+or when the chat has no tabs.
 Without a connected window, opening a session returns `browser_no_host`.
 The engine does not launch a standalone browser or forward requests to a
 different computer.

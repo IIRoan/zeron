@@ -88,29 +88,44 @@ mod tests {
                 url: "https://example.test/".into(),
             })
         };
-        let asked = open();
         let broker = BrowserBroker::default();
         let none = broker.execute(open()).await.unwrap_err().to_string();
         assert!(none.contains("browser_no_host"), "{none}");
         let mut chats = host(&broker).await;
         let mut newer = broker.attach("newer".into()).unwrap();
         newer.next().await.unwrap();
-        // The window that has the chat's tabs, though another came later.
-        let running = tokio::spawn({
-            let broker = broker.clone();
-            async move { broker.execute(asked).await }
-        });
-        let event: BrowserHostRequest =
-            serde_json::from_value(chats.next().await.unwrap()).unwrap();
-        assert_eq!(event.request.browser_id, None);
-        broker
-            .reply(BrowserHostReply {
-                host_id: "host".into(),
-                request_id: event.request_id,
-                result: Ok(Value::Null),
-            })
-            .unwrap();
-        running.await.unwrap().unwrap();
+
+        // First the chat has a tab in just one window. Once the agent has
+        // a session there, a personal tab in another window mustn't move it.
+        for has_session in [false, true] {
+            if has_session {
+                let mut agent = tab();
+                agent.agent_owned = true;
+                broker.update("host", 2, vec![agent]).unwrap();
+                let mut personal = tab();
+                personal.id = "newer/1".into();
+                broker.update("newer", 1, vec![personal]).unwrap();
+            }
+            let asked = open();
+            let running = tokio::spawn({
+                let broker = broker.clone();
+                async move { broker.execute(asked).await }
+            });
+            let item = tokio::select! {
+                item = chats.next() => item.unwrap(),
+                _ = newer.next() => panic!("new tab went to the wrong window"),
+            };
+            let event: BrowserHostRequest = serde_json::from_value(item).unwrap();
+            assert_eq!(event.request.browser_id, None);
+            broker
+                .reply(BrowserHostReply {
+                    host_id: "host".into(),
+                    request_id: event.request_id,
+                    result: Ok(Value::Null),
+                })
+                .unwrap();
+            running.await.unwrap().unwrap();
+        }
         // Anything else names its tab.
         let unnamed = broker
             .execute(own(BrowserAction::Snapshot))
@@ -335,12 +350,19 @@ impl BrowserBroker {
                                 .into(),
                         )
                     })?,
-                // A tab of the agent's own: beside the chat's others, else in the window opened last.
+                // Keep using this chat's agent session. A window with only
+                // personal tabs for the chat comes next, then the newest window.
                 None if matches!(request.command, BrowserAction::NewTab { .. }) => state
                     .hosts
                     .iter()
                     .max_by_key(|(_, host)| {
-                        (host.tabs.iter().any(|tab| tab.chat_id == request.chat_id), host.attached)
+                        let session = host
+                            .tabs
+                            .iter()
+                            .filter(|tab| tab.chat_id == request.chat_id)
+                            .map(|tab| tab.agent_owned)
+                            .max();
+                        (session, host.attached)
                     })
                     .ok_or_else(|| {
                         RpcError::Failed(

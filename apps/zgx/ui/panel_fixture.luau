@@ -128,7 +128,7 @@ local function web_note(what: string)
 	web_calls:set(table.concat(web_said, ","))
 end
 local pages: { [string]: any } = {}
-local page_handlers: { [string]: any } = {}
+local page_handlers: { [any]: any } = {}
 local web_nonce = ui.state("test_web_nonce", 0)
 local find_at = 1
 local function fake_web(id: string): any
@@ -238,7 +238,12 @@ bapi.web = function(id: string, options: any?): any
 	return w
 end
 bapi.view = function(props: any): Node
-	page_handlers[props.id or "page"] = props
+	page_handlers[props.web] = props
+	ui.on_cleanup(function()
+		if page_handlers[props.web] == props then
+			page_handlers[props.web] = nil
+		end
+	end)
 	return ui.column {
 		id = "stub-web",
 		grow = 1,
@@ -261,13 +266,16 @@ ui.command {
 	end,
 }
 local web_window = ui.state("test_web_window", "")
+local web_from = ui.state("test_web_window_from", "")
 ui.command {
 	id = "test.web_new_window",
 	title = "Web New Window",
 	run = function()
-		for _, h in page_handlers do
-			if h.on_new_window then
+		local from = web_from:peek()
+		for web, h in page_handlers do
+			if h.on_new_window and (from == "" or web == pages[`panel-browser-{from}`]) then
 				h.on_new_window(web_window:peek())
+				return
 			end
 		end
 	end,
@@ -511,6 +519,7 @@ return ui.column {
 		end
 		return Panel.home_key(e)
 	end,
+	require("@app/screens/panel/browser_agents").Stage {},
 	ui.presence(function(): string
 		return tostring(generation:get())
 	end, function(): Node
