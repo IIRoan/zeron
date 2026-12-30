@@ -364,11 +364,17 @@ impl Engine {
                     self.answered.set(true);
                     eprintln!("zeron-zgx: engine: connected");
                     *self.rpc.borrow_mut() = Some(rpc.clone());
+                    if crate::direct_instance::ENABLED {
+                        crate::about::viewer_changed(None);
+                    }
                     self.scope.borrow_mut().take();
                     self.restarting.set(false);
                     let (me, info) = (self.clone(), rpc.clone());
                     self.spawn(async move {
                         if let Ok(answer) = info.call("EngineInfo", json!({})).await {
+                            if crate::direct_instance::ENABLED && !info.is_closed() {
+                                crate::about::viewer_changed(answer["build"].as_str());
+                            }
                             *me.scope.borrow_mut() = answer["workspaceScope"].as_str().map(Into::into);
                             me.follow_session();
                         }
@@ -379,6 +385,9 @@ impl Engine {
                     }
                     let reason = rpc.pump().await;
                     self.rpc.borrow_mut().take();
+                    if crate::direct_instance::ENABLED {
+                        crate::about::viewer_changed(None);
+                    }
                     self.down_since.set(Instant::now());
                     eprintln!("zeron-zgx: engine: connection ended ({reason})");
                 }

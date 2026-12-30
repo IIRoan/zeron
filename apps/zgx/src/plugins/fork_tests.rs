@@ -88,6 +88,38 @@ fn direct_windows_uses_the_bundled_workbench_without_host_plugins() {
 }
 
 #[test]
+fn direct_viewer_about_shows_the_host_and_manual_zip_instead_of_update_actions() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    let about = app.host.shared("about", zgx_script::Value::Nil);
+    let viewer = |connected| super::json_value(&json!({
+        "app_version": "0.3.39-2.0", "app_build": "1793000000", "available": false,
+        "viewer_host": "192.0.2.1:27816", "connected": connected,
+        "engine_build": if connected { Some("abcdef1234.1793000000") } else { None },
+    }));
+    about.set(viewer(true));
+    app.host.reload().unwrap();
+    app.ui.scene.borrow_mut().resize(1200., 1200.);
+    app.frames(30);
+    assert!(!app.host.run_command("shell.check_updates"));
+    assert!(app.host.run_command("shell.settings"));
+    app.frames(30);
+    app.click(r#"#settings-nav >> role:tab "About & updates""#);
+    app.frames(30);
+    for text in ["Linux host", "192.0.2.1:27816", "Connected · abcdef1", "Windows viewer", "0.3.39-2.0", "Windows ZIP"] {
+        assert!(shows(&mut app, text), "missing {text}: {}", app.tree());
+    }
+    for text in ["Not connected to the engine", "Check for updates", "Not packaged yet", "Linux fork build"] {
+        assert!(!shows(&mut app, text), "unexpected {text}");
+    }
+    about.set(viewer(false));
+    app.frames(10);
+    assert!(shows(&mut app, "Disconnected"));
+    assert!(!shows(&mut app, "abcdef1"));
+    assert_eq!(app.error(), None);
+}
+
+#[test]
 fn every_fork_plugin_loads_into_the_shell() {
     for id in FORK_PLUGINS {
         let said = problems(vec![fork(id)]);

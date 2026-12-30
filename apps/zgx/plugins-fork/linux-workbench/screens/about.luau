@@ -32,11 +32,12 @@ M.TITLE = "About & updates"
 M.RELEASES = "https://github.com/zeronsh/comet/releases"
 M.WEBSITE = "https://zeron.sh"
 
+local viewer = ui.shared("about", { app_version = "", available = false } :: any):peek().viewer_host ~= nil
 search.index(M.ID, ui.t("settings.about.title"), ui.t("settings.about.terms"), {
 	{ key = "version", title = ui.t("settings.about.version.label"), terms = ui.t("settings.about.version.terms") },
 	{
 		key = "updates",
-		title = ui.t("settings.about.updates.label"),
+		title = if viewer then "Update from a ZIP" else ui.t("settings.about.updates.label"),
 		section = ui.t("settings.about.updates_section"),
 		terms = ui.t("settings.about.updates.terms"),
 	},
@@ -46,7 +47,7 @@ search.index(M.ID, ui.t("settings.about.title"), ui.t("settings.about.terms"), {
 		section = ui.t("settings.about.links_section"),
 		terms = ui.t("settings.about.release_notes.terms"),
 	},
-	{
+	if viewer then { key = "app_version", title = "Windows viewer", terms = "portable ZIP build" } else {
 		key = "beta",
 		title = ui.t("settings.about.beta.label"),
 		section = ui.t("settings.about.updates_section"),
@@ -60,6 +61,8 @@ export type About = {
 	app_version: string,
 	app_name: string?,
 	manual_updates: boolean?,
+	viewer_host: string?,
+	connected: boolean?,
 	app_build: string?,
 	engine_version: string?,
 	engine_build: string?,
@@ -120,6 +123,7 @@ local function ago(ms: number?): string?
 end
 
 function M.check()
+	if M.now:peek().viewer_host then return end
 	if M.doing:peek() == "checking" or M.doing:peek() == "updating" then
 		return
 	end
@@ -132,6 +136,7 @@ function M.check()
 end
 
 function M.update()
+	if M.now:peek().viewer_host then return end
 	if M.doing:peek() == "updating" then
 		return
 	end
@@ -156,6 +161,12 @@ end
 export type Update = { title: string, line: string, action: string?, accent: boolean? }
 
 function M.describe(a: About, doing: string): Update
+	if a.viewer_host then
+		return {
+			title = "Update from a ZIP",
+			line = "Close Zeron, extract the entire new Windows ZIP into a new folder and open Zeron.exe there.",
+		}
+	end
 	if a.manual_updates then
 		return {title = "Linux fork build", line = "Install a new build with the fork's installer to update Zeron."}
 	end
@@ -234,10 +245,12 @@ function M.describe(a: About, doing: string): Update
 end
 
 function M.summary(a: About): string
-	local lines = {
-		`Zeron: {version.name}`,
-		`Zeron engine: {a.engine_version or "not connected"}`,
-	}
+	local lines = { `Zeron: {version.name}` }
+	if a.viewer_host then
+		table.insert(lines, if a.connected then "Linux host connected" else "Linux host disconnected")
+	else
+		table.insert(lines, `Zeron engine: {a.engine_version or "not connected"}`)
+	end
 	if a.engine_build then
 		table.insert(lines, `Engine build: {a.engine_build}`)
 	end
@@ -273,12 +286,23 @@ function M.view(): Node
 		ds.Settings.Section {
 			ds.Settings.Group {
 				row("version", {
-					label = function(): string return M.now:get().app_name or "Zeron" end,
+					label = function(): string
+						local a = M.now:get()
+						return if a.viewer_host then "Linux host" else a.app_name or "Zeron"
+					end,
 					description = function(): string
-						return M.build(M.now:get().engine_build) or ui.t("settings.about.version.description"):get()
+						local a = M.now:get()
+						if a.viewer_host then
+							local build = M.build(a.engine_build)
+							if not a.connected then return "Disconnected" end
+							return if build then `Connected · {build}` else "Connected"
+						end
+						return M.build(a.engine_build) or ui.t("settings.about.version.description"):get()
 					end,
 					control = fact(function(): string
-						local base = M.now:get().engine_version
+						local a = M.now:get()
+						if a.viewer_host then return a.viewer_host end
+						local base = a.engine_version
 						return if base then `{version.name} · based on {base}` else version.name
 					end),
 				}),
@@ -286,6 +310,9 @@ function M.view(): Node
 					label = ui.t("settings.about.app.label"),
 					description = function(): string
 						local built = M.build(M.now:get().app_build)
+						if M.now:get().viewer_host then
+							return if built then `Windows viewer {version.name} · {built}` else `Windows viewer {version.name}`
+						end
 						if M.now:get().manual_updates then return if built then `Local Linux beta · {built}` else "Local Linux beta" end
 						if M.now:get().self_updating and built then
 							return ui.t("settings.about.app.packaged", { built = built }):get()
@@ -317,8 +344,9 @@ function M.view(): Node
 		ds.Settings.Section {
 			title = ui.t("settings.about.updates_section"),
 			-- (Whether the app updates itself is fixed for the process.)
-			description = if M.now:peek().manual_updates then "Updates are installed with the Linux fork's installer." elseif M.now:peek().self_updating
-				then ui.t("settings.about.updates_self_description")
+			description = if M.now:peek().viewer_host then "The portable Windows viewer updates manually."
+				elseif M.now:peek().manual_updates then "Updates are installed with the Linux fork's installer."
+				elseif M.now:peek().self_updating then ui.t("settings.about.updates_self_description")
 				else ui.t("settings.about.updates_description"),
 			ds.Settings.Group {
 				ui.column {

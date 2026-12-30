@@ -103,11 +103,13 @@ return function(): Node
 	runs["shell.settings"] = function()
 		route.settings()
 	end
-	runs["shell.check_updates"] = function()
-		route.settings("about")
-		local about: any = boundary.load("@app/screens/settings/about")
-		if about and about.check then
-			about.check()
+	if not ui.shared("about", {} :: any):peek().viewer_host then
+		runs["shell.check_updates"] = function()
+			route.settings("about")
+			local about: any = boundary.load("@app/screens/settings/about")
+			if about and about.check then
+				about.check()
+			end
 		end
 	end
 	runs["shell.toggle_sidebar"] = function()
