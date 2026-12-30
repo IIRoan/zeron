@@ -51,6 +51,46 @@ where
     }
 }
 
+/// Only a rejected viewer credential needs the user's intervention. A failed
+/// or cancelled pairing leaves the supervisor parked until a new key is saved.
+#[derive(Default)]
+pub struct PairingRecovery {
+    pending: RefCell<Option<tokio::sync::oneshot::Sender<()>>>,
+    rejected: RefCell<Option<zgx_script::Shared>>,
+}
+
+impl PairingRecovery {
+    pub fn bind(&self, rejected: zgx_script::Shared) {
+        rejected.set(zgx_script::Value::Bool(self.waiting()));
+        *self.rejected.borrow_mut() = Some(rejected);
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.pending.borrow().is_some()
+    }
+
+    fn pause(&self, direct: bool, error: &DialError) -> Option<tokio::sync::oneshot::Receiver<()>> {
+        if !direct || !matches!(error, DialError::Unauthorized) {
+            return None;
+        }
+        let (resume, wait) = tokio::sync::oneshot::channel();
+        self.pending.replace(Some(resume));
+        if let Some(flag) = self.rejected.borrow().as_ref() {
+            flag.set(zgx_script::Value::Bool(true));
+        }
+        Some(wait)
+    }
+
+    pub fn saved(&self) {
+        if let Some(resume) = self.pending.take() {
+            if let Some(flag) = self.rejected.borrow().as_ref() {
+                flag.set(zgx_script::Value::Bool(false));
+            }
+            let _ = resume.send(());
+        }
+    }
+}
+
 pub struct Engine {
     config: Result<Config, manager::Refusal>,
     rpc: RefCell<Option<Rpc>>,
@@ -64,6 +104,7 @@ pub struct Engine {
     tasks: RefCell<Option<TaskSpawner>>,
     supervising: Cell<bool>,
     spawner: RefCell<Spawner>,
+    pub pairing: PairingRecovery,
 }
 
 thread_local! {
@@ -135,6 +176,7 @@ impl Engine {
             tasks: RefCell::default(),
             supervising: Cell::new(false),
             spawner: RefCell::new(Spawner::new()),
+            pairing: PairingRecovery::default(),
         }
     }
 
@@ -192,7 +234,7 @@ impl Engine {
     }
 
     pub fn unreachable(&self) -> bool {
-        says_unreachable(!self.has_endpoint(), self.answered.get(), self.can_start(), self.down_since.get().elapsed())
+        self.pairing.waiting() || says_unreachable(!self.has_endpoint(), self.answered.get(), self.can_start(), self.down_since.get().elapsed())
     }
 
     pub fn can_start(&self) -> bool {
@@ -312,6 +354,7 @@ impl Engine {
                 Some(config) => rpc::connect(config.port, token.clone()).await,
                 None => crate::direct_instance::connect().await,
             };
+            let pairing = connection.as_ref().err().and_then(|error| self.pairing.pause(local.is_none(), error));
             match connection {
                 Ok(rpc) => {
                     delay = Duration::from_millis(250);
@@ -374,6 +417,11 @@ impl Engine {
                     listener();
                 }
             }
+            if let Some(wait) = pairing {
+                let _ = wait.await;
+                delay = Duration::from_millis(250);
+                continue;
+            }
             let waited = Instant::now();
             loop {
                 zgx::timer::sleep(delay.min(TOKEN_LOOK)).await;
@@ -417,6 +465,21 @@ pub fn outcome(error: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_rejected_direct_pairing_pauses_until_a_replacement_is_saved() {
+        let recovery = PairingRecovery::default();
+        assert!(recovery.pause(false, &DialError::Unauthorized).is_none());
+        assert!(recovery.pause(true, &DialError::Refused).is_none());
+        assert!(recovery.pause(true, &DialError::Other("timeout".into())).is_none());
+        assert!(!recovery.waiting());
+        let mut wait = recovery.pause(true, &DialError::Unauthorized).unwrap();
+        assert!(recovery.waiting());
+        assert_eq!(wait.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Empty));
+        recovery.saved();
+        assert_eq!(wait.try_recv(), Ok(()));
+        assert!(!recovery.waiting());
+    }
 
     const LONG: Duration = Duration::from_secs(3600);
 

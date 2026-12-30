@@ -13,7 +13,9 @@ project administration are outside the desktop gateway's API.
 2. On the Linux computer, run `zeron-zgx-pair` and paste the key into the Windows app
    within ten minutes. Pair only an account you trust with your Linux shell.
 3. On subsequent launches the app uses the pairing saved for that Windows
-   account with DPAPI. To replace it, quit the app and run `Zeron.exe --pair`.
+   account with DPAPI. If Linux rejects it, select **Pair again** and enter
+   a new one-time key. Temporary network outages reconnect automatically.
+   To replace a working pairing, quit the app and run `Zeron.exe --pair`.
 
 The Linux shortcut invokes the separate desktop gateway from commit
 `713462998`. To list and revoke desktop devices use that gateway.

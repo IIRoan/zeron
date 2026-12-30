@@ -385,25 +385,32 @@ fn run_direct(force_pair: bool) -> Result<(), Box<dyn std::error::Error>> {
         compile_ahead(&Screen::Main);
         application.window(main_window()).run(|cx| open_main(cx, false))?;
     } else {
-        application.window(onboarding_window()).run(|cx| {
-            let host = script_host(cx, "direct.luau");
-            host.shared("direct.address", direct_instance::address().as_str());
-            let (windows, window) = (cx.windows.clone(), cx.window.clone());
-            host.async_action("direct.pair", move |value| {
-                let (windows, window) = (windows.clone(), window.clone());
-                let key = match value { Value::Str(text) => text.to_string(), _ => String::new() };
-                async move {
-                    direct_instance::pair(key).await?;
-                    windows.open(main_window(), |cx| open_main(cx, false));
-                    window.close();
-                    Ok(Value::Nil)
-                }
-            });
-            serve(cx, host, "direct.luau", false);
-        })?;
+        application.window(onboarding_window()).run(|cx| open_pairing(cx, false))?;
     }
     relaunch::after_quit();
     Ok(())
+}
+
+fn open_pairing(cx: &mut WindowContext, reconnect: bool) {
+    // Keep key entry in the dedicated host, outside the workbench.
+    let host = script_host(cx, "direct.luau");
+    host.shared("direct.address", direct_instance::address().as_str());
+    let (windows, window) = (cx.windows.clone(), cx.window.clone());
+    host.async_action("direct.pair", move |value| {
+        let (windows, window) = (windows.clone(), window.clone());
+        let key = match value { Value::Str(text) => text.to_string(), _ => String::new() };
+        async move {
+            direct_instance::pair(key).await?;
+            if reconnect {
+                engine::get().pairing.saved();
+            } else {
+                windows.open(main_window(), |cx| open_main(cx, false));
+            }
+            window.close();
+            Ok(Value::Nil)
+        }
+    });
+    serve(cx, host, "direct.luau", false);
 }
 
 fn dev_launch(args: &[String]) -> bool {
@@ -538,6 +545,23 @@ fn open_main(cx: &mut WindowContext, inspect: bool) {
     zgx::profile::mark("templates laid");
     let host = script_host_at(cx, prepared.entry, "app.luau");
     host.shared("window", "main");
+    if direct_instance::ENABLED {
+        engine::get().pairing.bind(host.shared("direct.rejected", false));
+        host.shared("direct.address", direct_instance::address().as_str());
+        let windows = cx.windows.clone();
+        let pairing = RefCell::new(None::<WindowHandle>);
+        host.action("direct.pair_again", move |_| {
+            if !engine::get().pairing.waiting() {
+                return;
+            }
+            let mut slot = pairing.borrow_mut();
+            if let Some(window) = slot.as_ref().filter(|w| !w.is_closed()) {
+                window.request_focus();
+            } else {
+                *slot = Some(windows.open(onboarding_window(), |cx| open_pairing(cx, true)));
+            }
+        });
+    }
     let startup = engine::manager::LINUX_FORK.then(|| startup::Startup::new(cx, &host));
     // Plugins and your templates (src/plugins): the main window's alone.
     plugins::install(cx, &host, prepared.uses_live, startup.clone());
