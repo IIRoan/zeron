@@ -14,7 +14,7 @@ zeron tool call browser_new_tab '{"url":"http://localhost:3000/"}'
 ```
 
 The result contains a `browserId`. Pass it to `browser_wait` with the expected
-text, then use the returned element references to interact with the page.
+text or element, then use the returned element references to interact with the page.
 
 - **Agent tabs** have a bot icon. They open in the background and can reach
   local services. Tabs opened this way in the same chat and window share cookies
@@ -43,13 +43,25 @@ agent can only list and control tabs belonging to its chat.
 | `browser_click` | Click with native pointer input after checking visibility and obstruction. |
 | `browser_fill`, `browser_type`, `browser_keypress`, `browser_select` | Edit fields, insert text, press keys, and select options. |
 | `browser_scroll` | Scroll by CSS pixels. |
-| `browser_wait` | Wait for text after navigation or an interaction. |
+| `browser_wait` | Wait for page text or an element by role, accessible name and enabled state. |
 | `browser_evaluate` | Run a synchronous JavaScript assertion and return JSON. |
 | `browser_screenshot` | Return the current viewport as an MCP PNG image. |
 | `browser_close_tab` | Close a tab. |
 
-After navigating, wait for the expected page text before interacting. References
-come from the latest snapshot of that document and expire on the next snapshot,
+Use `text` alone for a substring of the page title, element names or field
+values. For a search result, wait for a specific element. This call waits
+for a link even when the search field already contains Amsterdam.
+
+```sh
+zeron tool call browser_wait '{"browserId":"<id>","role":"link","name":"Amsterdam","enabled":true}'
+```
+
+Supply `role`, `name` or both. Each must match the same visible snapshot
+element exactly, including case. Optional `enabled` requires an interactive
+reference in the requested state. The wait returns the first matching
+snapshot within 30 seconds. A click still checks for obstructions.
+
+References come from the latest snapshot and expire on the next snapshot,
 navigation, element replacement, or a changed target. A stale reference returns
 an error, so the agent must inspect again. Password field values are excluded
 from snapshots; agent control still grants access to the page and its session.
@@ -87,6 +99,7 @@ From the repository root, exercise the protocol, broker, MCP tools and
 desktop host with the focused tests below.
 
 ```sh
+node --test apps/zgx/tests/browser_automation.test.mjs
 cargo test --locked -p zeron-proto -p zeron-mcp -p zeron-engine --lib browser
 cargo test --locked -p zeron-engine --test browser_automation --test sandbox
 (cd apps/zgx && cargo test --locked --features beta --bin zeron-zgx -- browser_agents)

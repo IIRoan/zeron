@@ -13,6 +13,10 @@
     return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' && style.opacity !== '0' &&
       !el.closest('[inert],[aria-hidden="true"]');
   };
+  // Snapshot waits and later actions must agree, including disabled fieldsets
+  // and controls with ARIA state but no native disabled property.
+  const disabled = el => el.disabled || el.matches(':disabled') ||
+    el.closest('[aria-disabled]')?.getAttribute('aria-disabled') === 'true';
   const fingerprint = el => [el.tagName, el.getAttribute('type'), name(el), el.getAttribute('href')].join('|');
   const role = el => el.getAttribute('role') || ({A:'link', BUTTON:'button', SUMMARY:'button', INPUT:({checkbox:'checkbox',radio:'radio',button:'button',submit:'button',reset:'button',range:'slider',number:'spinbutton',search:'searchbox'}[el.type] || 'textbox'),
     TEXTAREA:'textbox', SELECT:el.multiple ? 'listbox' : 'combobox', OPTION:'option', IMG:'img', H1:'heading', H2:'heading', H3:'heading', H4:'heading', H5:'heading', H6:'heading'}[el.tagName]) ||
@@ -41,7 +45,7 @@
           const value = 'value' in el && el.type !== 'password' ? clean(el.value) : undefined;
           lines.push({role: role(el), name: label, ...(ref && {ref}), ...(value !== undefined && {value}),
             ...(el.tagName === 'A' && {url:el.href}),
-            ...(el.disabled && {disabled:true}), ...('checked' in el && {checked:el.checked}),
+            ...(disabled(el) && {disabled:true}), ...('checked' in el && {checked:el.checked}),
             ...(el.getRootNode().activeElement === el && {focused:true}),
             ...(el.tagName === 'IFRAME' && {frameUrl:el.src,note:'Frame contents require opening its URL in another tab'})});
         }
@@ -54,7 +58,7 @@
       if (!node || !node.el.isConnected || state.url !== location.href || node.fingerprint !== fingerprint(node.el))
         throw Error('browser_stale_ref: take a fresh snapshot');
       el = node.el;
-      if (!visible(el) || el.disabled || el.getAttribute('aria-disabled') === 'true')
+      if (!visible(el) || disabled(el))
         throw Error('browser_not_actionable: target is hidden or disabled');
       el.scrollIntoView({block:'center', inline:'nearest', behavior:'instant'});
     }
