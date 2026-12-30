@@ -718,6 +718,12 @@ fn partition_ready_plugins(
     let mut want = Vec::new();
     let mut missing = Vec::new();
     for item in items {
+        // An explicit disable ends this attempt. Turning it on again
+        // through Settings must be able to load the same version.
+        if item.status() == "off" {
+            failed_plugins.forget(item.id());
+            continue;
+        }
         if failed_plugins.holds(item.id(), item.hash()) {
             continue;
         }
@@ -2842,7 +2848,7 @@ impl Bridge {
                 .iter()
                 .map(|i| {
                     let mut i = i.clone();
-                    if let Some(why) = self.failed_plugins.borrow().why(i.id()) {
+                    if i.status() == "on" && let Some(why) = self.failed_plugins.borrow().why(i.id()) {
                         i.json["failed"] = Json::String(why.to_string());
                     }
                     if let Some(lost) = SHORTCUTS_TAKEN.with(|t| t.borrow().get(i.id()).cloned())
@@ -4126,6 +4132,28 @@ impl Bridge {
             }
         });
         set_off_action(host, me.clone());
+        host.async_action("plugins.retry", {
+            let me = me.clone();
+            move |arg| {
+                let me = me.clone();
+                let allowed = preview::refuse("plugins.retry");
+                async move {
+                    allowed?;
+                    let b = me.upgrade().ok_or("The window closed.")?;
+                    let (id, device) = remote::id_and_device(&arg);
+                    if device.is_some() || b.remote.target().is_some() {
+                        return Err("Retry the plugin on its own device.".into());
+                    }
+                    let hash = arg.field("hash").map(text).unwrap_or_default();
+                    let item = b.item(&id).ok_or("The plugin is no longer installed.")?;
+                    b.failed_plugins.borrow_mut().retry_plugin(&item, &hash)?;
+                    // Keep the normal snapshot, grant and error checks. If
+                    // loading fails again, blame() withdraws it as usual.
+                    b.apply();
+                    Ok(Value::Nil)
+                }
+            }
+        });
         host.async_action("plugins.remove", {
             let me = me.clone();
             move |arg| {

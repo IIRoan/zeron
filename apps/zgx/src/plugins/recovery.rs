@@ -8,7 +8,7 @@
 //! runtime error: …`: its init, a contribution's build, a filter, an
 //! effect), and a module it replaced, run as the app's, names a file in its
 //! snapshot. The plugin is withdrawn, its contributions, filters and
-//! replacements with it, until a new version or an edit of it arrives.
+//! replacements with it, until it changes or the user retries it.
 //!
 //! Each failure is told once (`Failures::fail` answers whether it's new).
 
@@ -161,6 +161,20 @@ impl Failures {
             }
             None => false,
         }
+    }
+
+    /// Only release the failure shown in Settings. A stale click must
+    /// never clear a replacement's failure or turn a plugin back on.
+    pub fn retry_plugin(&mut self, item: &super::Item, hash: &str) -> Result<(), String> {
+        if hash.is_empty() || item.hash() != hash || !self.by.get(item.id()).is_some_and(|(v, _)| v == hash) {
+            return Err("The plugin changed or is no longer waiting for a retry.".into());
+        }
+        let plugin = item.plugin().ok_or("The plugin isn't enabled in this window.")?;
+        if !super::entry_is_file(&plugin.entry) {
+            return Err(super::MISSING_SNAPSHOT_PROBLEM.into());
+        }
+        self.forget(item.id());
+        Ok(())
     }
 
     pub fn forget(&mut self, what: &str) {
