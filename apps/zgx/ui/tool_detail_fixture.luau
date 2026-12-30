@@ -7,6 +7,7 @@ local ToolDetail = require("@ds/tool_detail")
 local fetches = ui.state("test_tool_fetches", "")
 local fail = ui.state("test_tool_fail", false)
 local generation = ui.state("test_tool_generation", 1)
+local command = ui.state("test_tool_command", "")
 local stream = ui.state("test_tool_stream", "Compiling zeron\n")
 local whole = ui.state("test_tool_whole", "ok")
 local release = ui.state("test_tool_release", 0)
@@ -158,7 +159,7 @@ local TOOLS = {
 
 local function tools(): { any }
 	local all = table.clone(TOOLS)
-	table.insert(all, { id = "p8", kind = "exec", verb = "Ran", target = "cargo build", output = stream:get() })
+	table.insert(all, { id = "p8", kind = "exec", verb = "Ran", target = "cargo build", call = if command:get() ~= "" then command:get() else nil, copy_command = command:get(), output = stream:get() })
 	return all
 end
 
