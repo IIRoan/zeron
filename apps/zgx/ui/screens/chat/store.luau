@@ -209,14 +209,14 @@ function M.question_back(id: string, request: string): any
 	return ui.call("chat.question_back", { id = id, request = request })
 end
 
-function M.answer(id: string, request: string, answer: { values: { string }, text: string })
-	quietly(ui.call("chat.respond", {
+function M.answer(id: string, request: string, answer: { values: { string }, text: string }, failed: () -> ())
+	ui.call("chat.respond", {
 		id = id,
 		request = request,
 		decision = "answer",
 		values = answer.values,
 		text = answer.text,
-	}))
+	}):after(function() end, failed)
 end
 
 -- What was picked on the page for a chat since it last ran, as its composer sends it.

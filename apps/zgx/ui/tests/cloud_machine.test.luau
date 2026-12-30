@@ -1182,6 +1182,7 @@ end)
 
 test("a refused held message's Edit takes its words back to the composer", function()
 	local app = on_cloud("blocked")
+	app:command("drop_pictures")
 	wake_refused(app, "Take me back")
 	open_queue(app)
 	local row = 'role:listitem ~"Take me back"'
@@ -1192,6 +1193,11 @@ test("a refused held message's Edit takes its words back to the composer", funct
 	expect(app:text('role:textbox "Message"')).to_contain("Take me back")
 	expect(app:has(row)).to_be(false)
 	expect(sends_of(app, "Take me back")).to_be(1)
+	expect(app:has('role:button "Remove zgx.png"')).to_be(true)
+	app:click('role:textbox "Message"')
+	app:key("Enter")
+	app:frames(30)
+	expect(app:state("calls")).to_contain("att:assets/favicons/zgx.png|upload")
 end)
 
 test("the outbox's sends are queue rows, removable only where the engine can", function()

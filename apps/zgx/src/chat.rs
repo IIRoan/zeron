@@ -60,6 +60,11 @@ struct Chats {
     asks: RefCell<HashMap<String, &'static str>>,
     asks_shared: RefCell<Vec<Shared>>,
     ask_parts: RefCell<HashMap<String, Json>>,
+    // The transcript can be released while the user is still answering its questions.
+    question_pages: RefCell<HashMap<String, QuestionPages>>,
+    // The composer can park edits across chat switches, even after the
+    // transcript cache evicts the corresponding Open. Keep renewing each one.
+    queue_edits: RefCell<HashMap<String, Rc<Lease>>>,
     ask_tries: RefCell<HashMap<String, u32>>,
     answered: RefCell<std::collections::HashSet<String>>,
     ask_parts_shared: RefCell<Vec<Shared>>,
@@ -932,19 +937,52 @@ fn one_row_per_id(list: &mut Vec<Value>) {
     });
 }
 
-#[derive(Clone)]
 struct Lease {
     item: String,
     lease: String,
     hash: Json,
 }
 
-impl Open {
-    fn back_a_page(&mut self, id: &str, request: &str) -> Option<Vec<String>> {
-        if self.id != id || self.answering.as_deref() != Some(request) {
-            return None;
+fn cancel_edit(id: &str, lease: &Lease) {
+    let mut params = json!({ "chatId": id, "id": lease.item, "leaseId": lease.lease, "action": "cancel" });
+    if let Some(target) = CHATS.with(|c| c.chat(id).and_then(|chat| c.target(&chat))) {
+        params["targetDeviceId"] = json!(target);
+    }
+    engine::get().spawn(async move {
+        let _ = engine::get().call("FinishQueuedMessageEdit", params).await;
+    });
+}
+
+#[derive(Default)]
+struct QuestionPages {
+    request: String,
+    answers: Vec<(String, Vec<String>)>,
+}
+
+impl Chats {
+    fn back_a_page(&self, id: &str, request: &str) -> Option<Vec<String>> {
+        let mut pages = self.question_pages.borrow_mut();
+        let progress = pages.get_mut(id).filter(|p| p.request == request)?;
+        progress.answers.pop().map(|(_, labels)| labels)
+    }
+
+    fn answer_page(&self, id: &str, request: &str, questions: &[Json], labels: Vec<String>) -> Result<Option<Vec<Json>>, Outcome> {
+        let mut pages = self.question_pages.borrow_mut();
+        let progress = pages.entry(id.into()).or_default();
+        if progress.request != request {
+            *progress = QuestionPages { request: request.into(), answers: Vec::new() };
         }
-        self.answers.pop().map(|(_, labels)| labels)
+        let page = progress.answers.len();
+        let qid = questions.get(page).and_then(|q| q["id"].as_str()).ok_or("missing")?;
+        if page + 1 < questions.len() {
+            progress.answers.push((qid.to_owned(), labels));
+            return Ok(None);
+        }
+        // Keep only completed pages until delivery succeeds, so a failed submission
+        // can retry the last question without appending an extra answer.
+        let mut answers: Vec<_> = progress.answers.iter().map(|(q, labels)| json!({ "questionId": q, "labels": labels })).collect();
+        answers.push(json!({ "questionId": qid, "labels": labels }));
+        Ok(Some(answers))
     }
 }
 
@@ -959,9 +997,6 @@ struct Open {
     queue: Vec<Json>,
     waiting: Vec<Json>,
     session_seen: Json,
-    answers: Vec<(String, Vec<String>)>,
-    answering: Option<String>,
-    editing: Option<Lease>,
     watches: Vec<Watch>,
     built: HashMap<Rc<str>, Built>,
     built_model: Option<Option<String>>,
@@ -1144,7 +1179,7 @@ pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
                     }
                 }
             }
-            sent.map(|_| Value::Nil).map_err(String::from)
+            sent.map_err(String::from)
         } }
     });
     host.async_action("chat.interrupt", move |id| async move {
@@ -1376,6 +1411,7 @@ impl Chats {
         self.ask_looks.borrow_mut().retain(|id, _| waiting.contains_key(id));
         self.ask_parts.borrow_mut().retain(|id, _| waiting.get(id) == Some(&false));
         self.ask_tries.borrow_mut().retain(|id, _| waiting.get(id) == Some(&false));
+        self.question_pages.borrow_mut().retain(|id, _| waiting.get(id) == Some(&false));
         let rpc = self.rpc.borrow().clone().filter(|r| !r.is_closed());
         for (id, failed) in waiting {
             if self.asks.borrow().contains_key(&id) || self.ask_looks.borrow().contains_key(&id) {
@@ -3366,7 +3402,7 @@ impl View {
         }
         self.generation.set(self.generation.get() + 1);
         self.snapshot.set(true);
-        *self.open.borrow_mut() = Some(Open { id: id.clone(), ..Open::default() });
+        self.open.replace(Some(Open { id: id.clone(), ..Open::default() }));
         self.messages.set(Value::List(zgx_script::List::from([])));
         self.subagents.set(Value::List(zgx_script::List::from([])));
         self.switches.set(Value::List(zgx_script::List::from([])));
@@ -3883,7 +3919,7 @@ impl View {
         self.session.set(value);
     }
 
-    async fn send(self: &Rc<Self>, req: Value) -> Result<(), Outcome> {
+    async fn send(self: &Rc<Self>, req: Value) -> Result<Value, Outcome> {
         let chats = CHATS.with(Rc::clone);
         let id = req.field("session").map(text).filter(|s| !s.is_empty()).ok_or("missing")?;
         let fresh = req.field("fresh").is_some_and(Value::truthy);
@@ -3960,7 +3996,7 @@ impl View {
         self.publish_messages();
         if !fresh && chats.creating.borrow().contains_key(&id) {
             chats.after_create.borrow_mut().entry(id).or_default().push(req);
-            return Ok(());
+            return Ok(Value::Nil);
         }
         let field = |key: &str| req.field(key).map(text).filter(|s| !s.is_empty());
         let cwd = field("cwd")
@@ -4064,7 +4100,8 @@ impl View {
             return engine::get()
                 .call("QueueMessage", params)
                 .await
-                .map(|_| ())
+                // A reply to an approval may steer this row as soon as the queue shows it.
+                .map(|queued| queued["id"].as_str().map_or(Value::Nil, Value::from))
                 .map_err(|e| engine::outcome(&e));
         }
         if fresh && config["harness"].is_null() {
@@ -4127,7 +4164,7 @@ impl View {
             }
         }
         self.publish_messages();
-        sent
+        sent.map(|_| Value::Nil)
     }
 
     fn follow_held(&self, held: &[Json]) {
@@ -4271,10 +4308,10 @@ impl View {
                 .map(|p| p["questions"].as_array().cloned().unwrap_or_default())
                 .ok_or("missing")?
         };
+        let chats = CHATS.with(Rc::clone);
         let answers: Vec<Json> = match decision.as_str() {
             // The chat's access mode, which the card shows, is what the plan is then carried out in.
             "once" if asks_for_plan(&questions) => {
-                let chats = CHATS.with(Rc::clone);
                 let config = chats.chat(&id).map(|chat| chats.shown_config(&id, &chat)).unwrap_or(Json::Null);
                 let mut answers = single(&questions, "Yes");
                 // (Not known yet, it isn't said: the run keeps the one it has.)
@@ -4300,31 +4337,11 @@ impl View {
                 if labels.is_empty() && !typed.trim().is_empty() {
                     labels.push(typed.trim().to_owned());
                 }
-                let done = {
-                    let mut slot = self.open.borrow_mut();
-                    let open = slot.as_mut().ok_or("missing")?;
-                    if open.answering.as_deref() != Some(&request) {
-                        open.answering = Some(request.clone());
-                        open.answers.clear();
-                    }
-                    let page = open.answers.len();
-                    let qid = questions.get(page).and_then(|q| q["id"].as_str()).unwrap_or_default();
-                    open.answers.push((qid.to_owned(), labels));
-                    open.answers.len() >= questions.len()
-                };
-                if !done {
-                    self.publish_session();
+                let Some(answers) = chats.answer_page(&id, &request, &questions, labels)? else {
+                    chats.publish_views();
                     return Ok(());
-                }
-                let open = self.open.borrow();
-                open.as_ref()
-                    .map(|o| {
-                        o.answers
-                            .iter()
-                            .map(|(q, labels)| json!({ "questionId": q, "labels": labels }))
-                            .collect()
-                    })
-                    .unwrap_or_default()
+                };
+                answers
             }
         };
         let result = command(
@@ -4332,22 +4349,21 @@ impl View {
             json!({ "kind": "respondInput", "requestId": request, "answers": answers }),
         )
         .await;
-        if let Some(open) = self.open.borrow_mut().as_mut() {
-            open.answers.clear();
-            open.answering = None;
+        if result.is_ok() {
+            chats.question_pages.borrow_mut().retain(|chat, p| chat != &id || p.request != request);
         }
-        self.publish_session();
+        chats.publish_views();
         result
     }
 
     fn question_back(&self, args: &Value) -> Value {
         let id = args.field("id").map(text).unwrap_or_default();
         let request = args.field("request").map(text).unwrap_or_default();
-        let popped = self.open.borrow_mut().as_mut().and_then(|o| o.back_a_page(&id, &request));
-        let Some(labels) = popped else {
+        let chats = CHATS.with(Rc::clone);
+        let Some(labels) = chats.back_a_page(&id, &request) else {
             return Value::Nil;
         };
-        self.publish_session();
+        chats.publish_views();
         Value::List(labels.iter().map(|l| Value::from(l.as_str())).collect::<Vec<_>>().into())
     }
 
@@ -4373,6 +4389,9 @@ impl View {
         let id = args.field("id").map(text).unwrap_or_default();
         let item = args.field("item").map(text).unwrap_or_default();
         let chat = chats.chat(&id).ok_or("missing")?;
+        if chats.queue_edits.borrow().contains_key(&id) {
+            return Err("locked");
+        }
         let mut params = json!({
             "chatId": id,
             "id": item,
@@ -4393,16 +4412,22 @@ impl View {
             }
             _ => return Err("missing"),
         }
-        let lease = Lease {
+        let lease = Rc::new(Lease {
             item: item.clone(),
             lease: answer["leaseId"].as_str().unwrap_or_default().to_owned(),
             hash: answer["baseTextHash"].clone(),
-        };
-        if let Some(open) = self.open.borrow_mut().as_mut().filter(|o| o.id == id) {
-            open.editing = Some(lease.clone());
+        });
+        {
+            let mut edits = chats.queue_edits.borrow_mut();
+            if self.open_id().as_deref() != Some(&id) || edits.contains_key(&id) {
+                // Acquisition completed after this view moved to another chat.
+                cancel_edit(&id, &lease);
+                return Err("missing");
+            };
+            edits.insert(id.clone(), lease.clone());
         }
         self.publish_session();
-        self.keep_lease(id, lease, answer["expiresAtMs"].as_f64());
+        Self::keep_lease(id, chats.target(&chat), Rc::downgrade(&lease), answer["expiresAtMs"].as_f64());
         let attachments: Vec<Value> = answer["attachments"]
             .as_array()
             .into_iter()
@@ -4416,29 +4441,22 @@ impl View {
         ]))
     }
 
-    fn keep_lease(self: &Rc<Self>, chat: String, lease: Lease, expires: Option<f64>) {
-        let weak = Rc::downgrade(self);
+    // The editor owns the lease until Save hands it to finish_edit. Keep it
+    // renewed through uploads even if the user opens a different chat.
+    fn keep_lease(chat: String, target: Option<String>, held: Weak<Lease>, expires: Option<f64>) {
         engine::get().spawn(async move {
             let mut expires = expires;
             loop {
                 let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0., |d| d.as_millis() as f64);
                 let wait = expires.map_or(10_000., |at| ((at - now) / 2.).clamp(1_000., 30_000.));
                 zgx::timer::sleep(std::time::Duration::from_millis(wait as u64)).await;
-                let Some(me) = weak.upgrade() else { return };
-                let held = me
-                    .open
-                    .borrow()
-                    .as_ref()
-                    .and_then(|o| o.editing.as_ref())
-                    .is_some_and(|e| e.lease == lease.lease);
-                if !held {
-                    return;
+                let Some(lease) = held.upgrade() else { return };
+                let mut params = json!({ "chatId": chat, "id": lease.item, "leaseId": lease.lease });
+                if let Some(t) = &target {
+                    params["targetDeviceId"] = json!(t);
                 }
                 let answer = engine::get()
-                    .call(
-                        "RenewQueuedMessageEdit",
-                        json!({ "chatId": chat, "id": lease.item, "leaseId": lease.lease }),
-                    )
+                    .call("RenewQueuedMessageEdit", params)
                     .await;
                 match answer {
                     Ok(a) if a["outcome"].as_str() == Some("renewed") => expires = a["expiresAtMs"].as_f64(),
@@ -4454,15 +4472,13 @@ impl View {
         let chats = CHATS.with(Rc::clone);
         let id = args.field("id").map(text).unwrap_or_default();
         let action = args.field("action").map(text).unwrap_or_else(|| "cancel".into());
-        let lease = self
-            .open
-            .borrow_mut()
-            .as_mut()
-            .filter(|o| o.id == id)
-            .and_then(|o| o.editing.take())
-            .ok_or("missing")?;
-        self.publish_session();
-        let chat = chats.chat(&id).ok_or("missing")?;
+        let item = args.field("item").map(text).ok_or("missing")?;
+        let lease = chats.queue_edits.borrow().get(&id).filter(|e| e.item == item).cloned().ok_or("missing")?;
+        let Some(chat) = chats.chat(&id) else {
+            chats.queue_edits.borrow_mut().remove(&id);
+            cancel_edit(&id, &lease);
+            return Err("missing");
+        };
         let mut params = json!({
             "chatId": id,
             "id": lease.item,
@@ -4490,11 +4506,19 @@ impl View {
                         continue;
                     }
                     let name = a.field("name").map(text).unwrap_or_else(|| path.clone());
-                    paths.push(upload(&path, &name, target.as_deref()).await?);
+                    match upload(&path, &name, target.as_deref()).await {
+                        Ok(path) => paths.push(path),
+                        Err(why) => {
+                            // Leave the lease with the chat for retry, even if it is now hidden.
+                            return Err(if why == "too_large" { "edit_upload_too_large" } else { "edit_upload_failed" });
+                        }
+                    }
                 }
                 params["attachments"] = json!(paths);
             }
         }
+        chats.queue_edits.borrow_mut().remove(&id);
+        self.publish_session();
         if let Some(t) = &target {
             params["targetDeviceId"] = json!(t);
         }
@@ -5116,15 +5140,20 @@ fn with_attachments(words: &str, paths: &[String], images: usize) -> String {
 
 fn split_attachments(prompt: &str) -> (String, Vec<String>) {
     const TRAILER: &str = "\n\nAttached images (local files — open them to view):";
-    let Some(at) = prompt.find(TRAILER) else {
+    let Some((body, tail)) = prompt.rsplit_once(TRAILER) else {
         return (prompt.to_owned(), Vec::new());
     };
-    let paths = prompt[at + TRAILER.len()..]
-        .lines()
-        .filter_map(|l| l.strip_prefix("- "))
-        .map(|l| l.trim().to_owned())
-        .collect();
-    let body = &prompt[..at];
+    // A pasted message can include this header in the middle of prose.
+    let mut paths = Vec::new();
+    for line in tail.strip_prefix('\n').unwrap_or_default().lines() {
+        let Some(path) = line.strip_prefix("- ").filter(|path| !path.trim().is_empty()) else {
+            return (prompt.to_owned(), Vec::new());
+        };
+        paths.push(path.to_owned());
+    }
+    if paths.is_empty() {
+        return (prompt.to_owned(), paths);
+    }
     let body = match body {
         "See the attached image(s)." | "See the attached file(s)." => "",
         other => other,
@@ -5203,7 +5232,7 @@ fn split_block_raw(words: &str, header: &str) -> (String, Vec<String>) {
     } else {
         return (words.to_owned(), Vec::new());
     };
-    if block.is_empty() || !block.lines().all(|l| l.starts_with("- ") || l.starts_with("  ")) {
+    if !block.starts_with("- ") || !block.lines().all(|l| l.starts_with("- ") || l.starts_with("  ")) {
         return (words.to_owned(), Vec::new());
     }
     let mut out: Vec<String> = Vec::new();
@@ -5280,7 +5309,7 @@ fn split_annotations(words: &str) -> (String, Vec<Pick>) {
             break;
         };
         let hex = &rest[hex_start..hex_start + close];
-        let pick = (hex.len() % 2 == 0)
+        let pick = (hex.is_ascii() && hex.len() % 2 == 0)
             .then(|| {
                 (0..hex.len())
                     .step_by(2)
@@ -7764,7 +7793,6 @@ fn session_value(chats: &Chats, open: &Open, offline: bool) -> Value {
     };
     let fast = fast_in(&config["modelOptions"]);
     let options = options_value(&config["modelOptions"]);
-    let answered = if open.answering.is_some() { open.answers.len() } else { 0 };
     let newest = || open.entries.iter().rev().filter_map(|e| e.json.as_ref());
     let ask = asked(newest())
         .and_then(|ask| {
@@ -7774,6 +7802,10 @@ fn session_value(chats: &Chats, open: &Open, offline: bool) -> Value {
                 let settled = answered_asks(&parts);
                 asking_step(&parts, at, &settled.iter().map(|(id, ..)| *id).collect::<Vec<_>>())
             });
+            let request = ask["requestId"].as_str()?;
+            let answered = chats.question_pages.borrow().get(&open.id)
+                .filter(|p| p.request == request)
+                .map_or(0, |p| p.answers.len());
             let shown = ask_value(ask, answered, step)?;
             Some(match change_asked(ask, step) {
                 Some((tool, key)) => {
@@ -7795,7 +7827,7 @@ fn session_value(chats: &Chats, open: &Open, offline: bool) -> Value {
             if let Some(ms) = q["issuedAt"].as_f64() {
                 fields.push(("at", Value::Num(ms / 1000.)));
             }
-            let mine = open.editing.as_ref().is_some_and(|e| q["id"].as_str() == Some(&e.item));
+            let mine = chats.queue_edits.borrow().get(&open.id).is_some_and(|e| q["id"].as_str() == Some(&e.item));
             if mine {
                 fields.push(("editing", Value::Bool(true)));
             }
@@ -9704,16 +9736,43 @@ mod tests {
 
     #[test]
     fn back_takes_a_questions_last_page_off_and_gives_its_pick() {
-        let mut open = Open { id: "c".into(), ..Open::default() };
-        assert_eq!(open.back_a_page("c", "q"), None, "nothing answered yet");
-        open.answering = Some("q".into());
-        open.answers = vec![("branch".into(), vec!["fix".into()]), ("who".into(), vec!["ada".into()])];
-        assert_eq!(open.back_a_page("other", "q"), None);
-        assert_eq!(open.back_a_page("c", "r"), None);
-        assert_eq!(open.back_a_page("c", "q"), Some(vec!["ada".to_owned()]));
-        assert_eq!(open.answers.len(), 1, "the page before stays answered");
-        assert_eq!(open.back_a_page("c", "q"), Some(vec!["fix".to_owned()]));
-        assert_eq!(open.back_a_page("c", "q"), None, "on the first page");
+        let chats = Chats::default();
+        let questions = json!([{ "id": "branch" }, { "id": "who" }, { "id": "when" }]);
+        let questions = questions.as_array().unwrap();
+        assert_eq!(chats.back_a_page("c", "q"), None, "nothing answered yet");
+        assert_eq!(chats.answer_page("c", "q", questions, vec!["fix".into()]), Ok(None));
+        assert_eq!(chats.answer_page("c", "q", questions, vec!["ada".into()]), Ok(None));
+        assert_eq!(chats.back_a_page("other", "q"), None);
+        assert_eq!(chats.back_a_page("c", "r"), None);
+        assert_eq!(chats.back_a_page("c", "q"), Some(vec!["ada".to_owned()]));
+        assert_eq!(chats.back_a_page("c", "q"), Some(vec!["fix".to_owned()]));
+        assert_eq!(chats.back_a_page("c", "q"), None, "on the first page");
+    }
+
+    #[test]
+    fn question_progress_survives_reopening_a_chat_and_is_specific_to_its_request() {
+        let chats = Chats::default();
+        let questions = json!([{ "id": "branch", "question": "Where?" }, { "id": "who", "question": "Who?" }]);
+        let page = |id: &str, request: &str| {
+            let open = Open {
+                id: id.into(),
+                entries: vec![super::Entry::new(json!({ "role": "assistant", "parts": [
+                    { "kind": "input", "requestId": request, "questions": questions }
+                ] }))],
+                ..Open::default()
+            };
+            let session = session_value(&chats, &open, false);
+            session.field("ask").unwrap().field("question").unwrap().field("page").cloned()
+        };
+        assert_eq!(page("c", "q"), Some(Value::Num(1.0)));
+        assert_eq!(chats.answer_page("c", "q", questions.as_array().unwrap(), vec!["fix".into()]), Ok(None));
+        assert_eq!(page("other", "q"), Some(Value::Num(1.0)));
+        assert_eq!(page("c", "q"), Some(Value::Num(2.0)));
+        assert_eq!(page("c", "next"), Some(Value::Num(1.0)));
+        for who in ["ada", "alan"] {
+            let answers = chats.answer_page("c", "q", questions.as_array().unwrap(), vec![who.into()]).unwrap().unwrap();
+            assert_eq!(json!(answers), json!([{ "questionId": "branch", "labels": ["fix"] }, { "questionId": "who", "labels": [who] }]));
+        }
     }
 
     #[test]
@@ -10425,6 +10484,19 @@ mod tests {
         let (words, paths) = split_attachments(&prompt);
         assert_eq!(words, "");
         assert_eq!(paths, ["/tmp/a.png"]);
+    }
+
+    #[test]
+    fn quoted_attachment_headers_and_ordinary_text_survive_the_transcript() {
+        let example = with_attachments("Example", &["/tmp/old.png".into()], 1);
+        let words = format!("{example}\n\nWhat does that mean?");
+        assert_eq!(split_attachments(&words), (words.clone(), vec![]));
+        let files = vec!["/tmp/new.png".to_owned()];
+        assert_eq!(split_attachments(&with_attachments(&words, &files, 1)), (words, files));
+        let quote = "Selected from this conversation:\n  unfinished";
+        assert_eq!(split_quotes(quote), (quote.into(), vec![]));
+        let annotation = "[label](zeron-annotation:🌐)";
+        assert_eq!(split_annotations(annotation).0, annotation);
     }
 
     #[test]

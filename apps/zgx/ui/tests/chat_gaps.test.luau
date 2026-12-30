@@ -147,3 +147,25 @@ test("a turn that was stopped goes on with Continue, not with the prompt again",
 	settle(app)
 	expect(app:state("calls")).to_contain("send:s1:Continue")
 end)
+
+for _, by in { "card", "composer" } do
+	test(`answering a question with a choice via the {by} leaves the existing draft intact`, function()
+		local app = chat("s1")
+		app:type(BOX, "My next prompt")
+		app:command("ask_question")
+		past(app)
+		app:click('.ask-card >> role:radio "main"')
+		settle(app)
+		if by == "card" then
+			app:click('.ask-card >> role:button "Submit"')
+		else
+			app:click(BOX)
+			app:key("Enter")
+		end
+		settle(app)
+		expect(app:state("calls")).to_contain("answer:s1:q1:main|")
+		expect(app:state("calls")).never.to_contain("main|My next prompt")
+		expect(app:text(BOX)).to_be("My next prompt")
+		expect(app:error()).to_be(nil)
+	end)
+end

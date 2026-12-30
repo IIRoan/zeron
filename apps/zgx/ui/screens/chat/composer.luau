@@ -560,6 +560,7 @@ local function Composer(): Node
 		return if lane and id and lane == `split-{id}` then lane else nil
 	end
 	local asks = Asks.bind {
+		text = shared.text,
 		id = function(): string?
 			return session_id:peek()
 		end,
@@ -702,7 +703,9 @@ local function Composer(): Node
 			local back = table.clone(e)
 			back.refused = true
 			Held.add(chat, back)
-			own_notice:set { tone = "danger", key = send_error_key(err), dismissable = true }
+			if shared.showing() == chat then
+				own_notice:set { tone = "danger", key = send_error_key(err), dismissable = true }
+			end
 		end)
 	end
 	ui.effect(function()
@@ -840,8 +843,13 @@ local function Composer(): Node
 		end,
 	}
 
-	local editing = ui.state("chat_editing", nil :: { item: string, aside: string, aside_cargo: { any }?, aside_atoms: { any }? }?)
+	local editing = shared.editing
+	local function recover(id: string, draft: shared.MessageDraft)
+		shared.restore(id, draft, nil, editing)
+	end
 	local edits = Asks.queue_edits {
+		quotes = shared.quotes,
+		recover = recover,
 		id = function(): string?
 			return session_id:peek()
 		end,
@@ -851,9 +859,7 @@ local function Composer(): Node
 		focus = function()
 			shared.focus:add(1)
 		end,
-		say = function(tone: string, key: string)
-			own_notice:set { tone = tone, key = key, dismissable = true }
-		end,
+		notice = own_notice,
 		cargo = function(): { any }
 			return shared.cargo:peek()
 		end,
@@ -909,9 +915,6 @@ local function Composer(): Node
 		if shared.showing() == key then
 			return
 		end
-		if editing:peek() then
-			end_edit("cancel")
-		end
 		shared.show(key)
 	end)
 
@@ -938,7 +941,7 @@ local function Composer(): Node
 		end)
 	end)
 
-	local function send(text: string)
+	local function send(text: string, on_queued: ((string?) -> ())?)
 		if editing:peek() then
 			end_edit("commit")
 			return true
@@ -956,17 +959,21 @@ local function Composer(): Node
 		if where.blocked:peek() then
 			return true
 		end
-		local typed, carried, raw_draft, raw_atoms = shared.take()
+		-- Once taken, this composer owns both clearing and restoring the draft.
+		local typed, draft = shared.take()
+		local carried = draft.cargo
 		local pack = Carried.pack(carried, typed, text)
 		local attachments = pack.attachments
 		local words = Carried.settle(Invocations.encode(if pack.typed ~= "" then pack.typed else text), carried)
 		local text_out = Carried.text(words, pack)
-		-- (Not sent after all.)
-		local function give_back(chat: string)
-			if shared.text:peek() == "" then
-				ComposerAtoms.apply(shared.text, shared.atoms, if #raw_atoms > 0 then raw_draft else text_out, raw_atoms)
+		local function give_back(chat: string, notice: any)
+			if shared.showing() == chat then
+				own_notice:set(notice)
 			end
-			shared.restore_cargo_of(chat, carried)
+			recover(chat, draft)
+		end
+		local function refused(chat: string, e: any)
+			give_back(chat, { tone = "danger", key = send_error_key(e), dismissable = true })
 		end
 		local id = session_id:peek()
 		own_notice:set(nil)
@@ -988,7 +995,8 @@ local function Composer(): Node
 				if makes and message_id then
 					Setup.expect(id, message_id)
 				end
-				store.send(req :: any):after(function()
+				store.send(req :: any):after(function(item: string?)
+					if on_queued then on_queued(item) end
 					if given_back:peek()[id] then
 						local all = table.clone(given_back:peek())
 						all[id] = nil
@@ -1002,8 +1010,7 @@ local function Composer(): Node
 						end
 					end
 				end, function(e: any)
-					own_notice:set { tone = "danger", key = send_error_key(e), dismissable = true }
-					give_back(id)
+					refused(id, e)
 				end)
 			end
 			local function go()
@@ -1049,15 +1056,14 @@ local function Composer(): Node
 			end
 			if not place or not place.cwd then
 				go()
-				return
+				return true
 			end
 			-- Given its folder first: it may run nowhere before that.
 			req.cwd = place.cwd
 			ui.call("sessions.move", { id = id, cwd = place.cwd, branch = place.branch }):after(go, function(e: any)
-				own_notice:set { tone = "danger", text = if type(e) == "table" then tostring(e.message) else tostring(e), dismissable = true }
-				give_back(id)
+				give_back(id, { tone = "danger", text = if type(e) == "table" then tostring(e.message) else tostring(e), dismissable = true })
 			end)
-			return
+			return true
 		end
 		local req: store.Request = {
 			text = text_out,
@@ -1082,17 +1088,7 @@ local function Composer(): Node
 		end
 		local plan = where.plan()
 		local failed = function(why: string?)
-			own_notice:set { tone = "danger", text = why, key = if why then nil else "chat.composer.didnt_start", dismissable = true }
-			give_back("")
-		end
-		local function first_send_failed(chat_id: string, e: any)
-			if session_id:peek() == chat_id then
-				own_notice:set { tone = "danger", key = send_error_key(e), dismissable = true }
-				if shared.text:peek() == "" then
-					ComposerAtoms.apply(shared.text, shared.atoms, if #raw_atoms > 0 then raw_draft else text_out, raw_atoms)
-				end
-			end
-			shared.restore_cargo_of(chat_id, carried)
+			give_back("", { tone = "danger", text = why, key = if why then nil else "chat.composer.didnt_start", dismissable = true })
 		end
 		if plan.cloud then
 			warm.stop()
@@ -1119,7 +1115,7 @@ local function Composer(): Node
 					reach:set(nil)
 					store.created(chat_id)
 					store.send(req):after(function() end, function(e: any)
-						first_send_failed(chat_id, e)
+						refused(chat_id, e)
 					end)
 				end, function(e: any)
 					local why = if type(e) == "table" and type(e.message) == "string" and string.find(e.message, " ", 1, true)
@@ -1131,9 +1127,11 @@ local function Composer(): Node
 						ui.after(0, function()
 							failed(why)
 						end)
+					else
+						failed(why)
 					end
 				end)
-			return
+			return true
 		end
 		own_notice:set { key = "chat.composer.starting", spinner = true }
 		req.project = plan.project
@@ -1180,7 +1178,7 @@ local function Composer(): Node
 				made_as(id, req)
 				route.open_session(id)
 				store.send(req):after(function() end, function(e: any)
-					first_send_failed(id, e)
+					refused(id, e)
 				end)
 			end, function(e: any)
 				if warmed then
@@ -1191,6 +1189,7 @@ local function Composer(): Node
 					else nil
 				failed(why)
 			end)
+		return true
 	end
 
 	local live_branch = ui.state("chat_live_branch", { key = "", name = nil :: string? })
@@ -1381,9 +1380,10 @@ local function Composer(): Node
 			on_remove_cargo = shared.remove_cargo,
 			cargo_chip = Carried.chip_spec,
 			on_attach = function()
+				local owner = shared.showing()
 				ui.open_files({ title = ui.t("chat.composer.attach_files"):get(), multiple = true }):after(function(files: any)
 					if files and #files > 0 then
-						shared.attach_files(files)
+						shared.attach_files(files, if shared.showing() == owner then nil else owner)
 					end
 				end, function() end)
 			end,
@@ -1392,9 +1392,10 @@ local function Composer(): Node
 				shared.drop_files(files)
 			end,
 			on_paste_image = function(): boolean
+				local owner = shared.showing()
 				store.paste_image():after(function(path: string?)
 					if type(path) == "string" and path ~= "" then
-						shared.attach_pasted_image(path)
+						shared.attach_pasted_image(path, if shared.showing() == owner then nil else owner)
 					end
 				end, function() end)
 				return true
@@ -1439,9 +1440,12 @@ local function Composer(): Node
 					return
 				end
 				local e = if chat then Held.remove(chat, held) else nil
-				if e then
-					local words, draft = e.req.text or e.text, shared.text:peek()
-					shared.text:set(if draft == "" then words else `{draft}\n\n{words}`)
+				if chat and e then
+					recover(chat, {
+						text = e.req.text or e.text,
+						cargo = Asks.chips_of(e.req.attachments, false),
+						quotes = {},
+					})
 				end
 			end,
 			on_queue_save = edits.on_queue_save,
@@ -1525,10 +1529,10 @@ local function Composer(): Node
 				if editing:peek() or completions.command_of(shared.text:peek()) then
 					return send(text)
 				end
-				asks.instead(function()
-					send(text)
+				asks.instead(function(on_queued: (string?) -> ())
+					send(text, on_queued)
 				end)
-				return nil
+				return true
 			end,
 			notice = notice,
 			on_dismiss_notice = function()

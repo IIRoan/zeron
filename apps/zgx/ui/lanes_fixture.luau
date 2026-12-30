@@ -352,8 +352,9 @@ end
 stub_store.approve = function(id: string, request: string, scope: string)
 	note(`approve:{id}:{request}:{scope}`)
 end
-stub_store.answer = function(id: string, request: string, _answer: any)
+stub_store.answer = function(id: string, request: string, _answer: any, failed: (() -> ())?)
 	note(`answer:{id}:{request}`)
+	if send_fails:peek() and failed then failed() end
 end
 local stub_toast = ds.toast :: any
 stub_toast.show = function(t: any): number

@@ -243,5 +243,8 @@ test("Cloud refusing after you've gone to another chat leaves that chat's compos
 	expect(app:has("#chat-session")).to_be(true)
 	expect(app:text('role:textbox "Message"')).never.to_contain("Fix the flaky test")
 	expect(app:has('~"Cloud is out of credits for new machines."')).to_be(false)
+	app:command("go_home")
+	settle(app)
+	expect(app:text('role:textbox "Message"')).to_be("Fix the flaky test")
 	expect(app:error()).to_be(nil)
 end)

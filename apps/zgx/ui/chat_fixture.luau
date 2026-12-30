@@ -448,6 +448,14 @@ local function settled(value: any): any
 		end,
 	}
 end
+local hold_send = ui.state("hold_send", false)
+local queued_id = ui.state("fixture_queued_id", nil :: string?)
+local refuse_send: ((any) -> ())? = nil
+ui.command { id = "refuse_send", title = "The pending send didn't go", run = function()
+	local refuse = refuse_send
+	refuse_send = nil
+	if refuse then refuse({ message = "failed" }) end
+end }
 local SEND_FAILS = ui.state("fixture_send_fails", false)
 ui.command {
 	id = "send_fails",
@@ -486,6 +494,11 @@ stub.send = function(req: any)
 	note(`send:{req.session or "new"}:{req.text}`)
 	if req.at or req.issued_at or req.sent_at or req.expires_at then
 		note(`stamped:{req.text}`)
+	end
+	if hold_send:peek() then
+		return { after = function(_: any, _ok: any, bad: (any) -> ())
+			refuse_send = bad
+		end }
 	end
 	if SEND_FAILS:peek() then
 		SEND_FAILS:set(false)
@@ -536,7 +549,7 @@ stub.send = function(req: any)
 			store.messages:set(TRANSCRIPTS[req.session])
 		end
 	end
-	return settled(nil)
+	return settled(queued_id:peek())
 end
 stub.retry = function(id: string, message: string)
 	note(`retry:{id}:{message}`)
@@ -666,7 +679,21 @@ end
 stub.deny = function(id: string, request: string)
 	note(`deny:{id}:{request}`)
 end
-stub.answer = function() end
+local answer_failure = ui.state("fixture_answer_failure", "")
+local refuse_answer: (() -> ())? = nil
+ui.command { id = "refuse_answer", title = "The pending answer was refused", run = function()
+	local refuse = refuse_answer
+	refuse_answer = nil
+	if refuse then refuse() end
+end }
+stub.answer = function(id: string, request: string, answer: any, failed: (() -> ())?)
+	note(`answer:{id}:{request}:{table.concat(answer.values, ",")}|{answer.text}`)
+	if answer_failure:peek() == "later" then
+		refuse_answer = failed
+	elseif answer_failure:peek() == "now" and failed then
+		failed()
+	end
+end
 local STEER_FAILS = ui.state("fixture_steer_fails", false)
 stub.queue = function(id: string, op: any, failed: (() -> ())?)
 	if op.op ~= "send" then
@@ -701,6 +728,13 @@ local QUEUED_FILES = {
 	{ path = "/host/uploads/9e97a72f-shot.png", name = "shot.png", kind = "image", src = "/host/uploads/9e97a72f-shot.png", on_host = true },
 	{ path = "/host/uploads/ea958e1e-note.txt", name = "note.txt", kind = "file", on_host = true },
 }
+local hold_edit = ui.state("hold_edit", false)
+local edit_ready: (() -> ())? = nil
+ui.command { id = "edit_ready", title = "The requested edit opens", run = function()
+	local ready = edit_ready
+	edit_ready = nil
+	if ready then ready() end
+end }
 stub.queue_edit = function(id: string, item: string): any
 	note(`queue_edit:{id}:{item}`)
 	local s = table.clone(META[id] or {})
@@ -711,11 +745,24 @@ stub.queue_edit = function(id: string, item: string): any
 		end
 	end
 	publish(id, { queue = q })
+	if hold_edit:peek() then
+		return { after = function(_: any, done: (any) -> ())
+			edit_ready = function() done({ text = "Queued with files", attachments = QUEUED_FILES }) end
+		end }
+	end
 	if item == "q2" then
 		return settled({ text = "Queued with files", attachments = QUEUED_FILES })
 	end
 	return settled({ text = "Queued words" })
 end
+local edit_conflict = ui.state("fixture_edit_conflict", false)
+local hold_edit_upload = ui.state("fixture_hold_edit_upload", false)
+local refuse_upload: ((any) -> ())? = nil
+ui.command { id = "refuse_edit_upload", title = "The queued file was too large", run = function()
+	local refuse = refuse_upload
+	refuse_upload = nil
+	if refuse then refuse({ message = "edit_upload_too_large" }) end
+end }
 stub.queue_finish = function(id: string, item: string, action: string, text: string?, attachments: { any }?): any
 	local files = ""
 	if attachments then
@@ -726,6 +773,13 @@ stub.queue_finish = function(id: string, item: string, action: string, text: str
 		files = `:files={table.concat(names, ",")}`
 	end
 	note(`queue_finish:{id}:{item}:{action}:{text or ""}{files}`)
+	if action == "commit" and hold_edit_upload:peek() then
+		return { after = function(_: any, _done: any, bad: (any) -> ()) refuse_upload = bad end }
+	end
+	if action == "commit" and edit_conflict:peek() then
+		publish(id, { queue = { { id = item, text = "Changed elsewhere" } } })
+		return { after = function(_: any, _done: any, bad: (any) -> ()) bad({ message = "conflict" }) end }
+	end
 	publish(id, { queue = if action == "discard" then {} else { { id = item, text = if action == "commit" then text else "Queued words" } } })
 	return settled(nil)
 end
@@ -1269,6 +1323,7 @@ ui.command {
 		end
 	end,
 }
+local prior_answer = ui.state("fixture_prior_answer", "fix")
 stub.question_back = function(id: string, request: string): any
 	note(`question_back:{id}:{request}`)
 	if opened then
@@ -1289,7 +1344,7 @@ stub.question_back = function(id: string, request: string): any
 			},
 		})
 	end
-	return settled({ "fix" })
+	return settled({ prior_answer:peek() })
 end
 
 local ICONS = {
