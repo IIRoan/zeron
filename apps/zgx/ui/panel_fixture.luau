@@ -131,6 +131,16 @@ local pages: { [string]: any } = {}
 local page_handlers: { [any]: any } = {}
 local web_nonce = ui.state("test_web_nonce", 0)
 local find_at = 1
+local pending_click: ((value: any, err: string?) -> ())? = nil
+ui.command {
+	id = "test.finish_click",
+	title = "Resolve agent click target",
+	run = function()
+		local reply = assert(pending_click)
+		pending_click = nil
+		reply({ point = { x = 20, y = 40 } }, nil)
+	end,
+}
 local function fake_web(id: string): any
 	local fields: { [string]: any } = {
 		url = ui.state(`test_web_url_{id}`, ""),
@@ -191,8 +201,13 @@ local function fake_web(id: string): any
 			web_note(`close:{id}`)
 			pages[id] = nil
 		end,
+		click = function()
+			web_note("click")
+		end,
 		eval = function(_self: any, js: string, reply: ((value: any, err: string?) -> ())?)
-			if string.find(js, "__zeronFind", 1, true) then
+			if js == "defer click" then
+				pending_click = reply
+			elseif string.find(js, "__zeronFind", 1, true) then
 				local q = string.match(js, "%.find%((%b\"\")") or string.match(js, "%.find%(('[^']*')")
 				local by = string.match(js, "%.step%((%-?%d+)%)")
 				web_note(if q then `find:{string.sub(q, 2, -2)}` elseif by then `step:{by}` else "find:clear")
@@ -258,6 +273,11 @@ bapi.open_externally = function(url: string)
 	web_note(`external:{url}`)
 end
 local account = require("@account/sessions") :: any
+local stopped = ui.state("test_browser_stopped", "")
+account.stop = function(chat: string): any
+	stopped:set(chat)
+	return settle(nil)
+end
 local refused = ui.state("test_delete_refused", false)
 local result = ui.state("test_delete_result", "")
 account.request_delete = function(): any
