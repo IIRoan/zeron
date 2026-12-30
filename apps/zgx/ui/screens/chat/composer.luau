@@ -1169,7 +1169,8 @@ local function Composer(): Node
 				req.cwd = plan.cwd
 				req.worktree = plan.worktree
 				req.worktree_name, req.worktree_branch = plan.name, plan.own_branch
-				if plan.worktree then
+				local project_row = checkouts.project(plan.project)
+				if plan.worktree or (not plan.cloud and project_row and plan.cwd and plan.cwd ~= project_row.path) then
 					Setup.expect(id, req.message_id :: string)
 				end
 				where.sent()

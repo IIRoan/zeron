@@ -386,6 +386,7 @@ struct ProjectTerminalsParams {
 #[serde(rename_all = "camelCase")]
 struct WorktreeSettingsParams {
     space_id: String,
+    chat_id: Option<String>,
     #[serde(default)]
     checkout_path: Option<String>,
     #[serde(default)]
@@ -6064,6 +6065,9 @@ impl RpcService for EngineRpc {
                     .services;
                 let (databases, apps): (Vec<_>, Vec<_>) =
                     project.into_iter().partition(|s| s.is_database());
+                if let (Some(chat), Some(path)) = (p.chat_id.as_deref(), checkout.as_deref()) {
+                    snapshot.pending_setup = self.doc_host.pending_setup(chat, path);
+                }
                 snapshot.databases = databases;
                 snapshot.app_services = match &snapshot.settings.services {
                     Some(own) => own

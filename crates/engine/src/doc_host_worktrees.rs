@@ -2,6 +2,20 @@
 //! gone, runs nowhere until a place is chosen: what it was sent goes back to
 //! the person, never into the project's own folder.
 use super::*;
+use tokio::sync::oneshot;
+use zeron_proto::{PendingWorktreeSetup, WorktreeSetupChoice};
+
+pub(super) struct WorktreeSend {
+    stop: CancellationToken,
+    pending: Option<SetupDecision>,
+}
+
+struct SetupDecision {
+    root: String,
+    path: String,
+    info: PendingWorktreeSetup,
+    reply: oneshot::Sender<WorktreeSetupChoice>,
+}
 
 impl DocHost {
     /// Why this chat has no folder to run in. None when it has one.
@@ -157,14 +171,22 @@ impl DocHost {
             name: None,
             branch: None,
         };
-        let cut_short = self.inner.repos.get()?.worktree_settings().interrupted().contains(&cwd);
-        (cut_short && matches!(self.worktree_so_far(chat_id, &spec), Some((_, Some(_))))).then_some(spec)
+        let settings = self.inner.repos.get()?.worktree_settings();
+        // A first prompt joining a managed worktree needs the same decision
+        // before it is written to the transcript. Leave continuing chats alone.
+        let required = settings.requires_successful_setup(Path::new(&spec.repo_path));
+        ((required || settings.interrupted().contains(&cwd))
+            && matches!(self.worktree_so_far(chat_id, &spec), Some((_, Some(_)))))
+            .then_some(spec)
     }
 
     /// From here a Stop ends the worktree's setup, and the message with it.
     pub(super) fn begin_worktree_send(&self, chat_id: &str) -> CancellationToken {
         let stop = CancellationToken::new();
-        lock(&self.inner.worktree_sends).insert(chat_id.to_owned(), stop.clone());
+        lock(&self.inner.worktree_sends).insert(chat_id.to_owned(), WorktreeSend {
+            stop: stop.clone(),
+            pending: None,
+        });
         stop
     }
 
@@ -173,34 +195,87 @@ impl DocHost {
     }
 
     pub(super) fn stop_worktree_send(&self, chat_id: &str) {
-        if let Some(stop) = lock(&self.inner.worktree_sends).get(chat_id) {
-            stop.cancel();
+        if let Some(send) = lock(&self.inner.worktree_sends).get(chat_id) {
+            send.stop.cancel();
         }
     }
 
-    /// Sets the worktree up. False when a Stop ended it: the worktree stays.
+    pub(crate) fn pending_setup(&self, chat: &str, path: &Path) -> Option<PendingWorktreeSetup> {
+        let sends = lock(&self.inner.worktree_sends);
+        let pending = sends.get(chat)?.pending.as_ref()?;
+        same_file::is_same_file(&pending.path, path).unwrap_or(false).then(|| pending.info.clone())
+    }
+
+    /// Take the reply exactly once. An old card cannot release a later retry.
+    pub(crate) fn resolve_setup(
+        &self,
+        root: &Path,
+        chat: &str,
+        attempt: &str,
+        choice: WorktreeSetupChoice,
+    ) -> Result<(), EngineError> {
+        let stale = || EngineError::Other("This setup is no longer waiting for that decision.".into());
+        let mut sends = lock(&self.inner.worktree_sends);
+        let send = sends.get_mut(chat).ok_or_else(stale)?;
+        let pending = send.pending.take_if(|p| {
+            p.info.attempt == attempt && same_file::is_same_file(&p.root, root).unwrap_or(false)
+        }).ok_or_else(stale)?;
+        pending.reply.send(choice).map_err(|_| stale())
+    }
+
+    /// Hold the original Run before dispatch. Retry never creates a second
+    /// command or worktree. A Stop or Cancel hands the prompt back as usual.
     pub(super) async fn set_up_worktree(
         &self,
+        chat: &str,
+        message: &str,
         repos: &crate::repos::Repos,
-        spec: &zeron_proto::WorktreeSpec,
         worktree: &zeron_proto::Worktree,
         stop: &CancellationToken,
     ) -> bool {
-        if stop.is_cancelled() {
-            return false;
-        }
-        let setup = repos.prepare_created(Path::new(&spec.repo_path), worktree);
-        tokio::pin!(setup);
-        tokio::select! {
-            () = stop.cancelled() => {}
-            () = &mut setup => return !stop.is_cancelled(),
-        }
-        // Asked again as it goes: behind another checkout's setup there is
-        // nothing to cancel yet.
-        for _ in 0..100 {
-            let _ = repos.worktree_settings().cancel(Path::new(&worktree.path));
-            if tokio::time::timeout(std::time::Duration::from_millis(100), &mut setup).await.is_ok() {
-                break;
+        let root = Path::new(&worktree.repo_path);
+        while !stop.is_cancelled() {
+            let setup = repos.prepare_created(root, worktree);
+            tokio::pin!(setup);
+            let result = tokio::select! {
+                () = stop.cancelled() => {
+                    // There may be another checkout ahead of ours in setup.
+                    for _ in 0..100 {
+                        let _ = repos.worktree_settings().cancel(Path::new(&worktree.path));
+                        if tokio::time::timeout(std::time::Duration::from_millis(100), &mut setup).await.is_ok() {
+                            break;
+                        }
+                    }
+                    return false;
+                }
+                result = &mut setup => result,
+            };
+            let Err(error) = result else { return !stop.is_cancelled() };
+            if !repos.worktree_settings().requires_successful_setup(root) {
+                return !stop.is_cancelled();
+            }
+            let (reply, decision) = oneshot::channel();
+            {
+                let mut sends = lock(&self.inner.worktree_sends);
+                let Some(send) = sends.get_mut(chat) else { return false };
+                send.pending = Some(SetupDecision {
+                    root: worktree.repo_path.clone(),
+                    path: worktree.path.clone(),
+                    info: PendingWorktreeSetup {
+                        message_id: message.to_owned(),
+                        attempt: new_id(),
+                        error: error.to_string(),
+                    },
+                    reply,
+                });
+            }
+            tokio::select! {
+                () = stop.cancelled() => return false,
+                choice = decision => match choice {
+                    Ok(WorktreeSetupChoice::Retry) => continue,
+                    Ok(WorktreeSetupChoice::StartAnyway) => return !stop.is_cancelled(),
+                    Ok(WorktreeSetupChoice::Cancel) | Err(_) => return false,
+                },
             }
         }
         false

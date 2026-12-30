@@ -66,6 +66,9 @@ return ui.component(function(props: { project: string }): Node
 	local renames = follow(function(): boolean
 		return defaults().renameFromTitle ~= false
 	end)
+	local requires_setup = follow(function(): boolean
+		return defaults().requireSuccessfulSetup == true
+	end)
 	local folder = follow(function(): string
 		local at = places:get()[p.device]
 		return if at then at.effectiveDirectory or "" else ""
@@ -148,6 +151,16 @@ return ui.component(function(props: { project: string }): Node
 						label = t("set_rename"),
 						on_change = function(on: boolean)
 							save("renameFromTitle", on)
+						end,
+					},
+				},
+				ds.Settings.Row {
+					label = t("set_require_setup"),
+					control = ds.Switch {
+						value = requires_setup,
+						label = t("set_require_setup"),
+						on_change = function(on: boolean)
+							save("requireSuccessfulSetup", on)
 						end,
 					},
 				},

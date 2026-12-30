@@ -309,7 +309,7 @@ struct DocHostInner {
     connectivity_grace: Mutex<DegradeGrace>,
     executing: Mutex<HashSet<String>>,
     /// Chats' worktrees on their way, for a Stop to end.
-    worktree_sends: Mutex<HashMap<String, CancellationToken>>,
+    worktree_sends: Mutex<HashMap<String, worktrees::WorktreeSend>>,
     links: OnceLock<Arc<zeron_rpc::LinkCache>>,
     http: reqwest::Client,
     held_active: Mutex<HashSet<String>>,
@@ -6846,11 +6846,11 @@ impl DocHost {
                 }
                 // After the chat names its folder, so its setup can be
                 // followed (and skipped) from the chat while it runs.
-                if let (Some(spec), Some(wt), Some(repos)) =
-                    (&worktree_spec, &fresh_worktree, self.inner.repos.get())
+                if let (Some(wt), Some(repos)) =
+                    (&fresh_worktree, self.inner.repos.get())
                 {
                     let stop = stop.clone().unwrap_or_default();
-                    if !self.set_up_worktree(repos, spec, wt, &stop).await {
+                    if !self.set_up_worktree(chat_id, message_id, repos, wt, &stop).await {
                         self.end_worktree_send(chat_id);
                         self.hand_back(handle, entry);
                         return Ok((SessionCommandStatus::Applied, Some("cancelled with its worktree's setup".into())));
@@ -7217,9 +7217,8 @@ impl DocHost {
         prepared: bool,
     ) -> Result<String, EngineError> {
         self.placed(chat_id)?;
-        // A failed setup leaves the checkout usable and shows in the
-        // Environment panel; it never keeps the agent from starting (it used
-        // to reject the run, and the chat sat on "Sending…").
+        // Initial sends that need a setup decision wait before writing the
+        // user message. Other dispatch paths must honor the same policy.
         if !prepared
             && let Some(repos) = self.inner.repos.get()
             && let Some(root) =
@@ -7243,6 +7242,9 @@ impl DocHost {
                     }
                 });
             } else if let Err(error) = environments.prepare_managed(Path::new(&root), Path::new(&request.cwd)).await {
+                if environments.requires_successful_setup(Path::new(&root)) {
+                    return Err(error);
+                }
                 tracing::warn!(%error, %chat_id, cwd = %request.cwd,
                     "worktree environment needs attention; starting the agent anyway");
             }

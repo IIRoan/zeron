@@ -146,7 +146,7 @@ const EDITABLE_WORKTREE_FIELDS: &[&str] = &[
 /// about the person's own chats.
 pub(super) fn app_editable(key: &str) -> bool {
     EDITABLE_WORKTREE_FIELDS.contains(&key)
-        || matches!(key, "renameFromTitle" | "onLastArchive" | "newChatsIn")
+        || matches!(key, "renameFromTitle" | "onLastArchive" | "newChatsIn" | "requireSuccessfulSetup")
 }
 
 /// `current` with only the named fields changed.

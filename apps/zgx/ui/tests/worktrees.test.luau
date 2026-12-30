@@ -197,6 +197,41 @@ test("worktrees: a setup shows its steps, and a failed one stays with a way to r
 	app:wait('~"keen-falcon is ready"', { timeout_ms = 6000 })
 end)
 
+test("worktrees: successful setup is an opt-in project setting", function()
+	local app = mount("worktrees_fixture.luau")
+	app:resize(1200, 900)
+	app:set_state("show_settings", true)
+	app:frames(40)
+	expect(app:error()).to_be_nil()
+	local toggle = 'role:switch "Require successful worktree setup before starting an agent"'
+	press(app, toggle)
+	expect(calls(app)).to_contain("require:atlas:true")
+	press(app, toggle)
+	expect(calls(app)).to_contain("require:atlas:false")
+end)
+
+for label, choice in { Retry = "retry", ["Start anyway"] = "startAnyway", Cancel = "cancel" } do
+	test(`worktrees: {label} resolves the held send without launching a separate setup`, function()
+		local app = open()
+		app:set_state("defaults", { requireSuccessfulSetup = true })
+		app:set_state("snapshot", {
+			pendingSetup = { messageId = "m1", attempt = "attempt-1", error = "install failed" },
+			worktrees = { { path = "/trees/keen-falcon", state = { phase = "failed" } } },
+		})
+		run(app, "send")
+		expect(app:tree("#worktree-setup")).to_contain("Message held until you choose what to do.")
+		expect(app:has('~"The agent started without it."')).to_be(false)
+		expect(app:has('role:button "Set up again"')).to_be(false)
+		app:set_state("snapshot", { worktrees = { { path = "/trees/keen-falcon", state = { phase = "ready" } } } })
+		press(app, `#worktree-setup >> role:button "{label}"`)
+		expect(calls(app)).to_contain(`decide:c1:attempt-1:{choice}`)
+		expect(string.find(calls(app), "PrepareWorktree", 1, true)).to_be_nil()
+		if choice == "retry" then
+			expect(app:has('~"keen-falcon is ready"')).to_be(true)
+		end
+	end)
+end
+
 test("worktrees: a setup over at once still leaves its row, and a removed folder is known", function()
 	local app = open()
 	app:set_state("snapshot", { databases = {}, settings = {}, worktrees = { { path = "/trees/keen-falcon", branch = "b", state = { phase = "ready" } } } })

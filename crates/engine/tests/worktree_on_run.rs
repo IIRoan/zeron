@@ -1070,3 +1070,94 @@ async fn a_typed_branch_is_checked_before_sending() {
     assert_eq!(ask("main").await["checkout"], &*lab.root.to_string_lossy());
     core.shutdown().await;
 }
+
+#[cfg(unix)]
+impl Lab {
+    async fn pending_setup(&self, core: &EngineCore, message: &str) -> (String, String) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            assert!(tokio::time::Instant::now() < deadline, "no setup decision");
+            if let Some(path) = core.workspace.chat(CHAT).unwrap().unwrap().cwd {
+                let snapshot = self.call(core, "GetWorktreeSettings", serde_json::json!({
+                    "spaceId": "p", "chatId": CHAT, "checkoutPath": path,
+                })).await;
+                let pending = &snapshot["pendingSetup"];
+                if let Some(id) = pending["attempt"].as_str() {
+                    assert_eq!(pending["messageId"], message);
+                    assert!(self.ran_in().is_empty() && self.sent(core).is_empty());
+                    return (path, id.into());
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    }
+
+    async fn decide(&self, core: &EngineCore, attempt: &str, choice: &str) -> bool {
+        zeron_rpc::memory_client(core.rpc_service()).call("ProjectWorktrees", serde_json::json!({
+            "spaceId": "p", "op": "resolveSetup", "chatId": CHAT, "attempt": attempt, "choice": choice,
+        })).await.is_ok()
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn required_setup_retries_the_original_send_once_in_place() {
+    let lab = Lab::new();
+    let core = lab.start().await;
+    std::fs::write(lab.root.join("package.json"), "{}").unwrap();
+    git(&lab.root, &["add", "package.json"]);
+    git(&lab.root, &["commit", "-m", "package"]);
+    lab.settings(&core, |s| {
+        s.dependencies = zeron_proto::WorktreeDependencyMode::Install;
+        s.install_command = "echo setup >> runs; test -f go".into();
+    });
+    lab.call(&core, "SaveWorktreeSettings", serde_json::json!({
+        "spaceId": "p", "changes": { "requireSuccessfulSetup": true },
+    })).await;
+    // Older clients omit the project policy when saving a complete profile.
+    let settings = core.repos.worktree_settings();
+    let mut profile = settings.defaults(&lab.root).unwrap();
+    profile.require_successful_setup = None;
+    settings.save(&lab.root, None, Some(profile)).unwrap();
+    lab.send(&core, "original prompt", Some(("quiet-harbour", None)));
+    let (path, first) = lab.pending_setup(&core, "original prompt").await;
+    assert!(lab.decide(&core, &first, "retry").await);
+    let (again, second) = lab.pending_setup(&core, "original prompt").await;
+    assert_eq!(path, again);
+    assert!(!lab.decide(&core, &first, "startAnyway").await);
+    std::fs::write(PathBuf::from(&path).join("go"), "").unwrap();
+    assert!(lab.decide(&core, &second, "retry").await);
+    assert!(!lab.decide(&core, &second, "retry").await);
+    wait_for(|| complete_assistant_count(&core) == 1, "agent after successful setup").await;
+    assert_eq!(std::fs::read_to_string(PathBuf::from(&path).join("runs")).unwrap(), "setup\nsetup\nsetup\n");
+    assert_eq!(lab.ran_in(), [path]);
+    assert_eq!(lab.sent(&core), ["original prompt"]);
+    assert_eq!(lab.worktrees(), 1);
+    core.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn required_setup_cancel_keeps_the_prompt_and_start_anyway_works_on_existing_checkout() {
+    let lab = Lab::new();
+    let core = lab.start().await;
+    lab.settings(&core, |s| {
+        s.require_successful_setup = Some(true);
+        s.setup_command = "exit 1".into();
+    });
+    lab.send(&core, "first", Some(("quiet-harbour", None)));
+    let (path, first) = lab.pending_setup(&core, "first").await;
+    assert!(lab.decide(&core, &first, "cancel").await);
+    wait_for(|| lab.queued(&core) == ["first"], "prompt handed back").await;
+    assert!(lab.ran_in().is_empty());
+    let handle = core.doc_host.open(CHAT).unwrap();
+    handle.doc().remove_queued("first").unwrap();
+    lab.send(&core, "second", None);
+    let (again, second) = lab.pending_setup(&core, "second").await;
+    assert_eq!(path, again);
+    assert!(lab.decide(&core, &second, "startAnyway").await);
+    wait_for(|| complete_assistant_count(&core) == 1, "agent after explicit bypass").await;
+    assert_eq!(lab.ran_in(), [path]);
+    assert_eq!(lab.sent(&core), ["second"]);
+    core.shutdown().await;
+}
