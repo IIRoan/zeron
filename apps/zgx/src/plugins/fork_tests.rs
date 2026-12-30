@@ -1768,6 +1768,45 @@ return ui.div { w = 520, h = 300, View {} }
     let _ = std::fs::remove_dir_all(root);
 }
 
+#[test]
+fn workbench_search_marks_old_and_partial_counts_until_the_current_reply() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    let indexing = std::cell::Cell::new(true);
+    app.host.async_action("files.search_content", move |v: zgx_script::Value| {
+        let query = super::value_json(&v)["query"].as_str().unwrap().to_string();
+        let partial = query == "new" && indexing.replace(false);
+        async move {
+            if query == "bad(" {
+                return Err("bad params: Invalid regular expression".into());
+            }
+            Ok(super::json_value(&json!({
+                "matches": [{"path":"a.txt","line":1,"column":1,"text":query,"ranges":[{"from":0,"to":3}]}],
+                "indexing": partial, "truncated": query == "cut"
+            })))
+        }
+    });
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Find in Files\"");
+    app.frames(240);
+    let field = "#fork-code-search >> role:textbox \"Search code\"";
+    let count = "1 matching line in 1 file";
+    app.fill(field, "old");
+    assert!(app.wait_until(|a| shows(a, count)));
+    app.fill(field, "new");
+    assert!(shows(&mut app, &format!("Updating… · {count}")), "{}", app.tree());
+    assert!(app.find("role:button \"a.txt:1 old\"").is_some());
+    assert!(app.wait_until(|a| shows(a, &format!("Partial results · {count}"))));
+    assert!(app.wait_until(|a| a.texts().iter().any(|t| t == count)));
+    assert!(app.find("role:button \"a.txt:1 new\"").is_some());
+    app.fill(field, "bad(");
+    assert!(app.wait_until(|a| shows(a, &format!("Previous results · {count}"))));
+    app.fill(field, "cut");
+    assert!(app.wait_until(|a| shows(a, &format!("Partial results · {count}"))));
+    assert_eq!(app.error(), None);
+}
+
 /// Find in Files is the Explorer's Code view, as the desktop app's: the
 /// rail's search opens it in the tree's place, a query lists its matching
 /// lines under their files (what it found said over them), the files fold

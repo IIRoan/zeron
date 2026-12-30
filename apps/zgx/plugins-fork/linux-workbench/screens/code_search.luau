@@ -259,11 +259,21 @@ return ui.component(function(props: { head: number?, lead: (() -> number)?, open
 	end)
 	local function status(): string
 		local r = answer()
-		if searching() and (not r or #(r.matches or {}) == 0) then
-			return t(if r and r.indexing then "indexing" else "searching")
-		end
 		local list = matches()
-		return if #list == 0 then "" else counted(list)
+		if #list == 0 then
+			return if searching() then t(if r and r.indexing then "indexing" else "searching") else ""
+		end
+		-- Put the qualification first so a narrow Explorer never shows a
+		-- previous count as final, even before the debounced request starts.
+		local count = counted(list)
+		if S.query:get() ~= delayed:get() or result.loading:get() then
+			return t("updating") .. " · " .. count
+		elseif failure() then
+			return t("previous") .. " · " .. count
+		elseif r.indexing or r.truncated then
+			return t("partial") .. " · " .. count
+		end
+		return count
 	end
 	local function all_collapsed(shut: boolean)
 		local next = {}
