@@ -14,7 +14,7 @@
 //!                (an agent from the ACP registry, as it says it is),
 //!                accounts = { { id, email, plan, session, week, active,
 //!                               switchable, provider?, error? } },
-//!                groups?, login_for? } } }
+//!                groups?, login_for?, login_method? } } }
 //! An agent that keeps a login per model provider (Pi, OpenCode, Hermes)
 //! also carries `groups`, its accounts by provider (`provider_groups`):
 //! `{ { id, name, accounts, login?, key?, hint?, read_only } }`, each with
@@ -119,6 +119,7 @@ struct Login {
     command: Option<String>,
     page: Option<String>,
     pairing: Option<String>,
+    method: Option<String>,
     provider: Option<String>,
 }
 
@@ -732,6 +733,14 @@ impl Agents {
                         logins
                             .get(id)
                             .and_then(|l| l.provider.as_deref())
+                            .filter(|_| login != "idle")
+                            .map_or(Value::Nil, Value::from),
+                    ),
+                    (
+                        "login_method",
+                        logins
+                            .get(id)
+                            .and_then(|l| l.method.as_deref())
                             .filter(|_| login != "idle")
                             .map_or(Value::Nil, Value::from),
                     ),
@@ -1446,33 +1455,31 @@ impl Agents {
         }
     }
 
+    fn begin_login(&self, id: &str, method: Option<String>, provider: Option<String>, device: Option<&str>) -> (u64, Json) {
+        let mut logins = self.logins.borrow_mut();
+        let login = logins.entry(id.to_owned()).or_default();
+        *login = Login {
+            generation: login.generation + 1,
+            waiting: true,
+            target: device.map(Into::into),
+            method: method.filter(|_| id.starts_with("acp.")),
+            provider: provider.or_else(|| login_provider(id).map(String::from)),
+            ..Login::default()
+        };
+        // ACP uses the same wire field as a model provider. Keep the two
+        // choices distinct for the provider card and its retry action.
+        let mut params = json!({ "harness": id });
+        if let Some(selected) = login.method.as_ref().or(login.provider.as_ref()) {
+            params["provider"] = json!(selected);
+        }
+        (login.generation, params)
+    }
+
     async fn sign_in(self: Rc<Self>, id: String, method: Option<String>, provider: Option<String>) -> Result<Value, Outcome> {
-        let provider = provider.or_else(|| login_provider(&id).map(String::from));
         let device = self.target.borrow().clone();
         let device = device.as_deref();
-        let generation = {
-            let mut logins = self.logins.borrow_mut();
-            let login = logins.entry(id.clone()).or_default();
-            login.generation += 1;
-            login.waiting = true;
-            login.failed = false;
-            login.code = false;
-            login.note = None;
-            login.command = None;
-            login.page = None;
-            login.pairing = None;
-            login.target = device.map(Into::into);
-            login.provider = provider.clone();
-            login.generation
-        };
+        let (generation, params) = self.begin_login(&id, method, provider, device);
         self.publish();
-        let mut params = json!({ "harness": id });
-        if let Some(provider) = &provider {
-            params["provider"] = json!(provider);
-        }
-        if let Some(method) = method.filter(|_| id.starts_with("acp.")) {
-            params["provider"] = json!(method);
-        }
         let start = match engine::get().call("StartAgentLogin", addressed_to(device, params)).await {
             Ok(start) => start,
             Err(error) => {
@@ -2238,6 +2245,30 @@ fn epoch_secs(s: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_registry_login_keeps_the_selected_method_only_for_that_attempt() {
+        let agents = Agents::new();
+        let id = "acp.gemini";
+        agents.harnesses.borrow_mut().push(json!({ "id": id, "name": "Gemini CLI" }));
+        let row = || serde_json::from_str::<Json>(&agents.value().to_json()).unwrap()["list"][0].clone();
+        let (generation, request) = agents.begin_login(id, Some("vertex-ai".into()), None, None);
+        assert_eq!(request["provider"], "vertex-ai");
+        agents.settle(id, generation, true);
+        let failed = row();
+        assert_eq!(failed["login"], "failed");
+        assert_eq!(failed["login_method"], "vertex-ai");
+        assert!(failed["login_for"].is_null());
+        let (retry, again) = agents.begin_login(id, failed["login_method"].as_str().map(String::from), None, None);
+        assert_eq!(again, request);
+        agents.settle(id, retry, false);
+        assert!(row()["login_method"].is_null());
+        let (_, default) = agents.begin_login(id, None, None, None);
+        assert!(default.get("provider").is_none());
+        assert!(row()["login_method"].is_null());
+        let (_, grouped) = agents.begin_login("pi", Some("ignored".into()), Some("anthropic".into()), None);
+        assert_eq!(grouped["provider"], "anthropic");
+    }
 
     #[test]
     fn cloud_groups_follow_what_cloud_runs() {

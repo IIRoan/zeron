@@ -336,7 +336,16 @@ ui.command {
 		})
 	end,
 }
+local last_method: string? = nil
+ui.command {
+	id = "registry_stub.fail_method",
+	title = "The selected Gemini sign-in method failed",
+	run = function()
+		set_sign_in("acp.gemini", { login = "failed", login_method = last_method })
+	end,
+}
 agents_stub.sign_in_with = function(id: string, method: string)
+	last_method = method
 	calls:push(`agents.sign_in_with:{id}:{method}`)
 end
 agents_stub.set_key = function(id: string, var: string, value: string)

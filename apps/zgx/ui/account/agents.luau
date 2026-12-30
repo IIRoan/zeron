@@ -40,6 +40,7 @@ export type Agent = {
 	accounts: { Account },
 	groups: { Group }?,
 	login_for: string?,
+	login_method: string?,
 	can_add: boolean?,
 	cloud_note: string?,
 }
@@ -77,8 +78,14 @@ end
 
 M.key_request = ui.state("agents_key_request", "")
 
+function M.sign_in_with(id: string, method: string)
+	ui.call("agents.sign_in", { id = id, method = method }):after(function() end, quietly())
+end
+
 function M.retry(a: Agent)
-	if a.login_for then
+	if a.login_method then
+		M.sign_in_with(a.id, a.login_method)
+	elseif a.login_for then
 		M.sign_in_to(a.id, a.login_for)
 	else
 		M.sign_in(a.id)
@@ -87,10 +94,6 @@ end
 
 function M.cancel(id: string)
 	ui.invoke("agents.cancel", id)
-end
-
-function M.sign_in_with(id: string, method: string)
-	ui.call("agents.sign_in", { id = id, method = method }):after(function() end, quietly())
 end
 
 function M.set_key(id: string, var: string, value: string)
