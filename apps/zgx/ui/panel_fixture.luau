@@ -257,6 +257,23 @@ end
 bapi.open_externally = function(url: string)
 	web_note(`external:{url}`)
 end
+local account = require("@account/sessions") :: any
+local refused = ui.state("test_delete_refused", false)
+local result = ui.state("test_delete_result", "")
+account.request_delete = function(): any
+	return settle(nil, if refused:peek() then "refused" else nil)
+end
+ui.command {
+	id = "test.delete_chat",
+	title = "Delete chat",
+	run = function()
+		account.delete("chat-1"):after(function()
+			result:set("deleted")
+		end, function(err: any)
+			result:set(err.message)
+		end)
+	end,
+}
 local agent_request = ui.state("test_agent_request", nil :: any)
 ui.command {
 	id = "test.agent_request",

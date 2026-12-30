@@ -359,6 +359,7 @@ return function(): Node
 		w_full = true,
 		h_full = true,
 		relative = true,
+		require("@app/screens/panel/browser_agents").Stage {},
 		on_key = function(e): boolean
 			local sidebar: any = boundary.load("@app/screens/shell/sidebar")
 			if sidebar and sidebar.key_pressed then

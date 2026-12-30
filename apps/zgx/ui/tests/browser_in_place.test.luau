@@ -280,6 +280,58 @@ local function strip(app: any): any
 	return app:state("panel_sessions")["chat:chat-1"]
 end
 
+test("browser: the stock shell keeps a stage for background pages", function()
+	local app = mount("shell_fixture.luau")
+	app:resize(1200, 900)
+	app:frames(30)
+	expect(app:has("#browser-agents-stage")).to_be(true)
+end)
+
+test("browser: only confirmed chat deletion closes its background pages", function()
+	local app = open_panel()
+	agent_asks(app, { action = "new_tab", url = "https://a.test/" })
+	local first = strip(app).active
+	agent_asks(app, { action = "new_tab", url = "https://b.test/" })
+	local second = strip(app).tabs[2].id
+	app:set_state("test_panel_session", { id = "chat-2", cwd = "/proj" })
+	app:frames(8)
+	open_browser(app)
+	app:set_state("test_delete_refused", true)
+	app:command("test.delete_chat")
+	expect(eventually(app, function(): boolean
+		return app:state("test_delete_result") == "refused"
+	end)).to_be(true)
+	expect(#strip(app).tabs).to_be(2)
+	app:set_state("test_delete_refused", false)
+	app:command("test.delete_chat")
+	expect(eventually(app, function(): boolean
+		return app:state("test_delete_result") == "deleted" and #strip(app).tabs == 0
+	end)).to_be(true)
+	for _, id in { first, second } do
+		expect(web_calls(app)).to_contain(`close:panel-browser-{id}`)
+		expect(app:state("browser_agents_enabled")[id]).to_be_nil()
+	end
+	expect(#app:state("panel_sessions")["chat:chat-2"].tabs).to_be(1)
+end)
+
+test("browser: overlapping host inventories dispatch each request once", function()
+	local app = open_panel()
+	local a = { id = "a", chat = "chat-1", command = { action = "new_tab", url = "https://a.test/" } }
+	local b = { id = "b", chat = "chat-1", command = { action = "new_tab", url = "https://b.test/" } }
+	app:set_state("browser_agents.requests", { a })
+	app:set_state("browser_agents.requests", { a, b })
+	app:frames(12)
+	expect(#strip(app).tabs).to_be(2)
+	expect(strip(app).tabs[1].url).to_be(a.command.url)
+	expect(strip(app).tabs[2].url).to_be(b.command.url)
+	local withdrawn = { id = "c", chat = "chat-1", command = { action = "new_tab", url = "https://c.test/" } }
+	app:set_state("browser_agents.requests", { b, withdrawn })
+	app:set_state("browser_agents.requests", { b })
+	app:frames(8)
+	expect(#strip(app).tabs).to_be(2)
+	expect(app:state("browser_agents_taken").a).to_be_nil()
+end)
+
 test("browser: an agent opens a tab of its own, in a session apart from the person's", function()
 	local app = open_panel()
 	agent_asks(app, { action = "new_tab", url = "file:///etc/passwd" })

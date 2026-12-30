@@ -24,6 +24,7 @@
 
 local state = require("@app/screens/panel/state")
 local api = require("@app/screens/panel/browser_api")
+local sessions = require("@account/sessions")
 local toast = require("@ds/toast")
 
 type Tab = state.Tab
@@ -132,6 +133,28 @@ end
 
 local function reply(id: string, value: any, err: string?)
 	host("browser_agents.reply", { id = id, value = value, error = err })
+end
+
+-- A deleted chat has no panel where its pages can be closed. Stop the
+-- staged pages too, and don't reopen one from a request awaiting dispatch.
+sessions.on_deleted = function(chat: string)
+	local key = `chat:{chat}`
+	local s = state.sessions:peek()[key]
+	if s then
+		for _, t in s.tabs do
+			if t.kind == "browser" then
+				M.hooks.close(t)
+				state.close(key, t.id, true)
+			end
+		end
+	end
+	numbers:set_key(chat, nil)
+	for _, r in requests:peek() do
+		if r.chat == chat and not taken:peek()[r.id] then
+			taken:set_key(r.id, true)
+			reply(r.id, nil, "browser_closed")
+		end
+	end
 end
 
 local KEYS = {
@@ -355,22 +378,31 @@ ui.effect(function()
 	host("browser_agents.tabs", list)
 end)
 
--- Each request once, outside the effect (what it reads isn't its key).
+-- The effect's timer is cancelled whenever the host adds or removes a
+-- request. Claim only the work we actually start, from the latest list.
 ui.effect(function()
 	local list = requests:get()
 	local seen = taken:peek()
 	local live = {}
+	local pending = false
 	for _, r in list do
 		live[r.id] = true
 		if not seen[r.id] then
-			taken:set_key(r.id, true)
-			ui.after(0, function()
-				local ok, err = pcall(run, r)
-				if not ok then
-					reply(r.id, nil, `browser_failed: {err}`)
-				end
-			end)
+			pending = true
 		end
+	end
+	if pending then
+		ui.after(0, function()
+			for _, r in requests:peek() do
+				if not taken:peek()[r.id] then
+					taken:set_key(r.id, true)
+					local ok, err = pcall(run, r)
+					if not ok then
+						reply(r.id, nil, `browser_failed: {err}`)
+					end
+				end
+			end
+		end)
 	end
 	-- (Answered ones leave the host's list: forgotten here too.)
 	for id in seen do
