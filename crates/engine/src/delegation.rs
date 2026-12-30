@@ -21,7 +21,6 @@ const KEEP_SETTLED: chrono::Duration = chrono::Duration::days(3);
 const KEEP_PER_PARENT: usize = 100;
 const HOLDS_MACHINE: chrono::Duration = chrono::Duration::minutes(30);
 const QUESTION_RETRY: Duration = Duration::from_millis(500);
-const MAX_WAKE_TRIES: u32 = 8;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Timing {
@@ -101,6 +100,11 @@ impl Delegations {
             })
             .unwrap_or_default();
         for task in &mut state.tasks {
+            // A crash between dispatch and acknowledgement leaves the result in
+            // flight. Reconcile its persisted id against the transcript before retrying.
+            if task.delivery_state == DeliveryState::Delivered {
+                task.delivery_state = DeliveryState::Pending;
+            }
             if task.is_open() {
                 task.mode = DelegationMode::Async;
             }
@@ -257,6 +261,19 @@ impl Delegations {
                 state.tasks.retain(|t| t.task_id != task_id);
                 state.tasks.len() != before
             })
+    }
+
+    pub fn retry_delivery(&self, parent: &str, task_id: &str) -> bool {
+        if !self.owned(parent, task_id).is_some_and(|task| {
+            task.status.is_settled() && task.delivery_state == DeliveryState::Pending
+        }) {
+            return false;
+        }
+        if let Some((_, due)) = lock(&self.inner.backoff).get_mut(parent) {
+            *due = tokio::time::Instant::now();
+        }
+        self.inner.changed.send_modify(|n| *n += 1);
+        true
     }
 
     pub fn make_async(&self, parent: &str, task_id: &str) -> bool {
@@ -467,7 +484,6 @@ impl Supervisor {
         let mut changed = self.tasks.inner.changed.subscribe();
         let mut wake = zeron_sync::wake::subscribe();
         let mut known: HashSet<String> = HashSet::new();
-        self.redeliver().await;
         loop {
             let sessions = rows.borrow_and_update().clone();
             let chat_rows = chats.borrow_and_update().clone();
@@ -498,31 +514,6 @@ impl Supervisor {
                 _ = wake.recv(), if !known.is_empty() => {}
                 () = tick => {}
             }
-        }
-    }
-
-    async fn redeliver(&self) {
-        for task in self.tasks.held() {
-            let Some(message) = task
-                .delivery_message_id
-                .clone()
-                .filter(|_| task.delivery_state == DeliveryState::Delivered)
-            else {
-                continue;
-            };
-            let there = self
-                .doc_host
-                .open(&task.parent_chat_id)
-                .ok()
-                .and_then(|handle| handle.doc().read_entries_shared().ok())
-                .is_some_and(|entries| entries.iter().any(|e| e.id == message));
-            self.tasks.update_task(&task.task_id, |task| {
-                task.delivery_state = if there {
-                    DeliveryState::Acknowledged
-                } else {
-                    DeliveryState::Pending
-                };
-            });
         }
     }
 
@@ -702,7 +693,7 @@ impl Supervisor {
             .filter(|t| t.is_open())
             .map(|t| t.parent_turn_id.as_str())
             .collect();
-        let results: Vec<DelegatedTask> = held
+        let mut results: Vec<DelegatedTask> = held
             .iter()
             .filter(|t| t.status.is_settled() && t.delivery_state == DeliveryState::Pending)
             .filter(|t| {
@@ -716,7 +707,26 @@ impl Supervisor {
             if since < timing.coalesce {
                 return Some(timing.coalesce - since);
             }
-            self.deliver(parent, WakeKind::Results, results, held);
+            // Dispatch can fail after the message was written. Reconcile before
+            // adding newly settled tasks to the retry, including after a restart.
+            if results.iter().any(|t| t.delivery_message_id.is_some()) {
+                let Some(entries) = self.doc_host.open(parent).ok()
+                    .and_then(|handle| handle.doc().read_entries_shared().ok())
+                else {
+                    return Some(timing.tick);
+                };
+                results.retain(|task| {
+                    let seen = task.delivery_message_id.as_ref()
+                        .is_some_and(|id| entries.iter().any(|entry| &entry.id == id));
+                    if seen {
+                        self.tasks.acknowledge(parent, &task.task_id, None);
+                    }
+                    !seen
+                });
+            }
+            if !results.is_empty() {
+                self.deliver(parent, WakeKind::Results, results, held);
+            }
             return None;
         }
         let mut due: Option<Duration> = None;
@@ -743,7 +753,8 @@ impl Supervisor {
 
     fn deliver(&self, parent: &str, kind: WakeKind, tasks: Vec<DelegatedTask>, held: Vec<DelegatedTask>) {
         lock(&self.tasks.inner.waking).insert(parent.to_owned());
-        let message_id = format!("delegated-{}", uuid::Uuid::new_v4());
+        let message_id = tasks.iter().find_map(|task| task.delivery_message_id.clone())
+            .unwrap_or_else(|| format!("delegated-{}", uuid::Uuid::new_v4()));
         let told: HashSet<&str> = tasks.iter().map(|t| t.task_id.as_str()).collect();
         let open: Vec<&DelegatedTask> = held
             .iter()
@@ -759,18 +770,31 @@ impl Supervisor {
             WakeKind::Question => questions_body(&self.doc_host, &tasks),
         };
         let text = delegation::wake_message(&notice, &body);
-        for task in &tasks {
-            self.tasks.update_task(&task.task_id, |task| match kind {
-                WakeKind::Results => {
-                    task.delivery_state = DeliveryState::Delivered;
-                    task.delivery_message_id = Some(message_id.clone());
-                }
-                WakeKind::Question => {
-                    if let Some(input) = task.input.as_mut() {
-                        input.message_id = Some(message_id.clone());
+        // Save the whole batch together so a restart never sees a partial claim.
+        let claimed = self.tasks.update(|state| {
+            let batch = state.tasks.iter_mut().filter(|t| told.contains(t.task_id.as_str())).collect::<Vec<_>>();
+            if batch.len() != tasks.len() || batch.iter().any(|t| t.delivery_state != DeliveryState::Pending) {
+                return false;
+            }
+            for task in batch {
+                task.updated_at = Utc::now();
+                match kind {
+                    WakeKind::Results => {
+                        task.delivery_state = DeliveryState::Delivered;
+                        task.delivery_message_id = Some(message_id.clone());
+                    }
+                    WakeKind::Question => {
+                        if let Some(input) = task.input.as_mut() {
+                            input.message_id = Some(message_id.clone());
+                        }
                     }
                 }
-            });
+            }
+            true
+        });
+        if !claimed {
+            lock(&self.tasks.inner.waking).remove(parent);
+            return;
         }
         let this = self.clone();
         let parent = parent.to_owned();
@@ -788,10 +812,10 @@ impl Supervisor {
                 Err(error) => {
                     tracing::warn!(chat = %parent, %error, "delegated results weren't delivered");
                     let mut backoff = lock(&this.tasks.inner.backoff);
-                    let tries = backoff.get(&parent).map_or(1, |(tries, _)| tries + 1);
+                    let tries = backoff.get(&parent).map_or(1, |(tries, _)| tries.saturating_add(1));
                     let wait = Duration::from_secs(2u64 << tries.min(7));
                     backoff.insert(parent.clone(), (tries, tokio::time::Instant::now() + wait));
-                    tries >= MAX_WAKE_TRIES
+                    false
                 }
             };
             if sent {
@@ -803,7 +827,6 @@ impl Supervisor {
                     WakeKind::Results if sent => task.delivery_state = DeliveryState::Acknowledged,
                     WakeKind::Results => {
                         task.delivery_state = DeliveryState::Pending;
-                        task.delivery_message_id = None;
                     }
                     WakeKind::Question => {
                         if !sent && let Some(input) = task.input.as_mut() {

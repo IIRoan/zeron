@@ -7,6 +7,7 @@ use super::{Delivered, ToolDef, Tools};
 use crate::zeron::{Delegation, short};
 
 pub(super) const TASK_STATUS: &str = "task_status";
+pub(super) const RETRY_DELIVERY: &str = "retry_task_delivery";
 pub(super) const CANCEL_TASK: &str = "cancel_task";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -39,7 +40,7 @@ pub(super) struct TaskStatusArgs {
 }
 
 #[derive(Deserialize)]
-pub(super) struct CancelTaskArgs {
+pub(super) struct TaskIdArgs {
     task: String,
 }
 
@@ -125,6 +126,13 @@ pub(super) fn adapt(tools: &mut Vec<ToolDef>, delegation: Delegation) {
             input_schema: json!({ "type": "object", "properties": {
                 "task": { "type": "string", "description": "One task's id. Omit for all, newest first." }
             } }),
+        });
+        tools.push(ToolDef {
+            name: RETRY_DELIVERY,
+            description: "Retry delivery of a finished task's pending result when your chat is idle. Does not rerun the child. See task_status for task ids and delivery state.",
+            input_schema: json!({ "type": "object", "properties": {
+                "task": { "type": "string", "description": "The finished task's id." }
+            }, "required": ["task"] }),
         });
         tools.push(ToolDef {
             name: CANCEL_TASK,
@@ -310,7 +318,16 @@ impl Tools {
         }))
     }
 
-    pub(super) async fn cancel_task(&self, args: CancelTaskArgs) -> anyhow::Result<Value> {
+    pub(super) async fn retry_delivery(&self, args: TaskIdArgs) -> anyhow::Result<Value> {
+        anyhow::ensure!(
+            self.update_task(&args.task, "retry", None).await?,
+            "no pending result for task {:?} of this chat",
+            args.task
+        );
+        Ok(json!({ "taskId": args.task, "retryRequested": true }))
+    }
+
+    pub(super) async fn cancel_task(&self, args: TaskIdArgs) -> anyhow::Result<Value> {
         anyhow::ensure!(
             self.update_task(&args.task, "cancel", None).await?,
             "no task {:?} of this chat",

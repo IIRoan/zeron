@@ -650,6 +650,57 @@ async fn a_wait_on_another_device_survives_a_restart_and_a_quiet_spell() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn eight_failed_wakes_survive_restart_as_one_retryable_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::new(dir.path(), false);
+    rig.parent_working().await;
+    for child in ["a", "b"] {
+        rig.child(child, HarnessId::Codex, &rig.core.device_id);
+        rig.delegate(child, HarnessId::Codex, &format!("hold {child}"), "settledOnly").await;
+    }
+    rig.parent_parked().await;
+    rig.core.workspace.set_chat_host("parent", "offline").unwrap();
+    rig.stage.open("a");
+    rig.stage.open("b");
+    let mut previous = None;
+    let mut message = None;
+    for attempt in 1..=8 {
+        rig.until("both results still pending after the dispatch failed", |r| {
+            r.core.sessions.delegations().of_parent("parent").iter().all(|t| {
+                t.delivery_state == DeliveryState::Pending && t.delivery_message_id.is_some()
+                    && previous.is_none_or(|at| t.updated_at > at)
+            })
+        }).await;
+        let tasks = rig.tasks().await;
+        previous = tasks.iter().map(|t| t.task.updated_at).max();
+        let id = message.get_or_insert_with(|| tasks[0].task.delivery_message_id.clone().unwrap());
+        assert!(tasks.iter().all(|t| t.task.delivery_message_id.as_ref() == Some(&*id)));
+        if attempt < 8 {
+            let retry = json!({ "chatId": "parent", "taskId": tasks[0].task.task_id, "action": "retry" });
+            assert_eq!(rig.rpc(methods::UPDATE_DELEGATED_TASK, retry).await.unwrap()["ok"], true);
+        }
+    }
+    assert!(rig.wakes().is_empty());
+    let stage = rig.stage.clone();
+    rig.core.shutdown().await;
+    drop(rig);
+
+    let rig = Rig::watch(assemble(dir.path(), &stage, false), stage);
+    rig.core.workspace.set_chat_host("parent", &rig.core.device_id).unwrap();
+    rig.finished().await;
+    assert_eq!(rig.wakes().len(), 1);
+    let (notice, text) = rig.wakes().remove(0);
+    assert_eq!(notice.tasks.len(), 2);
+    assert!(text.contains("result a") && text.contains("result b"));
+    assert_eq!(rig.entries("parent").iter().filter(|e| Some(&e.id) == message.as_ref()).count(), 1);
+    for task in rig.tasks().await {
+        assert_eq!(task.task.delivery_state, DeliveryState::Acknowledged);
+        assert!(!rig.core.sessions.delegations().retry_delivery("parent", &task.task.task_id));
+    }
+    rig.core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_wake_lost_to_a_restart_is_sent_again() {
     let dir = tempfile::tempdir().unwrap();
     let rig = Rig::new(dir.path(), false);
@@ -672,6 +723,20 @@ async fn a_wake_lost_to_a_restart_is_sent_again() {
     rig.finished().await;
     assert_eq!(rig.wakes().len(), 1);
     assert!(rig.wakes()[0].1.contains("the parser is fixed"));
+    assert!(rig.entries("parent").iter().any(|e| e.id == "delegated-lost"));
+    let stage = rig.stage.clone();
+    rig.core.shutdown().await;
+    drop(rig);
+
+    // Lost acknowledgement after writing the message: do not run the parent twice.
+    state["tasks"][0]["deliveryState"] = json!("pending");
+    std::fs::write(&store, serde_json::to_vec(&state).unwrap()).unwrap();
+    let rig = Rig::watch(assemble(dir.path(), &stage, false), stage);
+    rig.until("the existing wake is acknowledged", |r| {
+        r.core.sessions.delegations().of_parent("parent")[0].delivery_state == DeliveryState::Acknowledged
+    }).await;
+    assert_eq!(rig.wakes().len(), 1);
+    assert_eq!(rig.stage.prompts.lock().unwrap().iter().filter(|p| wake_notice(p).is_some()).count(), 1);
     rig.core.shutdown().await;
 }
 
