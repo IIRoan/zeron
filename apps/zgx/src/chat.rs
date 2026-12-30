@@ -969,6 +969,7 @@ struct Open {
     model_moved: bool,
     rebuild: bool,
     has_whole: bool,
+    history_pending: bool,
     stepping: bool,
     folding: Option<Folding>,
     builds_started: bool,
@@ -1541,7 +1542,7 @@ impl Chats {
             kept.retain(|held| held.id != old.id);
             return;
         }
-        if !old.heard || old.stepping {
+        if !old.heard || old.stepping || old.history_pending {
             return;
         }
         let Open { id, entries, older_todo, built, built_model, context, context_usage, .. } = old;
@@ -3472,6 +3473,7 @@ impl View {
     }
 
     fn heard_frame(self: &Rc<Self>, mut frame: Json) {
+        let history_changed;
         let applied = 'applied: {
             let mut slot = self.open.borrow_mut();
             let Some(open) = slot.as_mut() else { return };
@@ -3480,6 +3482,9 @@ impl View {
                 open.context = tokens.zip(window).filter(|(_, w)| *w > 0.).map(|(t, w)| (t / w).min(1.));
                 open.context_usage = (tokens, window);
             }
+            let pending = frame["historyPending"].as_bool() == Some(true);
+            history_changed = pending != open.history_pending;
+            open.history_pending = pending;
             let mut waiting = false;
             if open.has_whole && frame["since"].as_bool() == Some(true) {
                 open.has_whole = false;
@@ -3490,7 +3495,7 @@ impl View {
             if open.has_whole {
                 if frame.get("reset").is_none() {
                     waiting = true;
-                } else if frame["historyPending"].as_bool() == Some(true) {
+                } else if pending {
                     let tail = match frame.get_mut("reset").map(Json::take) {
                         Some(Json::Array(list)) => list,
                         _ => Vec::new(),
@@ -3559,8 +3564,14 @@ impl View {
             result
         };
         match applied {
-            Ok(Change::Quiet) => {}
-            Ok(Change::Words) => self.publish_draft(),
+            Ok(change @ (Change::Quiet | Change::Words)) => {
+                if matches!(change, Change::Words) {
+                    self.publish_draft();
+                }
+                if history_changed {
+                    self.publish_session();
+                }
+            }
             Ok(Change::Rows) => {
                 if self.long_to_build(&frame) {
                     self.build_in_steps();
@@ -7804,6 +7815,7 @@ fn session_value(chats: &Chats, open: &Open, offline: bool) -> Value {
     let mut fields = vec![
         ("id", Value::from(open.id.as_str())),
         ("state", Value::from(state)),
+        ("history_pending", Value::Bool(open.history_pending || open.stepping)),
         ("title", s(&chat["title"])),
         ("project", s(&chat["spaceId"])),
         ("device", s(&chat["deviceId"])),
@@ -11067,6 +11079,7 @@ mod tests {
             .map(|i| reply(&format!("a{i}"), if i == 8 { "changed" } else if i >= 10 { "new" } else { "done" }))
             .collect();
         view.heard_frame(json!({ "reset": [engine[7].clone(), engine[9].clone(), engine[10].clone()], "historyPending": true }));
+        assert!(view.open.borrow().as_ref().unwrap().history_pending);
         assert!(view.open.borrow().as_ref().unwrap().has_whole, "still waiting for what changed since");
         assert_eq!(ids(), ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11"]);
         assert!(rows().contains("changed") && rows().contains("new"), "{}", rows());
@@ -11078,6 +11091,7 @@ mod tests {
             "count": engine.len(),
             "orderSum": super::order_sum(order.iter().copied()),
         }));
+        assert!(!view.open.borrow().as_ref().unwrap().history_pending);
         assert_eq!(view.generation.get(), 0, "nothing asked for whole");
         assert!(!view.open.borrow().as_ref().unwrap().has_whole);
         assert_eq!(ids(), order);

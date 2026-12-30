@@ -3391,6 +3391,7 @@
       "stop": "Zeron：停止当前运行"
     },
     "find": {
+      "loading": "正在搜索历史记录…",
       "no_results": "无结果",
       "tally": "第 {at} 项，共 {n} 项",
       "toolbar": "在对话中查找",

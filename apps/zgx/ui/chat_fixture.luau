@@ -372,6 +372,9 @@ ui.command {
 		pending_history = nil
 		if whole then
 			store.messages:set(whole)
+			if opened then
+				publish(opened, { history_pending = false })
+			end
 		end
 	end,
 }
@@ -403,7 +406,7 @@ stub.open = function(id: string?)
 			store.messages:set(whole)
 		end
 		store.draft:set { id = "", text = "" }
-		publish(id)
+		publish(id, { history_pending = pending_history ~= nil })
 	end
 	if NEVER_OPEN:peek() then
 		ui.batch(function()

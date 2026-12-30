@@ -3391,6 +3391,7 @@
       "stop": "Zeron: stop the active run"
     },
     "find": {
+      "loading": "Searching history…",
       "no_results": "No results",
       "tally": "{at} of {n}",
       "toolbar": "Find in chat",
