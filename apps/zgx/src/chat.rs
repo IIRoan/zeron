@@ -1177,7 +1177,7 @@ pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
                     }
                 }
             }
-            sent.map(|_| Value::Nil).map_err(String::from)
+            sent.map_err(String::from)
         } }
     });
     host.async_action("chat.interrupt", move |id| async move {
@@ -3913,7 +3913,7 @@ impl View {
         self.session.set(value);
     }
 
-    async fn send(self: &Rc<Self>, req: Value) -> Result<(), Outcome> {
+    async fn send(self: &Rc<Self>, req: Value) -> Result<Value, Outcome> {
         let chats = CHATS.with(Rc::clone);
         let id = req.field("session").map(text).filter(|s| !s.is_empty()).ok_or("missing")?;
         let fresh = req.field("fresh").is_some_and(Value::truthy);
@@ -3990,7 +3990,7 @@ impl View {
         self.publish_messages();
         if !fresh && chats.creating.borrow().contains_key(&id) {
             chats.after_create.borrow_mut().entry(id).or_default().push(req);
-            return Ok(());
+            return Ok(Value::Nil);
         }
         let field = |key: &str| req.field(key).map(text).filter(|s| !s.is_empty());
         let cwd = field("cwd")
@@ -4094,7 +4094,8 @@ impl View {
             return engine::get()
                 .call("QueueMessage", params)
                 .await
-                .map(|_| ())
+                // A reply to an approval may steer this row as soon as the queue shows it.
+                .map(|queued| queued["id"].as_str().map_or(Value::Nil, Value::from))
                 .map_err(|e| engine::outcome(&e));
         }
         if fresh && config["harness"].is_null() {
@@ -4157,7 +4158,7 @@ impl View {
             }
         }
         self.publish_messages();
-        sent
+        sent.map(|_| Value::Nil)
     }
 
     fn follow_held(&self, held: &[Json]) {

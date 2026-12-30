@@ -295,13 +295,18 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		end)
 	end
 	local notice = ui.use_state(nil :: any)
+	-- (A tab's slot still holds the chat it showed before, until this one's session is here.)
+	local session = ui.computed(function(): any
+		local s = view.session:get()
+		return if s and s.id == chat then s else nil
+	end)
 	local asks = Asks.bind {
 		text = draft,
 		id = function(): string?
 			return chat
 		end,
 		session = function(): any
-			return view.session:get()
+			return session:get()
 		end,
 		chosen = chosen,
 		asked = ui.state(`chat_split_asked_{chat}`, nil :: any),
@@ -318,11 +323,6 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		end
 	end)
 	local tray = ui.state(`chat_split_tray_{chat}`, nil :: any)
-	-- (A tab's slot still holds the chat it showed before, until this one's session is here.)
-	local session = ui.computed(function(): any
-		local s = view.session:get()
-		return if s and s.id == chat then s else nil
-	end)
 	local machine = CloudTray.bind {
 		chat = function(): string?
 			return chat
@@ -341,6 +341,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		Shared.restore(id, words, { text = draft, atoms = atoms, quotes = quotes }, editing)
 	end
 	local edits = Asks.queue_edits {
+		quotes = quotes,
 		recover = recover,
 		id = function(): string?
 			return chat
@@ -373,6 +374,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 					ui.batch(function()
 						editing:set(nil)
 						ComposerAtoms.apply(draft, atoms, e.aside, e.aside_atoms or {})
+						quotes:set(e.aside_quotes or {})
 						if e.aside_cargo then
 							Shared.set_cargo_of(chat, e.aside_cargo)
 						end
@@ -681,7 +683,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 	local function own_words(): boolean
 		return editing:peek() ~= nil or (completions ~= nil and completions.command_of(draft:peek()) ~= nil)
 	end
-	local function send(text: string): boolean?
+	local function send(text: string, on_queued: ((string?) -> ())?): boolean?
 		if editing:peek() then
 			edits.finish("commit")
 			return true
@@ -735,8 +737,8 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		end
 		if queued then
 			req.session, req.text = chat, prompt
-			store.send(req :: any):after(function() end, failed)
-			return
+			store.send(req :: any):after(on_queued or function() end, failed)
+			return true
 		end
 		local mid = store.new_id()
 		req.message_id = mid
@@ -765,7 +767,8 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 			req.session, req.text = chat, prompt
 			sent = store.send(req :: any)
 		end
-		sent:after(function() end, failed)
+		sent:after(on_queued or function() end, failed)
+		return true
 	end
 	return ds.Composer {
 		dictation = dictation,
@@ -914,10 +917,10 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 			if own_words() then
 				return send(text)
 			end
-			asks.instead(function()
-				send(text)
+			asks.instead(function(on_queued: (string?) -> ())
+				send(text, on_queued)
 			end)
-			return nil
+			return true
 		end,
 		queue = asks.queue,
 		can_steer = function(): boolean
@@ -1180,7 +1183,8 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 		focus:add(1)
 	end
 	local function chat_session(): any
-		return view.session:get()
+		local s = view.session:get()
+		return if s and s.id == chat then s else nil
 	end
 	local ask = if tab.kind == "subagent"
 		then nil

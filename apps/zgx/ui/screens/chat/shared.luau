@@ -220,7 +220,7 @@ function M.show(key: string)
 	end)
 end
 
-export type QueueEdit = { chat: string?, item: string, aside: string, aside_cargo: { any }?, aside_atoms: { any }? }
+export type QueueEdit = { chat: string?, item: string, aside: string, aside_cargo: { any }?, aside_atoms: { any }?, aside_quotes: { [string]: string }? }
 export type MessageDraft = { text: string, atoms: { ComposerAtoms.AtomEntry }?, cargo: { any }, quotes: { [string]: string } }
 type DraftFields = { text: State<string>, atoms: State<{ ComposerAtoms.AtomEntry }>, quotes: State<{ [string]: string }> }
 
@@ -255,7 +255,7 @@ function M.restore(key: string, d: MessageDraft, side: DraftFields?, editing: St
 	local edit = if editing then editing:peek() else nil
 	if edit and edit.chat ~= key then edit = nil end
 	local old = if edit then {
-		text = edit.aside, atoms = edit.aside_atoms, quotes = if fields then fields.quotes:peek() else {},
+		text = edit.aside, atoms = edit.aside_atoms, quotes = edit.aside_quotes,
 	} elseif fields then {
 		text = fields.text:peek(), atoms = ComposerAtoms.live(fields.atoms), quotes = fields.quotes:peek(),
 	} else kept:peek()[key] or {}
@@ -294,8 +294,8 @@ function M.restore(key: string, d: MessageDraft, side: DraftFields?, editing: St
 	if edit and editing then
 		local saved = table.clone(edit)
 		saved.aside, saved.aside_atoms, saved.aside_cargo = prefix .. d.text, atoms, cargo
+		saved.aside_quotes = quotes
 		editing:set(saved)
-		if fields then fields.quotes:set(quotes) end
 	elseif fields then
 		ui.batch(function()
 			ComposerAtoms.apply(fields.text, fields.atoms, prefix .. d.text, atoms)

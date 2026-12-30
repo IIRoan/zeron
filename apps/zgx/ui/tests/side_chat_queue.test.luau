@@ -196,3 +196,21 @@ test("a side chat's todos show", function()
 	app:frames(30)
 	expect(app:tree(".side-chat-tab")).to_contain("Read the tests")
 end)
+
+test("a reused side chat tab hides the previous chat's approval and queue", function()
+	local app = open()
+	app:command("side_queue_one")
+	app:command("side_approval")
+	app:frames(30)
+	local approval = '.side-chat-tab >> "Run this command?"'
+	local queue = '.side-chat-tab >> role:tab "Open Queued"'
+	expect(app:has(approval)).to_be(true)
+	expect(app:has(queue)).to_be(true)
+	local stale = table.clone(app:state("chat.lane.tab1.session"))
+	stale.id = "side-b"
+	app:set_state("chat.lane.tab1.session", stale)
+	app:frames(30)
+	expect(app:has(approval)).to_be(false)
+	expect(app:has(queue)).to_be(false)
+	expect(app:error()).to_be(nil)
+end)

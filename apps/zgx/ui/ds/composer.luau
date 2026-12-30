@@ -406,8 +406,18 @@ return ui.component(function(props: Props): Node
 		end
 		return n
 	end
+	local function editing_at(): number?
+		if props.queue then
+			for i, q in props.queue:get() do
+				if q.editing then
+					return i
+				end
+			end
+		end
+		return nil
+	end
 	local function can_answer(): boolean
-		return picked() > 0 or has_text()
+		return picked() > 0 or (not editing_at() and has_text())
 	end
 	local function answer()
 		local q = question()
@@ -428,16 +438,6 @@ return ui.component(function(props: Props): Node
 				value:set("")
 			end
 		end
-	end
-	local function editing_at(): number?
-		if props.queue then
-			for i, q in props.queue:get() do
-				if q.editing then
-					return i
-				end
-			end
-		end
-		return nil
 	end
 	-- What is asked, by its request: a page turned isn't another ask.
 	local asked = ui.computed(function(): string?
@@ -1574,7 +1574,7 @@ return ui.component(function(props: Props): Node
 					local q = question()
 					if q then
 						local d = string.match(e.key, "^(%d)$")
-						if d and not has_text() and not e.cmd and not e.ctrl and not e.alt then
+						if d and not queued and not has_text() and not e.cmd and not e.ctrl and not e.alt then
 							local o = q.options[tonumber(d) :: number]
 							if o and props.on_pick then
 								props.on_pick(o.value)

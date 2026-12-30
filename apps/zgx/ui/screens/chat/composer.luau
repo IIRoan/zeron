@@ -848,6 +848,7 @@ local function Composer(): Node
 		shared.restore(id, draft, nil, editing)
 	end
 	local edits = Asks.queue_edits {
+		quotes = shared.quotes,
 		recover = recover,
 		id = function(): string?
 			return session_id:peek()
@@ -945,7 +946,7 @@ local function Composer(): Node
 		end)
 	end)
 
-	local function send(text: string)
+	local function send(text: string, on_queued: ((string?) -> ())?)
 		if editing:peek() then
 			end_edit("commit")
 			return true
@@ -963,6 +964,7 @@ local function Composer(): Node
 		if where.blocked:peek() then
 			return true
 		end
+		-- Once taken, this composer owns both clearing and restoring the draft.
 		local typed, draft = shared.take()
 		local carried = draft.cargo
 		local pack = Carried.pack(carried, typed, text)
@@ -998,7 +1000,8 @@ local function Composer(): Node
 				if makes and message_id then
 					Setup.expect(id, message_id)
 				end
-				store.send(req :: any):after(function()
+				store.send(req :: any):after(function(item: string?)
+					if on_queued then on_queued(item) end
 					if given_back:peek()[id] then
 						local all = table.clone(given_back:peek())
 						all[id] = nil
@@ -1058,14 +1061,14 @@ local function Composer(): Node
 			end
 			if not place or not place.cwd then
 				go()
-				return
+				return true
 			end
 			-- Given its folder first: it may run nowhere before that.
 			req.cwd = place.cwd
 			ui.call("sessions.move", { id = id, cwd = place.cwd, branch = place.branch }):after(go, function(e: any)
 				give_back(id, { tone = "danger", text = if type(e) == "table" then tostring(e.message) else tostring(e), dismissable = true })
 			end)
-			return
+			return true
 		end
 		local req: store.Request = {
 			text = text_out,
@@ -1133,7 +1136,7 @@ local function Composer(): Node
 						failed(why)
 					end
 				end)
-			return
+			return true
 		end
 		own_notice:set { key = "chat.composer.starting", spinner = true }
 		req.project = plan.project
@@ -1191,6 +1194,7 @@ local function Composer(): Node
 					else nil
 				failed(why)
 			end)
+		return true
 	end
 
 	local live_branch = ui.state("chat_live_branch", { key = "", name = nil :: string? })
@@ -1530,10 +1534,10 @@ local function Composer(): Node
 				if editing:peek() or completions.command_of(shared.text:peek()) then
 					return send(text)
 				end
-				asks.instead(function()
-					send(text)
+				asks.instead(function(on_queued: (string?) -> ())
+					send(text, on_queued)
 				end)
-				return nil
+				return true
 			end,
 			notice = notice,
 			on_dismiss_notice = function()

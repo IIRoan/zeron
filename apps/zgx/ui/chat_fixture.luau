@@ -446,6 +446,7 @@ local function settled(value: any): any
 	}
 end
 local hold_send = ui.state("hold_send", false)
+local queued_id = ui.state("fixture_queued_id", nil :: string?)
 local refuse_send: ((any) -> ())? = nil
 ui.command { id = "refuse_send", title = "The pending send didn't go", run = function()
 	local refuse = refuse_send
@@ -545,7 +546,7 @@ stub.send = function(req: any)
 			store.messages:set(TRANSCRIPTS[req.session])
 		end
 	end
-	return settled(nil)
+	return settled(queued_id:peek())
 end
 stub.retry = function(id: string, message: string)
 	note(`retry:{id}:{message}`)
