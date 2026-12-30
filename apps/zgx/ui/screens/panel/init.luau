@@ -1313,7 +1313,7 @@ M.Panel = ui.component(function(props: Props): Node
 				view = tab.id,
 				initial = kept_file(tab),
 				escape_hint = ui.t("panel.escape_hint"):get(),
-				open_elsewhere = function(path: string): boolean
+				open_elsewhere = function(path: string, at: any?): boolean
 					local h = held(k)
 					if h and h.id == tab.id then
 						return true
@@ -1321,6 +1321,9 @@ M.Panel = ui.component(function(props: Props): Node
 					local other = M.tab_with_file(k, path, tab.id)
 					if other then
 						state.activate(k, other)
+						if at ~= nil and Files.show_line then
+							Files.show_line(other, path, at)
+						end
 						return true
 					end
 					return false

@@ -55,7 +55,7 @@ export type Props = {
 	view: string?,
 	on_open_in_new_tab: ((path: string) -> ())?,
 	initial: string?,
-	open_elsewhere: ((path: string) -> boolean)?,
+	open_elsewhere: ((path: string, at: any?) -> boolean)?,
 	on_add_to_chat: ((paths: { string }, root: string?) -> ())?,
 	escape_hint: string?,
 	[any]: any,
@@ -434,6 +434,10 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 		head = "line",
 		-- (A match of Find in Files opens here, beside the list it's stepped through.)
 		open_at = function(path: string, at: any)
+			-- Resolve an existing editor before queuing a reveal on this view.
+			if path ~= v.active:peek() and props.open_elsewhere and props.open_elsewhere(path, at) then
+				return
+			end
 			if v.dirty:peek() and path ~= v.active:peek() then
 				local s: any = control.value(props.session)
 				require("@app/screens/panel").open_file(s, path, control.value(props.project), at)
