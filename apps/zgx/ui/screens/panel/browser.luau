@@ -26,6 +26,8 @@ do
 		shared = found
 	end
 end
+local Agents = require("@app/screens/panel/browser_agents")
+
 local function profile_name(): string?
 	return data.profile()
 end
@@ -205,13 +207,20 @@ function M.title(tab: Tab): string?
 	return api.host_of(tab.url)
 end
 
+-- The session each page was made in, by its tab.
+local made_for = ui.state("panel_browser_profile", {} :: { [string]: string })
+
 function M.close(tab: Tab)
-	local web = webs[tab.id] or api.web(`panel-browser-{tab.id}`)
+	Agents.set_enabled(tab.id, false)
+	local web = webs[tab.id] or (made_for:peek()[tab.id] and api.web(`panel-browser-{tab.id}`))
 	webs[tab.id] = nil
+	made_for:set_key(tab.id, nil)
 	pcall(function()
 		web:close()
 	end)
 	titles:set_key(tab.id, nil)
+	downloads:set_key(tab.id, nil)
+	focused_once:set_key(tab.id, nil)
 	icons:set_key(tab.id, nil)
 	finding:set_key(tab.id, nil)
 	annotating:set_key(tab.id, nil)
@@ -287,8 +296,6 @@ end
 
 export type Props = { key: string, tab: string, project: any?, session: any?, open_url: ((url: string) -> ())?, profile: string?, [any]: any }
 
-local made_for = ui.state("panel_browser_profile", {} :: { [string]: string })
-
 local function page_for(id: string, profile: string): any
 	local was = made_for:peek()[id]
 	local web = webs[id]
@@ -317,17 +324,17 @@ end
 
 -- (Linux fork) Agents driving the browser, screens/panel/browser_agents:
 -- its pages are these, found and made the same way.
-local Agents = require("@app/screens/panel/browser_agents")
 Agents.hooks.page = function(id: string): any
-	if webs[id] then
-		return webs[id]
+	-- (Only one `page_for` made: looking one up by its name makes it, and in
+	-- WebKit's own session, not the tab's.)
+	if not webs[id] and made_for:get()[id] then
+		webs[id] = api.web(`panel-browser-{id}`)
 	end
-	local ok, web = pcall(api.web, `panel-browser-{id}`)
-	return if ok then web else nil
+	return webs[id]
 end
-Agents.hooks.make = function(id: string): any
-	local profile = profile_name()
-	return if profile then page_for(id, profile) else nil
+Agents.hooks.make = function(tab: Tab): any
+	local profile = tab.profile or profile_name()
+	return if profile then page_for(tab.id, profile) else nil
 end
 Agents.hooks.close = function(tab: Tab)
 	M.close(tab)
@@ -335,10 +342,15 @@ end
 Agents.hooks.title = function(tab: Tab): string?
 	return M.title(tab)
 end
-Agents.hooks.titled = function(id: string, title: string)
-	if title ~= "" then
-		titles:set_key(id, title)
-	end
+Agents.hooks.watch_title = function(id: string, web: any)
+	ui.effect(function()
+		local t = web.title
+		local now = titles:peek()[id]
+		local next_title = if type(t) == "string" and t ~= "" then t else nil
+		if now ~= next_title then
+			titles:set_key(id, next_title)
+		end
+	end)
 end
 
 -- What an agent's action is called, said after the fact.
@@ -373,7 +385,11 @@ end
 
 local Page: (props: any) -> Node
 M.Browser = ui.component(function(props: Props): Node
-	return ui.presence(profile_name, function(profile: string): Node
+	local tab = state.find(props.key, props.tab)
+	local own = tab and tab.profile
+	return ui.presence(function(): string?
+		return own or profile_name()
+	end, function(profile: string): Node
 		local with = table.clone(props) :: any
 		with.profile = profile
 		return Page(with)
@@ -466,6 +482,10 @@ Page = ui.component(function(props: Props): Node
 	end
 
 	local function record(url: string?)
+		-- (What an agent opened isn't the person's history.)
+		if t0 and t0.profile then
+			return
+		end
 		if type(url) == "string" and has_page(web) and not web.error then
 			local t = web.title
 			data.visit(profile, url, if type(t) == "string" then t else nil)
@@ -500,14 +520,7 @@ Page = ui.component(function(props: Props): Node
 			record(u)
 		end)
 	end)
-	ui.effect(function()
-		local t = web.title
-		local now = titles:peek()[id]
-		local next_title = if type(t) == "string" and t ~= "" then t else nil
-		if now ~= next_title then
-			titles:set_key(id, next_title)
-		end
-	end)
+	Agents.hooks.watch_title(id, web)
 
 	local function stop_annotating()
 		web:run("window.__zeronAnnotator && window.__zeronAnnotator.stop();")
@@ -817,7 +830,7 @@ Page = ui.component(function(props: Props): Node
 			value = address,
 			input_ref = address_ref,
 			name = ui.t("panel.browser.address") :: any,
-			icon = "global",
+			icon = if t0 and t0.profile then "bot" else "global",
 			placeholder = ui.t("panel.browser.address_placeholder") :: any,
 			inputmode = "url",
 			select_on_focus = true,
@@ -963,17 +976,19 @@ Page = ui.component(function(props: Props): Node
 		items = "center",
 		-- (Linux fork) Whether this chat's agent may use the tab (the
 		-- engine's browser tools), as the desktop app's bot button.
-		ds.ToggleButton {
+		if string.match(key, "^chat:.+") then ds.ToggleButton {
 			id = `panel-browser-agents-{id}`,
 			on = agents_on,
 			icon = "bot",
 			tone = "quiet",
 			label = ui.t("panel.browser.agent.allow"),
+			-- (Why none of the person's logins are in a tab the agent opened.)
+			tooltip = if t0 and t0.profile then ui.t("panel.browser.agent.own") else nil,
 			tooltip_side = "bottom",
 			on_change = function(on: boolean)
 				Agents.set_enabled(id, on)
 			end,
-		},
+		} else nil,
 		ds.ToggleButton {
 			id = `panel-browser-annotate-{id}`,
 			on = mode,
@@ -1576,7 +1591,7 @@ Page = ui.component(function(props: Props): Node
 				take_download(d)
 			end,
 			on_new_window = function(url: string)
-				if props.open_url and api.allowed(url) then
+				if api.allowed(url) and not Agents.popup(key, id, url) and props.open_url then
 					props.open_url(url)
 				end
 			end,

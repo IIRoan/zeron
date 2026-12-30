@@ -9,13 +9,13 @@ pub fn catalog() -> Vec<ToolDef> {
     let specs = [
         (
             "browser_list_tabs",
-            "List this chat's browser tabs. Enable the bot button on a tab to allow control. Tabs in other chats are unavailable.",
+            "List this chat's browser tabs. You control those with enabled: true: the ones you opened (browser_new_tab), and one of the person's once they turn on its bot button. Tabs in other chats are unavailable.",
             "",
             json!({}),
         ),
         (
             "browser_new_tab",
-            "Open a background tab in this chat. browserId selects an existing tab whose agent-control toggle is enabled; its consent applies to the new tab.",
+            "Open a browser tab of your own in this chat, in the background, whenever a task needs a page (a dev server's, documentation): no need to ask first. Returns its browserId for the other browser tools. Your tabs share a session apart from the person's: none of their logins, and what you sign in to is forgotten when Zeron closes. browserId (optional) names a tab the person let you control, to open the new one in its session instead. Close tabs you are done with.",
             "new_tab",
             json!({"url":{"type":"string"}}),
         ),
@@ -108,7 +108,7 @@ pub fn catalog() -> Vec<ToolDef> {
     specs.into_iter().map(|(name, description, action, extra)| {
         let mut properties = extra.as_object().unwrap().clone();
         if !action.is_empty() { properties.insert("browserId".into(), json!({"type":"string"})); }
-        let required: Vec<_> = properties.keys().cloned().collect();
+        let required: Vec<_> = properties.keys().filter(|key| name != "browser_new_tab" || *key != "browserId").cloned().collect();
         ToolDef { name, description, input_schema: json!({"type":"object","properties":properties,"required":required,"additionalProperties":false}) }
     }).collect()
 }
@@ -155,10 +155,13 @@ pub async fn call(zeron: &Zeron, name: &str, args: Value) -> anyhow::Result<Valu
         .as_object()
         .context("browser arguments must be an object")?
         .clone();
-    let browser_id = args
-        .remove("browserId")
-        .and_then(|id| id.as_str().map(str::to_owned))
-        .context("browserId required")?;
+    let browser_id = match args.remove("browserId") {
+        None if name == "browser_new_tab" => None,
+        id => Some(
+            id.and_then(|id| id.as_str().map(str::to_owned))
+                .context("browserId required")?,
+        ),
+    };
     let wait_text = if name == "browser_wait" {
         Some(
             args.remove("text")
@@ -298,6 +301,33 @@ mod tests {
                 .is_err()
         );
         assert_eq!(service.calls.lock().unwrap().len(), 2);
+        // A tab of its own names no other; with one, it's sent.
+        let url = "https://example.test/";
+        tools
+            .call("browser_new_tab", json!({"url":url}))
+            .await
+            .unwrap();
+        tools
+            .call("browser_new_tab", json!({"url":url,"browserId":"host/1"}))
+            .await
+            .unwrap();
+        assert!(
+            tools
+                .call("browser_new_tab", json!({"url":url,"browserId":7}))
+                .await
+                .is_err()
+        );
+        let calls = service.calls.lock().unwrap();
+        assert_eq!(
+            calls[2],
+            json!({"chatId":"origin","action":"new_tab","url":url})
+        );
+        assert_eq!(calls[3]["browserId"], "host/1");
+        let new_tab = catalog()
+            .into_iter()
+            .find(|tool| tool.name == "browser_new_tab")
+            .unwrap();
+        assert_eq!(new_tab.input_schema["required"], json!(["url"]));
     }
 
     #[tokio::test]

@@ -8,6 +8,17 @@ local function kinds(s: any): string
 	return table.concat(out, ",")
 end
 
+test("a chat with only temporary pages does not evict saved tabs", function()
+	local sessions = {}
+	for i = 1, store.KEEP do
+		sessions[`chat:{i}`] = { tabs = { { id = `tab{i}`, kind = "files" } }, visited = {}, at = i }
+	end
+	sessions["chat:agent"] = { tabs = { { id = "tab900", kind = "browser", profile = "agent-0-0-1" } }, visited = {}, at = store.KEEP + 1 }
+	local saved = store.saved(sessions)
+	expect(saved["chat:agent"]).to_be_nil()
+	expect(saved["chat:1"]).never.to_be_nil()
+end)
+
 test("a chat's tabs are kept without what only this run knows; the launcher and what was never sent aren't", function()
 	local saved = store.saved({
 		["chat:a"] = {
@@ -16,6 +27,7 @@ test("a chat's tabs are kept without what only this run knows; the launcher and 
 				{ id = "tab2", kind = "side_chat", chat = "unsent" },
 				{ id = "tab3", kind = "launcher" },
 				{ id = "tab4", kind = "files", path = "src/a.ts" },
+				{ id = "tab6", kind = "browser", url = "https://example.com", profile = "agent-1-a" },
 			},
 			active = "tab3",
 			visited = { "tab3", "tab4", "tab1" },

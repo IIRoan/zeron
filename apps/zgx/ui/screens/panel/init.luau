@@ -496,6 +496,21 @@ function M.open_file(session: any, path: string, project: any?, at: any?)
 	open_if_shown(k)
 end
 
+function M.show_browser_tab(session: any, id: string): boolean
+	local k = state.key(session, nil)
+	if not k then
+		return false
+	end
+	finish_before_open(k)
+	local tab = state.find(k, id)
+	if not tab or tab.kind ~= "browser" then
+		return false
+	end
+	state.choose(k, id)
+	open_if_shown(k)
+	return true
+end
+
 function M.open_url(session: any, url: string?, project: any?, page: any?): boolean
 	local k = state.key(session, project, page)
 	if not k then
@@ -505,7 +520,7 @@ function M.open_url(session: any, url: string?, project: any?, page: any?): bool
 	local found: string? = nil
 	if url then
 		for _, t in state.of(k).tabs do
-			if t.kind == "browser" and t.url == url then
+			if t.kind == "browser" and not t.profile and t.url == url then
 				found = t.id
 			end
 		end
@@ -889,6 +904,9 @@ M.Panel = ui.component(function(props: Props): Node
 			return Icon { name = "plus", size = 16 }
 		elseif tab.kind == "terminal" then
 			return TermTab.lead(tab)
+		elseif tab.kind == "browser" and tab.profile then
+			-- (Linux fork) One an agent opened, in a session of its own.
+			return Icon { name = "bot", size = 16 }
 		elseif tab.kind == "browser" then
 			return ui.presence(function(): string
 				return if Browser then Browser.icon(tab) or "" else ""

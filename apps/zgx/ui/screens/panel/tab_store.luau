@@ -8,7 +8,7 @@ M.KEEP = 200
 M.CLOSED = 10
 
 -- What a tab is, without what only this run of the app knows (how to attach to its terminal, its badge).
-local LASTING = { "id", "kind", "path", "file", "url", "n", "terminal", "device", "run", "plugin", "plugin_kind", "title", "named", "icon", "data", "chat" }
+local LASTING = { "id", "kind", "path", "file", "url", "n", "terminal", "device", "run", "plugin", "plugin_kind", "title", "named", "icon", "data", "chat", "profile" }
 
 local function lasting(tab: any): any
 	local out: any = { history = tab.history }
@@ -39,11 +39,14 @@ function M.saved(sessions: { [string]: any }, skip: ((tab: any) -> boolean)?): {
 		return if x == y then a < b else x > y
 	end)
 	local out = {}
-	for i = 1, math.min(#keys, M.KEEP) do
+	-- Only sessions that actually persist count towards the limit.
+	local saved = 0
+	for i = 1, #keys do
 		local s = sessions[keys[i]]
 		local tabs, kept = {}, {} :: { [string]: boolean }
 		for _, tab in s.tabs do
-			if tab.kind ~= "launcher" and not (transient and transient(tab)) then
+			-- (An agent's own browser tab: its session ends with the app.)
+			if tab.kind ~= "launcher" and not tab.profile and not (transient and transient(tab)) then
 				table.insert(tabs, lasting(tab))
 				kept[tab.id] = true
 			end
@@ -55,7 +58,11 @@ function M.saved(sessions: { [string]: any }, skip: ((tab: any) -> boolean)?): {
 			end
 		end
 		if #tabs > 0 then
+			saved += 1
 			out[keys[i]] = { tabs = tabs, active = if s.active and kept[s.active] then s.active else visited[1] or tabs[#tabs].id, visited = visited, at = s.at }
+			if saved >= M.KEEP then
+				break
+			end
 		end
 	end
 	return out

@@ -128,7 +128,7 @@ local function web_note(what: string)
 	web_calls:set(table.concat(web_said, ","))
 end
 local pages: { [string]: any } = {}
-local page_handlers: { [string]: any } = {}
+local page_handlers: { [any]: any } = {}
 local web_nonce = ui.state("test_web_nonce", 0)
 local find_at = 1
 local function fake_web(id: string): any
@@ -227,9 +227,10 @@ local function fake_web(id: string): any
 		end,
 	})
 end
-bapi.web = function(id: string, _options: any?): any
+bapi.web = function(id: string, options: any?): any
 	local w = pages[id]
 	if not w then
+		ui.state(`test_web_profile_{id}`, ""):set(if options then options.profile else "WebKit's own")
 		w = fake_web(id)
 		pages[id] = w
 		ui.state("test_web_last_id", ""):set(id)
@@ -237,7 +238,12 @@ bapi.web = function(id: string, _options: any?): any
 	return w
 end
 bapi.view = function(props: any): Node
-	page_handlers[props.id or "page"] = props
+	page_handlers[props.web] = props
+	ui.on_cleanup(function()
+		if page_handlers[props.web] == props then
+			page_handlers[props.web] = nil
+		end
+	end)
 	return ui.column {
 		id = "stub-web",
 		grow = 1,
@@ -251,14 +257,42 @@ end
 bapi.open_externally = function(url: string)
 	web_note(`external:{url}`)
 end
+local account = require("@account/sessions") :: any
+local refused = ui.state("test_delete_refused", false)
+local result = ui.state("test_delete_result", "")
+account.request_delete = function(): any
+	return settle(nil, if refused:peek() then "refused" else nil)
+end
+ui.command {
+	id = "test.delete_chat",
+	title = "Delete chat",
+	run = function()
+		account.delete("chat-1"):after(function()
+			result:set("deleted")
+		end, function(err: any)
+			result:set(err.message)
+		end)
+	end,
+}
+local agent_request = ui.state("test_agent_request", nil :: any)
+ui.command {
+	id = "test.agent_request",
+	title = "Agent Request",
+	run = function()
+		(require("@app/screens/panel/browser_agents") :: any).run(agent_request:peek())
+	end,
+}
 local web_window = ui.state("test_web_window", "")
+local web_from = ui.state("test_web_window_from", "")
 ui.command {
 	id = "test.web_new_window",
 	title = "Web New Window",
 	run = function()
-		for _, h in page_handlers do
-			if h.on_new_window then
+		local from = web_from:peek()
+		for web, h in page_handlers do
+			if h.on_new_window and (from == "" or web == pages[`panel-browser-{from}`]) then
 				h.on_new_window(web_window:peek())
+				return
 			end
 		end
 	end,
@@ -484,6 +518,7 @@ for _, which in { "a", "b" } do
 		end,
 	}
 end
+local picker = ui.state("test_browser_picker", false)
 local built = generation:peek()
 
 return ui.column {
@@ -502,6 +537,7 @@ return ui.column {
 		end
 		return Panel.home_key(e)
 	end,
+	require("@app/screens/panel/browser_agents").Stage {},
 	ui.presence(function(): string
 		return tostring(generation:get())
 	end, function(): Node
@@ -523,5 +559,11 @@ return ui.column {
 			h_full = true,
 		}
 	end, { w_full = true, grow = 1, min_h = 0 }),
+	ui.show(picker, require("@app/screens/panel/browser_picker") {
+		session = session,
+		anchor = function(click): Node
+			return ui.div { id = "test-browser", role = "button", label = "Browser", w = 32, h = 32, on_click = click }
+		end,
+	}),
 	ui.div { id = "outside", label = "Outside", role = "button", focusable = true, h = 4, w_full = true },
 }

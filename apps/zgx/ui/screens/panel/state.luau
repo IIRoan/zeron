@@ -27,6 +27,8 @@ export type Tab = {
 	icon: string?,
 	data: any?,
 	chat: string?,
+	-- (Linux fork) A browser tab an agent opened: its session, apart from the person's (screens/panel/browser_agents).
+	profile: string?,
 	-- Named by the person: `title` over what runs in it.
 	named: boolean?,
 	-- From before the app was opened: its terminal may be gone.
@@ -193,6 +195,11 @@ end
 function M.add_behind(key: string, tab: Tab)
 	local s = copy(peek(key))
 	table.insert(s.tabs, tab)
+	-- (Nothing in front to leave there: the panel would show no tab at all.)
+	if not s.active then
+		s.active = tab.id
+		visit(s, tab.id)
+	end
 	write(key, s)
 end
 
@@ -205,7 +212,7 @@ function M.open(key: string, kind: Kind, extra: { [string]: any }?): string
 		tab.title, tab.icon, tab.data = extra.title, extra.icon, extra.data
 	end
 	if kind == "browser" and extra then
-		tab.url = extra.url
+		tab.url, tab.profile = extra.url, extra.profile
 	end
 	if (kind == "side_chat" or kind == "subagent") and extra then
 		tab.chat, tab.title, tab.data = extra.chat, extra.title, extra.data

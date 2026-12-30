@@ -54,6 +54,7 @@ export type Now = {
 	projects: { Project },
 	chats: { Chat },
 	archived: { Chat },
+	project_chat_counts: { [string]: number }?,
 	children: { [string]: { Child } }?,
 	places: Places,
 	places_ready: boolean,
@@ -176,8 +177,21 @@ function M.link(id: string): any
 end
 -- `worktree`: what becomes of the uncommitted work in the one only it used,
 -- "keep" or "discard". (An id alone is all an older host reads.)
-function M.delete(id: string, worktree: string?): any
+function M.request_delete(id: string, worktree: string?): any
 	return ui.call("sessions.delete", if worktree then { id = id, worktree = worktree } else id)
+end
+
+-- A chat going missing from a device's list can just mean it went offline.
+M.on_deleted = nil :: ((id: string) -> ())?
+function M.delete(id: string, worktree: string?): any
+	local call = M.request_delete(id, worktree)
+	local deleted = M.on_deleted
+	if deleted then
+		call:after(function()
+			deleted(id)
+		end, quietly())
+	end
+	return call
 end
 
 function M.deleted_with(id: string): any

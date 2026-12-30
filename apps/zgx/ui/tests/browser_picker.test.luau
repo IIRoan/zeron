@@ -1,0 +1,63 @@
+test("the rail opens the selected agent page in a closed panel without a load or a new tab", function()
+	local app = mount("panel_fixture.luau")
+	app:resize(900, 640)
+	app:set_state("test_browser_picker", true)
+	app:frames(10)
+	expect(app:error()).to_be_nil()
+	local function ask(chat: string)
+		app:set_state("test_agent_request", {
+			id = "r1", chat = chat, command = { action = "new_tab", url = "https://example.org/preview" },
+		})
+		app:command("test.agent_request")
+		app:frames(8)
+	end
+	local function strip(): any
+		return app:state("panel_sessions")["chat:chat-1"]
+	end
+	-- Without previews the shortcut still creates a personal tab.
+	app:click("#test-browser")
+	app:frames(6)
+	local personal = strip().active
+	ask("chat-1")
+	ask("chat-1")
+	ask("chat-2")
+	local first, second = strip().tabs[2], strip().tabs[3]
+	local other = app:state("panel_sessions")["chat:chat-2"].tabs[1]
+	app:set_state("test_panel_visible", false)
+	app:set_state("shell_panel_open", {})
+	app:set_state(`test_web_title_panel-browser-{second.id}`, "The preview")
+	app:set_state(`test_web_url_panel-browser-{second.id}`, "https://result.test/secret?token=hidden")
+	app:set_state("browser_agents_driving", {})
+	app:frames(8)
+	local calls = app:state("test_web_calls")
+	app:click("#test-browser")
+	app:frames(8)
+	expect(app:error()).to_be_nil()
+	expect(app:has(`#browser-pick-{other.id}`)).to_be(false)
+	expect(app:has(`#browser-pick-{personal}`)).to_be(false)
+	expect(app:has(`#browser-pick-{first.id}`)).to_be(true)
+	local choice = `#browser-pick-{second.id}`
+	expect(app:tree(choice)).to_contain("The preview")
+	expect(app:tree(choice)).to_contain("result.test")
+	expect(app:tree(choice)).never.to_contain("hidden")
+	expect(app:tree(choice)).to_contain("Idle")
+	app:set_state("browser_agents_driving", { [second.id] = { action = "snapshot", at = 0 } })
+	app:frames(4)
+	expect(app:tree(choice)).to_contain("Active")
+	app:click(choice)
+	app:frames(6)
+	expect(app:state("shell_panel_open").home).to_be(true)
+	app:set_state("test_panel_visible", true)
+	app:frames(8)
+	expect(strip().active).to_be(second.id)
+	expect(#strip().tabs).to_be(3)
+	expect(app:state("test_web_calls")).to_be(calls)
+	expect(app:state(`test_web_profile_panel-browser-{second.id}`)).to_be(second.profile)
+	app:click("#test-browser")
+	app:frames(5)
+	app:click('"New browser tab"')
+	app:frames(6)
+	expect(#strip().tabs).to_be(4)
+	expect(strip().tabs[4].profile).to_be_nil()
+	expect(app:state("browser_agents_enabled")[strip().active]).to_be_nil()
+end)

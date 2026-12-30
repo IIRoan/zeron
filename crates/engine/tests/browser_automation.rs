@@ -74,6 +74,37 @@ async fn browser_mcp_routes_through_the_running_engine_and_honors_revocation() {
             .unwrap_err()
             .contains("browser_unavailable")
     );
+    // No tab is enabled now. The agent can still start a separate session.
+    let open = tokio::spawn({
+        let tools = tools.clone();
+        async move {
+            tools
+                .call("browser_new_tab", json!({"url":"https://example.test/"}))
+                .await
+        }
+    });
+    let event = tokio::time::timeout(std::time::Duration::from_secs(5), stream.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        event["request"],
+        json!({"chatId":"origin","action":"new_tab","url":"https://example.test/"})
+    );
+    desktop
+        .call(
+            methods::REPLY_BROWSER_HOST,
+            json!({"hostId":"desktop","requestId":event["requestId"],"result":{"Ok":{"browserId":"desktop/2"}}}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(open.await.unwrap().unwrap()["browserId"], "desktop/2");
+    let long_url = format!("https://example.test/{}", "a".repeat(16_384));
+    let err = tools
+        .call("browser_new_tab", json!({"url":long_url}))
+        .await
+        .unwrap_err();
+    assert!(err.contains("URL is too long"), "{err}");
     drop(stream);
     core.shutdown().await;
 }

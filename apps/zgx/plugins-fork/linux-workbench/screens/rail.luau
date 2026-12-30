@@ -107,11 +107,6 @@ function runs.find()
 	search.show()
 end
 runs.git = plugin_tab("zeron-git", "git-changes", "Source control", "git-branch")
-function runs.browser(chat: any)
-	if chat then
-		panel().open_url(chat, nil)
-	end
-end
 function runs.services(chat: any)
 	if chat then
 		plugin_tab("project-services", "services", "Services", "widget")(chat)
@@ -134,7 +129,7 @@ function M.run(name: string)
 end
 
 type Tool = {
-	run: string,
+	run: string | (() -> ()),
 	icon: string,
 	label: string,
 	needs: string?,
@@ -223,7 +218,13 @@ local function button(tool: Tool): Node
 			tooltip = tip(tool, idle),
 			tooltip_placement = { side = "right", align = "center", offset = 8 },
 			on_click = function()
-				M.run(tool.run)
+				local run = tool.run
+				if type(run) == "function" then
+					leave_settings()
+					run()
+				else
+					M.run(run)
+				end
 			end,
 			ui.div {
 				relative = true,
@@ -318,15 +319,19 @@ function M.Rail(): Node
 		button { run = "find", icon = "magnifer", label = "shell.rail.find", needs = "shell.rail.needs.search", key = "shell.find_in_files", on = exploring("code") },
 		button { run = "git", icon = "git-branch", label = "shell.rail.source_control", needs = "shell.rail.needs.checkout", key = "shell.source_control", plugin = "zeron-git", on = plugin_in_front("zeron-git"), mark = mark("git") },
 		rule(),
-		button {
-			run = "browser",
-			icon = "global",
-			label = "shell.rail.browser",
-			needs = "shell.rail.needs.browse",
-			key = "panel.new_browser_tab",
-			on = function(): boolean
-				local tab = front:get()
-				return tab ~= nil and tab.kind == "browser"
+		require("@app/screens/panel/browser_picker") {
+			session = route.session,
+			anchor = function(click): Node
+				return button {
+					run = click,
+					icon = "global",
+					label = "shell.rail.browser",
+					needs = "shell.rail.needs.browse",
+					on = function(): boolean
+						local tab = front:get()
+						return tab ~= nil and tab.kind == "browser"
+					end,
+				}
 			end,
 		},
 		button { run = "services", icon = "widget", label = "shell.rail.services", key = "shell.services", plugin = "project-services", on = plugin_in_front("project-services"), mark = mark("services") },

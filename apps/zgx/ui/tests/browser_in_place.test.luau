@@ -266,4 +266,220 @@ test("browser: a tab says while an agent acts on it, and Take over turns that of
 	app:frames(20)
 	expect(app:has('role:button "Take over"')).to_be(false)
 	expect((app:state("browser_agents_enabled") or {}).tab1).to_be_nil()
+	expect(app:state("browser_agents_driving").tab1).to_be_nil()
+end)
+
+local function agent_asks(app: any, command: any, tab: string?)
+	app:set_state("test_agent_request", { id = "r1", chat = "chat-1", tab = tab, command = command })
+	app:command("test.agent_request")
+	app:frames(10)
+	expect(app:error()).to_be_nil()
+end
+
+local function strip(app: any): any
+	return app:state("panel_sessions")["chat:chat-1"]
+end
+
+test("browser: the stock shell keeps a stage for background pages", function()
+	local app = mount("shell_fixture.luau")
+	app:resize(1200, 900)
+	app:frames(30)
+	expect(app:has("#browser-agents-stage")).to_be(true)
+end)
+
+test("browser: only confirmed chat deletion closes its background pages", function()
+	local app = open_panel()
+	agent_asks(app, { action = "new_tab", url = "https://a.test/" })
+	local first = strip(app).active
+	agent_asks(app, { action = "new_tab", url = "https://b.test/" })
+	local second = strip(app).tabs[2].id
+	app:set_state("test_panel_session", { id = "chat-2", cwd = "/proj" })
+	app:frames(8)
+	open_browser(app)
+	app:set_state("test_delete_refused", true)
+	app:command("test.delete_chat")
+	expect(eventually(app, function(): boolean
+		return app:state("test_delete_result") == "refused"
+	end)).to_be(true)
+	expect(#strip(app).tabs).to_be(2)
+	app:set_state("test_delete_refused", false)
+	app:command("test.delete_chat")
+	expect(eventually(app, function(): boolean
+		return app:state("test_delete_result") == "deleted" and #strip(app).tabs == 0
+	end)).to_be(true)
+	for _, id in { first, second } do
+		expect(web_calls(app)).to_contain(`close:panel-browser-{id}`)
+		expect(app:state("browser_agents_enabled")[id]).to_be_nil()
+	end
+	expect(#app:state("panel_sessions")["chat:chat-2"].tabs).to_be(1)
+end)
+
+test("browser: overlapping host inventories dispatch each request once", function()
+	local app = open_panel()
+	local a = { id = "a", chat = "chat-1", command = { action = "new_tab", url = "https://a.test/" } }
+	local b = { id = "b", chat = "chat-1", command = { action = "new_tab", url = "https://b.test/" } }
+	app:set_state("browser_agents.requests", { a })
+	app:set_state("browser_agents.requests", { a, b })
+	app:frames(12)
+	expect(#strip(app).tabs).to_be(2)
+	expect(strip(app).tabs[1].url).to_be(a.command.url)
+	expect(strip(app).tabs[2].url).to_be(b.command.url)
+	local withdrawn = { id = "c", chat = "chat-1", command = { action = "new_tab", url = "https://c.test/" } }
+	app:set_state("browser_agents.requests", { b, withdrawn })
+	app:set_state("browser_agents.requests", { b })
+	app:frames(8)
+	expect(#strip(app).tabs).to_be(2)
+	expect(app:state("browser_agents_taken").a).to_be_nil()
+end)
+
+test("browser: an agent opens a tab of its own, in a session apart from the person's", function()
+	local app = open_panel()
+	agent_asks(app, { action = "new_tab", url = "file:///etc/passwd" })
+	expect(tab_titles(app)).to_be("New tab")
+	agent_asks(app, { action = "new_tab", url = "http://localhost:3000/" })
+	expect(tab_titles(app)).to_be("Page at localhost:3000")
+	expect(web_calls(app)).to_be("load:http://localhost:3000/")
+	local own = strip(app).tabs[1]
+	expect(string.match(own.profile, "^agent%-%d+%-%d+%-%d+$") ~= nil).to_be(true)
+	expect(app:state("browser_agents_enabled")[own.id]).to_be(true)
+	expect(app:state(`test_web_profile_panel-browser-{own.id}`)).to_be(own.profile)
+	app:hover(`#panel-browser-agents-{own.id}`)
+	expect(app:wait('~"It has none of your logins"', { timeout_ms = 5000 })).to_be(true)
+	-- A link that opens a tab stays in its session.
+	app:set_state("test_web_window", "http://localhost:3000/next")
+	app:command("test.web_new_window")
+	app:frames(10)
+	local popup = strip(app).tabs[2]
+	expect(popup.profile).to_be(own.profile)
+	expect(app:state("browser_agents_enabled")[popup.id]).to_be(true)
+end)
+
+test("browser: the person's tabs keep the person's session, and an agent has only so many", function()
+	local app = open_panel()
+	open_browser(app)
+	go(app, "example.com")
+	local theirs = strip(app).active
+	local before = #strip(app).tabs
+	expect(app:state(`test_web_profile_panel-browser-{theirs}`)).to_be("zeron-local")
+	-- Not from one the person didn't lend.
+	agent_asks(app, { action = "new_tab", url = "http://localhost:3000/" }, theirs)
+	expect(#strip(app).tabs).to_be(before)
+	for _ = 1, 9 do
+		agent_asks(app, { action = "new_tab", url = "http://localhost:3000/" })
+	end
+	expect(#strip(app).tabs).to_be(before + 8)
+	expect(strip(app).active).to_be(theirs)
+	-- From one they lent: in its session, theirs.
+	agent_asks(app, { action = "close" }, strip(app).tabs[before + 8].id)
+	app:set_state("browser_agents_enabled", { [theirs] = true })
+	agent_asks(app, { action = "new_tab", url = "https://example.com/two" }, theirs)
+	expect(#strip(app).tabs).to_be(before + 8)
+	expect(strip(app).tabs[before + 8].profile).to_be_nil()
+end)
+
+test("browser: opening the same link as an agent uses the person's own session", function()
+	local app = open_panel()
+	local url = "https://example.com/"
+	agent_asks(app, { action = "new_tab", url = url })
+	local own = strip(app).tabs[1]
+	app:set_state("test_open_url", url)
+	app:command("test.open_url")
+	app:frames(10)
+	local s = strip(app)
+	expect(#s.tabs).to_be(2)
+	expect(s.active).to_be(s.tabs[2].id)
+	expect(s.tabs[2].profile).to_be_nil()
+	expect(app:state("browser_agents_enabled")[s.active]).to_be_nil()
+	expect(app:state("browser_agents_enabled")[own.id]).to_be(true)
+end)
+
+test("browser: after Take over a popup stays in the same session with agent control off", function()
+	local app = open_panel()
+	agent_asks(app, { action = "new_tab", url = "https://example.com/" })
+	local own = strip(app).tabs[1]
+	app:set_state("browser_agents_enabled", {})
+	app:frames(3)
+	app:set_state("test_web_window", "https://example.com/next")
+	app:command("test.web_new_window")
+	app:frames(10)
+	local popup = strip(app).tabs[2]
+	expect(popup.profile).to_be(own.profile)
+	expect(app:state("browser_agents_enabled")[popup.id]).to_be_nil()
+end)
+
+test("browser: a background redirect updates the tab without disturbing the current page", function()
+	local app = open_panel()
+	open_browser(app)
+	go(app, "example.com")
+	local theirs = strip(app).active
+	agent_asks(app, { action = "new_tab", url = "https://example.org/" })
+	local own = strip(app).tabs[2]
+	expect(app:state(`test_web_profile_panel-browser-{own.id}`)).to_be(own.profile)
+	local redirected = "https://example.org/final"
+	app:set_state(`test_web_url_panel-browser-{own.id}`, redirected)
+	app:set_state(`test_web_title_panel-browser-{own.id}`, "Redirected")
+	app:frames(10)
+	expect(strip(app).active).to_be(theirs)
+	expect(strip(app).tabs[2].url).to_be(redirected)
+	expect(tab_titles(app)).to_be("Page at example.com,Redirected")
+	expect(web_calls(app)).to_be("load:https://example.com/,load:https://example.org/")
+end)
+
+test("browser: closing an active agent tab clears its activity and downloads", function()
+	local app = open_panel()
+	agent_asks(app, { action = "new_tab", url = "https://example.com/" })
+	local id = strip(app).active
+	app:command("test.web_download")
+	app:frames(3)
+	expect(app:state("panel_browser_downloads")[id]).to_be_truthy()
+	agent_asks(app, { action = "close" }, id)
+	expect(app:state("browser_agents_driving")[id]).to_be_nil()
+	expect(app:state("panel_browser_downloads")[id]).to_be_nil()
+	expect(app:state("browser_agents_enabled")[id]).to_be_nil()
+end)
+
+test("browser: project tabs without a chat do not offer agent control", function()
+	local app = open_panel()
+	app:set_state("test_panel_session", {})
+	app:frames(5)
+	open_browser(app)
+	expect(app:has("#panel-browser-agents-tab1")).to_be(false)
+	expect(app:has('role:checkbox "Annotate"')).to_be(true)
+end)
+
+test("browser: a background popup stays behind the current page and respects the agent limit", function()
+	local app = open_panel()
+	open_browser(app)
+	go(app, "example.com")
+	local theirs = strip(app).active
+	for _ = 1, 7 do
+		agent_asks(app, { action = "new_tab", url = "https://example.org/" })
+	end
+	local from = strip(app).tabs[2]
+	app:set_state("test_web_window", "https://example.org/more")
+	app:set_state("test_web_window_from", from.id)
+	app:command("test.web_new_window")
+	app:frames(5)
+	local popup = strip(app).tabs[9]
+	expect(strip(app).active).to_be(theirs)
+	expect(popup.profile).to_be(from.profile)
+	expect(app:state("browser_agents_enabled")[popup.id]).to_be(true)
+	app:command("test.web_new_window")
+	app:frames(5)
+	expect(#strip(app).tabs).to_be(9)
+end)
+
+test("browser: a visible tab explains why it cannot open another popup", function()
+	local app = open_panel()
+	for _ = 1, 8 do
+		agent_asks(app, { action = "new_tab", url = "https://example.org/" })
+	end
+	app:set_state("test_web_window", "https://example.org/ninth")
+	app:set_state("test_web_window_from", strip(app).active)
+	app:command("test.web_new_window")
+	app:frames(5)
+	expect(#strip(app).tabs).to_be(8)
+	local notices = app:state("ds_toasts") or {}
+	expect(#notices).to_be(1)
+	expect(notices[1].tone).to_be("warning")
 end)
