@@ -423,3 +423,33 @@ fn forgetting_pending_prompt_also_clears_its_optimistic_switch() {
     CHATS.with(|c| assert!(!c.pending_switches.borrow().contains_key("switch-chat-3")));
 }
 
+#[test]
+fn a_queue_upload_failure_keeps_the_edit_lease_for_retry() {
+    let chat = "edit-upload";
+    let (_app, view, _) = switch_chat_view(chat);
+    CHATS.with(|chats| chats.made(chat, json!({ "id": chat, "deviceId": "remote" })));
+    let lease = Rc::new(Lease {
+        item: "q".into(),
+        lease: "mine".into(),
+        hash: json!("base"),
+    });
+    let held = Rc::downgrade(&lease);
+    view.open.borrow_mut().as_mut().unwrap().editing = Some(lease);
+    let missing = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml/missing.png");
+    let args = Value::record([
+        ("id", Value::from(chat)),
+        ("item", Value::from("q")),
+        ("action", Value::from("commit")),
+        ("text", Value::from("Revised prompt")),
+        (
+            "attachments",
+            Value::List(vec![Value::record([("path", Value::from(missing))])].into()),
+        ),
+    ]);
+    let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    assert_eq!(rt.block_on(view.finish_edit(args)), Err("edit_upload_failed"));
+    let open = view.open.borrow();
+    let editing = open.as_ref().unwrap().editing.as_ref().unwrap();
+    assert!(Rc::ptr_eq(editing, &held.upgrade().unwrap()));
+    assert_eq!(editing.item, "q");
+}

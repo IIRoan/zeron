@@ -222,7 +222,11 @@ end
 
 export type QueueEdit = { chat: string?, item: string, aside: string, aside_cargo: { any }?, aside_atoms: { any }?, aside_quotes: { [string]: string }? }
 export type MessageDraft = { text: string, atoms: { ComposerAtoms.AtomEntry }?, cargo: { any }, quotes: { [string]: string } }
-type DraftFields = { text: State<string>, atoms: State<{ ComposerAtoms.AtomEntry }>, quotes: State<{ [string]: string }> }
+export type DraftFields = { text: State<string>, atoms: State<{ ComposerAtoms.AtomEntry }>, quotes: State<{ [string]: string }> }
+
+-- The window and the focused split share one composer, even if the lane
+-- acquired the edit lease and the page's queue has no editing flag.
+M.editing = ui.state("chat_editing", nil :: QueueEdit?)
 
 function M.take(): (string, MessageDraft)
 	local draft = M.lift() or { text = "", atoms = {}, cargo = {}, quotes = {} }

@@ -843,7 +843,7 @@ local function Composer(): Node
 		end,
 	}
 
-	local editing = ui.state("chat_editing", nil :: shared.QueueEdit?)
+	local editing = shared.editing
 	local function recover(id: string, draft: shared.MessageDraft)
 		shared.restore(id, draft, nil, editing)
 	end
@@ -859,9 +859,7 @@ local function Composer(): Node
 		focus = function()
 			shared.focus:add(1)
 		end,
-		say = function(tone: string, key: string)
-			own_notice:set { tone = tone, key = key, dismissable = true }
-		end,
+		notice = own_notice,
 		cargo = function(): { any }
 			return shared.cargo:peek()
 		end,

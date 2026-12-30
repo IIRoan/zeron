@@ -24,7 +24,7 @@ export type Edits = {
 	editing: State<Shared.QueueEdit?>,
 	recover: (string, Shared.MessageDraft) -> (),
 	focus: () -> (),
-	say: (tone: string, key: string) -> (),
+	notice: State<any>,
 	cargo: (() -> { any })?,
 	set_cargo: (({ any }) -> ())?,
 }
@@ -49,7 +49,30 @@ function M.chips_of(attachments: { any }?, queued: boolean?): { any }
 end
 
 function M.queue_edits(e: Edits): { [string]: any }
-	local pending: string? = nil
+	local pending: { [string]: boolean } = {}
+	local function say(tone: string, key: string)
+		e.notice:set { tone = tone, key = key, text = ui.t(key):get(), dismissable = true, queue_edit = true }
+	end
+	local function start(id: string, item: string, draft: Shared.MessageDraft)
+		ui.batch(function()
+			e.editing:set {
+				chat = id,
+				item = item,
+				aside = e.text:peek(),
+				aside_quotes = e.quotes:peek(),
+				aside_cargo = if e.cargo then e.cargo() else nil,
+				aside_atoms = if e.atoms then ComposerAtoms.live(e.atoms) else nil,
+			}
+			e.quotes:set(draft.quotes)
+			if e.atoms then
+				ComposerAtoms.apply(e.text, e.atoms, draft.text, draft.atoms or {})
+			else
+				e.text:set(draft.text)
+			end
+			if e.set_cargo then e.set_cargo(draft.cargo) end
+		end)
+		e.focus()
+	end
 	local function finish(action: string)
 		local now = e.editing:peek()
 		local id = if now then now.chat or e.id() else nil
@@ -65,6 +88,8 @@ function M.queue_edits(e: Edits): { [string]: any }
 		local words = Carried.text(pack.typed, pack)
 		local files = if e.cargo then pack.attachments else nil
 		ui.batch(function()
+			local note = e.notice:peek()
+			if note and note.queue_edit then e.notice:set(nil) end
 			e.editing:set(nil)
 			e.quotes:set(now.aside_quotes or {})
 			if e.atoms then
@@ -76,52 +101,54 @@ function M.queue_edits(e: Edits): { [string]: any }
 				e.set_cargo(now.aside_cargo)
 			end
 		end)
-		store.queue_finish(id, now.item, action, if action == "commit" then words else nil, if action == "commit" then files else nil):after(function() end, function(err: any)
+		pending[id] = true
+		local function done()
+			pending[id] = nil
+		end
+		store.queue_finish(id, now.item, action, if action == "commit" then words else nil, if action == "commit" then files else nil):after(done, function(err: any)
+			done()
+			local why = err and err.message
+			local retry = why == "edit_upload_failed" or why == "edit_upload_too_large"
 			if action == "commit" then
-				e.recover(id, { text = raw_words, atoms = atoms, cargo = cargo, quotes = quotes })
+				local draft = { text = raw_words, atoms = atoms, cargo = cargo, quotes = quotes }
+				if retry and e.id() == id and not e.editing:peek() then
+					-- The host still holds the lease. Keep any newer typing as the draft behind the edit.
+					start(id, now.item, draft)
+				else
+					if retry then
+						store.queue_finish(id, now.item, "cancel"):after(function() end, function() end)
+					end
+					e.recover(id, draft)
+				end
 			end
 			if e.id() ~= id then return end
-			local why = err and err.message
-			e.say("danger", if why == "conflict" then "chat.composer.edit_conflict" elseif why == "too_large" then "chat.composer.file_too_large" else "chat.composer.edit_not_saved")
+			local too_large = why == "too_large" or why == "edit_upload_too_large"
+			say("danger", if why == "conflict" then "chat.composer.edit_conflict" elseif too_large then "chat.composer.file_too_large" else "chat.composer.edit_not_saved")
 		end)
 	end
 	return {
 		finish = finish,
 		on_queue_edit = function(item: string)
 			local id = e.id()
-			if not id or pending == id or e.editing:peek() then
+			if not id or pending[id] or e.editing:peek() then
 				return
 			end
-			pending = id
+			pending[id] = true
 			store.queue_edit(id, item):after(function(got: any)
-				if pending == id then pending = nil end
+				pending[id] = nil
 				if e.id() ~= id or e.editing:peek() then
 					store.queue_finish(id, item, "cancel"):after(function() end, function() end)
 					return
 				end
-				ui.batch(function()
-					e.editing:set {
-						chat = id,
-						item = item,
-						aside = e.text:peek(),
-						aside_quotes = e.quotes:peek(),
-						aside_cargo = if e.cargo then e.cargo() else nil,
-						aside_atoms = if e.atoms then ComposerAtoms.live(e.atoms) else nil,
-					}
-					e.quotes:set({})
-					e.text:set(if got then got.text else "")
-					if e.atoms then
-						e.atoms:set({})
-					end
-					if e.set_cargo then
-						e.set_cargo(M.chips_of(if got then got.attachments else nil))
-					end
-				end)
-				e.focus()
+				start(id, item, {
+					text = if got then got.text else "",
+					quotes = {},
+					cargo = M.chips_of(if got then got.attachments else nil),
+				})
 			end, function(err: any)
-				if pending == id then pending = nil end
+				pending[id] = nil
 				if e.id() ~= id then return end
-				e.say("warning", if err and err.message == "locked" then "chat.composer.edit_locked" else "chat.composer.edit_unavailable")
+				say("warning", if err and err.message == "locked" then "chat.composer.edit_locked" else "chat.composer.edit_unavailable")
 			end)
 		end,
 		on_queue_save = function()
@@ -136,6 +163,8 @@ end
 export type Bind = {
 	id: () -> string?,
 	text: State<string>?,
+	editing: State<Shared.QueueEdit?>?,
+	side: Shared.DraftFields?,
 	session: () -> any,
 	chosen: State<{ [string]: boolean }>,
 	asked: State<any>,
@@ -175,15 +204,13 @@ function M.bind(b: Bind): { [string]: any }
 		out.cwd = out.cwd or (s and s.cwd)
 		return out
 	end)
-	-- Only a draft can supply the typed answer while the queue borrows the box.
+	local edit_state = b.editing or Shared.editing
+	local function local_edit(): Shared.QueueEdit?
+		local edit = edit_state:get()
+		return if edit and edit.chat == b.id() then edit else nil
+	end
 	local function editing(): boolean
-		local s = b.session()
-		if s and s.queue then
-			for _, row in s.queue do
-				if row.editing then return true end
-			end
-		end
-		return false
+		return local_edit() ~= nil
 	end
 	-- What is picked is one page's: the next question starts with nothing picked.
 	local function page_of(a: any): number?
@@ -202,15 +229,12 @@ function M.bind(b: Bind): { [string]: any }
 		for _, option in a.question.options do
 			if table.find(back.labels, option.value) then now[option.value] = true end
 		end
-		if not next(now) and #back.labels == 1 and editing() then return end
 		pending_back = nil
 		b.asked:set { id = back.id, request = back.request, page = back.page }
 		b.chosen:set(now)
 		-- A free-form answer also travels as a label. Restore it where it can be edited.
-		local text = b.text
-		if text and not next(now) and #back.labels == 1 then
-			local old = text:peek()
-			text:set(if old == "" then back.labels[1] else old .. "\n\n" .. back.labels[1])
+		if b.text and not next(now) and #back.labels == 1 then
+			Shared.restore(back.id, { text = back.labels[1], cargo = {}, quotes = {} }, b.side, edit_state)
 		end
 	end
 	ui.effect(function()
@@ -243,7 +267,21 @@ function M.bind(b: Bind): { [string]: any }
 	local function settled(): boolean
 		return ui.now() >= quiet_from
 	end
-	local queue = list("queue")
+	local queue = ui.computed(function(): { any }
+		local s, edit = b.session(), local_edit()
+		local rows = if s and s.queue then s.queue else {}
+		local out = nil :: { any }?
+		for i, row in rows do
+			local mine = edit ~= nil and row.id == edit.item
+			if (row.editing == true) ~= mine then
+				out = out or table.clone(rows)
+				local shown = table.clone(row)
+				shown.editing = mine
+				out[i] = shown
+			end
+		end
+		return out or rows
+	end)
 	-- (`drawn`: the ask on screen; without one, the open chat's.)
 	local function on_ask(f: (id: string, request: string) -> ()): (drawn: any?) -> ()
 		return function(drawn: any?)
@@ -277,10 +315,24 @@ function M.bind(b: Bind): { [string]: any }
 		end
 	end
 	ui.effect(steer_reply)
-	local function submit(text: string): boolean
+	local function answer(id: string, request: string, response: { values: { string }, text: string })
+		local typed = b.text
+		local words = response.text
+		if #response.values == 0 then
+			if not typed or editing() or id ~= b.id() or not string.find(words, "%S") then return end
+			typed:set("")
+		end
+		store.answer(id, request, response, function()
+			if #response.values == 0 then
+				Shared.restore(id, { text = words, cargo = {}, quotes = {} }, b.side, edit_state)
+			end
+			if b.say and b.id() == id then b.say("danger", "chat.composer.didnt_send") end
+		end)
+	end
+	local function submit(text: string)
 		local a: any = ask:peek()
 		if not a or not a.chat or not a.question then
-			return false
+			return
 		end
 		local values: { string } = {}
 		for _, o in a.question.options do
@@ -288,11 +340,7 @@ function M.bind(b: Bind): { [string]: any }
 				table.insert(values, o.value)
 			end
 		end
-		if #values == 0 and (editing() or not string.find(text, "%S")) then
-			return false
-		end
-		store.answer(a.chat, a.request, { values = values, text = if #values == 0 then text else "" })
-		return #values == 0
+		answer(a.chat, a.request, { values = values, text = if #values == 0 then text else "" })
 	end
 	return {
 		ask = ask,
@@ -325,10 +373,11 @@ function M.bind(b: Bind): { [string]: any }
 			end
 			b.chosen:set(now)
 		end,
-		on_answer = function(answer: any, drawn: any?)
+		on_answer = function(response: any, drawn: any?): boolean
 			on_ask(function(id: string, request: string)
-				store.answer(id, request, answer)
+				answer(id, request, response)
 			end)(drawn)
+			return true
 		end,
 		on_close_question = on_ask(store.deny),
 		on_back = on_ask(function(id: string, request: string)
@@ -406,9 +455,7 @@ function M.view(b: Bind, typed: State<string>): any
 		end,
 		on_pick = asks.on_pick,
 		on_submit = function()
-			if asks.submit(typed:peek()) then
-				typed:set("")
-			end
+			asks.submit(typed:peek())
 		end,
 		on_back = asks.on_back,
 		on_close = asks.on_close_question,

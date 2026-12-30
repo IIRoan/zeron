@@ -300,8 +300,11 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		local s = view.session:get()
 		return if s and s.id == chat then s else nil
 	end)
+	local editing = ui.state(`chat_lane_editing_{chat}`, nil :: Shared.QueueEdit?)
 	local asks = Asks.bind {
 		text = draft,
+		editing = if split then Shared.editing else editing,
+		side = if split then nil else { text = draft, atoms = atoms, quotes = quotes },
 		id = function(): string?
 			return chat
 		end,
@@ -336,7 +339,6 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 			return s ~= nil and s.running == true
 		end,
 	}
-	local editing = ui.state(`chat_lane_editing_{chat}`, nil :: Shared.QueueEdit?)
 	local function recover(id: string, words: Shared.MessageDraft)
 		Shared.restore(id, words, { text = draft, atoms = atoms, quotes = quotes }, editing)
 	end
@@ -352,9 +354,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		focus = function()
 			focus:add(1)
 		end,
-		say = function(tone: string, key: string)
-			notice:set({ tone = tone, text = locale.s(key), dismissable = true })
-		end,
+		notice = notice,
 		cargo = function(): { any }
 			return Shared.peek_cargo(chat)
 		end,
@@ -1193,6 +1193,8 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 				return chat
 			end,
 			session = chat_session,
+			editing = if split then Shared.editing else ui.state(`chat_lane_editing_{chat}`, nil :: Shared.QueueEdit?),
+			side = if split then nil else { text = draft, atoms = lane_atoms, quotes = quotes },
 			chosen = ui.state(`chat_lane_chosen_{chat}`, {} :: { [string]: boolean }),
 			asked = ui.state(`chat_split_asked_{chat}`, nil :: any),
 			has_keys = ui.state(`chat_lane_box_{chat}`, false),

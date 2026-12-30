@@ -676,8 +676,20 @@ end
 stub.deny = function(id: string, request: string)
 	note(`deny:{id}:{request}`)
 end
-stub.answer = function(id: string, request: string, answer: any)
+local answer_failure = ui.state("fixture_answer_failure", "")
+local refuse_answer: (() -> ())? = nil
+ui.command { id = "refuse_answer", title = "The pending answer was refused", run = function()
+	local refuse = refuse_answer
+	refuse_answer = nil
+	if refuse then refuse() end
+end }
+stub.answer = function(id: string, request: string, answer: any, failed: (() -> ())?)
 	note(`answer:{id}:{request}:{table.concat(answer.values, ",")}|{answer.text}`)
+	if answer_failure:peek() == "later" then
+		refuse_answer = failed
+	elseif answer_failure:peek() == "now" and failed then
+		failed()
+	end
 end
 local STEER_FAILS = ui.state("fixture_steer_fails", false)
 stub.queue = function(id: string, op: any, failed: (() -> ())?)
@@ -741,6 +753,13 @@ stub.queue_edit = function(id: string, item: string): any
 	return settled({ text = "Queued words" })
 end
 local edit_conflict = ui.state("fixture_edit_conflict", false)
+local hold_edit_upload = ui.state("fixture_hold_edit_upload", false)
+local refuse_upload: ((any) -> ())? = nil
+ui.command { id = "refuse_edit_upload", title = "The queued file was too large", run = function()
+	local refuse = refuse_upload
+	refuse_upload = nil
+	if refuse then refuse({ message = "edit_upload_too_large" }) end
+end }
 stub.queue_finish = function(id: string, item: string, action: string, text: string?, attachments: { any }?): any
 	local files = ""
 	if attachments then
@@ -751,6 +770,9 @@ stub.queue_finish = function(id: string, item: string, action: string, text: str
 		files = `:files={table.concat(names, ",")}`
 	end
 	note(`queue_finish:{id}:{item}:{action}:{text or ""}{files}`)
+	if action == "commit" and hold_edit_upload:peek() then
+		return { after = function(_: any, _done: any, bad: (any) -> ()) refuse_upload = bad end }
+	end
 	if action == "commit" and edit_conflict:peek() then
 		publish(id, { queue = { { id = item, text = "Changed elsewhere" } } })
 		return { after = function(_: any, _done: any, bad: (any) -> ()) bad({ message = "conflict" }) end }

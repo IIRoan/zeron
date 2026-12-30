@@ -129,7 +129,7 @@ export type Props = {
 	question: State<ask.Question?>?,
 	chosen: State<{ [string]: boolean }>?,
 	on_pick: ((value: string) -> ())?,
-	on_answer: ((answer: Answer) -> ())?,
+	on_answer: ((answer: Answer) -> ...boolean?)?,
 	on_back: (() -> ())?,
 	on_close_question: (() -> ())?,
 	approval: State<ask.Approval?>?,
@@ -433,8 +433,8 @@ return ui.component(function(props: Props): Node
 			end
 		end
 		if props.on_answer then
-			props.on_answer({ values = values, text = if #values == 0 then value:peek() else "" })
-			if #values == 0 then
+			local handled = props.on_answer({ values = values, text = if #values == 0 then value:peek() else "" })
+			if #values == 0 and handled ~= true then
 				value:set("")
 			end
 		end

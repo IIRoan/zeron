@@ -934,7 +934,6 @@ fn one_row_per_id(list: &mut Vec<Value>) {
     });
 }
 
-#[derive(Clone)]
 struct Lease {
     item: String,
     lease: String,
@@ -995,7 +994,7 @@ struct Open {
     queue: Vec<Json>,
     waiting: Vec<Json>,
     session_seen: Json,
-    editing: Option<Lease>,
+    editing: Option<Rc<Lease>>,
     watches: Vec<Watch>,
     built: HashMap<Rc<str>, Built>,
     built_model: Option<Option<String>>,
@@ -4403,11 +4402,11 @@ impl View {
             }
             _ => return Err("missing"),
         }
-        let lease = Lease {
+        let lease = Rc::new(Lease {
             item: item.clone(),
             lease: answer["leaseId"].as_str().unwrap_or_default().to_owned(),
             hash: answer["baseTextHash"].clone(),
-        };
+        });
         {
             let mut slot = self.open.borrow_mut();
             let Some(open) = slot.as_mut().filter(|o| o.id == id && o.editing.is_none()) else {
@@ -4418,7 +4417,7 @@ impl View {
             open.editing = Some(lease.clone());
         }
         self.publish_session();
-        self.keep_lease(id, lease, answer["expiresAtMs"].as_f64());
+        Self::keep_lease(id, Rc::downgrade(&lease), answer["expiresAtMs"].as_f64());
         let attachments: Vec<Value> = answer["attachments"]
             .as_array()
             .into_iter()
@@ -4432,24 +4431,16 @@ impl View {
         ]))
     }
 
-    fn keep_lease(self: &Rc<Self>, chat: String, lease: Lease, expires: Option<f64>) {
-        let weak = Rc::downgrade(self);
+    // The editor owns the lease until Save hands it to finish_edit. Keep it
+    // renewed through uploads even if the user opens a different chat.
+    fn keep_lease(chat: String, held: Weak<Lease>, expires: Option<f64>) {
         engine::get().spawn(async move {
             let mut expires = expires;
             loop {
                 let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0., |d| d.as_millis() as f64);
                 let wait = expires.map_or(10_000., |at| ((at - now) / 2.).clamp(1_000., 30_000.));
                 zgx::timer::sleep(std::time::Duration::from_millis(wait as u64)).await;
-                let Some(me) = weak.upgrade() else { return };
-                let held = me
-                    .open
-                    .borrow()
-                    .as_ref()
-                    .and_then(|o| o.editing.as_ref())
-                    .is_some_and(|e| e.lease == lease.lease);
-                if !held {
-                    return;
-                }
+                let Some(lease) = held.upgrade() else { return };
                 let answer = engine::get()
                     .call(
                         "RenewQueuedMessageEdit",
@@ -4475,11 +4466,14 @@ impl View {
             .open
             .borrow_mut()
             .as_mut()
-            .filter(|o| o.id == id && o.editing.as_ref().is_some_and(|e| e.item == item))
-            .and_then(|o| o.editing.take())
+            .filter(|o| o.id == id)
+            .and_then(|o| o.editing.take_if(|e| e.item == item))
             .ok_or("missing")?;
         self.publish_session();
-        let chat = chats.chat(&id).ok_or("missing")?;
+        let Some(chat) = chats.chat(&id) else {
+            cancel_edit(&id, &lease);
+            return Err("missing");
+        };
         let mut params = json!({
             "chatId": id,
             "id": lease.item,
@@ -4507,7 +4501,22 @@ impl View {
                         continue;
                     }
                     let name = a.field("name").map(text).unwrap_or_else(|| path.clone());
-                    paths.push(upload(&path, &name, target.as_deref()).await?);
+                    match upload(&path, &name, target.as_deref()).await {
+                        Ok(path) => paths.push(path),
+                        Err(why) => {
+                            // Reopen for retry. Cancelling here would release the
+                            // unedited prompt to run while the user is fixing it.
+                            let mut slot = self.open.borrow_mut();
+                            let Some(open) = slot.as_mut().filter(|o| o.id == id && o.editing.is_none()) else {
+                                cancel_edit(&id, &lease);
+                                return Err(why);
+                            };
+                            open.editing = Some(lease);
+                            drop(slot);
+                            self.publish_session();
+                            return Err(if why == "too_large" { "edit_upload_too_large" } else { "edit_upload_failed" });
+                        }
+                    }
                 }
                 params["attachments"] = json!(paths);
             }
