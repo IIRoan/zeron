@@ -110,3 +110,38 @@ test("a match far up a long thread's one reply is found, built and scrolled into
 	expect((y :: number) >= (top :: number) and (y :: number) < (top :: number) + (h :: number)).to_be(true)
 	expect(app:error()).to_be(nil)
 end)
+
+local function search_tail(query: string): any
+	local app = mount("chat_fixture.luau")
+	app:resize(960, 700)
+	app:frames(20)
+	app:command("tail_first")
+	app:command("go_s7")
+	app:frames(20)
+	app:command("find_open")
+	settle(app)
+	app:type('role:textbox "Find"', query)
+	settle(app)
+	return app
+end
+
+test("Find waits for the full history before reporting no matches", function()
+	local app = search_tail("Reply 1, paragraph 1:")
+	expect(app:has('#chat-find >> ~"Searching history"')).to_be(true)
+	expect(app:has('#chat-find >> ~"No results"')).to_be(false)
+	app:command("history")
+	settle(app)
+	expect(tally(app)).to_be("1 of 1")
+	expect(y_of(app, "Reply 1, paragraph 1:") ~= nil).to_be(true)
+end)
+
+test("prepending history keeps the selected occurrence", function()
+	local app = search_tail("tell me more")
+	expect(tally(app)).to_be("8 of 8")
+	app:key("ArrowUp")
+	settle(app)
+	expect(tally(app)).to_be("7 of 8")
+	app:command("history")
+	settle(app)
+	expect(tally(app)).to_be("19 of 20")
+end)

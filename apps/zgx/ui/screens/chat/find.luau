@@ -32,7 +32,7 @@ local function sources(m: any): { { key: string, text: string, breaks: boolean? 
 	return { { key = `{m.id}:r`, text = m.text or "" } }
 end
 
-local function bind(name: string, messages: any, can_open: () -> boolean, bar_id: string): any
+local function bind(name: string, messages: any, session: any, can_open: () -> boolean, bar_id: string): any
 	local M: any = {}
 
 
@@ -71,9 +71,25 @@ local function bind(name: string, messages: any, can_open: () -> boolean, bar_id
 		return out
 	end)
 
+	-- Prepending older rows shifts indices. Keep the same occurrence selected.
+	local previous: { Match } = {}
+	local previous_query = ""
 	ui.effect(function()
 		local list = M.matches:get()
 		local at = M.at:peek()
+		local query = M.query:peek()
+		local selected = if query == previous_query then previous[at] else nil
+		previous, previous_query = list, query
+		if selected then
+			for i, hit in list do
+				if hit.key == selected.key and hit.block == selected.block and hit.k == selected.k then
+					if i ~= at then
+						M.at:set(i)
+					end
+					return
+				end
+			end
+		end
 		if #list == 0 then
 			if at ~= 0 then
 				M.at:set(0)
@@ -130,13 +146,18 @@ local function bind(name: string, messages: any, can_open: () -> boolean, bar_id
 		}
 	end
 
+	local function pending(): boolean
+		local s = session:get()
+		return s ~= nil and (s.history_pending == true or s.state == "loading")
+	end
+
 	local function tally(): string
 		if M.query:get() == "" then
 			return ""
 		end
 		local n = #M.matches:get()
 		if n == 0 then
-			return locale.s("chat.find.no_results")
+			return locale.s(if pending() then "chat.find.loading" else "chat.find.no_results")
 		end
 		return locale.s("chat.find.tally", { at = M.at:get(), n = n })
 	end
@@ -210,7 +231,7 @@ local function bind(name: string, messages: any, can_open: () -> boolean, bar_id
 							tabular = true,
 							text_size = "$font.size.xs",
 							color = function(): string
-								return if M.query:get() ~= "" and none() then "$danger" else "$text.tertiary"
+								return if M.query:get() ~= "" and none() and not pending() then "$danger" else "$text.tertiary"
 							end,
 						},
 					},
@@ -246,7 +267,7 @@ local function bind(name: string, messages: any, can_open: () -> boolean, bar_id
 	return M
 end
 
-local M = bind("chat.find", store.messages, function(): boolean
+local M = bind("chat.find", store.messages, store.session, function(): boolean
 	return route.session:peek() ~= nil
 end, "chat-find")
 M.bind = bind

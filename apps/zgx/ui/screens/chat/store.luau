@@ -17,6 +17,7 @@ export type Ask = {
 	question: any?,
 }
 export type Session = {
+	history_pending: boolean?,
 	id: string,
 	state: string,
 	title: string?,

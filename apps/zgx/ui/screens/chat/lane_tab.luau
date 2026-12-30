@@ -1031,7 +1031,7 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 	end)
 	local focus = ui.use_state(0)
 	local open_model = ui.use_state(0)
-	local find = Find.bind(`chat.lane.{slot}.find`, view.messages, function(): boolean
+	local find = Find.bind(`chat.lane.{slot}.find`, view.messages, view.session, function(): boolean
 		return true
 	end, `lane-find-{slot}`)
 	finders[slot], pickers[slot] = find, open_model
