@@ -1191,6 +1191,61 @@ local function blocks_of(list: () -> { Block }, m: Message, now: () -> Message, 
 	})
 end
 
+-- Show the selected line at its reply, even inside a virtualized, folded
+-- activity group. Searching leaves the reader's fold choices untouched.
+local function output_match(id: string, view: View?): Node?
+	if not view or not view.find then
+		return nil
+	end
+	local find = view.find("")
+	local function selected(): any
+		local c = find.current()
+		return if c and c.output and c.output.message == id then c.output else nil
+	end
+	return ui.presence(function(): string?
+		local hit = selected()
+		return if hit then `{hit.title}:{hit.number}:{hit.first}:{hit.last}:{hit.line}` else nil
+	end, function(): Node
+		local hit = selected()
+		if not hit then
+			return ui.div {}
+		end
+		local line = ui.ref()
+		return ui.column {
+			class = "chat-find-output",
+			w_full = true,
+			bg = "$surface.sunken",
+			rounded = "$radius.md",
+			p = "$space.2",
+			gap = "$space.1",
+			ui.row {
+				w_full = true,
+				gap = "$space.2",
+				ui.text { locale.s("chat.find.output_line", { n = hit.number }), text_size = "$font.size.xs", color = "$text.secondary", shrink = 0 },
+				ui.text { hit.title, literal = true, text_size = "$font.size.xs", font = "$font.mono", truncate = true, min_w = 0 },
+			},
+			ui.rich {
+				ref = line,
+				on_mount = function()
+					ui.after(0, function()
+						if line:peek() and selected() == hit then
+							find.reveal(line)
+						end
+					end)
+				end,
+				wrap = true,
+				w_full = true,
+				font = "$font.mono",
+				text_size = "$font.size.sm",
+				color = "$text.primary",
+				ui.span { string.sub(hit.line, 1, hit.first - 1), literal = true },
+				ui.span { string.sub(hit.line, hit.first, hit.last), literal = true, bg = "$zeron.editor.match_current" },
+				ui.span { string.sub(hit.line, hit.last + 1), literal = true },
+			},
+		}
+	end)
+end
+
 local function reply(
 	m: Message,
 	row: State<Message>,
@@ -1236,6 +1291,7 @@ local function reply(
 		provide = { message = m.id },
 		w_full = true,
 		gap = BLOCK_GAP,
+		output_match(m.id, view),
 		if m.runs ~= nil or (m.blocks ~= nil and m.streaming)
 			then ui.presence(function(): string
 				local n = now()

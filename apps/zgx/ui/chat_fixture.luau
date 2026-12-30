@@ -1549,6 +1549,15 @@ local GROUPED = {
 		},
 	},
 }
+ui.command {
+	id = "searchable_output",
+	title = "Add a compiler error to the folded test run",
+	run = function()
+		local tool = (GROUPED :: any)[2].blocks[2].tools[1]
+		tool.output = "Starting build\n\27[31merror: missing Widget\27[0m\nAnother widget"
+		tool.output_truncated = true
+	end,
+}
 META.s5 = { title = "Grouped tools", project = "atlas", model = "opus", effort = "high", access = "full", plan = false }
 TRANSCRIPTS.s5 = GROUPED
 local function line(id: string, role: string, minute: number, text: string, extra: any?): any
