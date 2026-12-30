@@ -16,6 +16,7 @@ mod dev;
 mod dictation;
 mod completion;
 mod desktop_blur;
+mod direct_instance;
 mod engine;
 mod engine_update;
 mod editor_menu;
@@ -141,7 +142,7 @@ use zgx_script::{ScriptHost, Shared, Value};
 
 /// Where `ui.persist` keeps its files: the Zeron app's (the beta, and the
 /// Linux fork's app), apart from development builds', which are staging's.
-const APP_ID: &str = if cfg!(feature = "beta") { "zeron" } else { "zeron-zgx" };
+const APP_ID: &str = if direct_instance::ENABLED { "zeron-zgx-direct" } else if cfg!(feature = "beta") { "zeron" } else { "zeron-zgx" };
 
 const ONBOARDING_SIZE: (f64, f64) = (680., 500.);
 
@@ -179,6 +180,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     relaunch::remember();
     if std::env::var_os("ZGX_CHECK").is_none() {
         unsafe { std::env::set_var("ZGX_CHECK", "0") };
+    }
+    if direct_instance::ENABLED {
+        match argv.get(1).map(String::as_str) {
+            None => return run_direct(false),
+            Some("--pair") => return run_direct(true),
+            Some("--version" | "-V") => {
+                println!("zeron {}", about::APP_VERSION);
+                return Ok(());
+            }
+            Some(_) => return Err("This portable Zeron build accepts --pair and --version.".into()),
+        }
     }
     #[cfg(target_os = "linux")]
     if std::env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none() {
@@ -361,6 +373,37 @@ fn resolve_main_entry(prepared: plugins::PreparedLive, ui: &std::path::Path) -> 
 /// install directories are cleaned up.
 const fn should_watch_script_files() -> bool {
     !cfg!(feature = "beta")
+}
+
+fn run_direct(force_pair: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let paired = !force_pair && direct_instance::paired();
+    let mut application = Application::new().application_id("sh.zeron.direct")?;
+    for font in fonts() {
+        application = application.font(font?);
+    }
+    if paired {
+        compile_ahead(&Screen::Main);
+        application.window(main_window()).run(|cx| open_main(cx, false))?;
+    } else {
+        application.window(onboarding_window()).run(|cx| {
+            let host = script_host(cx, "direct.luau");
+            host.shared("direct.address", direct_instance::address().as_str());
+            let (windows, window) = (cx.windows.clone(), cx.window.clone());
+            host.async_action("direct.pair", move |value| {
+                let (windows, window) = (windows.clone(), window.clone());
+                let key = match value { Value::Str(text) => text.to_string(), _ => String::new() };
+                async move {
+                    direct_instance::pair(key).await?;
+                    windows.open(main_window(), |cx| open_main(cx, false));
+                    window.close();
+                    Ok(Value::Nil)
+                }
+            });
+            serve(cx, host, "direct.luau", false);
+        })?;
+    }
+    relaunch::after_quit();
+    Ok(())
 }
 
 fn dev_launch(args: &[String]) -> bool {
@@ -699,7 +742,7 @@ fn script_host_at(cx: &mut WindowContext, path: PathBuf, entry: &str) -> ScriptH
     mermaid::install(&host);
     haptics::install(&host);
     heavier_text::install(cx, &host);
-    if entry != "intro.luau" {
+    if entry != "intro.luau" && entry != "direct.luau" {
         auth::install(cx, &host);
         agents::install(&host);
         mcp::install(&host);
