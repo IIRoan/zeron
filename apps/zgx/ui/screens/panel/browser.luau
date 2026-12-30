@@ -1403,8 +1403,15 @@ Page = ui.component(function(props: Props): Node
 	local function driven(): any
 		return Agents.driving(id)
 	end
-	local acted: any = nil
 	local clock = ui.use_state(0)
+	ui.effect(function()
+		if driven() then
+			ui.every(1000, function()
+				clock:set(clock:peek() + 1)
+				return true
+			end)
+		end
+	end)
 	local driver = ui.computed(function(): string
 		local chat = chat_id:get()
 		for _, c in sessions.now:get().chats do
@@ -1416,7 +1423,7 @@ Page = ui.component(function(props: Props): Node
 	end)
 	local function did(): string
 		clock:get()
-		acted = driven() or acted
+		local acted = driven()
 		if not acted then
 			return ""
 		end
@@ -1425,50 +1432,67 @@ Page = ui.component(function(props: Props): Node
 		return if ago > 0 then `{what} · {ui.t("panel.browser.agent.ago", { n = ago }):get()}` else what
 	end
 	local function take_over()
-		Agents.set_enabled(id, false)
+		Agents.take_over(id)
+	end
+	local function give_back()
+		if Agents.manual(id) and state.find(key, id) then
+			Agents.set_enabled(id, true)
+		end
 	end
 	local function stop_agent()
-		local chat = chat_id:peek()
-		if chat then
+		local chat = string.match(key, "^chat:(.+)$")
+		if chat and state.find(key, id) then
 			sessions.stop(chat):after(function() end, function() end)
 		end
 	end
-	local driving_strip = ui.show(function(): boolean
-		return driven() ~= nil and agents_on:get()
-	end, ui.component(function(): Node
-		ui.every(1000, function()
-			clock:set(clock:peek() + 1)
-			return true
-		end)
-		return ui.row {
+	-- Permission is independent of the last action. Keep the handover here
+	-- even when the activity mark has faded or the page has been remounted.
+	local driving_strip = ui.presence(function(): string?
+		return if Agents.manual(id) then "manual" elseif Agents.enabled(id) then "agent" else nil
+	end, function(control: string): Node
+		local manual = control == "manual"
+		local function status(): string
+			if manual then
+				return ui.t("panel.browser.agent.in_control"):get()
+			end
+			local key = if driven() then "panel.browser.agent.using" else "panel.browser.agent.allowed"
+			return ui.t(key, { name = driver:get() }):get()
+		end
+		return ui.column {
 			id = `panel-browser-driven-{id}`,
 			role = "status",
 			live = "polite",
 			w_full = true,
-			h = "$zeron.size.bar",
 			shrink = 0,
 			pl = "$space.3",
 			pr = "$zeron.space.tight",
-			gap = "$space.2",
-			items = "center",
+			pb = "$space.1",
 			bg = "$zeron.tone.accent.wash",
 			border_sides = { 0, 0, 1, 0 },
 			border_color = "$zeron.tone.accent.edge",
-			ds.StatusGlyph { kind = "working" },
-			ui.text {
-				function(): string
-					return ui.t("panel.browser.agent.using", { name = driver:get() }):get()
-				end,
-				shrink = 0,
-				text_size = "$font.size.sm",
-				weight = "$font.weight.medium",
-				color = "$text.primary",
+			ui.row {
+				w_full = true,
+				h = "$zeron.size.bar",
+				gap = "$space.2",
+				items = "center",
+				if not manual then ui.show(function(): boolean
+					return driven() ~= nil
+				end, ds.StatusGlyph { kind = "working" }) else nil,
+				FadeText { status, shrink = 1, text_size = "$font.size.sm", weight = "$font.weight.medium", color = "$text.primary" },
+				FadeText { did, grow = 1, min_w = 0, text_size = "$font.size.sm", color = "$text.tertiary" },
+				if manual
+					then ds.Button { ui.t("panel.browser.agent.give_back"), tone = "secondary", size = "sm", tooltip = ui.t("panel.browser.agent.give_back_tip"), on_click = give_back }
+					else ds.Button { ui.t("panel.browser.agent.take_over"), tone = "secondary", size = "sm", tooltip = ui.t("panel.browser.agent.take_over_tip"), on_click = take_over },
+				ds.Button { ui.t("panel.browser.agent.stop"), tone = "ghost", size = "sm", tooltip = ui.t("panel.browser.agent.stop_tip"), on_click = stop_agent },
 			},
-			FadeText { did, literal = true, grow = 1, min_w = 0, text_size = "$font.size.sm", color = "$text.tertiary" },
-			ds.Button { ui.t("panel.browser.agent.take_over"), tone = "ghost", size = "sm", tooltip = ui.t("panel.browser.agent.take_over_tip"), on_click = take_over },
-			ds.Button { ui.t("panel.browser.agent.stop"), tone = "secondary", size = "sm", tooltip = ui.t("panel.browser.agent.stop_tip"), on_click = stop_agent },
+			ui.text {
+				ui.t(if t0 and t0.profile then "panel.browser.agent.session" else "panel.browser.agent.personal"),
+				wrap = true,
+				text_size = "$font.size.xs",
+				color = "$text.secondary",
+			},
 		}
-	end)({}))
+	end, { w_full = true, shrink = 0 })
 	-- Over the page: its edge, and where the agent last clicked.
 	local driving_mark = ui.show(function(): boolean
 		return driven() ~= nil and agents_on:get() and has_page(web)

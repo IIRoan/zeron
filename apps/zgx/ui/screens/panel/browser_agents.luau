@@ -46,6 +46,9 @@ M.hooks = {
 }
 
 local enabled = ui.state("browser_agents_enabled", {} :: { [string]: boolean })
+-- An explicit handover survives a change of view, but never a closed tab.
+-- A personal page that was never shared has no handover to offer.
+local manual = ui.state("browser_agents_manual", {} :: { [string]: boolean })
 local shown = ui.state("browser_agents_shown", {} :: { [string]: number })
 -- Requests handed to the page already (kept over a reload: none runs twice).
 local taken = ui.state("browser_agents_taken", {} :: { [string]: boolean })
@@ -78,11 +81,26 @@ export type Driving = { action: string, at: number, x: number?, y: number? }
 local driving = ui.state("browser_agents_driving", {} :: { [string]: Driving })
 local QUIET = 2000
 
+-- Async page callbacks belong to one uninterrupted grant of control.
+local grants: { [string]: {} } = {}
 function M.set_enabled(id: string, on: boolean)
+	manual:set_key(id, nil)
 	enabled:set_key(id, if on then true else nil)
 	if not on then
+		grants[id] = nil
 		driving:set_key(id, nil)
 	end
+end
+
+function M.take_over(id: string)
+	if enabled:peek()[id] then
+		M.set_enabled(id, false)
+		manual:set_key(id, true)
+	end
+end
+
+function M.manual(id: string): boolean
+	return manual:get()[id] == true
 end
 
 function M.driving(id: string): Driving?
@@ -165,12 +183,23 @@ local KEYS = {
 
 -- The page's work, once the tab is checked: what the desktop app's page did.
 local function page_work(r: any, web: any)
+	local grant = grants[r.tab] or {}
+	grants[r.tab] = grant
+	local function revoked(): boolean
+		if grants[r.tab] == grant then
+			return false
+		end
+		reply(r.id, nil, "browser_disabled: agent control was turned off")
+		return true
+	end
 	local c = r.command
 	local action = c.action
 	if action == "screenshot" then
 		-- (The app makes the PNG of it.)
 		web:snapshot():after(function(picture: any)
-			host("browser_agents.picture", { id = r.id, picture = picture })
+			if not revoked() then
+				host("browser_agents.picture", { id = r.id, picture = picture })
+			end
 		end, function(err: any)
 			reply(r.id, nil, `browser_screenshot_failed: {if err then err.message else "no picture"}`)
 		end)
@@ -178,7 +207,9 @@ local function page_work(r: any, web: any)
 	end
 	if action == "evaluate" then
 		web:eval(c.script, function(value: any, err: string?)
-			reply(r.id, value, err)
+			if not revoked() then
+				reply(r.id, value, err)
+			end
 		end)
 		return
 	end
@@ -199,6 +230,9 @@ local function page_work(r: any, web: any)
 	end
 	-- snapshot, click, fill, select, scroll: the page script.
 	web:eval(r.automation, function(value: any, err: string?)
+		if revoked() then
+			return
+		end
 		if err then
 			reply(r.id, nil, err)
 		elseif type(value) == "table" and type(value.error) == "string" then
