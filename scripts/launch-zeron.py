@@ -44,26 +44,39 @@ if pending.exists() and (release / 'configure-muute-service.py').exists():
     subprocess.run(['python3', str(release / 'configure-muute-service.py'), str(data)], check=False)
 
 
-def windows():
-    """This install's app windows: its `zeron` with no engine command."""
-    found = []
+def running_releases():
+    """Only windows and persistent engines from this install, across release switches."""
+    releases = (base / 'releases').resolve()
     for item in Path('/proc').iterdir():
         if not item.name.isdecimal():
             continue
         try:
             exe = (item / 'exe').resolve(strict=True)
-            argv = [a.decode() for a in (item / 'cmdline').read_bytes().split(b'\0')[1:] if a]
+            if exe.parent.parent != releases or exe.name not in ('zeron', 'zeron-engine'):
+                continue
+            argv = [os.fsdecode(a) for a in (item / 'cmdline').read_bytes().split(b'\0')[1:] if a]
         except (OSError, RuntimeError):
             continue
-        if exe.name == 'zeron' and base / 'releases' in exe.parents \
-                and all(a in WINDOW or a.startswith('zeron://') for a in argv):
-            found.append(int(item.name))
-    return found
+        if exe.name == 'zeron' and all(a in WINDOW or a.startswith('zeron://') for a in argv):
+            kind = 'window'
+        elif exe.name == 'zeron-engine' and argv[:1] == ['headless']:
+            kind = 'engine'
+        else:
+            continue
+        yield {'pid': int(item.name), 'kind': kind, 'release': str(exe.parent)}
+
+
+def windows():
+    return [p['pid'] for p in running_releases() if p['kind'] == 'window']
 
 
 if args == ['--status']:
+    processes = list(running_releases())
     print(json.dumps({'app': 'Zeron', 'release': str(release), 'profile': str(data),
-                      'port': int(os.environ.get('ZERON_IPC_PORT', '27654')), 'windows': windows()}, indent=2))
+                      'port': int(os.environ.get('ZERON_IPC_PORT', '27654')),
+                      'windows': [p['pid'] for p in processes if p['kind'] == 'window'],
+                      'processes': processes,
+                      'restart_needed': any(p['release'] != str(release) for p in processes)}, indent=2))
     raise SystemExit(0)
 if args == ['--stop']:
     for pid in windows():
