@@ -83,8 +83,12 @@ return function(zeron: any,Repo: any)
                 snippet=table.concat(snippet,"\n"),note=text,key=ui.json.encode({p=c.path,k=keys}),session=m.id})
             writing:set(nil);note:set("")
         end
+        local function current_comment(): any
+            local c,row=writing:get(),chosen:get()
+            return if c and row and c.row==row.key and c.repository==w.repository:get() then c else nil
+        end
         local function writer(path: string,key: string): {any}?
-            local c=writing:get();if not c or c.path~=path or c.key~=key then return nil end
+            local c=current_comment();if not c or c.path~=path or c.key~=key then return nil end
             local first,last,old=lines_of(c.rows)
             local at=if last and last~=first then `{path}:{first}–{last}` else `{path}:{first or 1}`
             return {{kind="composer",build=function(ctx: any): Node
@@ -100,7 +104,15 @@ return function(zeron: any,Repo: any)
             branch_info:set(if s then {session=m.id,device=device,cwd=cwd,branch=s.branch,upstream=s.upstream,
                 remote=s.remote,remote_url=s.remote_url,pushed=s.pushed,ahead=s.ahead,behind=s.behind,base=s.base,base_ahead=s.base_ahead,head=s.oid} else nil)
         end)
-        local diff_cache: any=nil;local diff_version=ui.use_state(0);local last="";local diff_row=""
+        local diff_cache: any=nil;local diff_version=ui.use_state(0);local retry=ui.use_state(0)
+        local active_read: any=nil
+        ui.on_cleanup(function() active_read=nil end)
+        -- The heading can change before the effect below runs. Never lend
+        -- the previous row's lines or actions to the new selection.
+        local function current_diff(): any
+            local row,d=chosen:get(),diff:get()
+            return if row and d and d.row==row.key and d.repo==w.repository:get() and d.revision==w.revision:get() then d else nil
+        end
         ui.after(0,function() w.refresh();w.load_details() end)
         local previous_repository=w.repository:peek()
         ui.effect(function()
@@ -219,19 +231,19 @@ return function(zeron: any,Repo: any)
             end
         end
         ui.effect(function()
-            local row=chosen:get();w.revision:get();local repo=w.repository:get()
-            if not row then last="";diff:set(nil);diff_cache=nil;return end
-            if w.staging_pending(row.file.path)~=nil then last="";diff:set(nil);diff_cache=nil;diff_version:add(1);return end
-            local key=`{repo}:{row.key}:{w.revision:peek()}`;last=key
-            -- (Another file's long diff let go of as this one is asked for:
-            -- held while the reply came, the two ran the plugin out of memory.)
-            if diff_cache and #diff_cache>2000 and diff_row~=row.key then diff_cache=nil;diff_version:add(1) end
+            local row,revision,repo=chosen:get(),w.revision:get(),w.repository:get()
+            retry:get()
+            active_read=nil;diff_cache=nil;diff:set(nil)
+            if not row or w.staging_pending(row.file.path)~=nil then return end
+            -- A retry or a return to the same row can overlap its earlier read.
+            local read: any={row=row.key,repo=repo,revision=revision}
+            active_read=read
             w.call("GetCheckoutChangeDiff",{path=row.file.path,staged=row.group=="staged"}):after(function(result: any)
-                if last~=key then return end
-                diff_row=row.key
+                if active_read~=read then return end
                 local cut
                 diff_cache, cut = git.parse(result.patch or "", MAX_LINES)
-                diff:set({truncated = result.truncated or cut, checksum = result.checksum})
+                read.truncated=result.truncated or cut
+                diff:set(read)
                 diff_version:add(1)
                 -- (A conflict has no index side to read: Git refuses it.)
                 if conflict(row.file) then return end
@@ -240,15 +252,19 @@ return function(zeron: any,Repo: any)
                 -- back to independent old/new line lexers.
                 local context=w.context();local cwd=context.scope.cwd .. (if repo~="" then "/" .. repo else "")
                 zeron.service(context.scope.device):call("selection_diff",{cwd=cwd,path=row.file.path,old=row.file.oldPath,staged=row.group=="staged"}):after(function(source: any)
-                    if last ~= key or not source.oldText or not source.newText then return end
+                    if active_read~=read or not source.oldText or not source.newText then return end
                     local parsed = git.parse(source.text or "", MAX_LINES)
                     if not same_lines(parsed, diff_cache) then return end
                     local request = git.paint_request(row.file.path, source, parsed)
                     zeron.workbench("HighlightGitDiff", context, request):after(function(paint: any)
-                        if last==key then git.paint(diff_cache,paint);diff_version:add(1) end
+                        if active_read==read then git.paint(diff_cache,paint);diff_version:add(1) end
                     end,function(e: any) print(`git highlighting: {e}`) end)
                 end,function(e: any) print(`git diff sources: {e}`) end)
-            end,function(e: any) if last==key then w.fail_quietly(tostring(e)) end end)
+            end,function(e: any)
+                if active_read~=read then return end
+                read.error=Repo.problem(e).words
+                diff:set(read)
+            end)
         end)
         -- A conflict resolved with one side, asked first (the old app's
         -- words): rebasing, Git's current is the upstream rebased onto and
@@ -458,17 +474,25 @@ return function(zeron: any,Repo: any)
                         opacity=seam.lit(function() return seam_over:get() or seam_held:get() end,seam_drag)}},
                 ui.column {grow=1,min_w=0,min_h=0,gap="$space.1",
                     ui.text {function() local row=chosen:get();return if row then row.file.path else "" end,px="$space.2",truncate=true,color="$text.secondary",font="$font.mono",text_size="$font.size.sm"},
+                    ui.show(function() local row=chosen:get();return row~=nil and w.staging_pending(row.file.path)==nil and not current_diff() end,
+                        ui.text {zeron.t("diff.loading"),px="$space.2",color="$text.secondary"}),
+                    ui.show(function() local d=current_diff();return d~=nil and d.error~=nil end,function()
+                        return ui.row {w_full=true,items="center",gap="$space.2",px="$space.2",
+                            ui.text {function() local d=current_diff();return if d then d.error or "" else "" end,grow=1,min_w=0,wrap=true,color="$text.secondary"},
+                            Button {zeron.t("try_again"),tone="secondary",on_click=function() retry:add(1) end}}
+                    end),
                     Changes.list {id="git-fork-diff",bare=true,columns=2,offset=diff_offset,
                         -- (Its rev, the diff's own: each diff that comes is
                         -- drawn anew, never another file's rows kept by key.)
-                        files=function() local row=chosen:get();if not row then return {} end
+                        files=function() local row,d=chosen:get(),current_diff();if not row or not d or d.error then return {} end
                             local f=Changes.file(row.file.path,"modified",0,0);f.rev=tostring(diff_version:get());return {f} end,
                         ranges=true,on_comment=function(path: string,key: string,line: any,range: any?)
-                            note:set("");writing:set({path=path,key=key,rows=range or {line},repository=w.repository:peek()})
+                            local d=current_diff();if not d or d.error then return end
+                            note:set("");writing:set({path=path,key=key,rows=range or {line},repository=d.repo,row=d.row})
                         end,
                         after=writer,
                         marks=function(path: string,key: string): string?
-                            local c=writing:get()
+                            local c=current_comment()
                             if c and c.path==path then for _,item in c.rows do if git.line_key(item)==key then return "lit" end end end
                             for encoded,mark in zeron.composed() do
                                 local ok,value=pcall(ui.json.decode,encoded)
@@ -478,7 +502,7 @@ return function(zeron: any,Repo: any)
                             end;return nil
                         end,
                         lines=function(_f: any) diff_version:get();return diff_cache or {} end},
-                    fm.show(function() local d=diff:get();return d~=nil and d.truncated end,ui.text {"Partial diff: the file exceeds the display limit.",color="$text.secondary"}),
+                    ui.show(function() local d=current_diff();return d~=nil and d.truncated==true end,ui.text {"Partial diff: the file exceeds the display limit.",color="$text.secondary"}),
                 },
             }
             end,fm.swap {w_full=true,grow=1,min_h=0}),

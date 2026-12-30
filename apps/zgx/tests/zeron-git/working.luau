@@ -71,6 +71,23 @@ zeron.workbench = function(method: string, _context: any, params: any): any
     end
     return done({})
 end
+-- Hold successive reads of the second staged row, including a return to
+-- the same path and revision before its first read has finished.
+local read = zeron.workbench
+local pending = {}
+zeron.workbench = function(method: string, context: any, params: any): any
+    if case:peek() ~= "slow" or method ~= "GetCheckoutChangeDiff" then return read(method, context, params) end
+    if params.path == "src/sync/offline.ts" then return done({ patch = "@@ -0,0 +1 @@\n+offline line\n", truncated = true }) end
+    assert(params.path == "src/sync/queue.ts" and params.staged)
+    return { after = function(_, ok, bad) table.insert(pending, { ok = ok, bad = bad }) end }
+end
+local reply = ui.state("working.reply", "")
+ui.effect(function()
+    local step = reply:get()
+    if step == "fail" then pending[2].bad({ message = "Cannot read queue.ts" })
+    elseif step == "late" then pending[1].ok({ patch = "@@ -0,0 +1 @@\n+obsolete line\n" })
+    elseif step == "retry" then pending[3].ok({ patch = "@@ -0,0 +1 @@\n+queue line\n" }) end
+end)
 -- `working.select_all` selects every row, and `working.walked` says how
 -- many times the selection was then walked.
 local Selection = require("./selection")
