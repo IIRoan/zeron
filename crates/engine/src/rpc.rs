@@ -318,6 +318,8 @@ struct StopWaitingParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RegisterDelegatedParams {
+    #[serde(default)]
+    defer_supersede: bool,
     chat_id: String,
     child_chat_id: String,
     message_id: String,
@@ -3329,7 +3331,7 @@ impl EngineRpc {
                 let task = self
                     .sessions
                     .delegations()
-                    .register(crate::delegation::NewTask {
+                    .register_before_send(crate::delegation::NewTask {
                         parent_turn_id: crate::delegation::current_turn(&self.doc_host, &p.chat_id),
                         parent_chat_id: p.chat_id,
                         target_device_id: child.device_id.clone(),
@@ -3344,7 +3346,7 @@ impl EngineRpc {
                         completion_wake: p.completion_wake.unwrap_or_default(),
                         baseline: crate::delegation::baseline_of(&sessions, &child),
                         child_chat_id: child.id,
-                    })
+                    }, p.defer_supersede)
                     .map_err(RpcError::Failed)?;
                 RpcReply::value(&task)
             }
@@ -3364,6 +3366,7 @@ impl EngineRpc {
                     "acknowledge" => tasks.acknowledge(&p.chat_id, &p.task_id, p.status),
                     "retry" => tasks.retry_delivery(&p.chat_id, &p.task_id),
                     "async" => tasks.make_async(&p.chat_id, &p.task_id),
+                    "confirm" => tasks.confirm(&p.chat_id, &p.task_id),
                     "discard" => tasks.discard(&p.chat_id, &p.task_id),
                     other => return Err(RpcError::BadParams(format!("unknown action {other:?}"))),
                 };

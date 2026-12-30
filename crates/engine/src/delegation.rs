@@ -62,6 +62,9 @@ pub struct NewTask {
 #[serde(default, rename_all = "camelCase")]
 struct State {
     tasks: Vec<DelegatedTask>,
+    // While a correction is being sent, only its predecessor is supervised.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    corrections: Vec<DelegatedTask>,
     stopped: Vec<(String, String)>,
 }
 
@@ -108,6 +111,9 @@ impl Delegations {
             if task.is_open() {
                 task.mode = DelegationMode::Async;
             }
+        }
+        for correction in &mut state.corrections {
+            correction.mode = DelegationMode::Async;
         }
         Self {
             inner: Arc::new(Store {
@@ -164,22 +170,16 @@ impl Delegations {
     }
 
     pub fn register(&self, new: NewTask) -> Result<DelegatedTask, String> {
+        self.register_before_send(new, false)
+    }
+
+    pub(crate) fn register_before_send(&self, new: NewTask, defer: bool) -> Result<DelegatedTask, String> {
         self.update(|state| {
             let turn = (new.parent_chat_id.clone(), new.parent_turn_id.clone());
             if state.stopped.contains(&turn) {
                 return Err("This turn was stopped: it starts no more work".to_owned());
             }
             let now = Utc::now();
-            for old in state.tasks.iter_mut().filter(|t| {
-                t.parent_chat_id == new.parent_chat_id && t.child_chat_id == new.child_chat_id && t.holds_parent()
-            }) {
-                old.delivery_state = DeliveryState::Disposed;
-                old.updated_at = now;
-                if !old.status.is_settled() {
-                    old.status = DelegatedStatus::Cancelled;
-                    old.settled_at = Some(now);
-                }
-            }
             let task = DelegatedTask {
                 task_id: uuid::Uuid::new_v4().to_string(),
                 parent_chat_id: new.parent_chat_id,
@@ -203,8 +203,45 @@ impl Delegations {
                 result: None,
                 input: None,
             };
-            state.tasks.push(task.clone());
+            let same_child = |t: &DelegatedTask| {
+                t.parent_chat_id == task.parent_chat_id && t.child_chat_id == task.child_chat_id
+            };
+            if state.corrections.iter().any(same_child) {
+                return Err("A correction is already being sent to this child".into());
+            }
+            if defer && state.tasks.iter().any(|t| same_child(t) && t.holds_parent()) {
+                state.corrections.push(task.clone());
+            } else {
+                Self::activate(state, task.clone());
+            }
             Ok(task)
+        })
+    }
+
+    fn activate(state: &mut State, task: DelegatedTask) {
+        let now = Utc::now();
+        for old in state.tasks.iter_mut().filter(|t| {
+            t.parent_chat_id == task.parent_chat_id && t.child_chat_id == task.child_chat_id && t.holds_parent()
+        }) {
+            old.delivery_state = DeliveryState::Disposed;
+            old.updated_at = now;
+            if !old.status.is_settled() {
+                old.status = DelegatedStatus::Cancelled;
+                old.settled_at = Some(now);
+            }
+        }
+        state.tasks.push(task);
+    }
+
+    pub(crate) fn confirm(&self, parent: &str, task_id: &str) -> bool {
+        self.update(|state| {
+            let matches = |t: &DelegatedTask| t.parent_chat_id == parent && t.task_id == task_id;
+            let Some(i) = state.corrections.iter().position(matches) else {
+                return state.tasks.iter().any(matches);
+            };
+            let task = state.corrections.remove(i);
+            Self::activate(state, task);
+            true
         })
     }
 
@@ -255,12 +292,13 @@ impl Delegations {
     }
 
     pub fn discard(&self, parent: &str, task_id: &str) -> bool {
-        self.owned(parent, task_id).is_some()
-            && self.update(|state| {
-                let before = state.tasks.len();
-                state.tasks.retain(|t| t.task_id != task_id);
-                state.tasks.len() != before
-            })
+        self.update(|state| {
+            let keep = |t: &DelegatedTask| t.parent_chat_id != parent || t.task_id != task_id;
+            let before = state.tasks.len() + state.corrections.len();
+            state.corrections.retain(keep);
+            state.tasks.retain(keep);
+            state.tasks.len() + state.corrections.len() != before
+        })
     }
 
     pub fn retry_delivery(&self, parent: &str, task_id: &str) -> bool {
@@ -325,6 +363,7 @@ impl Delegations {
                 task.delivery_state = DeliveryState::Disposed;
                 task.updated_at = now;
             }
+            state.corrections.retain(|t| t.parent_chat_id != parent);
             for turn in turns {
                 let key = (parent.to_owned(), turn);
                 if !state.stopped.contains(&key) {
@@ -474,6 +513,26 @@ pub(crate) struct Supervisor {
 
 impl Supervisor {
     pub(crate) fn spawn(self) {
+        // Recover a crash between queueing a correction and confirming it.
+        let corrections = lock(&self.tasks.inner.state).corrections.clone();
+        for task in corrections {
+            let sent = self.doc_host.open(&task.child_chat_id).is_ok_and(|handle| {
+                let doc = handle.doc();
+                doc.read_entries_shared().is_ok_and(|entries| entries.iter().any(|e| e.id == task.message_id))
+                    || doc.read_commands().is_ok_and(|commands| commands.iter().any(|c| {
+                        matches!(c.status, zeron_doc::SessionCommandStatus::Pending | zeron_doc::SessionCommandStatus::Applied)
+                            && matches!(&c.payload,
+                                SessionCommandPayload::Run { message_id, .. }
+                                | SessionCommandPayload::Steer { message_id: Some(message_id), .. }
+                                if message_id == &task.message_id)
+                    }))
+            });
+            if sent {
+                self.tasks.confirm(&task.parent_chat_id, &task.task_id);
+            } else {
+                self.tasks.discard(&task.parent_chat_id, &task.task_id);
+            }
+        }
         let host = self.doc_host.clone();
         host.spawn_worker(self.run());
     }
@@ -1069,6 +1128,24 @@ mod tests {
         assert_eq!(kept[0].mode, DelegationMode::Async);
         assert_eq!(reopened.waiting_on("parent").unwrap()[0].child_chat_id.as_deref(), Some("a"));
         assert!(reopened.waiting_on("other").is_none());
+    }
+
+    #[test]
+    fn a_correction_replaces_only_after_confirmation_and_never_undoes_stop() {
+        let (_dir, store) = store();
+        let original = store.register(new_task("a", "t1")).unwrap();
+        let next = store.register_before_send(new_task("a", "t2"), true).unwrap();
+        assert_eq!(store.of_parent("parent"), [original]);
+        assert!(!store.confirm("other", &next.task_id));
+        assert!(store.confirm("parent", &next.task_id));
+        assert!(store.confirm("parent", &next.task_id));
+        assert_eq!(store.waiting_on("parent").unwrap()[0].id, next.task_id);
+        assert_eq!(store.of_parent("parent")[0].delivery_state, DeliveryState::Disposed);
+
+        let last = store.register_before_send(new_task("a", "t3"), true).unwrap();
+        store.stop_parent("parent", Some("t3"));
+        assert!(!store.confirm("parent", &last.task_id));
+        assert!(store.waiting_on("parent").is_none());
     }
 
     #[test]

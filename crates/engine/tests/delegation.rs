@@ -780,6 +780,37 @@ async fn answer(rig: &Rig, child: &str, label: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rejecting_a_correction_preserves_the_original_question_and_result() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::new(dir.path(), false);
+    rig.child("a", HarnessId::Opencode, &rig.core.device_id);
+    rig.parent_working().await;
+    let original = rig.delegate("a", HarnessId::Opencode, "ask", "always").await;
+    rig.until("the original child asks", |r| {
+        r.core.sessions.delegations().of_parent("parent")[0].input.is_some()
+    }).await;
+    let before = rig.tasks().await;
+    let correction = rig.rpc(methods::REGISTER_DELEGATED_TASK, json!({
+        "chatId": "parent", "childChatId": "a", "messageId": "unsent", "deferSupersede": true
+    })).await.unwrap();
+    let discard = json!({ "chatId": "parent", "taskId": correction["taskId"], "action": "discard" });
+    assert_eq!(rig.rpc(methods::UPDATE_DELEGATED_TASK, discard).await.unwrap()["ok"], true);
+    assert_eq!(rig.tasks().await, before);
+    answer(&rig, "a", "next").await;
+    rig.until("child settled", |r| {
+        r.core.sessions.delegations().of_parent("parent")[0].status == DelegatedStatus::Completed
+    }).await;
+    rig.parent_parked().await;
+    rig.finished().await;
+    assert_eq!(rig.wakes().len(), 1);
+    let (notice, text) = rig.wakes().remove(0);
+    assert_eq!(notice.tasks.len(), 1);
+    assert_eq!(notice.tasks[0].task_id, original);
+    assert!(text.contains("answered next"));
+    rig.core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_childs_question_wakes_the_parent() {
     let dir = tempfile::tempdir().unwrap();
     let rig = Rig::new(dir.path(), true);

@@ -25,7 +25,8 @@ nothing: a child whose device sleeps is still running (`unreachable` in `task_st
 turn ended into a wait isn't done. The reply is read from the child's transcript, which may sync after its row (retried
 with backoff, two minutes for another device); unread in time, the wake says so and points at `read_chat`.
 
-A later message to the same child supersedes its open task.
+A correction supersedes the child's open task when the message is accepted. Until then the original task keeps
+its baseline and pending question. Rejecting the correction discards only the proposed replacement.
 
 A turn cut off by its own engine stopping isn't over: its row's outcome says `resumes`, and the next start picks it up.
 

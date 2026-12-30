@@ -2007,7 +2007,7 @@ impl Tools {
             let wait = args.wait || args.mode == Some(delegation::Mode::Wait);
             let message_id = uuid::Uuid::new_v4().to_string();
             let task =
-                Box::pin(self.delegate(&chat, &message_id, wait, args.wake, args.title.as_deref())).await?;
+                Box::pin(self.delegate(&chat, &message_id, wait, args.wake, args.title.as_deref(), false)).await?;
             let delivered =
                 Box::pin(self.deliver(&chat, space.as_ref(), &harnesses, None, prompt, "run", message_id)).await;
             let delivered = self.sent_or_discard(task.as_ref(), delivered).await?;
@@ -2110,7 +2110,7 @@ impl Tools {
         let message_id = uuid::Uuid::new_v4().to_string();
         let child = self.is_delegate(&chat);
         let mut task = if child && mode != "queue" {
-            self.delegate(&chat, &message_id, wait, args.wake, chat.title.as_deref())
+            self.delegate(&chat, &message_id, wait, args.wake, chat.title.as_deref(), true)
                 .await?
         } else {
             None
@@ -2119,9 +2119,11 @@ impl Tools {
             .deliver(&chat, space, &harnesses, baseline.as_ref(), body, mode, message_id)
             .await;
         let delivered = self.sent_or_discard(task.as_ref(), delivered).await?;
-        if child && task.is_none() {
+        if let Some(task) = &task {
+            self.confirm_correction(task).await;
+        } else if child {
             task = self
-                .delegate(&chat, &delivered.message_id, wait, args.wake, chat.title.as_deref())
+                .delegate(&chat, &delivered.message_id, wait, args.wake, chat.title.as_deref(), false)
                 .await?;
         }
         Box::pin(self.note_handed(index, &chat.id, None, true)).await;
@@ -2635,6 +2637,7 @@ mod tests {
         handed: Mutex<Vec<Value>>,
         dispatch_barrier: Option<tokio::sync::Barrier>,
         beta_parent: Option<String>,
+        awaiting_input: bool,
         deep: bool,
         accounts: Option<Value>,
         remote_accounts: Option<Value>,
@@ -2733,6 +2736,10 @@ mod tests {
                 methods::LIST_AGENT_ACCOUNTS if self.accounts.is_some() && !remote => {
                     RpcReply::Value(self.accounts.clone().unwrap())
                 }
+                methods::WATCH_SESSIONS if self.awaiting_input => stream(json!([{
+                    "chatId":"child", "deviceId":"dev-local", "status":"awaitingInput",
+                    "updatedAt":chrono::Utc::now()
+                }])),
                 methods::WATCH_SESSIONS => stream(json!([])),
                 methods::REGISTER_DELEGATED_TASK => {
                     self.writes.lock().unwrap().push((method.into(), params.clone()));
@@ -3356,6 +3363,36 @@ mod tests {
         assert_eq!(registered["mode"], "async");
         assert_eq!(registered["completionWake"], "settledOnly");
         assert_eq!(registered["messageId"], sent["command"]["messageId"]);
+    }
+
+    #[tokio::test]
+    async fn corrections_are_confirmed_only_after_delivery() {
+        for awaiting_input in [true, false] {
+            let world = Arc::new(World {
+                awaiting_input,
+                extra_chats: vec![json!({
+                    "id": "child", "deviceId": "dev-local", "title": "Child", "archived": false,
+                    "parentChatId": "chat-alpha-1", "childKind": "subagent",
+                    "createdAt": "2026-09-01T00:00:00Z",
+                    "config": { "harness": "claude-code", "sandbox": "workspace-write" },
+                })],
+                ..Default::default()
+            });
+            let tools = parent_tools(&world, "chat-alpha-1");
+            let sent = tools.call("send_message", json!({ "chat": "child", "text": "correction" })).await;
+            let writes = world.writes.lock().unwrap();
+            assert_eq!(writes[0].0, methods::REGISTER_DELEGATED_TASK);
+            assert_eq!(writes[0].1["deferSupersede"], true);
+            if awaiting_input {
+                assert!(sent.unwrap_err().contains("waiting for an answer"));
+                assert_eq!(writes[1].1["action"], "discard");
+                assert_eq!(writes.len(), 2);
+            } else {
+                sent.unwrap();
+                assert_eq!(writes[1].0, methods::QUEUE_COMMAND);
+                assert_eq!(writes[2].1["action"], "confirm");
+            }
+        }
     }
 
     #[tokio::test]
