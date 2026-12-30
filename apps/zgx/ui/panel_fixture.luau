@@ -518,6 +518,7 @@ for _, which in { "a", "b" } do
 		end,
 	}
 end
+local picker = ui.state("test_browser_picker", false)
 local built = generation:peek()
 
 return ui.column {
@@ -558,5 +559,11 @@ return ui.column {
 			h_full = true,
 		}
 	end, { w_full = true, grow = 1, min_h = 0 }),
+	ui.show(picker, require("@app/screens/panel/browser_picker") {
+		session = session,
+		anchor = function(click): Node
+			return ui.div { id = "test-browser", role = "button", label = "Browser", w = 32, h = 32, on_click = click }
+		end,
+	}),
 	ui.div { id = "outside", label = "Outside", role = "button", focusable = true, h = 4, w_full = true },
 }

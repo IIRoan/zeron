@@ -495,6 +495,21 @@ function M.open_file(session: any, path: string, project: any?, at: any?)
 	open_if_shown(k)
 end
 
+function M.show_browser_tab(session: any, id: string): boolean
+	local k = state.key(session, nil)
+	if not k then
+		return false
+	end
+	finish_before_open(k)
+	local tab = state.find(k, id)
+	if not tab or tab.kind ~= "browser" then
+		return false
+	end
+	state.choose(k, id)
+	open_if_shown(k)
+	return true
+end
+
 function M.open_url(session: any, url: string?, project: any?, page: any?): boolean
 	local k = state.key(session, project, page)
 	if not k then
