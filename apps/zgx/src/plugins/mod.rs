@@ -305,7 +305,28 @@ impl Own<'_> {
 
 const PRELOAD_WAIT: std::time::Duration = std::time::Duration::from_millis(150);
 
+// Only the interface ships with a direct viewer. Keep the workbench's
+// original module list and permissions, resolved against this installation.
+// The gateway never supplies executable scripts or local paths.
+fn direct_workbench(builtin: &Path) -> Option<Json> {
+    let dir = builtin.join("linux-workbench");
+    if !entry_is_file(&dir.join("init.luau")) {
+        return None;
+    }
+    let mut item: Json = serde_json::from_str(include_str!("../../plugins-fork/linux-workbench/zeron-plugin.json"))
+        .expect("bundled workbench manifest");
+    item["snapshot"] = json!(dir);
+    item["status"] = json!("on");
+    item["builtin"] = json!(true);
+    Some(item)
+}
+
 fn preload(b: &Rc<Bridge>) {
+    if crate::direct_instance::ENABLED {
+        let local: Vec<_> = direct_workbench(&builtin_dir()).into_iter().collect();
+        b.heard(&json!({ "plugins": local }));
+        return;
+    }
     let Some((port, data_dir)) = engine::get().ipc_endpoint() else { return };
     if engine::get().started_engine() || !zeron_launch::data_dir_held(&data_dir) {
         return;
@@ -364,6 +385,11 @@ fn start_plugins_watch(b: &Rc<Bridge>, rpc: &Rpc, mark_builtin_registered: bool)
 }
 
 fn connect(b: &Rc<Bridge>, rpc: &Rpc) {
+    if crate::direct_instance::ENABLED {
+        // The engine's plugin paths live on Linux. The viewer must neither
+        // load those paths nor register its own Windows paths on the host.
+        return;
+    }
     let next_gen = b.connection_gen.get().wrapping_add(1);
     b.connection_gen.set(next_gen);
     *b.rpc.borrow_mut() = Some(rpc.clone());

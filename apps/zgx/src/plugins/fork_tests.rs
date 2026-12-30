@@ -71,6 +71,23 @@ fn problems(items: Vec<Item>) -> Vec<(String, String)> {
 }
 
 #[test]
+fn direct_windows_uses_the_bundled_workbench_without_host_plugins() {
+    let empty = tempfile::tempdir().unwrap();
+    assert!(super::direct_workbench(empty.path()).is_none());
+    let dir = bundled("linux-workbench");
+    let item = Item { json: super::direct_workbench(dir.parent().unwrap()).unwrap() };
+    assert_eq!(item.permissions(), ["ui.replace"]);
+    assert_eq!(item.plugin().unwrap().entry, dir.join("init.luau"));
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, heard) = shell_with(vec![item], world);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(60);
+    assert_eq!(app.error(), None);
+    assert!(app.find("fork-activity").is_some());
+    assert!(!heard.borrow().iter().any(|(key, _)| key.ends_with(".problem")));
+}
+
+#[test]
 fn every_fork_plugin_loads_into_the_shell() {
     for id in FORK_PLUGINS {
         let said = problems(vec![fork(id)]);
