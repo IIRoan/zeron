@@ -4,7 +4,9 @@ use std::{
     time::Duration,
 };
 #[cfg(not(unix))]
-use std::{io::Read, sync::mpsc};
+use std::io::Read;
+#[cfg(any(not(unix), test))]
+use std::sync::mpsc;
 
 use base64::Engine as _;
 use serde_json::{Map, Value as Json, json};
@@ -359,15 +361,19 @@ fn parse_for(args: &[String], direct: bool) -> Result<Args, String> {
     })
 }
 
-fn dial(endpoint: &Endpoint) -> Result<Socket, String> {
-    let socket = match endpoint {
-        Endpoint::Local { port, data } => rpc::dial(*port, rpc::read_token(data).as_deref()),
-        Endpoint::Direct => crate::direct_instance::dial_paired(),
-    }.map_err(|error| match error {
+fn dial_error(error: rpc::DialError) -> String {
+    match error {
         rpc::DialError::Refused => "The Zeron engine is offline.".to_owned(),
         rpc::DialError::Unauthorized => "The Zeron engine rejected this connection.".to_owned(),
         rpc::DialError::Other(error) => error,
-    })?;
+    }
+}
+
+fn dial(endpoint: &Endpoint) -> Result<Socket, rpc::DialError> {
+    let socket = match endpoint {
+        Endpoint::Local { port, data } => rpc::dial(*port, rpc::read_token(data).as_deref()),
+        Endpoint::Direct => crate::direct_instance::dial_paired(),
+    }?;
     // (Opening a terminal waits on its answer with short reads; passing
     // bytes, the socket doesn't block at all: see `bridge`.)
     let _ = rpc::tcp(&socket).set_read_timeout(Some(Duration::from_millis(15)));
@@ -592,6 +598,55 @@ fn passed_on(watch: bool, typed: &mut Vec<Vec<u8>>) -> Vec<Vec<u8>> {
     if watch { Vec::new() } else { all }
 }
 
+// A quiet shell may send no bytes for hours. Probe the gateway so even a
+// silent Wi-Fi loss eventually reattaches, without timing out an idle shell.
+const PROBE: Duration = Duration::from_secs(5);
+
+// Drop keystrokes while offline. A closed tab disconnects stdin and
+// cancels the retry, including while the gateway is still unavailable.
+#[cfg(any(not(unix), test))]
+fn wait_for_retry(rx: &mpsc::Receiver<Vec<u8>>, delay: Duration) -> bool {
+    let until = std::time::Instant::now() + delay;
+    while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(_) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+            Err(mpsc::RecvTimeoutError::Timeout) => break,
+        }
+    }
+    true
+}
+
+fn retry_direct<T>(
+    mut wait: impl FnMut(Duration) -> bool,
+    mut connect: impl FnMut() -> Result<T, rpc::DialError>,
+) -> Result<Option<T>, rpc::DialError> {
+    let mut delay = Duration::from_millis(400);
+    while wait(delay) {
+        match connect() {
+            Ok(socket) => return Ok(Some(socket)),
+            Err(error @ rpc::DialError::Unauthorized) => return Err(error),
+            Err(_) => delay = (delay * 2).min(Duration::from_secs(5)),
+        }
+    }
+    Ok(None)
+}
+
+// A replay can overlap the last frame already on screen. Only advance
+// after successfully writing a whole frame to the existing pseudoconsole.
+fn output(stdout: &mut impl Write, seq: &mut Option<u64>, item: &Json) -> std::io::Result<()> {
+    let next = item["seq"].as_u64();
+    if matches!((*seq, next), (Some(last), Some(n)) if n <= last) {
+        return Ok(());
+    }
+    if let Some(bytes) = item["data"].as_str().and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok()) {
+        stdout.write_all(&bytes)?;
+        stdout.flush()?;
+        *seq = next.or(*seq);
+    }
+    Ok(())
+}
+
 pub fn bridge(args: &[String]) -> i32 {
     #[cfg(all(windows, feature = "beta"))]
     attach_console();
@@ -602,7 +657,7 @@ pub fn bridge(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let mut socket = match dial(&args.endpoint) {
+    let mut socket = match dial(&args.endpoint).map_err(dial_error) {
         Ok(socket) => socket,
         Err(why) => {
             print!("\r\nZeron can't be reached right now ({why}).\r\n");
@@ -659,9 +714,8 @@ pub fn bridge(args: &[String]) -> i32 {
     let mut attached = std::time::Instant::now();
     let mut seq = None;
     let mut typed_at: Option<std::time::Instant> = None;
-    if failed(subscribe(&mut socket, stream, &terminal, None, &device)) {
-        return 1;
-    }
+    let direct = matches!(args.endpoint, Endpoint::Direct);
+    let mut lost = failed(subscribe(&mut socket, stream, &terminal, None, &device));
     let mut next_id = 2u64;
     #[cfg(unix)]
     let Some(resized) = resizes() else { return 1 };
@@ -690,7 +744,56 @@ pub fn bridge(args: &[String]) -> i32 {
     let b64 = base64::engine::general_purpose::STANDARD;
     let mut typed: Vec<Vec<u8>> = Vec::new();
     let mut look_at_size = true;
-    loop {
+    let mut heard = std::time::Instant::now();
+    let mut probed = false;
+    'bridge: loop {
+        if direct && !lost && heard.elapsed() >= PROBE {
+            if !probed {
+                probed = true;
+                lost = failed(socket.send(tungstenite::Message::Ping(Default::default())));
+            } else if heard.elapsed() >= PROBE * 3 {
+                lost = true;
+            }
+        }
+        if lost {
+            if !direct {
+                return 1;
+            }
+            // Change the tab title without inserting text into a partial
+            // output line. Never reopen the shell or replay uncertain input.
+            let _ = stdout.write_all(b"\x1b]0;Reconnecting...\x07");
+            let _ = stdout.flush();
+            typed.clear();
+            let _ = rpc::tcp(&socket).shutdown(std::net::Shutdown::Both);
+            #[cfg(not(unix))]
+            let wait = |delay| wait_for_retry(&rx, delay);
+            #[cfg(unix)]
+            let wait = |delay: Duration| pause(delay.as_millis() as u64);
+            let back = retry_direct(wait, || {
+                let mut back = dial(&args.endpoint)?;
+                if failed(subscribe(&mut back, stream, &terminal, seq, &device)) {
+                    return Err(rpc::DialError::Refused);
+                }
+                Ok(back)
+            });
+            let _ = stdout.write_all(b"\x1b]0;\x07");
+            let _ = stdout.flush();
+            socket = match back {
+                Ok(Some(back)) => back,
+                Ok(None) => return 0,
+                Err(_) => {
+                    print!("\r\nLinux rejected this pairing. Pair again in Zeron.\r\n");
+                    return 1;
+                }
+            };
+            #[cfg(not(unix))]
+            while rx.try_recv().is_ok() {}
+            lost = false;
+            heard = std::time::Instant::now();
+            probed = false;
+            size = None;
+            look_at_size = true;
+        }
         let now = if look_at_size { window_size() } else { size };
         look_at_size = cfg!(not(unix));
         if now.is_some() && now != size {
@@ -701,7 +804,8 @@ pub fn bridge(args: &[String]) -> i32 {
             p.insert("cols".into(), json!(cols));
             p.insert("rows".into(), json!(rows));
             if failed(send(&mut socket, next_id, "ResizeTerminal", p, &device)) {
-                return 1;
+                lost = true;
+                continue 'bridge;
             }
             next_id += 1;
         }
@@ -721,19 +825,28 @@ pub fn bridge(args: &[String]) -> i32 {
             p.insert("terminalId".into(), terminal.clone());
             p.insert("data".into(), Json::String(b64.encode(bytes)));
             if failed(send(&mut socket, next_id, "WriteTerminal", p, &device)) {
-                return 1;
+                lost = true;
+                continue 'bridge;
             }
             next_id += 1;
         }
         let unsent = match socket.flush() {
             Ok(()) => false,
             Err(e) if rpc::would_block(&e) => true,
-            Err(_) => return 1,
+            Err(_) => {
+                lost = true;
+                continue;
+            }
         };
         // What the shell wrote, out: all there is.
         let mut ended = None;
         'read: loop {
-            match socket.read() {
+            let frame = socket.read();
+            if direct && frame.is_ok() {
+                heard = std::time::Instant::now();
+                probed = false;
+            }
+            match frame {
                 Ok(tungstenite::Message::Text(frame)) => {
                     for line in frame.as_str().lines().filter(|l| !l.trim().is_empty()) {
                         let Ok(frame) = serde_json::from_str::<Json>(line) else {
@@ -753,10 +866,8 @@ pub fn bridge(args: &[String]) -> i32 {
                         let item = &frame["item"];
                         match item["type"].as_str() {
                             Some("data") => {
-                                seq = item["seq"].as_u64().or(seq);
-                                if let Some(bytes) = item["data"].as_str().and_then(|d| b64.decode(d).ok()) {
-                                    let _ = stdout.write_all(&bytes);
-                                    let _ = stdout.flush();
+                                if output(&mut stdout, &mut seq, item).is_err() {
+                                    return 1;
                                 }
                             }
                             Some("exit") => {
@@ -782,6 +893,10 @@ pub fn bridge(args: &[String]) -> i32 {
         // (Linux fork) Its shell ended, or its engine went: another shell in
         // its place, if it opened this one itself; else it ends as it did.
         if let Some(end) = ended {
+            if direct && matches!(end, End::Lost) {
+                lost = true;
+                continue;
+            }
             let Some(shell) = &shell else { return end.leave() };
             let idle = typed_at.map(|at| at.elapsed());
             match next_shell(&mut socket, &args, shell, &end, attached.elapsed(), idle) {
@@ -848,6 +963,10 @@ pub fn bridge(args: &[String]) -> i32 {
 /// `after` (what it passed on before its connection went), else all the
 /// engine keeps.
 fn subscribe(socket: &mut Socket, id: u64, terminal: &Json, after: Option<u64>, device: &Option<String>) -> tungstenite::Result<()> {
+    send(socket, id, "SubscribeTerminal", subscription(terminal, after), device)
+}
+
+fn subscription(terminal: &Json, after: Option<u64>) -> Map<String, Json> {
     let mut params = Map::new();
     params.insert("terminalId".into(), terminal.clone());
     // (zgx's terminal answers queries itself: the host mustn't too.)
@@ -855,7 +974,7 @@ fn subscribe(socket: &mut Socket, id: u64, terminal: &Json, after: Option<u64>, 
     if let Some(after) = after {
         params.insert("afterSeq".into(), json!(after));
     }
-    send(socket, id, "SubscribeTerminal", params, device)
+    params
 }
 
 // ---------------------------------------------------------------------------
@@ -1012,7 +1131,7 @@ fn open_again(socket: &mut Socket, args: &Args, open: &Map<String, Json>) -> Res
     // (`open_terminal` waits on short reads, not a socket that never blocks.)
     let _ = rpc::tcp(socket).set_nonblocking(false);
     let opened = open_terminal(socket, open, size).or_else(|_| {
-        let back = dial(&args.endpoint)?;
+        let back = dial(&args.endpoint).map_err(dial_error)?;
         *socket = back;
         open_terminal(socket, open, size)
     });
@@ -1223,6 +1342,52 @@ mod tests {
 
     fn parse(args: &[String]) -> Result<super::Args, String> {
         parse_for(args, false)
+    }
+
+    #[test]
+    fn direct_terminal_replays_each_available_line_once_across_an_outage() {
+        use super::{output, retry_direct, rpc::DialError, subscription};
+        use base64::Engine as _;
+        use serde_json::json;
+        let line = |n: u64| json!({
+            "seq": n, "data": base64::engine::general_purpose::STANDARD.encode(format!("{n}\n"))
+        });
+        let (mut out, mut seq) = (Vec::new(), None);
+        let id = json!("existing-shell");
+        assert!(!subscription(&id, seq).contains_key("afterSeq"));
+        for n in 1..=3 {
+            output(&mut out, &mut seq, &line(n)).unwrap();
+        }
+        output(&mut out, &mut seq, &json!({"seq": 4, "data": "!"})).unwrap();
+        let mut delays = Vec::new();
+        let mut attempts = 0;
+        let params = retry_direct(
+            |delay| { delays.push(delay.as_millis()); true },
+            || {
+                attempts += 1;
+                if attempts < 7 { return Err(DialError::Refused); }
+                Ok(subscription(&id, seq))
+            },
+        ).unwrap().unwrap();
+        assert_eq!(delays, [400, 800, 1600, 3200, 5000, 5000, 5000]);
+        assert_eq!(json!(params), json!({"terminalId": id, "afterSeq": 3, "hostReplies": false}));
+        for n in [2, 3, 4, 4, 5, 7] {
+            output(&mut out, &mut seq, &line(n)).unwrap();
+        }
+        assert_eq!(out, b"1\n2\n3\n4\n5\n7\n");
+        assert_eq!(seq, Some(7));
+    }
+
+    #[test]
+    fn direct_terminal_stops_retrying_on_rejection_or_closed_input() {
+        use super::{retry_direct, rpc::DialError, wait_for_retry};
+        let rejected = retry_direct::<()>(|_| true, || Err(DialError::Unauthorized));
+        assert!(matches!(rejected, Err(DialError::Unauthorized)));
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(b"discarded\r".to_vec()).unwrap();
+        drop(tx);
+        let stopped = retry_direct::<()>(|delay| wait_for_retry(&rx, delay), || panic!("tab closed"));
+        assert!(stopped.unwrap().is_none());
     }
 
     #[test]

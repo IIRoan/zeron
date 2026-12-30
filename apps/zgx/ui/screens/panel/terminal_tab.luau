@@ -16,6 +16,7 @@ local EVERY_MS, SETTLE_MS = 2500, 300
 
 type Status = { busy: boolean, since: number?, long: boolean?, ended: string?, command: string? }
 local statuses = ui.state("terminal_tab_status", {} :: { [string]: Status })
+local platform = ui.shared("platform", "")
 
 -- The sessions attached in this run, by tab. (Asking zgx for one it hasn't would start a shell of its own.)
 local terms: { [string]: any } = {}
@@ -68,11 +69,17 @@ local function osc_title(id: string): string?
 end
 
 function M.title(tab: any): string
+	-- The Windows bridge signals a connection loss through the console
+	-- title so the status never becomes part of the shell's output.
+	local title = osc_title(tab.id)
+	if title == "Reconnecting..." and platform:peek() == "windows" then
+		return "Reconnecting…"
+	end
 	if tab.title and tab.title ~= "" then
 		return tab.title
 	end
 	local s = statuses:get()[tab.id]
-	return (if s and s.busy then s.command else nil) or osc_title(tab.id) or ui.t("panel.tab.terminal", { n = tab.n or 1 }):get()
+	return (if s and s.busy then s.command else nil) or title or ui.t("panel.tab.terminal", { n = tab.n or 1 }):get()
 end
 
 -- "working", "running" (a server), "done", "failed"; nil at a prompt.
