@@ -1375,7 +1375,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 		local logs_open = ui.use_state({} :: { [string]: boolean })
 		local log_waiters: { [string]: { (lines: { string }?) -> () } } = {}
 		local stack = ui.use_state({} :: { any })
-		local looked = false
+		local comparison: { from: string, head: string }? = nil
 		-- The merge section's: how it goes in, whether its branch goes after,
 		-- what's on its way to GitHub (merging, closing, a verdict…) and what
 		-- GitHub said no to.
@@ -1578,22 +1578,35 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 		-- for half a day), and the stack it stands in.
 		ui.effect(function()
 			local d = detail:get()
-			if looked or loading:get() or not d or type(d.headRefOid) ~= "string" then
+			if loading:get() or not d or type(d.headRefOid) ~= "string" then
 				return
 			end
-			looked = true
+			local head = d.headRefOid
+			local previous = comparison
+			if previous and previous.head == head then
+				return
+			end
+			-- Keep the baseline from opening this tab, even as the saved
+			-- head advances. On a first visit compare later pushes to it.
 			local heads = seen_heads:peek() or {}
 			local was = heads[url]
-			local from: string? = nil
-			if type(was) == "table" and type(was.head) == "string" then
-				if was.head ~= d.headRefOid then
+			local from = if previous then previous.from else head
+			if not previous and type(was) == "table" and type(was.head) == "string" then
+				if was.head ~= head then
 					from = was.head
 				elseif type(was.prev) == "string" and os.time() - (tonumber(was.at) or 0) < 12 * 3600 then
 					from = was.prev
 				end
 			end
-			if from then
-				pulls.compare(url, from, d.headRefOid):after(function(paths: { string })
+			local request = { from = from, head = head }
+			comparison = request
+			-- No filter until this head's own comparison is available.
+			since:set(nil)
+			if from ~= head then
+				pulls.compare(url, from, head):after(function(paths: { string })
+					if comparison ~= request then
+						return
+					end
 					local set: { [string]: boolean } = {}
 					for _, p in paths do
 						set[p] = true
@@ -1616,8 +1629,11 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 				for i = 1, math.min(#order, 150) do
 					keep[order[i].k] = heads[order[i].k]
 				end
-				keep[url] = { head = d.headRefOid, prev = if type(was) == "table" then was.head else nil, at = os.time() }
+				keep[url] = { head = head, prev = if from ~= head then from else nil, at = os.time() }
 				seen_heads:set(keep)
+			end
+			if previous then
+				return
 			end
 			pulls.stack(url, d):after(function(list: { any })
 				if #list > 1 then

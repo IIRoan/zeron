@@ -58,6 +58,9 @@ return function(zeron: any, auth: any)
 		end)
 	end
 	function M.rest(method: string, path: string, body: any?): any
+		if method == "GET" and has(path, "/compare/") and world.compare then
+			return answer("compare", { path = path }, function(): any return world.compare(path) end)
+		end
 		return answer(`{method} rest`, { path = path, body = body }, function(): any return {} end)
 	end
 	function M.text(path: string, accept: string): any
