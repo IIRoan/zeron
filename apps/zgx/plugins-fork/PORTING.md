@@ -334,9 +334,15 @@ fork plugin copies another upstream file, add a line for it:
 
 ### Installing afterwards
 
-Commit first: the installer wants an engine whose `--build-id` names
-`HEAD`. From the repository root (the environment of the frozen builds,
-for example `target/install-beta-picker-*/build.sh`):
+For a clean, committed change confined to `apps/zgx/ui/`, run
+`python3 scripts/install-linux-fork.py --reuse-installed --prepare`.
+This checks the previous package, compares all other sources to the original
+binary revision, and verifies the new UI package with the existing binaries.
+Use the normal installation procedure with `--reuse-installed` in place of
+the binary arguments. A plugin change or uncommitted input requires a rebuild.
+
+For a full build, commit first so the engine build ID matches `HEAD`.
+Run the following from the repository root in the normal build environment.
 
 ```sh
 source scripts/linux-env.sh

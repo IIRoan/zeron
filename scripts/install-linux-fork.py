@@ -2,7 +2,8 @@
 """Package and install the Linux fork's Zeron. Check-only without --prepare
 (build the release folder only) or --apply (install it).
 
-Build these from this commit first:
+For a clean, committed change confined to apps/zgx/ui, --reuse-installed
+selects and verifies the installed binaries. Otherwise build from this commit:
   apps/zgx:  cargo build --release --features beta          (the app)
   root:      ZERON_LINUX_FORK_BUNDLE=1 cargo build --release -p zeron --bin zeron-engine
              cargo build --release -p zeron-rpc --bin zeron-remote
@@ -126,30 +127,62 @@ def engine_groups(backup):
         return False
 
 
+def installed_binaries(root, current, head):
+    """Reuse only a known, clean package whose non-UI inputs are unchanged."""
+    current = current.resolve(strict=True)
+    metadata = json.loads((current / 'build.json').read_text())
+    if metadata.get('source_files') != {} or (current / 'source-changes.patch').stat().st_size:
+        raise SystemExit('Installed release has uncommitted inputs. Rebuild first.')
+    revision = metadata.get('binary_revision', metadata['source_revision'])
+    if not re.fullmatch('[0-9a-f]{40}', revision):
+        raise SystemExit('Missing full binary revision. Rebuild first.')
+    if subprocess.check_output(['git', 'status', '--porcelain', '-z'], cwd=root):
+        raise SystemExit('Commit all changes before reusing a build.')
+    changed = subprocess.check_output(
+        ['git', 'diff', '--name-only', '--no-renames', '-z', revision, head, '--'], cwd=root)
+    if any(not name.startswith(b'apps/zgx/ui/') for name in changed.split(b'\0') if name):
+        raise SystemExit('Changes outside apps/zgx/ui require a full build.')
+    names = ('zeron', 'zeron-engine', 'zeron-remote', 'zeron-sandbox')
+    if set(metadata['binaries']) != set(names):
+        raise SystemExit('Incomplete installed binary inventory.')
+    verify_release(current, metadata['version'], metadata['binaries'])
+    return revision, tuple(current / name for name in names)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--app', type=Path, required=True, help='apps/zgx release build (zeron-zgx)')
-    parser.add_argument('--native-source', type=Path, required=True)
-    parser.add_argument('--engine', type=Path, required=True, help='zeron-engine built from this commit')
-    parser.add_argument('--remote', type=Path, required=True, help='zeron-remote built from this commit')
-    parser.add_argument('--sandbox-helper', type=Path, required=True, help='zeron-sandbox from scripts/build-sandbox-helper.sh')
+    parser.add_argument('--app', type=Path, help='apps/zgx release build (zeron-zgx)')
+    parser.add_argument('--native-source', type=Path)
+    parser.add_argument('--engine', type=Path, help='zeron-engine built from this commit')
+    parser.add_argument('--remote', type=Path, help='zeron-remote built from this commit')
+    parser.add_argument('--sandbox-helper', type=Path, help='zeron-sandbox from scripts/build-sandbox-helper.sh')
+    parser.add_argument('--reuse-installed', action='store_true', help='reuse all verified binaries for UI-only changes')
     parser.add_argument('--label', default='fork', help='a word in the release folder name')
     parser.add_argument('--prepare', action='store_true', help='only build the release folder (to try it first)')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
     if os.uname().sysname != 'Linux':
         raise SystemExit('This installer is for Linux.')
-    app, engine, remote, helper = (p.resolve(strict=True) for p in (args.app, args.engine, args.remote, args.sandbox_helper))
+    head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    paths = (args.app, args.engine, args.remote, args.sandbox_helper)
+    if args.reuse_installed:
+        if any(paths) or args.native_source:
+            parser.error('--reuse-installed cannot be combined with build inputs')
+        revision, (app, engine, remote, helper) = installed_binaries(ROOT, BASE / 'current', head)
+    else:
+        if not all(paths) or not args.native_source:
+            parser.error('supply --app, --engine, --remote, --sandbox-helper and --native-source, or --reuse-installed')
+        revision = head
+        app, engine, remote, helper = (p.resolve(strict=True) for p in paths)
+        native = json.loads(args.native_source.read_text())
+        actual = {str(p.relative_to(ROOT)): sha(p) for p in (ROOT / 'apps/zgx/src').rglob('*.rs')}
+        if native != actual:
+            raise SystemExit('The app\'s source changed since the supplied build manifest. Rebuild first.')
     if not re.search(r'static(-pie|ally) linked', subprocess.check_output(['file', str(helper)], text=True)):
         raise SystemExit(f'{helper} is not the static sandbox helper.')
-    native = json.loads(args.native_source.read_text())
-    actual = {str(p.relative_to(ROOT)): sha(p) for p in (ROOT / 'apps/zgx/src').rglob('*.rs')}
-    if native != actual:
-        raise SystemExit('The app\'s source changed since the supplied build manifest. Rebuild first.')
-    head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     build_id = subprocess.check_output([str(engine), '--build-id'], env=clean_env(), text=True).strip()
-    if not build_id.startswith(head[:12]):
-        raise SystemExit(f'The engine was built from {build_id}, not this checkout ({head[:12]}). Rebuild it.')
+    if not build_id.startswith(revision[:12]):
+        raise SystemExit(f'The engine was built from {build_id}, expected {revision[:12]}. Rebuild it.')
     version = subprocess.check_output([str(app), '--version'], env=clean_env(), text=True).strip()
     if not re.fullmatch(r'zeron \d+\.\d+\.\d+', version):
         raise SystemExit(f'Expected the app\'s release version (zeron X.Y.Z): {version}')
@@ -171,7 +204,7 @@ def main():
     plan = {'app': 'Zeron', 'version': version, 'release': str(release), 'previous': str(previous),
             'profile': str(HOME / '.zeron'), 'port': 27654, 'engine': 'zeron-host.service',
             'plugins': PLUGINS, 'stock_plugins_off': ['git', 'github'], 'automatic_updates': False,
-            'binaries': binaries, 'engine_build_id': build_id, 'source_revision': head,
+            'binaries': binaries, 'engine_build_id': build_id, 'source_revision': head, 'binary_revision': revision,
             'source_fingerprint': fingerprint, 'applied': args.apply}
     print(json.dumps(plan, indent=2))
     if not args.apply and not args.prepare:
