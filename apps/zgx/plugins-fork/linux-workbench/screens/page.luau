@@ -106,8 +106,25 @@ return function(props: Props): Node
 	local function grouped(): boolean
 		return grouped_now:get()
 	end
+	-- Fit the two chats to the actual room left by the panel and sidebar.
+	-- Only the displayed boxes change. Keep the saved row and its shares
+	-- intact so widening the window restores the user's divider position.
+	local pane_min = require("@app/screens/shell/fit_policy").PANE_MIN
+	local stacked = ui.computed(function(): any
+		local tree = splits.shown:get()
+		if not tree or tree.kind ~= "row" or #splits.members:get() ~= 2 then
+			return nil
+		end
+		local width = conversation_box.width or 0
+		local shares = tree.shares
+		local least = if shares and #shares == 2 then math.min(shares[1], shares[2]) else 0.5
+		if width > 0 and (width - splits.GAP) * least < pane_min then
+			return splits.tree.frames({ kind = "col", children = tree.children }, splits.GAP)
+		end
+		return nil
+	end)
 	local function box_of(id: string?): any
-		local b = if id then splits.shown_frames:get()[id] else nil
+		local b = if id then (stacked:get() or splits.shown_frames:get())[id] else nil
 		return b or splits.WHOLE
 	end
 	local panel_open: () -> boolean = function(): boolean
@@ -1053,7 +1070,7 @@ return function(props: Props): Node
 	}
 	local divider_ids = ui.computed(function(): { string }
 		local out: { string } = {}
-		if expanded() or splits.dragging:get() then
+		if expanded() or splits.dragging:get() or stacked:get() then
 			return out
 		end
 		for _, d in splits.dividers:get() do

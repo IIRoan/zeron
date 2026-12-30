@@ -2483,6 +2483,39 @@ fn esc_in_a_text_field_never_ends_the_run() {
     assert_eq!(app.error(), None);
 }
 
+#[test]
+fn workbench_stacks_two_chats_beside_explorer_and_restores_the_split() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.ui.scene.borrow_mut().resize(1900., 900.);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    let tree = json!([{ "kind": "row", "shares": [0.4, 0.6],
+        "children": [{ "kind": "leaf", "id": "a1" }, { "kind": "leaf", "id": "a2" }] }]);
+    app.host.set_state("screens/shell/split.luau::inset_split_trees", super::json_value(&tree)).unwrap();
+    app.frames(60);
+    app.click("#fork-activity >> role:button \"Explorer\"");
+    app.frames(120);
+    let panes = |app: &mut TestApp| (app.bounds("#split-pane-a1"), app.bounds("#split-pane-a2"));
+    let wide = panes(&mut app);
+    assert!(wide.0.width < wide.1.width && wide.0.x + wide.0.width <= wide.1.x);
+    app.ui.scene.borrow_mut().resize(760., 900.);
+    app.frames(120);
+    assert!(app.shown("files-pane"));
+    let (top, bottom) = panes(&mut app);
+    assert!(top.width >= 288. && bottom.width >= 288., "{top:?} {bottom:?}");
+    assert!(top.y + top.height <= bottom.y && top.x == bottom.x);
+    app.click("#split-head-a2");
+    app.frames(60);
+    assert_eq!(app.bounds("#shell-page"), bottom);
+    app.click("#split-head-a1");
+    app.frames(60);
+    app.ui.scene.borrow_mut().resize(1900., 900.);
+    app.frames(120);
+    assert_eq!(panes(&mut app), wide);
+    assert_eq!(app.error(), None);
+}
+
 /// A split's side stands as it was as it gains focus: its composer (the
 /// window's own, once focused) in the same place, still saying where it works.
 #[test]
