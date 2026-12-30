@@ -1916,7 +1916,10 @@ local function Transcript(props: Props): Node
 	end)
 	local function wheeled(): boolean?
 		wheeled_at = ui.now()
+		-- Invalidate both pending anchors and the callbacks scheduled by go_back.
 		waiting = nil
+		returning = nil
+		placing:set(false)
 		if gliding:peek() then
 			glides += 1
 			freeze_at = nil
