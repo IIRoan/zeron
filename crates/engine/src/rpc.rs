@@ -343,6 +343,7 @@ struct NoteHandedParams {
     chat_id: String,
     index: usize,
     handed_chat_id: String,
+    failure: Option<zeron_proto::delegation::StartFailure>,
     title: Option<String>,
     #[serde(default)]
     message: bool,
@@ -3379,6 +3380,7 @@ impl EngineRpc {
                     zeron_proto::AgentEvent::Handed {
                         index: p.index,
                         chat_id: p.handed_chat_id,
+                        failure: p.failure,
                         title: p.title,
                         message: p.message,
                     },

@@ -187,6 +187,21 @@ do
 		}
 	end
 	ui.command {
+		id = "delegated_partial",
+		title = "Two of ten agents failed to start",
+		run = function()
+			local tasks: { any } = {}
+			for i = 1, 8 do
+				table.insert(tasks, { title = `Task {i}`, chat = if i == 1 then "k2" else `child-{i}` })
+			end
+			table.insert(tasks, { title = "Audit", failed = true, failure = "model" })
+			table.insert(tasks, { title = "Review", failed = true, failure = "delivery", chat = "k1" })
+			store.messages:push { id = "partial", role = "assistant", text = "", model = "Opus", blocks = {
+				{ id = "d:partial", kind = "delegated", what = "subagents", live = false, tasks = tasks },
+			} }
+		end,
+	}
+	ui.command {
 		id = "delegated_many",
 		title = "s2 delegated to a dozen, in every state",
 		run = function()

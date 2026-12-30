@@ -6497,8 +6497,10 @@ fn delegated_block(parts: &mut Vec<&Json>) -> Option<Value> {
             let chat = chat.or(one.chat);
             let named = part["chats"].as_array().is_some_and(|chats| !chats.is_empty());
             let failed = resolved
-                && (part["isError"].as_bool() == Some(true)
+                && (one.failure.is_some()
+                    || part["isError"].as_bool() == Some(true)
                     || named && part["chats"][i].as_str().is_none_or(str::is_empty));
+            let failure = serde_json::json!(one.failure);
             let opt = |v: Option<&str>| v.map_or(Value::Nil, Value::from);
             tasks.push(Value::record([
                 ("title", opt(one.title.as_deref())),
@@ -6506,6 +6508,7 @@ fn delegated_block(parts: &mut Vec<&Json>) -> Option<Value> {
                 ("agent", one.harness.as_deref().and_then(crate::agents::glyph).map_or(Value::Nil, |g| Value::from(g.as_str()))),
                 ("pending", Value::Bool(!resolved)),
                 ("failed", Value::Bool(failed)),
+                ("failure", opt(failure.as_str())),
             ]));
         }
     }
@@ -8577,6 +8580,24 @@ mod tests {
         assert_eq!(page_of("http://localhost:3000/"), "localhost:3000");
         let bare = Pick { index: 1, element: "div.card".into(), url: String::new(), words: String::new() };
         assert!(matches!(annotation_chip(&bare).field("name"), Some(Value::Str(s)) if s.as_ref() == "Annotation 1"));
+    }
+
+    #[test]
+    fn delegated_batch_keeps_failed_steps_even_for_allocated_children() {
+        let part = json!({
+            "kind": "tool", "id": "batch", "resolved": true, "chats": ["ok", "", "existing"],
+            "call": { "kind": "mcp", "server": "zeron", "tool": "create_chats", "input": {
+                "requests": [{"title":"A"}, {"title":"B","startFailure":"model"}, {"title":"C","startFailure":"delivery"}]
+            }}
+        });
+        let block = super::delegated_block(&mut vec![&part]).unwrap();
+        let tasks = block.field("tasks").unwrap().list();
+        assert_eq!(tasks.len(), 3);
+        assert_eq!(tasks[0].field("failed"), Some(&Value::Bool(false)));
+        assert_eq!(tasks[1].field("failure").map(text).as_deref(), Some("model"));
+        assert_eq!(tasks[2].field("failed"), Some(&Value::Bool(true)));
+        assert_eq!(tasks[2].field("failure").map(text).as_deref(), Some("delivery"));
+        assert_eq!(tasks[2].field("chat").map(text).as_deref(), Some("existing"));
     }
 
     #[test]

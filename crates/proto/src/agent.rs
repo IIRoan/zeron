@@ -1184,6 +1184,8 @@ pub enum AgentEvent {
     },
     #[serde(rename_all = "camelCase")]
     Handed {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure: Option<crate::delegation::StartFailure>,
         index: usize,
         chat_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
