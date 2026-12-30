@@ -176,6 +176,13 @@ export type Bind = {
 	has_keys: State<boolean>?,
 }
 
+-- The transcript card and composer strip can turn the same question's pages.
+-- A future page is parked only after the host has accepted Back.
+type AnswerDraft = { text: string, atoms: { ComposerAtoms.AtomEntry }, chosen: { [string]: boolean } }
+type Back = { page: number, labels: { string }, chosen: { [string]: boolean } }
+type Pages = { drafts: { [number]: AnswerDraft }, back: Back? }
+local answers: { [string]: Pages } = {}
+
 function M.bind(b: Bind): { [string]: any }
 	-- What's asked, with whose request it is: what is drawn keeps both, and its
 	-- buttons answer that one, whichever chat is open by the time they're pressed.
@@ -218,25 +225,49 @@ function M.bind(b: Bind): { [string]: any }
 	local function page_of(a: any): number?
 		return if a and a.question then a.question.page or 1 else nil
 	end
-	local pending_back: { id: string, request: string, page: number, labels: { string } }? = nil
-	local function restore_back(a: any)
-		local back = pending_back
-		if not back then return end
-		if not a or a.chat ~= back.id or a.request ~= back.request then
-			pending_back = nil
-			return
+	local function show_answer(id: string, draft: AnswerDraft)
+		local edit = edit_state:peek()
+		if edit and edit.chat == id then
+			-- The queue editor borrows the box, so swap the answer behind it.
+			local next_edit = table.clone(edit)
+			next_edit.aside, next_edit.aside_atoms = draft.text, draft.atoms
+			edit_state:set(next_edit)
+		elseif b.side then
+			ComposerAtoms.apply(b.side.text, b.side.atoms, draft.text, draft.atoms)
+		elseif Shared.showing() == id then
+			ComposerAtoms.apply(Shared.text, Shared.atoms, draft.text, draft.atoms)
+		else
+			Shared.set_draft_of(id, "text", draft.text)
+			Shared.set_draft_of(id, "atoms", draft.atoms)
 		end
-		if page_of(a) ~= back.page then return end
-		local now: { [string]: boolean } = {}
-		for _, option in a.question.options do
-			if table.find(back.labels, option.value) then now[option.value] = true end
-		end
-		pending_back = nil
-		b.asked:set { id = back.id, request = back.request, page = back.page }
-		b.chosen:set(now)
-		-- A free-form answer also travels as a label. Restore it where it can be edited.
-		if b.text and not next(now) and #back.labels == 1 then
-			Shared.restore(back.id, { text = back.labels[1], cargo = {}, quotes = {} }, b.side, edit_state)
+		b.chosen:set(draft.chosen)
+	end
+	local function restore_page(a: any)
+		if not a or not a.chat or not a.question then return end
+		local key = Ask.whose(a)
+		local pages = answers[key]
+		if not pages then return end
+		local page = a.question.page or 1
+		local back = pages.back
+		if back and page == back.page then
+			pages.back = nil
+			local edit = edit_state:peek()
+			local d = if edit and edit.chat == a.chat then { text = edit.aside, atoms = edit.aside_atoms or {} }
+				elseif b.side then { text = b.side.text:peek(), atoms = ComposerAtoms.live(b.side.atoms) }
+				else Shared.draft_of(a.chat)
+			pages.drafts[page + 1] = { text = d.text, atoms = d.atoms, chosen = back.chosen }
+			local chosen: { [string]: boolean } = {}
+			for _, option in a.question.options do
+				if table.find(back.labels, option.value) then chosen[option.value] = true end
+			end
+			local text = if not next(chosen) and #back.labels == 1 then back.labels[1] else ""
+			b.asked:set { id = a.chat, request = a.request, page = page }
+			show_answer(a.chat, { text = text, atoms = {}, chosen = chosen })
+		elseif pages.drafts[page] then
+			local draft = pages.drafts[page]
+			pages.drafts[page] = nil
+			show_answer(a.chat, draft)
+			if not next(pages.drafts) then answers[key] = nil end
 		end
 	end
 	ui.effect(function()
@@ -249,7 +280,7 @@ function M.bind(b: Bind): { [string]: any }
 				b.chosen:set({})
 			end
 		end
-		restore_back(a)
+		restore_page(a)
 	end)
 	local function list(key: string): any
 		return ui.computed(function(): { any }
@@ -381,13 +412,22 @@ function M.bind(b: Bind): { [string]: any }
 			end)(drawn)
 			return true
 		end,
-		on_close_question = on_ask(store.deny),
+		on_close_question = on_ask(function(id: string, request: string)
+			answers[Ask.whose({ chat = id, request = request })] = nil
+			store.deny(id, request)
+		end),
 		on_back = on_ask(function(id: string, request: string)
-			local to = (page_of(ask:peek()) or 1) - 1
+			local current = ask:peek()
+			if not current or current.chat ~= id or current.request ~= request then return end
+			local key = Ask.whose(current)
+			local to = (page_of(current) or 1) - 1
+			local chosen = b.chosen:peek()
 			store.question_back(id, request):after(function(picked: any)
 				if picked then
-					pending_back = { id = id, request = request, page = to, labels = picked }
-					restore_back(ask:peek())
+					local pages: Pages = answers[key] or { drafts = {} }
+					answers[key] = pages
+					pages.back = { page = to, labels = picked, chosen = chosen }
+					restore_page(ask:peek())
 				end
 			end, function() end)
 		end),
