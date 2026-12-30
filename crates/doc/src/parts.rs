@@ -497,6 +497,7 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
             }
         }
         AgentEvent::Handed {
+            failure,
             index,
             chat_id,
             title,
@@ -511,10 +512,18 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
                     && (*message
                         || request.title.is_none()
                         || title.as_deref().is_some_and(|t| t.starts_with(request.title.as_deref().unwrap_or_default())))
+                    && request.failure.is_none()
                     && chats.get(*index).is_none_or(String::is_empty);
                 if fits {
                     if chats.len() < requests.len() {
                         chats.resize(requests.len(), String::new());
+                    }
+                    if let Some(reason) = failure
+                        && let ToolCall::Mcp { input: Some(input), .. } | ToolCall::Unknown { input: Some(input), .. } = call
+                        && let Some(row) = input.get_mut("requests").and_then(|rows| rows.get_mut(*index))
+                        && row.is_object()
+                    {
+                        row["startFailure"] = serde_json::json!(reason);
                     }
                     chats[*index] = chat_id.clone();
                     break;
@@ -2329,6 +2338,30 @@ mod tests {
     }
 
     #[test]
+    fn failed_batch_badges_keep_only_the_failed_step_even_without_tool_output() {
+        let call = ToolCall::Mcp {
+            server: "zeron".into(),
+            tool: "create_chats".into(),
+            input: Some(serde_json::json!({ "requests": [
+                { "title": "Audit", "prompt": "private", "startFailure": "private text" },
+                { "title": "Fix" }
+            ] })),
+        };
+        let mut parts = Vec::new();
+        fold_event_into_parts(&mut parts, &AgentEvent::ToolCall { id: "batch".into(), call: sanitize_tool_call(&call) });
+        fold_event_into_parts(&mut parts, &AgentEvent::Handed {
+            index: 0, chat_id: String::new(), title: Some("Audit".into()), message: false,
+            failure: Some(zeron_proto::delegation::StartFailure::Model),
+        });
+        let MessagePart::Tool { call, chats, .. } = &parts[0] else { panic!() };
+        assert_eq!(chats, &["", ""]);
+        assert_eq!(sanitize_tool_call(call), *call);
+        let badge = serde_json::to_string(call).unwrap();
+        assert!(badge.contains("model"));
+        assert!(!badge.contains("private"));
+    }
+
+    #[test]
     fn handed_chats_land_on_their_requests() {
         let call = |tool: &str, input| ToolCall::Mcp {
             server: "zeron".into(),
@@ -2346,12 +2379,12 @@ mod tests {
         for (index, chat, title) in [(1, "cb", "B"), (0, "ca", "A"), (0, "cl", "Lone")] {
             fold_event_into_parts(
                 &mut parts,
-                &AgentEvent::Handed { index, chat_id: chat.into(), title: Some(title.into()), message: false },
+                &AgentEvent::Handed { failure: None, index, chat_id: chat.into(), title: Some(title.into()), message: false },
             );
         }
         fold_event_into_parts(
             &mut parts,
-            &AgentEvent::Handed { index: 0, chat_id: "ca".into(), title: None, message: true },
+            &AgentEvent::Handed { failure: None, index: 0, chat_id: "ca".into(), title: None, message: true },
         );
         let chats: Vec<_> = parts
             .iter()
@@ -2457,6 +2490,7 @@ mod tests {
         fold_event_into_parts(
             &mut bridge_parts,
             &AgentEvent::Handed {
+                failure: None,
                 index: 0,
                 chat_id: "c-handed".into(),
                 title: Some("Fix PR".into()),

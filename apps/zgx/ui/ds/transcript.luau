@@ -115,6 +115,7 @@ export type Handed = {
 	agent: Mark.Name?,
 	pending: boolean?,
 	failed: boolean?,
+	failure: string?,
 	-- An agent's own subagent: where it stands, what it does, and since when or for how long.
 	id: string?,
 	state: Delegation.Standing?,
@@ -306,6 +307,15 @@ local DELEGATED: { [string]: { string } } = {
 	chats = { "ds.transcript.delegated.starting", "ds.transcript.delegated.started" },
 	message = { "ds.transcript.delegated.messaging", "ds.transcript.delegated.messaged" },
 }
+local FAILURE: { [string]: string } = {
+	request = "ds.transcript.delegated.invalid_request",
+	target = "ds.transcript.delegated.target_failed",
+	harness = "ds.transcript.delegated.harness_failed",
+	model = "ds.transcript.delegated.model_failed",
+	settings = "ds.transcript.delegated.settings_failed",
+	creation = "ds.transcript.delegated.creation_failed",
+	delivery = "ds.transcript.delegated.delivery_failed",
+}
 local function handed_state(t: Handed, live: Listed?): Delegation.Standing
 	if t.failed then
 		return "failed"
@@ -342,11 +352,25 @@ local function delegated_row(now: () -> Block, chat_of: ChatOf, open: OpenChat, 
 				title = (live and live.title) or t.title or locale.s("ds.transcript.delegated.untitled"),
 				agent = (live and live.mark) or t.agent,
 				state = handed_state(t, live),
-				detail = live and live.detail,
+				detail = if t.failed and now().what ~= "message"
+					then locale.s(FAILURE[t.failure or ""] or "ds.transcript.delegated.no_start")
+					else live and live.detail,
 				chat = if live then t.chat else nil,
 			})
 		end
 		return out
+	end)
+	local failures = ui.computed(function(): number
+		local b = now()
+		local failed = 0
+		if not b.live and b.what ~= "message" then
+			for _, t in b.tasks or {} do
+				if t.failed then
+					failed += 1
+				end
+			end
+		end
+		return failed
 	end)
 	return Delegation.Delegation {
 		key = now().id,
@@ -354,12 +378,16 @@ local function delegated_row(now: () -> Block, chat_of: ChatOf, open: OpenChat, 
 		class = "delegated",
 		said = function(): string
 			local b = now()
+			local failed = failures:get()
+			if failed > 0 then
+				return locale.s("ds.transcript.delegated.batch", { started = #(b.tasks or {}) - failed, failed = failed })
+			end
 			local words = DELEGATED[b.what or "subagents"] or DELEGATED.subagents
 			return locale.s(words[if b.live then 1 else 2], { n = #(b.tasks or {}) })
 		end,
 		note = function(): string?
 			local b = now()
-			return if b.live or b.what == "message" then nil else standing_note(rows:get())
+			return if b.live or b.what == "message" or failures:get() > 0 then nil else standing_note(rows:get())
 		end,
 		rows = function(): { Delegation.Row }
 			return rows:get()

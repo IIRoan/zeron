@@ -64,7 +64,12 @@ call that times out goes on in the background.
 The call that hands work over is a line on the transcript's activity tree and a row a chat (`ds/delegation`): how each
 stands now (it follows the chat), its title, agent and device; a click opens it. Which chat each request became is said by Zeron's MCP server as the call goes
 (`NoteHanded` → `AgentEvent::Handed`), since harnesses drop MCP results before the engine sees them. The transcript keeps
-titles, agents, recipients and chat ids of these calls, never the prompt or message (`delegation::badge`).
+titles, agents, recipients, chat ids and the failed step of these calls, never the prompt or message (`delegation::badge`).
+
+`create_chats` counts a prompted child as started once its prompt has been accepted. Each failed request returns
+its error to the parent. After fixing the cause, pass `retry.create_chats` to `create_chats` for requests without
+a child, and `retry.send_messages` to `send_messages` for existing chats whose prompt failed. Successful requests
+are excluded from both groups.
 
 A parent waiting is under way: it stays on the sidebar's Working shelf, its row as it was, with Waiting's glyph. What it
 waits on, and for how long, is on its hover card.
