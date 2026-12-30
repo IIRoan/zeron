@@ -240,7 +240,8 @@ def main():
             (temporary / 'source-changes.patch').write_bytes(subprocess.check_output(['git', 'diff', '--binary', 'HEAD'], cwd=ROOT))
             (temporary / 'source-files.json').write_text(json.dumps(sources, indent=2) + '\n')
             (temporary / 'rollback.txt').write_text(f'Previous release: {previous}\n'
-                                                    'Point `current` back at it, then restart zeron-host.service.\n')
+                                                    'Check scripts/rollback-linux-fork.py BACKUP first. Add --apply to switch.\n'
+                                                    'Use the backup path printed when installing this release.\n')
             metadata = dict(plan, built_at=datetime.now(timezone.utc).isoformat(), source_files=sources,
                             carried_from_previous=[n for n in CARRIED if (temporary / n).exists()],
                             native_features=['beta'], restart_required=['zeron-host.service', 'zeron-remote.service', 'the window'])
