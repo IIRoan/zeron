@@ -192,6 +192,7 @@ impl Tools {
         wait: bool,
         wake: Wake,
         title: Option<&str>,
+        defer_supersede: bool,
     ) -> anyhow::Result<Option<Started>> {
         if !self.is_delegate(chat) {
             return Ok(None);
@@ -203,6 +204,7 @@ impl Tools {
                     json!({
                         "chatId": self.origin_chat(),
                         "childChatId": chat.id,
+                        "deferSupersede": defer_supersede,
                         "messageId": message_id,
                         "mode": if wait { DelegationMode::Wait } else { DelegationMode::Async },
                         "completionWake": wake.wire(),
@@ -253,6 +255,12 @@ impl Tools {
             tracing::warn!(%error, "a task whose message wasn't sent couldn't be discarded");
         }
         sent
+    }
+
+    pub(super) async fn confirm_correction(&self, task: &Started) {
+        if let Err(error) = self.update_task(&task.task_id, "confirm", None).await {
+            tracing::warn!(%error, "a sent correction could not be confirmed");
+        }
     }
 
     pub(super) async fn after_wait(&self, task: &Started, turn: Option<&Value>, result: &mut Value) {
