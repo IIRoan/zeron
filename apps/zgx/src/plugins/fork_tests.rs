@@ -1087,6 +1087,24 @@ fn git_says_what_went_wrong_and_when_nothing_changed() {
     assert!(app.find("role:button \"Try again\"").is_some() && app.find("#git-problem").is_none(), "{}", app.tree());
 }
 
+#[test]
+fn git_discard_staged_warns_about_both_sides_and_can_unstage_instead() {
+    let mut app = working_tree("partial");
+    let row = app.bounds("role:button \"staged partial.ts\"");
+    zgx_script::driver::right_click_at(&mut app.ui, (row.x + row.width / 2., row.y + row.height / 2.));
+    app.frames(20);
+    app.click("\"Discard selected…\"");
+    app.frames(30);
+    assert!(shows(&mut app, "staged and unstaged changes"), "{}", app.tree());
+    app.click("role:button \"Unstage\"");
+    app.frames(30);
+    let calls = app.host.states().iter().find(|(k, _)| k.ends_with("working.asked")).map(|(_, v)| super::value_json(v)).unwrap();
+    assert_eq!(calls["SetCheckoutStaged"].as_f64(), Some(1.));
+    assert!(calls.get("DiscardCheckoutChanges").is_none());
+    assert!(app.find("role:button \"unstaged partial.ts\"").is_some(), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
 /// Its toolbar names the checkout, which opens the app's Worktrees tab.
 #[test]
 fn git_names_the_checkout_and_opens_the_worktrees() {

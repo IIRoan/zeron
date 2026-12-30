@@ -52,7 +52,7 @@ return function(zeron: any,Repo: any)
         local folded=ui.persist("git.fork.group_folded",{} :: any)
         local selected,chosen,anchor=w.selected,w.chosen,w.anchor
         local diff=ui.use_state(nil :: any)
-        local discard=ui.use_state(false);local preview: any=nil;local discard_pin: any=nil
+        local discard=ui.use_state(false);local discard_request: any=nil
         local list_offset=ui.use_state(0);local diff_offset=ui.use_state(0)
         local box=ui.ref();local list_box=ui.ref()
         -- The list's size beside the diff (its height stacked, its width
@@ -173,10 +173,13 @@ return function(zeron: any,Repo: any)
         local function row_paths(row: any): {string}
             return if selected:get()[row.key] then selected_paths:get()[row.group] else {row.file.path}
         end
-        local function ask(paths: {string},include_staged: boolean,pin: any?)
+        local function ask(paths: {string},include_staged: boolean,pin: any?,from_row: boolean?)
             if #paths==0 then return end
             local captured=pin or w.capture()
-            w.discard(paths,include_staged,captured,function(value: any) preview=value;discard_pin=captured;discard:set(true) end)
+            w.discard(paths,include_staged,captured,function(value: any)
+                discard_request={preview=value,pin=captured,unstage=if from_row and include_staged then paths else nil}
+                discard:set(true)
+            end)
         end
         local function stage_paths(targets: {string},on: boolean)
             -- Keep keyboard focus on the stable list. The clicked file
@@ -284,7 +287,7 @@ return function(zeron: any,Repo: any)
                 {label="Open changes",disabled=w.staging_pending(row.file.path)~=nil,on_select=function() chosen:set(row) end},
                 {separator=true},
                 {label=if row.group=="staged" then "Unstage selected" else "Stage selected",disabled=not w.can_stage(targets),on_select=function() stage_paths(targets,row.group~="staged") end},
-                {label="Discard selected…",disabled=row.group=="conflicts" or w.busy:peek(),on_select=function() ask(targets,row.group=="staged",pin) end},
+                {label="Discard selected…",disabled=row.group=="conflicts" or w.busy:peek(),on_select=function() ask(targets,row.group=="staged",pin,true) end},
                 {label=(resolve_words(false)),disabled=row.group~="conflicts",on_select=function() ask_resolve(row.file.path,false,pin) end},
                 {label=(resolve_words(true)),disabled=row.group~="conflicts",on_select=function() ask_resolve(row.file.path,true,pin) end},
                 {separator=true},
@@ -479,9 +482,26 @@ return function(zeron: any,Repo: any)
                 },
             }
             end,fm.swap {w_full=true,grow=1,min_h=0}),
-            Dialog {open=discard,title="Discard these changes?",tone="danger",body=function() local n=if preview then preview.fileCount else 0
-                return `Discard {n} {if n==1 then "file" else "files"}? A recovery copy will be kept for Undo discard.` end,
-                confirm={label="Discard",on_click=function() if preview then w.confirm_discard(preview,discard_pin) end end}},
+            ui.presence(function() return if discard:get() then "discard" else nil end,function(): Node
+                local request=discard_request
+                local preview,pin=request.preview,request.pin
+                local n=preview.fileCount
+                local sides=if preview.includeStaged then "staged and unstaged" else "unstaged"
+                local alternative=if request.unstage then " Unstage keeps the current file contents." else ""
+                return Dialog {open=discard,title="Discard these changes?",tone="danger",size="md",
+                    body=`Discard {sides} changes in {n} {if n==1 then "file" else "files"}? A recovery copy will be kept for Undo discard.{alternative}`,
+                    aside=if request.unstage then {label="Unstage",on_click=function()
+                        local now=w.capture()
+                        if pin.context.scope.cwd~=now.context.scope.cwd or pin.context.scope.device~=now.context.scope.device
+                            or pin.params.repository~=now.params.repository or pin.params.expectedHead~=now.params.expectedHead
+                            or pin.params.expectedBranch~=now.params.expectedBranch then
+                            w.refuse("The repository or branch changed. Check the selection before unstaging.");return
+                        end
+                        -- The preview can also contain the old side of a rename. Git needs the original selection.
+                        w.stage(request.unstage,false)
+                    end} else nil,
+                    confirm={label="Discard",on_click=function() w.confirm_discard(preview,pin) end}}
+            end),
             Dialog {open=w.conflict_open,title="Stage files with conflict markers?",tone="danger",
                 body=function() local n=w.conflict_count or 0
                     return `Conflict markers remain in {n} selected {if n==1 then "file" else "files"}. Resolve them first, or stage the current contents anyway.` end,

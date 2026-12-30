@@ -43,6 +43,8 @@ local function repositories(): { any }
     local files = {}
     if which == "many" then
         for i = 1, 380 do table.insert(files, file(string.format("src/module_%03d/file_%03d.ts", i // 10, i), "unchanged", "modified")) end
+    elseif which == "partial" then
+        files = { file("partial.ts", "modified", "modified"), file("other.ts", "added", "unchanged") }
     elseif which ~= "clean" then
         files = {
             file("src/sync/queue.ts", "modified", "unchanged"), file("src/sync/offline.ts", "added", "unchanged"),
@@ -52,10 +54,17 @@ local function repositories(): { any }
     end
     return { { path = "", name = "atlas", complete = which ~= "incomplete", files = files, submodules = {}, git = git } }
 end
-zeron.workbench = function(method: string): any
+zeron.workbench = function(method: string, _context: any, params: any): any
     count(method)
     if method == "GetCheckoutChanges" and case:peek() == "unread" then return failed("fatal: index file corrupt")
     elseif method == "GetCheckoutChanges" then return done({ repositories = repositories() })
+    elseif method == "PreviewCheckoutDiscard" then
+        return done({ paths = params.paths, fileCount = #params.paths, includeStaged = params.includeStaged })
+    elseif method == "SetCheckoutStaged" then
+        assert(not params.staged and #params.paths == 1 and params.paths[1] == "partial.ts")
+        local repos = repositories()
+        repos[1].files[1].index = "unchanged"
+        return done({ repositories = repos })
     elseif method == "GetCheckoutGitDetails" then return done({ state = git, remotes = { "origin" }, publishRemote = "origin", incoming = {}, outgoing = {}, recent = {} })
     elseif method == "GetCheckoutChangeDiff" then
         return done({ checksum = "1", patch = "@@ -10,4 +10,6 @@ export class Queue {\n   private items: Edit[] = [];\n-  push(edit: Edit) {\n-    this.items.push(edit);\n+  push(edit: Edit): number {\n+    // Kept while offline: sent once the socket is back.\n+    this.items.push(edit);\n+    return this.items.length;\n   }\n" })
