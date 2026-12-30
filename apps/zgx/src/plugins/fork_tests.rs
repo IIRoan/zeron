@@ -156,6 +156,24 @@ fn fork_staging_queue_reconciles_replies_and_failed_batches() {
     assert_eq!(run_fork_script("queue").text("passed"), "passed");
 }
 
+#[test]
+fn workbench_status_needs_no_plugin_reply_with_or_without_a_snapshot() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (app, _) = shell_with(vec![fork("linux-workbench"), fork("project-services")], world);
+    assert_eq!(app.error(), None);
+    let calls = |id| app.host.shared(&format!("plugin.{id}.calls"), super::vlist(vec![]));
+    let host = json!({ "on_in_window": true, "contributions": [] });
+    for snapshot in [false, true] {
+        let reply = super::immediate_status(&host, Some(&calls("linux-workbench")), snapshot).unwrap();
+        assert_eq!(reply["on_in_window"], true);
+        assert_eq!(reply["contributions"], json!([]));
+        assert!(reply["placements_error"].as_str().unwrap().contains("doesn't support"));
+        assert_eq!(reply.get("snapshot_error").is_some(), snapshot);
+        // An SDK listener still gets the chance to report actual regions.
+        assert!(super::immediate_status(&host, Some(&calls("project-services")), snapshot).is_none());
+    }
+}
+
 /// The Linux Workbench replaces eight of Zeron's screens with the fork's
 /// layout, kept in step with upstream's own (three-way merged): with a chat
 /// open its panel, page, sidebar and files all run, and none may fail.

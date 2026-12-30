@@ -3051,13 +3051,13 @@ impl Bridge {
         if id.is_empty() {
             return;
         }
+        if let Some(tool @ ("@status" | "@snapshot")) = call["tool"].as_str() {
+            self.status_call(&plugin, id, tool == "@snapshot");
+            return;
+        }
         if let Some(why) = self.failed_plugins.borrow().why(&plugin) {
             let name = self.item(&plugin).map(|i| i.name().to_string()).unwrap_or(plugin.clone());
             answer_tool(id, false, Json::Null, format!("{name} stopped working: {why}"));
-            return;
-        }
-        if let Some(tool @ ("@status" | "@snapshot")) = call["tool"].as_str() {
-            self.status_call(&plugin, id, tool == "@snapshot");
             return;
         }
         let loaded = self.loaded.borrow().iter().any(|p| p.name == plugin && plugin != "templates");
@@ -3960,6 +3960,10 @@ impl Bridge {
                 out[key] = row[key].clone();
             }
         }
+        // The Settings page can lag behind a failure during startup.
+        if let Some(why) = self.failed_plugins.borrow().why(plugin) {
+            out["failed"] = json!(why);
+        }
         if let Some(pages) = self.pages.borrow().get(plugin) {
             out["pages"] = json!(pages);
         }
@@ -3981,18 +3985,40 @@ impl Bridge {
     }
 
     fn status_call(&self, plugin: &str, id: String, snapshot: bool) {
-        if !self.loaded.borrow().iter().any(|p| p.name == plugin) {
-            answer_tool(id, true, self.host_status(plugin), String::new());
+        let out = self.host_status(plugin);
+        let calls = self.calls.borrow().get(plugin).and_then(|c| c.shared.clone());
+        if let Some(reply) = immediate_status(&out, calls.as_ref(), snapshot) {
+            answer_tool(id, true, reply, String::new());
             return;
         }
-        self.push_call(plugin, id, "where", vec![("snapshot", Value::from(snapshot))]);
+        self.push_call(plugin, id.clone(), "where", vec![("snapshot", Value::from(snapshot))]);
+
+        // A listener can also stall. Retire the call before the engine's
+        // window deadline. A normal answer takes it first, exactly once.
+        let me = Rc::downgrade(&self.me());
+        let plugin = plugin.to_owned();
+        self.tasks.spawn(async move {
+            zgx::timer::sleep(Duration::from_secs(1)).await;
+            if let Some(b) = me.upgrade()
+                && b.take_call(&plugin, &id).is_some()
+            {
+                let mut out = b.host_status(&plugin);
+                placement_error(&mut out, snapshot, "The plugin didn't report its placements in time.");
+                answer_tool(id, true, out, String::new());
+            }
+        });
     }
 
     fn status_answer(&self, plugin: &str, id: String, call: &Value, answer: &Value) {
         let mut out = self.host_status(plugin);
         let placements = answer.field("value").map(value_json).unwrap_or(Json::Null);
-        out["placements"] = placements["placements"].clone();
         let snapshot = call.field("snapshot").is_some_and(Value::truthy);
+        if !answer.field("ok").is_some_and(Value::truthy) || placements["placements"].is_null() {
+            placement_error(&mut out, snapshot, "The plugin couldn't report its placements.");
+            answer_tool(id, true, out, String::new());
+            return;
+        }
+        out["placements"] = placements["placements"].clone();
         if !snapshot {
             answer_tool(id, true, out, String::new());
             return;
@@ -4500,6 +4526,28 @@ const MAX_PAGES: usize = 8;
 const MAX_WATCHED: usize = 200;
 const MAX_KEPT_PRS: usize = 512;
 const SNAPSHOT_WIDTH: u32 = 2400;
+
+fn placement_error(out: &mut Json, snapshot: bool, why: &str) {
+    out["placements_error"] = json!(why);
+    if snapshot {
+        out["snapshot_error"] = json!(why);
+    }
+}
+
+// Screen overrides such as Linux Workbench need no SDK. Only queue a
+// "where" request when someone actually observes the plugin's calls.
+fn immediate_status(out: &Json, calls: Option<&Shared>, snapshot: bool) -> Option<Json> {
+    let why = if out["on_in_window"] != true {
+        "The plugin isn't running in this window."
+    } else if calls.is_some_and(|c| c.is_observed()) {
+        return None;
+    } else {
+        "This plugin doesn't support placement reports or snapshots."
+    };
+    let mut reply = out.clone();
+    placement_error(&mut reply, snapshot, why);
+    Some(reply)
+}
 
 fn answer_tool(id: String, ok: bool, value: Json, error: String) {
     engine::get().spawn(async move {
