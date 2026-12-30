@@ -261,6 +261,28 @@ fn publish() {
     ABOUT.with(|a| a.publish());
 }
 
+// The portable viewer has no updater. Its authenticated socket establishes
+// connectivity, even before EngineInfo supplies the Linux build identifier.
+pub fn viewer_changed(build: Option<&str>) {
+    ABOUT.with(|about| {
+        *about.build.borrow_mut() = build.map(str::to_owned);
+        about.publish();
+    });
+}
+
+fn viewer_value(address: &str, connected: bool, build: Option<&str>) -> Value {
+    Value::record([
+        ("app_version", Value::from(APP_VERSION)),
+        ("app_build", Value::from(app_build().as_str())),
+        ("viewer_host", Value::from(address)),
+        ("connected", Value::Bool(connected)),
+        ("engine_build", build.filter(|_| connected).map_or(Value::Nil, Value::from)),
+        ("available", Value::Bool(false)),
+        ("self_updating", Value::Bool(false)),
+        ("channels", Value::Bool(false)),
+    ])
+}
+
 pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
     engine::install(cx);
     let about = ABOUT.with(Rc::clone);
@@ -463,6 +485,10 @@ impl About {
     }
 
     fn value(&self) -> Value {
+        if crate::direct_instance::ENABLED {
+            let connected = engine::get().current().is_some_and(|rpc| !rpc.is_closed());
+            return viewer_value(&crate::direct_instance::address(), connected, self.build.borrow().as_deref());
+        }
         let status = self.status.borrow();
         let desktop = self.desktop.borrow().clone();
         let (theirs, ours, error) = match &desktop {
@@ -583,6 +609,21 @@ mod tests {
         *about.checked.borrow_mut() = Some(("0.2.131".into(), 10));
         assert_eq!(about.latest().as_deref(), Some("0.2.131"));
         assert!(about.available());
+    }
+
+    #[test]
+    fn direct_viewer_connectivity_does_not_depend_on_an_update_status_or_version() {
+        let host = "192.0.2.1:27816";
+        let connected = viewer_value(host, true, None);
+        assert!(connected.field("connected").is_some_and(Value::truthy));
+        assert_eq!(connected.field("viewer_host").unwrap().to_json(), json!(host).to_string());
+        assert_eq!(connected.field("app_version").unwrap().to_json(), json!(APP_VERSION).to_string());
+        assert!(!connected.field("self_updating").is_some_and(Value::truthy));
+        let answered = viewer_value(host, true, Some("abcdef.123"));
+        assert_eq!(answered.field("engine_build").unwrap().to_json(), r#""abcdef.123""#);
+        let offline = viewer_value(host, false, Some("abcdef.123"));
+        assert!(!offline.field("connected").is_some_and(Value::truthy));
+        assert!(!offline.field("engine_build").is_some_and(Value::truthy));
     }
 
     #[test]
