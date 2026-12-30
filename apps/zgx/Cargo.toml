@@ -95,8 +95,8 @@ accesskit_atspi_common = { git = "https://github.com/zeronsh/zgx", rev = "091440
 accesskit_unix = { git = "https://github.com/zeronsh/zgx", rev = "09144063fa556483ee681b65a718fa723e00abaa" }
 accesskit_windows = { git = "https://github.com/zeronsh/zgx", rev = "09144063fa556483ee681b65a718fa723e00abaa" }
 # (Linux fork) Lua from the fork's zgx below: one binary links only one copy.
-zgx-mlua = { git = "file:///var/home/roan/Documents/zgx", rev = "c029cbdf1a000c02b0c42150a60565c5bc82a3c6" }
-zgx-mlua-sys = { git = "file:///var/home/roan/Documents/zgx", rev = "c029cbdf1a000c02b0c42150a60565c5bc82a3c6" }
+zgx-mlua = { git = "file:///var/home/roan/Documents/zgx", rev = "e135a3861bfa87b80b5fcd294d7bea08ac618afb" }
+zgx-mlua-sys = { git = "file:///var/home/roan/Documents/zgx", rev = "e135a3861bfa87b80b5fcd294d7bea08ac618afb" }
 
 # (Linux fork) zgx from the fork's copy: branch zeron-idle-steps of
 # ~/Documents/zgx, upstream's pin above plus a person's input in web pages
@@ -107,17 +107,18 @@ zgx-mlua-sys = { git = "file:///var/home/roan/Documents/zgx", rev = "c029cbdf1a0
 # never goes idle (Zeron Git was withdrawn after a few hours of agents at work),
 # a long transcript's rows sized without opening them (Unfold::sketch), and the
 # scripts' garbage of a window at rest collected a few milliseconds at a time
-# (zgx::idle::in_steps).
+# (zgx::idle::in_steps), and a web page's size before its box is drawn (an
+# agent's page while the window is covered).
 # Upstream's lines above stay as upstream has them (but Lua's two), so its zgx
 # moves merge cleanly; scripts/sync-zgx-fork.py then rebases the branch onto
 # the new pin and puts its commit here, and build.rs refuses a commit here that
 # doesn't contain upstream's pin.
 [patch."https://github.com/zeronsh/zgx"]
-zgx = { git = "file:///var/home/roan/Documents/zgx", rev = "c029cbdf1a000c02b0c42150a60565c5bc82a3c6" }
-zgx-desktop = { git = "file:///var/home/roan/Documents/zgx", rev = "c029cbdf1a000c02b0c42150a60565c5bc82a3c6" }
-zgx-script = { git = "file:///var/home/roan/Documents/zgx", rev = "c029cbdf1a000c02b0c42150a60565c5bc82a3c6" }
-zgx-gpu = { git = "file:///var/home/roan/Documents/zgx", rev = "c029cbdf1a000c02b0c42150a60565c5bc82a3c6" }
-zgx-run = { git = "file:///var/home/roan/Documents/zgx", rev = "c029cbdf1a000c02b0c42150a60565c5bc82a3c6" }
+zgx = { git = "file:///var/home/roan/Documents/zgx", rev = "e135a3861bfa87b80b5fcd294d7bea08ac618afb" }
+zgx-desktop = { git = "file:///var/home/roan/Documents/zgx", rev = "e135a3861bfa87b80b5fcd294d7bea08ac618afb" }
+zgx-script = { git = "file:///var/home/roan/Documents/zgx", rev = "e135a3861bfa87b80b5fcd294d7bea08ac618afb" }
+zgx-gpu = { git = "file:///var/home/roan/Documents/zgx", rev = "e135a3861bfa87b80b5fcd294d7bea08ac618afb" }
+zgx-run = { git = "file:///var/home/roan/Documents/zgx", rev = "e135a3861bfa87b80b5fcd294d7bea08ac618afb" }
 
 # zgx is slow unoptimized (its own setting): optimize dependencies, keep
 # this crate quick to build.

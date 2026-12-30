@@ -31,12 +31,13 @@ mod tests {
             url: Some("https://example.test/".into()),
             loading: false,
             enabled: true,
+            agent_owned: false,
         }
     }
     fn request() -> BrowserRequest {
         BrowserRequest {
             chat_id: "chat".into(),
-            browser_id: "host/1".into(),
+            browser_id: Some("host/1".into()),
             command: BrowserAction::Snapshot,
         }
     }
@@ -71,6 +72,52 @@ mod tests {
         broker.reply(reply).unwrap();
         assert_eq!(running.await.unwrap().unwrap()["title"], "hello");
         assert!(broker.0.lock().unwrap().pending.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_tab_of_the_agents_own_opens_in_the_chats_window() {
+        fn own(command: BrowserAction) -> BrowserRequest {
+            BrowserRequest {
+                chat_id: "chat".into(),
+                browser_id: None,
+                command,
+            }
+        }
+        let open = || {
+            own(BrowserAction::NewTab {
+                url: "https://example.test/".into(),
+            })
+        };
+        let asked = open();
+        let broker = BrowserBroker::default();
+        let none = broker.execute(open()).await.unwrap_err().to_string();
+        assert!(none.contains("browser_no_host"), "{none}");
+        let mut chats = host(&broker).await;
+        let mut newer = broker.attach("newer".into()).unwrap();
+        newer.next().await.unwrap();
+        // The window that has the chat's tabs, though another came later.
+        let running = tokio::spawn({
+            let broker = broker.clone();
+            async move { broker.execute(asked).await }
+        });
+        let event: BrowserHostRequest =
+            serde_json::from_value(chats.next().await.unwrap()).unwrap();
+        assert_eq!(event.request.browser_id, None);
+        broker
+            .reply(BrowserHostReply {
+                host_id: "host".into(),
+                request_id: event.request_id,
+                result: Ok(Value::Null),
+            })
+            .unwrap();
+        running.await.unwrap().unwrap();
+        // Anything else names its tab.
+        let unnamed = broker
+            .execute(own(BrowserAction::Snapshot))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(unnamed.contains("browserId required"), "{unnamed}");
     }
 
     #[tokio::test]
@@ -159,6 +206,7 @@ mod tests {
 }
 struct Host {
     tx: mpsc::Sender<Value>,
+    attached: std::time::Instant,
     revision: u64,
     tabs: Vec<BrowserTab>,
 }
@@ -193,6 +241,7 @@ impl BrowserBroker {
             id.clone(),
             Host {
                 tx,
+                attached: std::time::Instant::now(),
                 revision: 0,
                 tabs: vec![],
             },
@@ -228,6 +277,12 @@ impl BrowserBroker {
         Ok(())
     }
 
+    pub fn agent_owned(&self, chat: &str, id: &str) -> bool {
+        self.0.lock().unwrap().hosts.values().any(|host| {
+            host.tabs.iter().any(|tab| tab.chat_id == chat && tab.id == id && tab.agent_owned)
+        })
+    }
+
     pub fn list(&self, chat: &str) -> Vec<BrowserTab> {
         let state = self.0.lock().unwrap();
         let mut tabs: Vec<_> = state
@@ -246,6 +301,9 @@ impl BrowserBroker {
             return Err(RpcError::BadParams("browser command is too large".into()));
         }
         if let BrowserAction::Navigate { url } | BrowserAction::NewTab { url } = &request.command {
+            if url.len() > 16384 {
+                return Err(RpcError::BadParams("browser URL is too long".into()));
+            }
             let url = reqwest::Url::parse(url)
                 .map_err(|_| RpcError::BadParams("browser URL must be http or https".into()))?;
             if !matches!(url.scheme(), "http" | "https")
@@ -262,22 +320,36 @@ impl BrowserBroker {
         let (tx, rx) = oneshot::channel();
         {
             let mut state = self.0.lock().unwrap();
-            let (host_id, host) = state
-                .hosts
-                .iter()
-                .find(|(_, host)| {
-                    host.tabs.iter().any(|tab| {
-                        tab.id == request.browser_id
-                            && tab.chat_id == request.chat_id
-                            && tab.enabled
+            let (host_id, host) = match &request.browser_id {
+                Some(id) => state
+                    .hosts
+                    .iter()
+                    .find(|(_, host)| {
+                        host.tabs
+                            .iter()
+                            .any(|tab| &tab.id == id && tab.chat_id == request.chat_id && tab.enabled)
                     })
-                })
-                .ok_or_else(|| {
-                    RpcError::Failed(
-                        "browser_unavailable: enable agent control on a browser tab in this chat"
-                            .into(),
-                    )
-                })?;
+                    .ok_or_else(|| {
+                        RpcError::Failed(
+                            "browser_unavailable: you can't control that tab. Open your own with browser_new_tab, or ask the person to turn on the bot button on theirs"
+                                .into(),
+                        )
+                    })?,
+                // A tab of the agent's own: beside the chat's others, else in the window opened last.
+                None if matches!(request.command, BrowserAction::NewTab { .. }) => state
+                    .hosts
+                    .iter()
+                    .max_by_key(|(_, host)| {
+                        (host.tabs.iter().any(|tab| tab.chat_id == request.chat_id), host.attached)
+                    })
+                    .ok_or_else(|| {
+                        RpcError::Failed(
+                            "browser_no_host: the browser is in Zeron's window, and none is open on the computer this chat runs on. Ask the person to open Zeron there"
+                                .into(),
+                        )
+                    })?,
+                None => return Err(RpcError::BadParams("browserId required".into())),
+            };
             let host_id = host_id.clone();
             let value = serde_json::to_value(BrowserHostRequest {
                 request_id: request_id.clone(),

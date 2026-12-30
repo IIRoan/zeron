@@ -227,9 +227,10 @@ local function fake_web(id: string): any
 		end,
 	})
 end
-bapi.web = function(id: string, _options: any?): any
+bapi.web = function(id: string, options: any?): any
 	local w = pages[id]
 	if not w then
+		ui.state(`test_web_profile_{id}`, ""):set(if options then options.profile else "WebKit's own")
 		w = fake_web(id)
 		pages[id] = w
 		ui.state("test_web_last_id", ""):set(id)
@@ -251,6 +252,14 @@ end
 bapi.open_externally = function(url: string)
 	web_note(`external:{url}`)
 end
+local agent_request = ui.state("test_agent_request", nil :: any)
+ui.command {
+	id = "test.agent_request",
+	title = "Agent Request",
+	run = function()
+		(require("@app/screens/panel/browser_agents") :: any).run(agent_request:peek())
+	end,
+}
 local web_window = ui.state("test_web_window", "")
 ui.command {
 	id = "test.web_new_window",

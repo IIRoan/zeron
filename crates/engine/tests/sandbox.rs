@@ -369,6 +369,10 @@ async fn a_sandboxed_project_never_runs_on_the_host_and_its_agents_stay_inside()
             json!({"chatId": "outside", "text": "run this on the host"}),
         ),
         (
+            methods::CONTROL_BROWSER,
+            json!({"chatId": "inside", "action": "new_tab", "url": "https://example.test/"}),
+        ),
+        (
             methods::CREATE_CHAT_WORKTREE,
             json!({"chatId": "inside", "base": "main", "spaceId": "elsewhere"}),
         ),

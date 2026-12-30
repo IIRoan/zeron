@@ -504,7 +504,7 @@ function M.open_url(session: any, url: string?, project: any?, page: any?): bool
 	local found: string? = nil
 	if url then
 		for _, t in state.of(k).tabs do
-			if t.kind == "browser" and t.url == url then
+			if t.kind == "browser" and not t.profile and t.url == url then
 				found = t.id
 			end
 		end
@@ -888,6 +888,9 @@ M.Panel = ui.component(function(props: Props): Node
 			return Icon { name = "plus", size = 16 }
 		elseif tab.kind == "terminal" then
 			return TermTab.lead(tab)
+		elseif tab.kind == "browser" and tab.profile then
+			-- (Linux fork) One an agent opened, in a session of its own.
+			return Icon { name = "bot", size = 16 }
 		elseif tab.kind == "browser" then
 			return ui.presence(function(): string
 				return if Browser then Browser.icon(tab) or "" else ""

@@ -22,6 +22,16 @@ fn refused(message: impl Into<String>) -> RpcError {
     RpcError::Failed(message.into())
 }
 
+/// The root of the project sandbox `folder` is in, if any.
+fn sandbox_of(folder: Option<String>) -> Result<Option<std::path::PathBuf>, RpcError> {
+    let Some(folder) = folder else {
+        return Ok(None);
+    };
+    crate::sandbox::for_path(std::path::Path::new(&folder))
+        .map(|sandbox| sandbox.map(|sandbox| sandbox.root))
+        .map_err(|e| refused(e.to_string()))
+}
+
 impl EngineRpc {
     /// The folder a chat's agent runs in: its own, or its project's.
     pub(super) fn chat_folder(&self, chat: &Chat) -> Option<String> {
@@ -50,14 +60,6 @@ impl EngineRpc {
         if method == methods::MUTATE && !creating {
             return Ok(());
         }
-        let sandbox_of = |folder: Option<String>| -> Result<Option<std::path::PathBuf>, RpcError> {
-            let Some(folder) = folder else {
-                return Ok(None);
-            };
-            crate::sandbox::for_path(std::path::Path::new(&folder))
-                .map(|sandbox| sandbox.map(|sandbox| sandbox.root))
-                .map_err(|e| refused(e.to_string()))
-        };
         let Some(root) = sandbox_of(
             chat.and_then(|id| chats.iter().find(|c| c.id == id))
                 .and_then(|c| self.chat_folder(c)),
@@ -132,6 +134,28 @@ impl EngineRpc {
             method,
             methods::RUN_COMMAND | methods::READ_COMMAND_OUTPUT | methods::STOP_COMMAND | methods::LIST_BACKGROUND_COMMANDS
         );
+        // Bind both inventory and control to the caller. Recheck access on each
+        // use of an agent-created session, including after a mode change.
+        if matches!(method, methods::LIST_BROWSER_TABS | methods::CONTROL_BROWSER) {
+            let Some(id) = chat.as_deref() else {
+                return Err(refused("browser_denied: browser tools require a Zeron chat"));
+            };
+            params["chatId"] = json!(id);
+            if method == methods::LIST_BROWSER_TABS
+                || params["browserId"].as_str().is_some_and(|tab| !self.browser.agent_owned(id, tab))
+            {
+                return Ok(params);
+            }
+            let chats = self.workspace.read_chats().unwrap_or_default();
+            let caller = self.calling(id, &chats);
+            let folder = chats.iter().find(|c| c.id == id).and_then(|c| self.chat_folder(c));
+            if caller.ceiling.is_some_and(|(_, access)| access != AccessMode::FullAccess) || sandbox_of(folder)?.is_some() {
+                return Err(refused(
+                    "browser_denied: an agent's browser requires full access outside a project sandbox. Ask the person to open a tab in this chat and turn on its bot button, then use browser_list_tabs",
+                ));
+            }
+            return Ok(params);
+        }
         if !command && !matches!(method, methods::MUTATE | methods::QUEUE_MESSAGE | methods::QUEUE_COMMAND) {
             return Ok(params);
         }
@@ -153,10 +177,10 @@ impl EngineRpc {
                 delegated,
             )
         };
+        let full = calling.as_ref().is_none_or(|c| {
+            c.ceiling.is_none_or(|(_, access)| access == AccessMode::FullAccess)
+        });
         if command {
-            let full = calling.as_ref().is_none_or(|c| {
-                c.ceiling.is_none_or(|(_, access)| access == AccessMode::FullAccess)
-            });
             if !full {
                 return Err(refused(
                     "A command runs as the person, unconfined: only a chat with full access runs one. Ask the person to give this chat full access, or to run it themselves",
@@ -247,9 +271,6 @@ impl EngineRpc {
                                 .into_iter()
                                 .flatten()
                                 .any(|l| l.as_str().is_some_and(|l| l.trim().eq_ignore_ascii_case("yes")))
-                        });
-                        let full = calling.as_ref().is_none_or(|c| {
-                            c.ceiling.is_none_or(|(_, access)| access == AccessMode::FullAccess)
                         });
                         if approves && !full {
                             return Err(refused(
@@ -429,6 +450,48 @@ mod tests {
         )
         .await;
         assert!(refused.is_err());
+        core.sessions.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn only_a_full_access_agent_opens_a_browser_of_its_own() {
+        let (_temp, core) = core().await;
+        chat(&core, "careful", "Careful", "read-only", "supervised").await;
+        chat(&core, "app", "App", "workspace-write", "full-access").await;
+        let rpc = core.rpc_service();
+        let own = json!({"chatId":"careful","action":"new_tab","url":"https://example.test/"});
+        let gate = |who: &'static str, params: Value| {
+            let rpc = rpc.clone();
+            with_caller(agent(who), async move { rpc.agent_gate(methods::CONTROL_BROWSER, params) })
+        };
+        for who in ["careful", "nowhere"] {
+            let refused = gate(who, own.clone()).await;
+            assert!(
+                matches!(&refused, Err(zeron_rpc::RpcError::Failed(m)) if m.starts_with("browser_denied")),
+                "{who}: {refused:?}"
+            );
+        }
+        // In its own chat, whichever it named.
+        assert_eq!(gate("app", own.clone()).await.unwrap()["chatId"], "app");
+        // In a tab the person let it use, any agent goes on as before.
+        let mut lent = own;
+        lent["browserId"] = json!("host/1");
+        assert_eq!(gate("careful", lent.clone()).await.unwrap(), lent);
+        assert_eq!(gate("app", lent.clone()).await.unwrap()["chatId"], "app");
+        let listed = with_caller(agent("app"), async {
+            rpc.agent_gate(methods::LIST_BROWSER_TABS, json!({"chatId":"careful"}))
+        }).await.unwrap();
+        assert_eq!(listed["chatId"], "app");
+        let _host = rpc.browser.attach("host".into()).unwrap();
+        rpc.browser.update("host", 1, serde_json::from_value(json!([{
+            "id":"host/1", "chatId":"careful", "title":"Test", "loading":false,
+            "enabled":true, "agentOwned":true
+        }])).unwrap()).unwrap();
+        let snapshot = json!({"browserId":"host/1", "action":"snapshot"});
+        assert!(gate("careful", snapshot).await.is_err());
+        assert!(with_caller(Caller::Agent { chat: None }, async {
+            rpc.agent_gate(methods::CONTROL_BROWSER, lent)
+        }).await.is_err());
         core.sessions.shutdown().await;
     }
 

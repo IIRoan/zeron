@@ -3782,6 +3782,7 @@
       "dismiss_error": "Dismiss",
       "agent": {
         "allow": "Let this chat's agent use this tab",
+        "own": "The agent opened this tab. It has none of your logins, and closes with Zeron.",
         "name": "The agent",
         "using": "{name} is using this page",
         "ago": "{n}s ago",
