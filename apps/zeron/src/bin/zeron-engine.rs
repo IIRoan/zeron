@@ -13,6 +13,22 @@ fn main() -> anyhow::Result<()> {
             println!("zeron-engine {}", zeron_update::current_version());
             Ok(())
         }
+        #[cfg(target_os = "linux")]
+        Some("--update-idle") => tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(async {
+                let data = zeron_cli::paths::data_dir();
+                let client = zeron_rpc::connect_ipc(zeron_cli::ipc_port_from_env(), Some(&data)).await?;
+                let reply = client
+                    .call(zeron_rpc::methods::ENGINE_READY, serde_json::json!({"forLocalUpdate": true}))
+                    .await?;
+                let Some(idle) = reply["updateIdle"].as_bool() else {
+                    anyhow::bail!("The running engine does not support idle updates yet.");
+                };
+                println!("{idle}");
+                Ok(())
+            }),
         Some("--build-id") => {
             println!("{}", zeron_engine::build_id());
             Ok(())

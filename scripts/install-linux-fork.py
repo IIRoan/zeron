@@ -17,7 +17,11 @@ It goes into ~/.local/share/zeron-linux-fork/releases/, `current` switches
 to it, ~/.local/bin/zeron becomes scripts/launch-zeron.py, and the desktop
 entry is Zeron's. zeron-host.service gets the drop-in the engine needs to put
 agents ahead of their builds and to protect memory (scripts/linux-safeguards).
-Running processes are left alone: restart zeron-host.service (the engine),
+With --apply --when-idle, run this installer outside Zeron. Save drafts
+and close all windows. A supporting host waits for work to finish, then
+the installer restarts the services and reopens a window if one was open.
+For the first upgrade from a host without this capability, use the normal
+manual restart. Without --when-idle restart zeron-host.service (the engine),
 zeron-remote.service and the window, together, to run the new release.
 From Zeron Beta: its window state (~/.local/share/zeron-beta) is copied to
 the app's (~/.local/share/zeron) where that has none, and its launcher and
@@ -136,7 +140,10 @@ def main():
     parser.add_argument('--label', default='fork', help='a word in the release folder name')
     parser.add_argument('--prepare', action='store_true', help='only build the release folder (to try it first)')
     parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--when-idle', action='store_true', help='wait for idle and restart after --apply')
     args = parser.parse_args()
+    if args.when_idle and (not args.apply or args.prepare):
+        parser.error('--when-idle requires --apply without --prepare')
     if os.uname().sysname != 'Linux':
         raise SystemExit('This installer is for Linux.')
     app, engine, remote, helper = (p.resolve(strict=True) for p in (args.app, args.engine, args.remote, args.sandbox_helper))
@@ -221,6 +228,10 @@ def main():
         print(f'Prepared {release}; nothing else changed. Install it with --apply.')
         return
 
+    if args.when_idle:
+        import linux_update
+        reopen = linux_update.queue(HOME, BASE / 'current', previous, release / 'zeron-engine', clean_env())
+
     # What changes outside the release, kept first.
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     backup = BASE / 'backups' / f'{stamp}-{args.label}'
@@ -254,6 +265,10 @@ def main():
             copied.append(name)
 
     current = BASE / 'current'
+    if args.when_idle:
+        if current.resolve(strict=True) != previous or linux_update.windows(HOME) or not linux_update.engine_idle(
+                release / 'zeron-engine', clean_env()):
+            raise SystemExit('Work resumed while preparing to switch. The release pointer is unchanged.')
     following = BASE / '.current-next'
     if following.is_symlink():
         following.unlink()
@@ -293,6 +308,10 @@ MimeType=x-scheme-handler/zeron;
     reloaded = engine_groups(backup)
     print(json.dumps({'installed': str(release), 'previous': str(previous), 'backup': str(backup),
                       'window_state_copied': copied}, indent=2))
+    if args.when_idle:
+        linux_update.restart(HOME, release, reopen, clean_env())
+        print('Installed Zeron and reconnected to the engine.')
+        return
     print('Installed Zeron. Restart the app and the engine together (this stops running agents):\n'
           f'  zeron --stop; {"" if reloaded else "systemctl --user daemon-reload; "}systemctl --user restart zeron-host.service zeron-remote.service\n'
           'then open Zeron. Memory protection for agents and their builds only works in an engine started after this.')
