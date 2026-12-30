@@ -3393,6 +3393,10 @@
     "find": {
       "no_results": "无结果",
       "tally": "第 {at} 项，共 {n} 项",
+      "output": "包含工具输出",
+      "partial": "部分结果",
+      "partial_tip": "只能搜索可用的输出。部分结果已截断或尚未加载。",
+      "output_line": "输出第 {n} 行",
       "toolbar": "在对话中查找",
       "find": "查找",
       "previous": "上一个匹配项",

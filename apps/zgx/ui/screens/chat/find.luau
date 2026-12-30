@@ -2,35 +2,11 @@
 
 local ds = require("@ds")
 local locale = require("@ds/locale")
-local MarkdownFind = require("@ds/markdown_find")
+local Index = require("@app/screens/chat/find_index")
 local store = require("@app/screens/chat/store")
 local route = require("@app/screens/shell/route")
 
-export type Match = { key: string, block: number, k: number, row: number }
-
-local function sources(m: any): { { key: string, text: string, breaks: boolean? } }
-	if m.role == "user" then
-		return { { key = `{m.id}:u`, text = m.text or "", breaks = true } }
-	end
-	if m.role ~= "assistant" then
-		return {}
-	end
-	local blocks = m.blocks
-	if blocks == nil and m.runs ~= nil then
-		local ok, list = pcall(ui.call_sync, "chat.reply_blocks", m.id)
-		blocks = if ok and type(list) == "table" then list else {}
-	end
-	if blocks then
-		local out = {}
-		for _, b in blocks do
-			if b.kind == "text" and b.text then
-				table.insert(out, { key = `{m.id}:{b.id}`, text = b.text })
-			end
-		end
-		return out
-	end
-	return { { key = `{m.id}:r`, text = m.text or "" } }
-end
+export type Match = Index.Hit
 
 local function bind(name: string, messages: any, can_open: () -> boolean, bar_id: string): any
 	local M: any = {}
@@ -41,34 +17,10 @@ local function bind(name: string, messages: any, can_open: () -> boolean, bar_id
 	M.at = ui.shared(`{name}.at`, 0)
 	local focus = ui.shared(`{name}.focus`, 0)
 
-	local parsed: { [string]: { text: string, blocks: { MarkdownBlock } } } = {}
-	local function blocks_of(key: string, text: string, breaks: boolean?): { MarkdownBlock }
-		local hit = parsed[key]
-		if hit and hit.text == text then
-			return hit.blocks
-		end
-		local list = MarkdownFind.parse(text, breaks)
-		parsed[key] = { text = text, blocks = list }
-		return list
-	end
-
+	local include = ui.shared(`{name}.output`, false)
+	local index = Index.bind(messages, M.shown, include)
 	M.matches = ui.computed(function(): { Match }
-		local out: { Match } = {}
-		local q = string.lower(M.query:get())
-		if not M.shown:get() or q == "" then
-			return out
-		end
-		for row = 1, messages:len() do
-			local m = messages:at(row)
-			for _, src in sources(m) do
-				for n, b in blocks_of(src.key, src.text, src.breaks) do
-					for k = 1, MarkdownFind.count(b, q) do
-						table.insert(out, { key = src.key, block = n, k = k, row = row })
-					end
-				end
-			end
-		end
-		return out
+		return if M.shown:get() then index.matches(string.lower(M.query:get())) else {}
 	end)
 
 	ui.effect(function()
@@ -172,7 +124,7 @@ local function bind(name: string, messages: any, can_open: () -> boolean, bar_id
 				absolute = true,
 				top = 8,
 				right = 16,
-				w = 380,
+				w = 414,
 				max_w = "100%",
 				h = 36,
 				px = "$space.1",
@@ -232,6 +184,26 @@ local function bind(name: string, messages: any, can_open: () -> boolean, bar_id
 						return nil
 					end,
 				},
+				ds.IconButton {
+					icon = "terminal",
+					label = ui.t("chat.find.output"),
+					size = "sm",
+					lit = include,
+					tooltip_side = "bottom",
+					on_click = function()
+						include:set(not include:peek())
+					end,
+				},
+				ui.show(function()
+					return M.query:get() ~= "" and include:get() and index.partial()
+				end, function()
+					return ui.text {
+						ui.t("chat.find.partial"),
+						text_size = "$font.size.xs",
+						color = "$text.secondary",
+						tooltip = locale.s("chat.find.partial_tip"),
+					}
+				end),
 				glyph("chat.find.previous", "arrow-up", function()
 					M.step(-1)
 				end, none),

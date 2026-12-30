@@ -3393,6 +3393,10 @@
     "find": {
       "no_results": "No results",
       "tally": "{at} of {n}",
+      "output": "Include tool output",
+      "partial": "Partial",
+      "partial_tip": "Only available output is searchable. Some results were trimmed or have not been loaded.",
+      "output_line": "Output line {n}",
       "toolbar": "Find in chat",
       "find": "Find",
       "previous": "Previous match",
