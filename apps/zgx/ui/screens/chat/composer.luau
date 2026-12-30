@@ -719,6 +719,10 @@ local function Composer(): Node
 			end
 		end
 	end)
+	local function missing_file(): string?
+		local s = open()
+		return shared.missing_attachment(shared.cargo:get(), s ~= nil and s.device == sessions.here:get())
+	end
 	local notice = ui.computed(function(): any
 		local mine = own_notice:get()
 		if mine then
@@ -728,6 +732,17 @@ local function Composer(): Node
 				return said
 			end
 			return mine
+		end
+		local missing = missing_file()
+		if missing then
+			return { tone = "warning", text = ui.t("chat.composer.missing_attachment", { name = missing }):get() }
+		end
+		if shared.has_revision() then
+			return {
+				tone = "warning", revision = true, dismissable = true,
+				text = ui.t("chat.composer.recovered_edit"):get(),
+				action = ui.t("chat.composer.add_edit"):get(),
+			}
 		end
 		local none = homeless:get()
 		if none and none.gone and where.work.lost() then
@@ -883,7 +898,7 @@ local function Composer(): Node
 		if not id or not s or s.running or not (placing() or called_back()) then
 			return
 		elseif not head then
-			-- (Taken into the box before a restart, which keeps no chat's draft.)
+			-- Older versions kept this separately from ordinary drafts.
 			local words = given_back:peek()[id]
 			if words and not given[id] and shared.showing_now() == id and shared.text:peek() == "" and #shared.cargo:peek() == 0 then
 				given[id] = true
@@ -956,7 +971,7 @@ local function Composer(): Node
 			return
 		end
 		-- (True: the draft stays.)
-		if where.blocked:peek() then
+		if where.blocked:peek() or missing_file() then
 			return true
 		end
 		-- Once taken, this composer owns both clearing and restoring the draft.
@@ -966,16 +981,18 @@ local function Composer(): Node
 		local attachments = pack.attachments
 		local words = Carried.settle(Invocations.encode(if pack.typed ~= "" then pack.typed else text), carried)
 		local text_out = Carried.text(words, pack)
+		local id = session_id:peek()
+		local done = if id then shared.sending(id, draft) else function() end
 		local function give_back(chat: string, notice: any)
 			if shared.showing() == chat then
 				own_notice:set(notice)
 			end
 			recover(chat, draft)
+			done()
 		end
 		local function refused(chat: string, e: any)
 			give_back(chat, { tone = "danger", key = send_error_key(e), dismissable = true })
 		end
-		local id = session_id:peek()
 		own_notice:set(nil)
 		if id then
 			local pick = shared.picks:peek()[id]
@@ -996,6 +1013,7 @@ local function Composer(): Node
 					Setup.expect(id, message_id)
 				end
 				store.send(req :: any):after(function(item: string?)
+					done()
 					if on_queued then on_queued(item) end
 					if given_back:peek()[id] then
 						local all = table.clone(given_back:peek())
@@ -1016,6 +1034,7 @@ local function Composer(): Node
 			local function go()
 				if machine.hold_reason() then
 					Held.add(id, { id = store.new_id(), at = os.time(), text = words, req = req })
+					done()
 					return
 				end
 				if running:peek() then
@@ -1536,9 +1555,17 @@ local function Composer(): Node
 			end,
 			notice = notice,
 			on_dismiss_notice = function()
-				own_notice:set(nil)
+				if (notice:peek() or {}).revision then
+					shared.resolve_revision(false)
+				else
+					own_notice:set(nil)
+				end
 			end,
 			on_notice_action = function()
+				if (notice:peek() or {}).revision then
+					shared.resolve_revision(true)
+					return
+				end
 				local none = homeless:peek()
 				local c = checkouts.chat(session_id:peek())
 				local p = if none and none.gone and c then checkouts.project(c.project) else nil

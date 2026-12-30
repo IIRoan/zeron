@@ -73,6 +73,12 @@ fn messages(view: &View) -> Json {
 }
 
 #[test]
+fn restored_attachment_check_distinguishes_existing_and_missing_paths() {
+    assert!(!attachment_missing(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")));
+    assert!(attachment_missing(concat!(env!("CARGO_MANIFEST_DIR"), "/missing-draft-attachment.png")));
+}
+
+#[test]
 fn first_prompt_survives_switching_chats_before_the_engine_saves_it() {
     let (_app, view, _sending) = pending_chat();
     let original = messages(&view);
