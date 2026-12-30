@@ -1099,6 +1099,36 @@ fn git_keeps_refresh_and_more_in_a_narrow_panel() {
 }
 
 #[test]
+fn git_diff_clears_the_previous_patch_and_retries_only_the_selected_row() {
+    let mut app = working_tree("slow");
+    app.ui.scene.borrow_mut().resize(1000., 800.);
+    app.frames(20);
+    let reply = |app: &mut TestApp, step: &str| {
+        app.host.set_state("working.reply", super::json_value(&json!(step))).unwrap();
+        app.frames(10);
+        assert_eq!(app.error(), None);
+    };
+    for _ in 0..2 {
+        app.click("role:button \"staged src/sync/offline.ts\"");
+        app.frames(10);
+        assert!(shows(&mut app, "offline line") && shows(&mut app, "Partial diff"), "{}", app.tree());
+        app.click("role:button \"staged src/sync/queue.ts\"");
+        app.frames(10);
+        assert!(shows(&mut app, "Loading the diff"), "{}", app.tree());
+        assert!(app.find("#git-fork-diff >> .diff-line").is_none() && !shows(&mut app, "Partial diff"));
+    }
+    reply(&mut app, "fail");
+    assert!(shows(&mut app, "Cannot read queue.ts"), "{}", app.tree());
+    assert!(app.find("#git-fork-diff >> .diff-line").is_none());
+    app.click("role:button \"Try again\"");
+    app.frames(10);
+    reply(&mut app, "late");
+    assert!(shows(&mut app, "Loading the diff") && !shows(&mut app, "obsolete line"));
+    reply(&mut app, "retry");
+    assert!(shows(&mut app, "queue line") && !shows(&mut app, "offline line"), "{}", app.tree());
+}
+
+#[test]
 fn git_walks_a_large_selection_once_not_once_a_row() {
     let mut app = working_tree("many");
     app.host.set_state("working.select_all", super::json_value(&json!(true))).unwrap();
