@@ -679,6 +679,11 @@ function M.bind(c: Choices)
 	-- The project's own default for new chats, once each time one is begun
 	-- there, and only while nothing was picked meanwhile.
 	local defaulted: string? = nil
+	local function chose_checkout()
+		-- An explicit choice consumes this project's default even if it is
+		-- still loading, or the choice matches the initial checkout.
+		defaulted = c.project:peek()
+	end
 	ui.effect(function()
 		local p = here()
 		if not c.active() then
@@ -697,7 +702,9 @@ function M.bind(c: Choices)
 		end
 		defaulted = p.id
 		local starts = s.defaults and s.defaults.newChatsIn
-		if starts then
+		local offered = proposal:peek()
+		local editing = own_branch:peek() ~= "" or (offered and offered.project == p.id and wanted:peek() ~= offered.name)
+		if starts and not editing then
 			c.checkout:set(if starts == "main" then "local" else "worktree")
 		end
 	end)
@@ -718,6 +725,7 @@ function M.bind(c: Choices)
 	local work = {
 		lost = unpicked,
 		on_pick = function()
+			chose_checkout()
 			local lost = if c.gone then c.gone() else nil
 			picked:set(if lost then lost.id else "")
 		end,
@@ -769,6 +777,7 @@ function M.bind(c: Choices)
 			return if now then now.name else ""
 		end,
 		reroll = function()
+			chose_checkout()
 			propose(nil)
 		end,
 		own_branch = own_branch,
@@ -784,6 +793,7 @@ function M.bind(c: Choices)
 			return {
 				label = ui.t("chat.where.checkout.branch_use", { name = if main then ui.t("ds.where.main"):get() else Worktrees.folder(at) }):get(),
 				run = function()
+					chose_checkout()
 					own_branch:set("")
 					if main then
 						c.checkout:set("local")
