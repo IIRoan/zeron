@@ -3606,6 +3606,14 @@ impl RpcService for EngineRpc {
             methods::CONTROL_BROWSER => Ok(RpcReply::Value(self.browser.execute(parse_params(params)?).await?)),
             methods::ENGINE_INFO => RpcReply::value(&self.engine_info),
             methods::LIST_CLOUD_BRANCHES => Box::pin(self.cloud_branches(params)).await,
+            methods::ENGINE_READY if params["forLocalUpdate"] == true => {
+                let idle = !self.sessions.any_active()
+                    && self.sessions.background_count() == 0
+                    && !self.terminals.any_open()
+                    && self.commands.running() == 0
+                    && !self.doc_host.has_waiting_commands();
+                RpcReply::value(&serde_json::json!({ "ready": true, "updateIdle": idle }))
+            }
             methods::ENGINE_READY => RpcReply::value(&serde_json::json!({ "ready": true })),
             methods::LIST_HARNESSES => {
                 let include = include_registry(&params);

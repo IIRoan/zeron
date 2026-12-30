@@ -30,7 +30,8 @@ impl RpcService for DeferredEngineRpc {
         if method == methods::ENGINE_INFO {
             return RpcReply::value(&self.engine_info);
         }
-        if method == methods::ENGINE_READY {
+        // Update probes need the live session, terminal and command counts.
+        if method == methods::ENGINE_READY && params["forLocalUpdate"] != true {
             let mut state = self.state.clone();
             return match wait(&mut state).await {
                 Ok(()) => RpcReply::value(&serde_json::json!({ "ready": true })),
