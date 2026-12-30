@@ -32,13 +32,22 @@ pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
         let device = crate::files::route_to(opt_text(arg.field("device"))).await;
         command(arg, device)
     } });
-    host.async_action("terminal.status", |arg| async move {
-        let reply = call_for("TerminalStatus", &arg, Map::new()).await?;
-        Ok(Value::record([
-            ("busy", Value::Bool(reply["busy"].as_bool().unwrap_or(false))),
-            ("exited", Value::Bool(reply["exited"].as_bool().unwrap_or(false))),
-            ("command", reply["command"].as_str().map_or(Value::Nil, Value::from)),
-        ]))
+    host.async_action("terminal.status", |arg| {
+        let output = arg.field("output").is_some_and(Value::truthy) && crate::plugins::preview::current().is_none();
+        async move {
+            let mut params = Map::new();
+            if output {
+                params.insert("includeOutput".into(), Json::Bool(true));
+            }
+            let reply = call_for("TerminalStatus", &arg, params).await?;
+            Ok(Value::record([
+                ("busy", Value::Bool(reply["busy"].as_bool().unwrap_or(false))),
+                ("exited", Value::Bool(reply["exited"].as_bool().unwrap_or(false))),
+                ("command", reply["command"].as_str().map_or(Value::Nil, Value::from)),
+                ("output", reply["output"].as_str().map_or(Value::Nil, Value::from)),
+                ("code", reply["exitCode"].as_f64().map_or(Value::Nil, Value::Num)),
+            ]))
+        }
     });
     host.async_action("terminal.close", |arg| async move {
         call_for("CloseTerminal", &arg, Map::new()).await?;

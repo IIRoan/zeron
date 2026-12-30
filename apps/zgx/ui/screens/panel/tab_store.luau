@@ -24,7 +24,10 @@ local function can_restore(tab: any): boolean
 end
 
 -- `transient`: a tab with nothing to come back to (a side chat never sent).
-function M.saved(sessions: { [string]: any }, transient: ((tab: any) -> boolean)?): { [string]: any }
+function M.saved(sessions: { [string]: any }, skip: ((tab: any) -> boolean)?): { [string]: any }
+	local function transient(tab: any): boolean
+		return not can_restore(tab) or (skip ~= nil and skip(tab))
+	end
 	local keys: { string } = {}
 	for key, s in sessions do
 		if #s.tabs > 0 then
@@ -40,7 +43,7 @@ function M.saved(sessions: { [string]: any }, transient: ((tab: any) -> boolean)
 		local s = sessions[keys[i]]
 		local tabs, kept = {}, {} :: { [string]: boolean }
 		for _, tab in s.tabs do
-			if tab.kind ~= "launcher" and can_restore(tab) and not (transient and transient(tab)) then
+			if tab.kind ~= "launcher" and not (transient and transient(tab)) then
 				table.insert(tabs, lasting(tab))
 				kept[tab.id] = true
 			end
@@ -106,10 +109,21 @@ function M.restored(saved: any): ({ [string]: any }, number)
 	return out, most + 1
 end
 
--- A closed tab as it opens again: the same thing, its terminal a new one (closing ended it).
+-- Explicit restart is the only way to repeat a closed action.
 function M.again(tab: any, id: string): any
 	local t = lasting(tab)
 	t.id, t.terminal = id, nil
+	return t
+end
+
+-- A reopened action is a read-only result, even if it closed before its
+-- terminal id arrived. Its output never goes into the persistent tab store.
+function M.reopen(tab: any, id: string): any
+	local t = M.again(tab, id)
+	if t.kind == "terminal" and t.run then
+		t.ended = true
+		t.result = tab.result
+	end
 	return t
 end
 

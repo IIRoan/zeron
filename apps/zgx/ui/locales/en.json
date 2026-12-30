@@ -3687,6 +3687,9 @@
       "unsaved": "It has unsaved changes. Closing the tab lets them go."
     },
     "terminal": {
+      "run_again": "Run again",
+      "ended": "Terminal ended",
+      "exit_code": "Exited with code {code}",
       "interrupted_launch": "The interface reloaded while this action was starting. Check whether it’s running before trying again.",
       "no_session": "This tab has no chat to run in.",
       "offline": "Zeron can't reach this chat's device right now.",

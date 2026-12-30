@@ -22,9 +22,16 @@ ui.command { id = "test.finish_command", title = "Complete a command during a st
 	tabs.ended("tab1", 1)
 end }
 
+ui.command { id = "test.reopen_action", title = "Reopen closed tab", run = function()
+	state.reopen("chat:chat-1")
+end }
+
 local api = require("@app/screens/panel/terminal_api") :: any
 local start, claimed, status = api.start, api.claimed, api.status
-api.status = function(id: string, device: string?): any
+api.status = function(id: string, device: string?, output: boolean?): any
+	if id == "action-shell" and output then
+		return require("@app/files_stub").settle({ busy = false, output = "previous action output" })
+	end
 	if id == "remote-kept" and device ~= "remote" then
 		return require("@app/files_stub").settle(nil, "Terminal not found")
 	end

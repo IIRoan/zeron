@@ -17,6 +17,8 @@ export type Tab = {
 	device: string?,
 	command: string?,
 	claim: string?,
+	ended: boolean?,
+	result: { output: string?, code: number? }?,
 	run: { [string]: any }?,
 	plugin: string?,
 	plugin_kind: string?,
@@ -254,7 +256,7 @@ function M.reopen(key: string, n: number?): string?
 	end
 	M.closed:set_key(key, stack)
 	local s = copy(peek(key))
-	local tab = store.again(was.tab, M.new_id())
+	local tab = store.reopen(was.tab, M.new_id())
 	add(s, tab, was.at)
 	write(key, s)
 	M.want_keys(key, tab.id)
@@ -398,6 +400,24 @@ function M.close(key: string, id: string, moving: boolean?)
 	end)
 	if was_active then
 		M.want_keys(key, s.active)
+	end
+end
+
+-- The close check runs before the tab is removed in both the panel and dock.
+function M.set_result(id: string, result: any)
+	local key = M.place_of(id)
+	if not key then
+		return
+	end
+	local s = copy(peek(key))
+	for i, t in s.tabs do
+		if t.id == id then
+			local next_tab = table.clone(t)
+			next_tab.result = result
+			s.tabs[i] = next_tab
+			write(key, s)
+			return
+		end
 	end
 end
 

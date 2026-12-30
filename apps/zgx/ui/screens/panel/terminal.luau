@@ -33,7 +33,10 @@ function M.closing(tab: Tab, done: (boolean) -> ())
 		done(false)
 		return
 	end
-	api.status(tab.terminal, tab.device):after(function(s: any)
+	api.status(tab.terminal, tab.device, tab.run ~= nil):after(function(s: any)
+		if tab.run and s then
+			state.set_result(tab.id, { output = s.output, code = s.code or (if not s.busy then TermTab.code(tab.id) else nil) })
+		end
 		done(s ~= nil and s.busy == true)
 	end, function()
 		done(true)
@@ -118,7 +121,7 @@ M.Terminal = ui.component(function(props: Props): Node
 	local checking = false
 	local function open()
 		local t0 = tab()
-		if not mounted or not t0 or t0.command or starting[id] or checking then
+		if not mounted or not t0 or t0.ended or t0.command or starting[id] or checking then
 			return
 		end
 		-- A failed launch waits for an explicit retry, even after switching away and back.
@@ -220,7 +223,7 @@ M.Terminal = ui.component(function(props: Props): Node
 	local waiting = ui.computed(function(): boolean
 		local id = if type(whose) == "table" then whose.id else whose
 		local t = tab()
-		if not id or (t and t.terminal) then
+		if not id or (t and (t.terminal or t.ended)) then
 			return false
 		end
 		for _, c in sessions.now:get().chats do
@@ -245,7 +248,7 @@ M.Terminal = ui.component(function(props: Props): Node
 			return "failed"
 		end
 		local t = tab()
-		return if t and t.command then "ready" else "opening"
+		return if t and t.ended then "ended" elseif t and t.command then "ready" else "opening"
 	end
 	return ui.column {
 		id = `panel-terminal-{id}`,
@@ -253,7 +256,21 @@ M.Terminal = ui.component(function(props: Props): Node
 		grow = 1,
 		min_h = 0,
 		ui.presence(kind, function(which: string): Node
-			if which == "failed" then
+			if which == "ended" then
+				local t = tab() :: Tab
+				local result = t.result or {}
+				return ui.column {
+					w_full = true, grow = 1, min_h = 0, p = "$space.3", gap = "$space.2",
+					ui.text { if result.code then ui.t("panel.terminal.exit_code", { code = result.code }) else ui.t("panel.terminal.ended") },
+					ui.scroll {
+						w_full = true, grow = 1, min_h = 0,
+						ui.text { result.output or "", literal = true, wrap = true, font = "$font.mono", text_size = "$font.size.sm" },
+					},
+					ds.Button { ui.t("panel.terminal.run_again"), size = "sm", on_click = function()
+						state.again(key, id)
+					end },
+				}
+			elseif which == "failed" then
 				local why = failures:peek()[id]
 				return ds.EmptyState {
 					icon = "terminal",

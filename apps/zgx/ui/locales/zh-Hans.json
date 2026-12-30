@@ -3687,6 +3687,9 @@
       "unsaved": "其中有未保存的更改。关闭标签页会舍弃这些更改。"
     },
     "terminal": {
+      "run_again": "再次运行",
+      "ended": "终端已结束",
+      "exit_code": "退出代码为 {code}",
       "interrupted_launch": "启动此操作时界面已重新加载。请先检查操作是否正在运行，然后再重试。",
       "no_session": "此标签页没有可供运行的对话。",
       "offline": "Zeron 暂时无法连接到此对话的设备。",
