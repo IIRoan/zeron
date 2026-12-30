@@ -3362,6 +3362,7 @@ impl EngineRpc {
                         None => false,
                     },
                     "acknowledge" => tasks.acknowledge(&p.chat_id, &p.task_id, p.status),
+                    "retry" => tasks.retry_delivery(&p.chat_id, &p.task_id),
                     "async" => tasks.make_async(&p.chat_id, &p.task_id),
                     "discard" => tasks.discard(&p.chat_id, &p.task_id),
                     other => return Err(RpcError::BadParams(format!("unknown action {other:?}"))),

@@ -1268,6 +1268,7 @@ impl Tools {
             "respond_to_input" => self.respond_to_input(parse(args)?).await,
             "archive_chat" => self.archive_chat(parse(args)?).await,
             delegation::TASK_STATUS if self.has(name) => self.task_status(parse(args)?).await,
+            delegation::RETRY_DELIVERY if self.has(name) => self.retry_delivery(parse(args)?).await,
             delegation::CANCEL_TASK if self.has(name) => self.cancel_task(parse(args)?).await,
             SHOW_VISUAL => self.show_visual(parse(args)?).await,
             SHOW_IMAGE => self.show_image(parse(args)?).await,
@@ -3510,6 +3511,10 @@ mod tests {
         assert_eq!(listed["tasks"][0]["taskId"], "t1");
         assert_eq!(listed["tasks"][0]["unreachable"], true);
         tools.call("task_status", json!({ "task": "nope" })).await.unwrap_err();
+        let retry = tools.call("retry_task_delivery", json!({ "task": "t1" })).await.unwrap();
+        assert_eq!(retry["retryRequested"], true);
+        assert_eq!(world.writes.lock().unwrap().last().unwrap().1["action"], "retry");
+        tools.call("retry_task_delivery", json!({ "task": "nope" })).await.unwrap_err();
         let cancelled = tools.call("cancel_task", json!({ "task": "t1" })).await.unwrap();
         assert_eq!(cancelled["status"], "cancelled");
         tools.call("cancel_task", json!({ "task": "nope" })).await.unwrap_err();
