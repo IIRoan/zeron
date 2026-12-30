@@ -267,7 +267,7 @@ return ui.component(function(_: any): Node
 		return fork_layout.full:get()
 	end
 	local function toggle_full()
-		fork_layout.full:set(not full())
+		fork_layout.set_full(not full())
 	end
 
 	return ui.column {
