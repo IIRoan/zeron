@@ -18,6 +18,11 @@ local function lasting(tab: any): any
 	return out
 end
 
+-- An action can be reattached by id. Without one, showing the tab would run it again.
+local function can_restore(tab: any): boolean
+	return tab.kind ~= "terminal" or not tab.run or (type(tab.terminal) == "string" and tab.terminal ~= "")
+end
+
 -- `transient`: a tab with nothing to come back to (a side chat never sent).
 function M.saved(sessions: { [string]: any }, transient: ((tab: any) -> boolean)?): { [string]: any }
 	local keys: { string } = {}
@@ -35,7 +40,7 @@ function M.saved(sessions: { [string]: any }, transient: ((tab: any) -> boolean)
 		local s = sessions[keys[i]]
 		local tabs, kept = {}, {} :: { [string]: boolean }
 		for _, tab in s.tabs do
-			if tab.kind ~= "launcher" and not (transient and transient(tab)) then
+			if tab.kind ~= "launcher" and can_restore(tab) and not (transient and transient(tab)) then
 				table.insert(tabs, lasting(tab))
 				kept[tab.id] = true
 			end
@@ -74,7 +79,7 @@ function M.restored(saved: any): ({ [string]: any }, number)
 			if type(tab) == "table" and type(tab.id) == "string" and type(tab.kind) == "string" and not ids[tab.id] then
 				local whole = (tab.kind ~= "plugin" or (type(tab.plugin) == "string" and type(tab.plugin_kind) == "string"))
 					and ((tab.kind ~= "side_chat" and tab.kind ~= "subagent") or type(tab.chat) == "string")
-				if whole then
+				if whole and can_restore(tab) then
 					local t = lasting(tab)
 					-- (Its terminal may be gone: looked for as it shows.)
 					t.restored = if t.terminal then true else nil
