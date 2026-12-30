@@ -112,6 +112,59 @@ impl EngineRpc {
         }
     }
 
+    fn admit_agent_chat(&self, params: &mut Value, origin: Option<&str>, chats: &[Chat]) -> Result<(), RpcError> {
+        let find = |id: &str| chats.iter().find(|c| c.id == id);
+        let parent = params["parentChatId"].as_str();
+        let own = origin.and_then(find);
+        let nested = own.is_some_and(|c| c.parent_chat_id.is_some());
+        if parent.and_then(find).is_some_and(|p| p.parent_chat_id.is_some()) && parent != origin {
+            return Err(refused("Only the lead itself can create reviewers"));
+        }
+        let tasks = self.sessions.delegations();
+        if !nested && params["team"].is_null() {
+            if let Some(id) = origin.filter(|_| params["childKind"] == "subagent" && parent == origin) {
+                tasks.check_ordinary_launch(&self.doc_host, id).map_err(refused)?;
+            }
+            return Ok(());
+        }
+        let own = own.ok_or_else(|| refused("A team requires an originating chat"))?;
+        let root = own.parent_chat_id.as_deref().unwrap_or(&own.id);
+        if parent != Some(&own.id)
+            || params["childKind"] != "subagent"
+            || own.archived
+            || own.device_id != self.doc_host.device_id()
+            || params["cloud"] == true
+            || params["deviceId"] != own.device_id
+            || !params["branch"].is_null()
+            || params["worktree"] == true
+            || params["spaceId"] != json!(own.space_id)
+            || params["cwd"] != json!(own.cwd)
+            || (nested && own.child_kind != Some(zeron_proto::ChildKind::Subagent))
+            || find(root).is_none_or(|c| c.parent_chat_id.is_some() || c.archived || c.device_id != own.device_id)
+        {
+            return Err(refused(
+                "Team members must be direct subagents in the same local folder",
+            ));
+        }
+        if own.config.as_ref().is_some_and(|c| c.plan) {
+            params["config"]["plan"] = json!(true);
+        }
+        let child = params["chatId"]
+            .as_str()
+            .filter(|id| !id.is_empty() && find(id).is_none())
+            .ok_or_else(|| refused("Team members need a new chat id"))?;
+        let budget = serde_json::from_value(params["team"].clone()).map_err(|e| refused(e.to_string()))?;
+        tasks
+            .reserve(
+                root,
+                &crate::delegation::current_turn(&self.doc_host, root),
+                &own.id,
+                child,
+                budget,
+            )
+            .map_err(refused)
+    }
+
     pub(super) fn agent_gate(&self, method: &str, mut params: Value) -> Result<Value, RpcError> {
         let Caller::Agent { chat } = zeron_rpc::caller() else {
             return Ok(params);
@@ -162,6 +215,20 @@ impl EngineRpc {
         let chats = self.workspace.read_chats().unwrap_or_default();
         self.keep_in_sandbox(method, &params, chat.as_deref(), &chats)?;
         let calling = chat.as_deref().map(|id| self.calling(id, &chats));
+        if let Some(origin) = chat.as_deref()
+            && (method == methods::QUEUE_MESSAGE
+                || (method == methods::QUEUE_COMMAND
+                    && matches!(params["command"]["kind"].as_str(), Some("run" | "steer"))))
+        {
+            self.sessions
+                .delegations()
+                .check_send(
+                    origin,
+                    params["chatId"].as_str().unwrap_or_default(),
+                    params["command"]["messageId"].as_str(),
+                )
+                .map_err(refused)?;
+        }
         let attributed = |target: &str, text: &str| {
             let delegated = calling.as_ref().is_some_and(|c| {
                 chats.iter().any(|chat| {
@@ -211,6 +278,7 @@ impl EngineRpc {
                         config["sandbox"] = json!(sandbox);
                         config["access"] = json!(access);
                     }
+                    self.admit_agent_chat(&mut params, chat.as_deref(), &chats)?;
                     Ok(params)
                 }
                 "renameChat" | "setChatArchived" | "markChatSeen" => Ok(params),

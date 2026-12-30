@@ -3330,25 +3330,34 @@ impl EngineRpc {
                     .map(zeron_proto::view::single_line)
                     .find(|t| !t.trim().is_empty())
                     .unwrap_or_else(|| "Subagent".into());
+                let nested = self
+                    .workspace
+                    .chat(&p.chat_id)
+                    .map_err(|e| RpcError::Failed(e.to_string()))?
+                    .is_some_and(|chat| chat.parent_chat_id.is_some());
                 let task = self
                     .sessions
                     .delegations()
-                    .register_before_send(crate::delegation::NewTask {
-                        parent_turn_id: crate::delegation::current_turn(&self.doc_host, &p.chat_id),
-                        parent_chat_id: p.chat_id,
-                        target_device_id: child.device_id.clone(),
-                        message_id: p.message_id,
-                        harness: child
-                            .config
-                            .as_ref()
-                            .map_or_else(|| self.doc_host.harness_for(&child.id), |c| c.harness),
-                        model: child.config.as_ref().and_then(|c| c.model.clone()),
-                        title: title.chars().take(120).collect(),
-                        mode: p.mode.unwrap_or_default(),
-                        completion_wake: p.completion_wake.unwrap_or_default(),
-                        baseline: crate::delegation::baseline_of(&sessions, &child),
-                        child_chat_id: child.id,
-                    }, p.defer_supersede)
+                    .register_from(
+                        crate::delegation::NewTask {
+                            parent_turn_id: crate::delegation::current_turn(&self.doc_host, &p.chat_id),
+                            parent_chat_id: p.chat_id,
+                            target_device_id: child.device_id.clone(),
+                            message_id: p.message_id,
+                            harness: child
+                                .config
+                                .as_ref()
+                                .map_or_else(|| self.doc_host.harness_for(&child.id), |c| c.harness),
+                            model: child.config.as_ref().and_then(|c| c.model.clone()),
+                            title: title.chars().take(120).collect(),
+                            mode: p.mode.unwrap_or_default(),
+                            completion_wake: p.completion_wake.unwrap_or_default(),
+                            baseline: crate::delegation::baseline_of(&sessions, &child),
+                            child_chat_id: child.id,
+                        },
+                        nested,
+                        p.defer_supersede,
+                    )
                     .map_err(RpcError::Failed)?;
                 RpcReply::value(&task)
             }
@@ -3359,7 +3368,7 @@ impl EngineRpc {
                     "cancel" => match tasks.cancel(&p.chat_id, &p.task_id) {
                         Some(task) => {
                             if task.is_open() {
-                                crate::delegation::interrupt(&self.doc_host, &task.child_chat_id);
+                                crate::delegation::interrupt(&self.doc_host, &self.sessions, &task.child_chat_id);
                             }
                             true
                         }

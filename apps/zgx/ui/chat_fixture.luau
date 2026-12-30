@@ -136,6 +136,28 @@ do
 		end,
 	}
 	ui.command {
+		id = "nested_team",
+		title = "Two leads with reviewers",
+		run = function()
+			local now = table.clone(sessions.now:peek() :: any)
+			now.children = {
+				s2 = {
+					{ id = "k1", parent = "s2", title = "Parser", device = "mac", status = "waiting", created = 10, child_kind = "subagent" },
+					{ id = "k2", parent = "s2", title = "Docs", device = "mac", status = "working", created = 20, child_kind = "subagent" },
+				},
+				k1 = {
+					{ id = "r1", parent = "k1", title = "Audit", device = "mac", status = "working", child_kind = "subagent" },
+					{ id = "r2", parent = "k1", title = "Fixtures", device = "mac", child_kind = "subagent" },
+				},
+				k2 = {
+					{ id = "r3", parent = "k2", title = "Proofread", device = "mac", status = "working", child_kind = "subagent" },
+					{ id = "side", parent = "k2", title = "Private chat", device = "mac", child_kind = "side" },
+				},
+			}
+			sessions.now:set(now)
+		end,
+	}
+	ui.command {
 		id = "delegated",
 		title = "s2 waits on children it delegated to, one asking for approval",
 		run = function()

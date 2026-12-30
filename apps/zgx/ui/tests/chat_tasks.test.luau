@@ -116,6 +116,37 @@ test("child chats a Zeron chat started share the tray with the agent's own subag
 	expect(app:has('~"my own side chat"')).to_be(false)
 end)
 
+test("the parent sees and controls reviewers under their own leads, including finished siblings", function()
+	local app = mount("chat_fixture.luau")
+	app:resize(900, 900)
+	app:command("go_s2")
+	app:frames(30)
+	app:command("nested_team")
+	app:frames(30)
+	app:click('role:tab "Open Subagents"')
+	app:frames(30)
+	local tree = app:tree()
+	local pos = 0
+	for _, name in { "Parser", "Parser › Audit", "Parser › Fixtures", "Docs", "Docs › Proofread" } do
+		local at = string.find(tree, `"Open {name}"`, pos + 1, true)
+		expect(at ~= nil).to_be(true)
+		pos = at :: number
+	end
+	local function title_x(name: string): number
+		return tonumber(app:tree(`"{name}"`):match(" ([%-%d.]+),[%-%d.]+ [%d.]+x")) :: number
+	end
+	expect(title_x("Audit") > title_x("Parser")).to_be(true)
+	expect(tree).never.to_contain("Private chat")
+	expect(tree).never.to_contain("Stop Fixtures")
+	app:click('role:button "Stop Audit"')
+	app:frames(5)
+	expect(app:state("calls")).to_contain("stop:r1")
+	app:click('role:button "Open Docs › Proofread"')
+	app:frames(5)
+	expect(app:state("calls")).to_contain("open_lane:s2:side_chat:r3")
+	expect(app:error()).to_be(nil)
+end)
+
 test("delegated children say what they run on, where, and what they ask; Stop ends one", function()
 	local app = mount("chat_fixture.luau")
 	app:resize(900, 700)

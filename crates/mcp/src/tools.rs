@@ -805,6 +805,7 @@ struct PendingTurn {
 #[derive(Deserialize, Default)]
 struct CreateChatArgs {
     kind: Option<ChatKind>,
+    team: Option<zeron_proto::delegation::TeamBudget>,
     project: Option<String>,
     device: Option<String>,
     parent: Option<String>,
@@ -1774,6 +1775,29 @@ impl Tools {
             (_, true) => ChatKind::Subagent,
         };
 
+        let lead = self.delegation() == Delegation::Lead;
+        let team = lead || args.team.is_some();
+        if let Some(budget) = args.team {
+            anyhow::ensure!(
+                self.delegation() == Delegation::Parent,
+                "Only the root chat sets the team budget"
+            );
+            budget.validate().map_err(anyhow::Error::msg)?;
+        }
+        if team {
+            anyhow::ensure!(
+                kind == ChatKind::Subagent
+                    && parent_chat_id == self.zeron.origin().chat_id
+                    && args.prompt.as_deref().is_some_and(|p| !p.trim().is_empty())
+                    && args.project.is_none()
+                    && args.device.is_none()
+                    && !args.cloud
+                    && args.branch.is_none()
+                    && args.cwd.is_none(),
+                "Team members must be your own subagents with a prompt in your current folder"
+            );
+        }
+        let mut plan = args.plan;
         let mut ceiling = AccessMode::FullAccess;
         let mut sandbox_ceiling = SandboxLevel::DangerFullAccess;
         let mut own: Option<Chat> = None;
@@ -1782,16 +1806,21 @@ impl Tools {
         {
             let origin = self.zeron.resolve_chat(origin).await?;
             anyhow::ensure!(
-                origin.parent_chat_id.is_none(),
+                if lead {
+                    origin.parent_chat_id.is_some() && origin.child_kind == Some(zeron_proto::ChildKind::Subagent)
+                } else {
+                    origin.parent_chat_id.is_none()
+                },
                 "A delegated chat can't create chats of its own. Do the work in this chat, or ask the chat that started you."
             );
             if let Some(config) = &origin.config {
+                plan |= team && config.plan;
                 ceiling = config.access;
                 sandbox_ceiling = config.sandbox;
             }
             own = Some(origin);
         }
-        if let Some(parent) = parent_chat_id.as_deref() {
+        if !lead && let Some(parent) = parent_chat_id.as_deref() {
             let parent = self.zeron.resolve_chat(parent).await?;
             anyhow::ensure!(
                 parent.parent_chat_id.is_none(),
@@ -1809,7 +1838,7 @@ impl Tools {
             .and_then(|own| own.config.as_ref())
             .map(|c| (c.harness, c.model.clone()));
         let inherited = own
-            .filter(|_| kind == ChatKind::Subagent && self.delegation() == Delegation::Parent)
+            .filter(|_| kind == ChatKind::Subagent && self.delegation().can_delegate())
             .filter(|own| {
                 args.project.is_none() && !args.cloud && own.device_id == device_id && parent_chat_id.as_deref() == Some(own.id.as_str())
             });
@@ -1910,7 +1939,7 @@ impl Tools {
                 modes.iter().map(|m| m.label()).collect::<Vec<_>>().join(", ")
             );
             anyhow::ensure!(
-                !args.plan || info.supports_plan,
+                !plan || info.supports_plan,
                 "{harness:?} on device {device_id} has no plan mode"
             );
         }
@@ -1923,7 +1952,7 @@ impl Tools {
             model_options: Default::default(),
             sandbox,
             access,
-            plan: args.plan,
+            plan,
         };
 
         let chat_id = uuid::Uuid::new_v4().to_string();
@@ -1933,6 +1962,9 @@ impl Tools {
             "deviceId": device_id,
             "config": config,
         });
+        if let Some(budget) = args.team {
+            mutate["team"] = json!(budget);
+        }
         if let Some(space) = &space {
             mutate["spaceId"] = json!(space.id);
         }
@@ -3458,6 +3490,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn nested_team_only_a_lead_can_add_local_reviewers_with_inherited_restrictions() {
+        let world = Arc::new(World {
+            extra_chats: vec![json!({
+                "id": "lead", "deviceId": "dev-local", "parentChatId": "chat-alpha-1", "childKind": "subagent",
+                "archived": false, "spaceId": "space-1", "cwd": "/repo/tree", "createdAt": "2026-09-01T00:00:00Z",
+                "config": { "harness": "claude-code", "sandbox": "read-only", "access": "supervised", "plan": true },
+            })],
+            ..Default::default()
+        });
+        let root = parent_tools(&world, "chat-alpha-1");
+        let budget = json!({"max_agents": 3, "runtime_secs": 60});
+        root.call("create_chat", json!({"team": budget, "prompt": "review"}))
+            .await
+            .unwrap();
+        assert_eq!(world.writes.lock().unwrap()[0].1["team"], budget);
+        for bad in [
+            json!({"max_agents": 0, "runtime_secs": 60}),
+            json!({"max_agents": 3, "runtime_secs": 3601}),
+        ] {
+            root.call("create_chat", json!({"team": bad, "prompt": "review"}))
+                .await
+                .unwrap_err();
+        }
+        let role = |delegation| {
+            tools(
+                world.clone(),
+                Origin {
+                    chat_id: Some("lead".into()),
+                    device_id: Some("dev-local".into()),
+                    delegation,
+                    ..Default::default()
+                },
+            )
+        };
+        let child = role(Delegation::Child);
+        child.call("create_chat", json!({"prompt": "no"})).await.unwrap_err();
+        let lead = role(Delegation::Lead);
+        assert!(lead.has("task_status") && lead.has("cancel_task"));
+        let args = json!({"prompt": "yes", "access": "full-access", "sandbox": "danger-full-access"});
+        let made = lead.call("create_chat", args).await.unwrap();
+        assert_eq!(made["status"], "running");
+        assert_eq!(made["parentChatId"], "lead");
+        let writes = world.writes.lock().unwrap().clone();
+        let create = &writes.iter().rev().find(|(_, p)| p["op"] == "createChat").unwrap().1;
+        assert_eq!(create["config"]["access"], "supervised");
+        assert_eq!(create["config"]["sandbox"], "read-only");
+        assert_eq!(create["config"]["plan"], true);
+        assert_eq!(create["cwd"], "/repo/tree");
+        assert_eq!(create["spaceId"], "space-1");
+        for bad in [
+            json!({"prompt": "no", "team": budget}),
+            json!({"prompt": "no", "kind": "chat"}),
+            json!({"prompt": "no", "kind": "side"}),
+            json!({"prompt": "no", "parent": "Alpha"}),
+            json!({"prompt": "no", "device": "dev-remote"}),
+            json!({"prompt": "no", "cwd": "/tmp"}),
+            json!({"prompt": "no", "cloud": true}),
+            json!({}),
+        ] {
+            lead.call("create_chat", bad).await.unwrap_err();
+        }
+        assert_eq!(writes.len(), world.writes.lock().unwrap().len());
+    }
+
+    #[tokio::test]
     async fn a_delegate_works_in_its_parents_folder_unless_told_where() {
         let world = Arc::new(World {
             extra_chats: vec![json!({
@@ -3652,6 +3749,7 @@ mod tests {
         let tools = parent_tools(&world, "chat-alpha-1");
         let listed = tools.call("task_status", json!({})).await.unwrap();
         assert_eq!(listed["tasks"][0]["taskId"], "t1");
+        assert_eq!(listed["tasks"][0]["parentChatId"], "chat-alpha-1");
         assert_eq!(listed["tasks"][0]["unreachable"], true);
         tools.call("task_status", json!({ "task": "nope" })).await.unwrap_err();
         let retry = tools.call("retry_task_delivery", json!({ "task": "t1" })).await.unwrap();

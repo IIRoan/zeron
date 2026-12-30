@@ -65,6 +65,7 @@ async fn play(
     controls: &mut RunControls,
 ) -> bool {
     stage.prompts.lock().unwrap().push(prompt.to_owned());
+    let prompt = zeron_proto::agent_messages::agent_message_sender(prompt).map_or(prompt, |(_, body)| body);
     let mut reply = format!("ok {}", prompt.chars().take(12).collect::<String>());
     if let Some(name) = prompt.strip_prefix("hold ") {
         let mut gate = stage.gate(name);
@@ -334,6 +335,42 @@ impl Rig {
         task["taskId"].as_str().unwrap().to_owned()
     }
 
+    async fn team_member(&self, parent: &str, child: &str, budget: Value) -> Result<String, String> {
+        let client = zeron_rpc::memory_client(zeron_rpc::agent_service(self.core.rpc_service(), parent.into()));
+        let owner = self.core.workspace.chat(parent).unwrap().unwrap();
+        let mut cfg = config(HarnessId::Opencode);
+        cfg.sandbox = SandboxLevel::DangerFullAccess;
+        client
+            .call(
+                methods::MUTATE,
+                json!({
+                    "op": "createChat", "chatId": child, "parentChatId": parent, "childKind": "subagent",
+                    "team": budget, "deviceId": self.core.device_id, "cwd": owner.cwd, "config": cfg,
+                }),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        let message = format!("send-{child}");
+        let task = client
+            .call(
+                methods::REGISTER_DELEGATED_TASK,
+                json!({
+                    "chatId": parent, "childChatId": child, "messageId": message,
+                }),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        let command = SessionCommandPayload::Run {
+            request: run_request(HarnessId::Opencode, &format!("hold {child}")),
+            message_id: message,
+        };
+        client
+            .call(methods::QUEUE_COMMAND, json!({ "chatId": child, "command": command }))
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(task["taskId"].as_str().unwrap().to_owned())
+    }
+
     async fn tasks(&self) -> Vec<DelegatedTaskView> {
         serde_json::from_value(
             self.rpc(methods::LIST_DELEGATED_TASKS, json!({ "chatId": "parent" }))
@@ -409,6 +446,186 @@ impl Rig {
             assert!(row.last_turn_outcome.is_none(), "an outcome flickered: {row:?}");
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nested_team_shares_slots_and_stops_every_branch_from_a_waiting_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::new(dir.path(), false);
+    rig.parent_working().await;
+    let budget = json!({"max_agents": 4, "runtime_secs": 120});
+    for lead in ["a", "b"] {
+        rig.team_member("parent", lead, budget.clone()).await.unwrap();
+    }
+    rig.team_member("a", "first", Value::Null).await.unwrap();
+    let (a, b) = tokio::join!(
+        rig.team_member("a", "second-a", Value::Null),
+        rig.team_member("b", "second-b", Value::Null),
+    );
+    let (accepted, denied, error) = match (a, b) {
+        (Ok(_), Err(e)) => ("second-a", "second-b", e),
+        (Err(e), Ok(_)) => ("second-b", "second-a", e),
+        other => panic!("expected exactly one launch: {other:?}"),
+    };
+    assert!(error.contains("team limit"), "{error}");
+    assert!(rig.core.workspace.chat(denied).unwrap().is_none());
+    assert!(rig.team_member("first", "third-level", Value::Null).await.is_err());
+    assert!(rig.team_member("b", "reset", budget).await.is_err());
+    assert!(rig.team_member("parent", "extra", Value::Null).await.is_err());
+    let tasks = rig.tasks().await;
+    assert_eq!(tasks.len(), 4);
+    assert!(
+        tasks
+            .iter()
+            .any(|t| t.task.parent_chat_id == "a" && t.task.child_chat_id == "first")
+    );
+    let members = ["a", "b", "first", accepted];
+    for id in members {
+        let cfg = rig.core.workspace.chat(id).unwrap().unwrap().config.unwrap();
+        assert_eq!(cfg.sandbox, SandboxLevel::WorkspaceWrite);
+    }
+    rig.until("all team members working", |r| {
+        members.iter().all(|id| r.status_of(id) == Some(SessionStatus::Working))
+    })
+    .await;
+    rig.stage.open("a");
+    rig.until("lead parked", |r| {
+        r.core.sessions.session_status("a").is_some_and(|s| s.waiting.is_some())
+    })
+    .await;
+    rig.parent_parked().await;
+    rig.core
+        .doc_host
+        .queue_command("parent", SessionCommandPayload::Interrupt {})
+        .unwrap();
+    rig.until("team stopped", |r| {
+        members.iter().all(|id| {
+            r.core
+                .sessions
+                .session_status(id)
+                .is_some_and(|s| s.status == SessionStatus::Idle && s.waiting.is_none())
+        })
+    })
+    .await;
+    let lead = rig.core.sessions.session_status("a").unwrap();
+    assert_eq!(lead.last_turn_outcome.map(|o| o.status), Some(DoneStatus::Interrupted));
+    assert!(
+        rig.tasks()
+            .await
+            .iter()
+            .all(|t| t.task.delivery_state == DeliveryState::Disposed && t.task.status == DelegatedStatus::Cancelled)
+    );
+    assert!(rig.team_member("a", "late", Value::Null).await.is_err());
+    assert!(rig.wakes().is_empty());
+    rig.core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nested_team_cancelling_a_lead_stops_its_branch_without_refunding_slots() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::new(dir.path(), false);
+    rig.parent_working().await;
+    let budget = json!({"max_agents": 3, "runtime_secs": 60});
+    let lead = rig.team_member("parent", "lead", budget.clone()).await.unwrap();
+    rig.team_member("lead", "review", Value::Null).await.unwrap();
+    rig.team_member("parent", "sibling", budget.clone()).await.unwrap();
+    rig.until("team started", |r| {
+        ["lead", "review", "sibling"]
+            .iter()
+            .all(|id| r.status_of(id) == Some(SessionStatus::Working))
+    })
+    .await;
+    let result = rig
+        .rpc(
+            methods::UPDATE_DELEGATED_TASK,
+            json!({
+                "chatId": "parent", "taskId": lead, "action": "cancel",
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result["ok"], true);
+    rig.until("branch stopped", |r| {
+        ["lead", "review"]
+            .iter()
+            .all(|id| r.status_of(id) == Some(SessionStatus::Idle))
+    })
+    .await;
+    assert!(
+        rig.team_member("parent", "replacement", budget)
+            .await
+            .unwrap_err()
+            .contains("team limit")
+    );
+    assert_eq!(rig.status_of("sibling"), Some(SessionStatus::Working));
+    rig.parent_parked().await;
+    rig.stage.open("sibling");
+    rig.finished().await;
+    assert_eq!(rig.wakes()[0].0.tasks.len(), 1);
+    rig.core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nested_team_deadline_interrupts_quiet_descendants_and_reports_to_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::new(dir.path(), false);
+    rig.parent_working().await;
+    rig.team_member("parent", "lead", json!({"max_agents": 3, "runtime_secs": 2}))
+        .await
+        .unwrap();
+    rig.team_member("lead", "review", Value::Null).await.unwrap();
+    rig.until("reviewer started", |r| {
+        r.status_of("review") == Some(SessionStatus::Working)
+    })
+    .await;
+    rig.parent_parked().await;
+    rig.finished().await;
+    rig.until("both stopped", |r| {
+        ["lead", "review"]
+            .iter()
+            .all(|id| r.status_of(id) == Some(SessionStatus::Idle))
+    })
+    .await;
+    assert_eq!(rig.wakes().len(), 1);
+    assert!(rig.wakes()[0].1.contains("Team runtime limit reached"));
+    assert!(rig.team_member("lead", "late", Value::Null).await.is_err());
+    rig.core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nested_team_is_opt_in_and_results_return_through_the_lead() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::new(dir.path(), false);
+    rig.parent_working().await;
+    rig.child("ordinary", HarnessId::Opencode, &rig.core.device_id);
+    assert!(rig.team_member("ordinary", "no", Value::Null).await.is_err());
+    rig.team_member("parent", "lead", json!({"max_agents": 2, "runtime_secs": 120}))
+        .await
+        .unwrap();
+    rig.team_member("lead", "review", Value::Null).await.unwrap();
+    rig.parent_parked().await;
+    rig.stage.open("lead");
+    rig.until("lead waits", |r| {
+        r.core
+            .sessions
+            .session_status("lead")
+            .is_some_and(|s| s.waiting.is_some())
+    })
+    .await;
+    assert!(rig.wakes().is_empty());
+    rig.stage.open("review");
+    rig.finished().await;
+    assert_eq!(rig.wakes().len(), 1);
+    assert_eq!(rig.wakes()[0].0.tasks.len(), 1);
+    assert!(
+        rig.stage
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s.contains("result review"))
+    );
+    rig.core.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

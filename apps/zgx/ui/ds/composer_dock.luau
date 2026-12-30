@@ -30,6 +30,8 @@ export type TodoState = "done" | "doing" | "pending"
 export type Todo = { id: string, text: string, state: TodoState }
 export type TaskKind = "terminal" | "agent" | "process"
 export type Task = {
+	lead: string?,
+	keep_visible: boolean?,
 	id: string,
 	kind: TaskKind,
 	name: string,
@@ -872,7 +874,7 @@ local function task_row(t: Task, row: State<Task>, now: State<number>, props: Pr
 	end
 	local p: { [any]: any } = {
 		h = height,
-		pl = "$space.2",
+		pl = if t.lead then "$space.6" else "$space.2",
 		pr = "$space.1",
 		gap = "$space.2",
 		items = "center",
@@ -881,7 +883,7 @@ local function task_row(t: Task, row: State<Task>, now: State<number>, props: Pr
 		hover = { bg = "$hover" },
 	}
 	if opens then
-		p.label = locale.t("ds.composer_dock.open_agent", { name = t.name })
+		p.label = locale.t("ds.composer_dock.open_agent", { name = if t.lead then `{t.lead} › {t.name}` else t.name })
 		p.cursor = "pointer"
 		p.focus = control.ring
 		p.active = { bg = "$pressed" }
@@ -1523,7 +1525,7 @@ local function build(props: Props): ({ Tab }, State<Tray?>, { [string]: number }
 				end
 				local n = 0
 				for _, t in list() do
-					if t.ended then
+					if t.ended and not t.keep_visible then
 						n += 1
 					end
 				end
@@ -1532,7 +1534,8 @@ local function build(props: Props): ({ Tab }, State<Tray?>, { [string]: number }
 			local function present(): boolean
 				local l = list()
 				for _, t in l do
-					if not t.ended then
+					-- The root can reopen its team tree after the last result.
+					if not t.ended or t.lead then
 						return true
 					end
 				end
@@ -1575,7 +1578,7 @@ local function build(props: Props): ({ Tab }, State<Tray?>, { [string]: number }
 				local out: { Listed } = {}
 				local done: { Task } = {}
 				for _, t in list() do
-					if agents and t.ended then
+					if agents and t.ended and not t.keep_visible then
 						table.insert(done, t)
 					else
 						table.insert(out, { kind = "task", task = t } :: Listed)

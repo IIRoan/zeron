@@ -10,7 +10,28 @@ supervisor), `crates/engine/src/sessions.rs` (the holdback), `crates/mcp/src/too
 ## Who has it
 
 Background delegation is always enabled for Zeron subagents (devices advertise `async-delegation-v1`).
-A run is told at launch (`ZERON_ASYNC_DELEGATION`: `parent`, or `child` for a delegated chat).
+A run learns its role from `ZERON_ASYNC_DELEGATION` at launch. A root is `parent`, an active team lead is `lead`,
+and other Zeron subagents are `child`.
+
+## Nested teams
+
+By default, delegated chats cannot create chats. To allow one more level, the root can request a team through
+`create_chat` or each entry in `create_chats`. For example, this request leaves two slots for reviewers.
+
+```json
+{"title":"Parser lead","prompt":"Delegate syntax and error reviews, then summarize.","team":{"max_agents":3,"runtime_secs":600}}
+```
+
+Use the same budget on every lead. Leads call `create_chat` with a prompt and no `team` field. The engine counts
+both levels together (2–16 Zeron subagents, excluding the root) and starts one deadline at the first launch
+(1–3600 seconds). Finished members still count. Team members share the parent's device, project and folder, inherit
+its access and sandbox ceilings, and stay in plan mode if the parent is planning. Send follow-ups directly to
+your own children. Queued and peer messages are unavailable within a team.
+
+In the root's **Subagents** tray, reviewers appear under their leads. `task_status` includes the immediate
+`parentChatId` for each task. A reviewer reports to its lead and the lead reports to the root. Stop on the root
+ends all branches. Cancelling a lead stops its reviewers. At the deadline the engine interrupts outstanding work
+and reports the timeout to the root.
 
 ## Tasks
 
