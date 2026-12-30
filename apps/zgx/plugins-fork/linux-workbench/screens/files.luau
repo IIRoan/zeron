@@ -68,14 +68,52 @@ function M.find(id: string): boolean
     local doc=entry.doc:peek();if not doc or type(doc.text)~="string" then return false end
     entry.open:set(true);return true
 end
-local unsaved=ui.shared("zeron.unsaved_editors",false)
+-- Project Services checks only the checkout about to be removed. A workspace
+-- may be shared by several chats, so take the tab owner from the panel.
+local panels = require("@app/screens/panel/state")
+local unsaved = ui.shared("files.unsaved_editors", {} :: { any })
+local wanted = ui.shared("files.focus_editor", nil :: string?)
 ui.effect(function()
-    local panels=require("@app/screens/panel/state").sessions:get()
-    local dirty=false
-    for _,panel in panels do for _,tab in panel.tabs do if tab.kind=="files" then
-        local _,edited=Workspace.view_file(tab.id);if edited then dirty=true end
-    end end end
-    if unsaved:peek()~=dirty then unsaved:set(dirty) end
+	local writes = Workspace.pending_writes:get()
+	local editors, linked = {}, {}
+	for key, panel in panels.sessions:get() do
+		for _, tab in panel.tabs do
+			if tab.kind ~= "files" then continue end
+			local path, dirty = Workspace.view_file(tab.id)
+			if not path then continue end
+			local target = Workspace.view_target(tab.id)
+			if not target then continue end
+			local writing = false
+			for id, write in writes do
+				if write.tab == tab.id and write.path == path and write.root == target.root and write.device == target.device then
+					writing, linked[id] = true, true
+				end
+			end
+			if dirty or writing then
+				table.insert(editors, { device = target.device, root = target.root, path = path, saving = writing,
+					tab = tab.id, chat = string.match(key, "^chat:(.+)$") })
+			end
+		end
+	end
+	for id, write in writes do
+		if not linked[id] then
+			table.insert(editors, { device = write.device, root = write.root, path = write.path, saving = true })
+		end
+	end
+	unsaved:set(editors)
+end)
+ui.effect(function()
+	local id = wanted:get()
+	if not id then return end
+	wanted:set(nil)
+	for _, editor in unsaved:peek() do
+		if editor.tab == id and editor.chat then
+			require("@app/screens/shell/route").open_session(editor.chat)
+			panels.choose(`chat:{editor.chat}`, id)
+			require("@app/screens/shell/view").set_files(true)
+			return
+		end
+	end
 end)
 
 local function add_to_chat_fn(): ((paths: { string }, root: string?) -> ())?

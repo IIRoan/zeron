@@ -104,6 +104,19 @@ test("worktrees: deleting a chat says what its worktree holds, and keeps it by d
 	expect(calls(app)).to_be("choice:keep choice:discard")
 end)
 
+test("worktrees: cleanup skips a pending editor write while removing a clean checkout", function()
+	local app = open()
+	app:set_state("files.unsaved_editors", {
+		{ device = "here", root = "/trees/warm-aspen", path = "notes.txt", saving = true },
+		{ device = "box", root = "/trees/bold-delta", path = "remote.txt" },
+	})
+	press(app, 'role:button "Clean up (4)"')
+	press(app, 'role:button ~"Remove 2 worktrees"')
+	expect(calls(app)).never.to_contain("DeleteWorktree:/trees/warm-aspen")
+	expect(calls(app)).to_contain("DeleteWorktree:/trees/bold-delta")
+	expect(app:has('~"Save or close notes.txt"')).to_be(true)
+end)
+
 test("worktrees: cleaning up ticks only what loses nothing, and never forces", function()
 	local app = open()
 	press(app, 'role:button "Clean up (4)"')

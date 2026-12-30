@@ -231,6 +231,48 @@ fn worktree_page(answer: Rc<RefCell<Value>>) -> (TestApp, Calls) {
     (app, calls)
 }
 
+#[test]
+fn worktree_removal_only_waits_for_its_own_editors_and_writes() {
+    let (mut app, calls) = worktree_page(Rc::new(RefCell::new(worktree("notPrepared", ""))));
+    let editors = app.host.shared("files.unsaved_editors", zgx_script::Value::Nil);
+    let unrelated = json!([
+        {"device":"other", "root":"/work/trees/falcon", "path":"remote.txt"},
+        {"device":"d1", "root":"/work/trees/falcon-other", "path":"other.txt"}
+    ]);
+    let mut blocked = unrelated.clone();
+    blocked.as_array_mut().unwrap().extend([
+        json!({"device":"d1", "root":"/work/trees/falcon", "path":"draft.txt", "chat":"a", "tab":"t"}),
+        json!({"device":"d1", "root":"/work/trees/falcon", "path":"pending.txt", "saving":true}),
+    ]);
+    editors.set(super::super::json_value(&blocked));
+    app.click("role:button \"Remove worktree…\"");
+    app.frames(30);
+    assert!(shows(&mut app, "Unsaved changes in draft.txt"), "{}", app.tree());
+    assert!(shows(&mut app, "Saving pending.txt"));
+    assert!(!shows(&mut app, "remote.txt") && !shows(&mut app, "other.txt"));
+    app.click("role:checkbox \"Discard uncommitted changes\"");
+    app.keys("ctrl+Enter");
+    app.frames(10);
+    assert_eq!(count(&calls, "DeleteWorktree", None), 0);
+    app.click("role:button \"Open editor\"");
+    app.frames(30);
+    let focus = app.host.shared("files.focus_editor", zgx_script::Value::Nil);
+    assert_eq!(focus.signal().with_untracked(super::super::value_json), json!("t"));
+    // A pending write alone still blocks removal. Its completion unblocks
+    // the same dialog even with other worktrees and devices still dirty.
+    editors.set(super::super::json_value(&json!([blocked[3]])));
+    app.click("role:button \"Remove worktree…\"");
+    app.frames(30);
+    app.keys("ctrl+Enter");
+    app.frames(10);
+    assert_eq!(count(&calls, "DeleteWorktree", None), 0);
+    editors.set(super::super::json_value(&unrelated));
+    app.frames(10);
+    app.click("role:button \"Remove worktree\"");
+    assert!(app.wait_until(|_| count(&calls, "DeleteWorktree", None) == 1));
+    assert_eq!(app.error(), None);
+}
+
 /// A setup is minutes long: its status follows the poll, and Cancel and the
 /// log answer while it runs.
 #[test]

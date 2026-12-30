@@ -52,7 +52,23 @@ local function why(err: any): string
 	return if type(err) == "table" and err.message ~= nil then tostring(err.message) else tostring(err)
 end
 
+-- Workbench also publishes these for the Project Services removal dialog.
+local editors = ui.shared("files.unsaved_editors", {} :: { any })
+
 function M.call(device: string, method: string, params: { [string]: any }, done: ((answer: any) -> ())?, failed: ((why: string) -> ())?)
+	-- Direct removal, bulk cleanup and automatic removal after archive or
+	-- merge all pass here. A clean Git status cannot see an editor's changes.
+	if method == "DeleteWorktree" then
+		for _, file in editors:peek() do
+			if file.device == device and file.root == params.worktreePath then
+				if failed then
+					local reason = ui.t("worktrees.editor_busy", { path = file.path }):get()
+					ui.after(0, function() failed(reason) end)
+				end
+				return
+			end
+		end
+	end
 	local asked = table.clone(params)
 	asked.targetDeviceId = device
 	-- (A host without the action throws; one with an older engine says so.)

@@ -4617,6 +4617,7 @@
     "delete_keeps": "{n, plural, other {{names} 有 # 处未提交的更改，因此保留工作树}}",
     "delete_removes": "{n, plural, other {工作树 {names} 将一并移除，其中 Git 忽略的文件（如 .env）也会删除。分支保留。}}",
     "discard": "{n, plural, other {放弃 # 处未提交的更改}}",
+    "editor_busy": "请保存或关闭 {path} 并等待写入完成，然后再移除此工作树。",
     "edit_setup": "编辑准备步骤…",
     "folder": "文件夹",
     "forget": "移出列表",

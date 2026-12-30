@@ -8,7 +8,8 @@ local Project=require("./fork_project")
 local fm=require("./fork_motion")
 local EmptyState=require("@ds/empty_state")
 local Notice=require("./fork_notice")
-local unsaved=ui.shared("zeron.unsaved_editors",false)
+local unsaved=ui.shared("files.unsaved_editors",{} :: {any})
+local focus_editor=ui.shared("files.focus_editor",nil :: string?)
 -- (Linux fork) The old app's Muute worktree preset (apply_muute_preset in
 -- crates/ui/src/shell/worktrees_ui.rs): filled in, saved only with Save.
 -- Settings it doesn't name are kept.
@@ -168,9 +169,30 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
                 w.busy:set(false);reload(key)
             end,function(e: any) w.busy:set(false);w.error:set(Model.message(e)) end)
         end
+        local removing=ui.use_state("")
+        local blockers=ui.computed(function(): {any}
+            local key=removing:get()
+            local files={}
+            for _,editor in unsaved:get() do
+                if editor.device==context.scope.device and editor.root==key then
+                    table.insert(files,editor)
+                end
+            end
+            return files
+        end)
+        local function blocked(): boolean return #blockers:get()>0 end
+        local function editor_row(editor: any): Node
+            local label=if editor.saving then `Saving {editor.path}…` else `Unsaved changes in {editor.path}`
+            return ui.row {w_full=true,gap="$space.2",items="center",
+                ui.text {label,literal=true,wrap=true,grow=1,min_w=0,text_size="$font.size.sm"},
+                if editor.chat then Button {"Open editor",size="sm",tone="secondary",on_click=function()
+                    w.remove:set(false)
+                    focus_editor:set(editor.tab)
+                end} else nil}
+        end
         local function remove()
-            local key=w.removing;if not key or key=="" then return end
-            if unsaved:peek() then w.refuse("Save or close unsaved file editors before removing a worktree.");return end
+            local key=removing:peek()
+            if key=="" or blocked() then return end
             w.busy:set(true);w.error:set("")
             call("DeleteWorktree",{worktreePath=key,force=w.force:peek()}):after(function()
                 w.busy:set(false);w.selected:set("");w.fetch("");w.epoch:add(1)
@@ -244,7 +266,7 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
                             Button {"Cancel setup",size="sm",tone="secondary",disabled=function() return not preparing() end,on_click=function() operation("CancelWorktreeSetup") end},
                             Button {"Show setup log",size="sm",tone="secondary",on_click=function() operation("GetWorktreeSetupLog") end})},
                         hint("Preparation stops this worktree’s services. Save settings before running setup."),
-                        ui.row {w_full=true,px=Settings.inset(10),Button {"Remove worktree…",tone="ghost",size="sm",color="$danger",disabled=w.busy,on_click=function() w.removing=key;w.force:set(false);w.remove:set(true) end}})
+                        ui.row {w_full=true,px=Settings.inset(10),Button {"Remove worktree…",tone="ghost",size="sm",color="$danger",disabled=w.busy,on_click=function() removing:set(key);w.force:set(false);w.remove:set(true) end}})
                 end
             elseif section=="env" then
                 add(Settings.Group {field("envProfile","Environment profile")})
@@ -362,7 +384,11 @@ return function(zeron: any,Model: any,Field: any,Toggle: any,ServiceEditor: any)
                     end)},
                     ui.presence(function() return `{w.selected:get()}:{w.section:get()}:{w.epoch:get()}` end,form,fm.swap {grow=1,min_w=0})},
                 Dialog {open=w.remove,title="Remove worktree?",tone="danger",body="Services stop first, then the saved cleanup workflow runs. The Git branch and archived conversation history are kept. Files Git ignores, such as .env, are deleted with the folder.",
-                    confirm={label="Remove worktree",on_click=remove},Checkbox {value=w.force,label="Discard uncommitted changes"}},
+                    confirm={label="Remove worktree",disabled=blocked,on_click=remove},
+                    ui.show(blocked,ui.column {w_full=true,gap="$space.2",
+                        ui.text {"Save or close these editors and wait for writes to finish.",wrap=true},
+                        ui.each(blockers,editor_row)}),
+                    Checkbox {value=w.force,label="Discard uncommitted changes"}},
                 Dialog {open=w.log_open,title="Worktree setup log",size="lg",ui.scroll {w_full=true,h=360,p="$space.3",rounded="$radius.md",bg="$surface.sunken",
                     ui.text {function() return if w.log:get()=="" then "No output yet" else w.log:get() end,font="$font.mono",wrap=true,selectable=true,text_size="$font.size.xs"}}},
                 ui.row {w_full=true,justify="end",items="center",gap="$space.2",px=Settings.inset(),

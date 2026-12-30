@@ -1923,6 +1923,47 @@ fn a_files_tab_saved_with_a_file_is_the_tree_s_again() {
     assert_eq!(app.error(), None);
 }
 
+#[test]
+fn workbench_focuses_the_unsaved_editor_in_its_original_chat() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.ui.scene.borrow_mut().resize(2200., 800.);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Explorer\"");
+    app.frames(240);
+    app.click("#file-tree >> role:treeitem \"README.md\"");
+    app.frames(60);
+    app.click("role:radio \"Source\"");
+    app.frames(60);
+    let editor = "role:textbox \"README.md\"";
+    app.type_text(editor, "unsaved");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Explorer\"");
+    app.frames(30);
+    app.click("#shell-sidebar >> role:button \"Write the docs\"");
+    app.frames(60);
+    assert!(app.host.run_command("shell.settings"));
+    app.frames(60);
+    assert!(app.shown("shell-settings"));
+    let editors = app.host.shared("files.unsaved_editors", zgx_script::Value::Nil);
+    let files = editors.signal().with_untracked(super::value_json);
+    assert_eq!(files.as_array().unwrap().len(), 1);
+    let file = &files[0];
+    assert_eq!(file["device"], "mac");
+    assert_eq!(file["root"], "/work/atlas");
+    assert_eq!(file["path"], "README.md");
+    assert_eq!(file["chat"], "a1");
+    app.host.shared("files.focus_editor", zgx_script::Value::Nil).set(super::json_value(&file["tab"]));
+    app.frames(60);
+    assert!(app.shown(editor) && !app.shown("shell-settings"), "{}", app.tree());
+    assert!(editors.signal().with_untracked(super::value_json)[0]["tab"] == file["tab"]);
+    let (_, drafts) = app.host.states().into_iter().find(|(k, _)| k.ends_with("files_drafts")).unwrap();
+    let draft = super::value_json(&drafts);
+    assert!(draft["mac:/work/atlas"]["README.md"]["text"].as_str().unwrap().contains("unsaved"));
+    assert_eq!(app.error(), None);
+}
+
 /// What goes wrong with a file is said from a bar beside the files, which
 /// stay where they are (plugins-fork/README.md, Problems; 3fe05fe90): from the
 /// directory's row, or from the file's own bar while the tree is hidden.

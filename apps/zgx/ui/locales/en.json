@@ -4617,6 +4617,7 @@
     "delete_keeps": "{n, plural, one {{names} has # uncommitted change, so the worktree is kept} other {{names} has # uncommitted changes, so the worktree is kept}}",
     "delete_removes": "{n, plural, one {The worktree {names} is removed with it, including files Git ignores such as .env. Its branch stays.} other {The worktrees {names} are removed too, including files Git ignores such as .env. Their branches stay.}}",
     "discard": "{n, plural, one {Discard # uncommitted change} other {Discard # uncommitted changes}}",
+    "editor_busy": "Save or close {path} and wait for any writes to finish before removing this worktree.",
     "edit_setup": "Edit setup…",
     "folder": "Folder",
     "forget": "Forget",

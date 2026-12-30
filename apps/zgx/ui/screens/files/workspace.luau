@@ -464,6 +464,11 @@ function M.close(id: string)
 	M.release(id)
 end
 
+function M.view_target(id: string): Target?
+	local v = view_cache[id]
+	return if v then v.w.target else nil
+end
+
 function M.view_file(id: string): (string?, boolean)
 	local i = view_assigned:get()[id]
 	if not i then
@@ -806,6 +811,10 @@ local function reread(v: View, path: string, conflict: boolean?)
 	end, function() end)
 end
 
+-- A save outlives the dirty indicator and can outlive the editor itself.
+-- Retain only its destination until the write (or recreation) settles.
+M.pending_writes = ui.state("files_pending_writes", {} :: { [string]: any })
+
 function M.save(v: View, path: string, text: string, written_base: string?)
 	local w = v.w
 	-- A second Save needs the first write's hash. Keep the last requested
@@ -814,7 +823,13 @@ function M.save(v: View, path: string, text: string, written_base: string?)
 		w.next_save[path] = text
 		return
 	end
+	local write_key = `{w.key}\n{path}`
+	local function begin_save()
+		w.saving[path] = true
+		M.pending_writes:set_key(write_key, { device = w.target.device, root = w.target.root, path = path, tab = v.id })
+	end
 	local function finish_save(): string?
+		M.pending_writes:set_key(write_key, nil)
 		local queued = w.next_save[path]
 		w.next_save[path], w.saving[path] = nil, nil
 		return if queued ~= text then queued else nil
@@ -842,7 +857,7 @@ function M.save(v: View, path: string, text: string, written_base: string?)
 		w.drafts:set_key(path, { text = latest, base = disk })
 	end
 	if written_base == nil and d0 and d0.path == path and d0.deleted then
-		w.saving[path] = true
+		begin_save()
 		api.create(w.target, path, false, w.checkout or ""):after(function(r: any)
 			if r.status ~= "applied" and r.reason ~= "destinationExists" then
 				not_landed()
@@ -890,7 +905,7 @@ function M.save(v: View, path: string, text: string, written_base: string?)
 		w.problem:set(trouble("files.workspace.cant_save_here", path, { ours = "files.workspace.read_only" }))
 		return
 	end
-	w.saving[path] = true
+	begin_save()
 	w.retry = nil
 	local hash, checkout = meta.hash :: string, meta.checkout or w.checkout or ""
 	api.write(w.target, {
