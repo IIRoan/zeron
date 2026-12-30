@@ -8,9 +8,11 @@ local target_of=require("@app/screens/files/paths").target_of
 local store=require("@app/screens/chat/store")
 local splits=require("@app/screens/shell/split")
 local view=require("@app/screens/shell/view")
-local M={RAIL=44,BAR=36,height=Prefs.persist("fork.terminal_height",280),open=ui.state("fork.terminal_open",0),full=ui.state("fork.terminal_full",false)}
--- Which chats show the dock. Its tabs are their checkout's: chats on one share them.
-local docks=Prefs.persist("fork.terminal_docks",{} :: {[string]: boolean})
+local M={RAIL=44,BAR=36,height=Prefs.persist("fork.terminal_height",280),open=ui.state("fork.terminal_open",0)}
+-- Chats on a checkout share tabs, but each chooses how it shows them.
+-- A saved boolean is a dock from before maximisation was per chat.
+type Dock = { shown: boolean, full: boolean }
+local docks=Prefs.persist("fork.terminal_docks",{} :: {[string]: Dock | boolean})
 splits.sweeps.docks=splits.clear(docks)
 -- (Before 2.0 it was one switch for every chat: on, the chat in front starts with it.)
 local was_on=Prefs.persist("fork.terminal_dock",false)
@@ -18,9 +20,19 @@ ui.effect(function()
     local chat=route.session:get()
     if chat and was_on:peek() then was_on:set(false);docks:set_key(chat.id,true) end
 end)
-M.terminal=ui.computed(function(): boolean
-    local chat=route.session:get();return chat~=nil and docks:get()[chat.id]==true
-end)
+local function current(): Dock
+    local chat=route.session:get()
+    local dock=if chat then docks:get()[chat.id] else nil
+    return if type(dock)=="table" then dock else {shown=dock==true,full=false}
+end
+M.terminal=ui.computed(function(): boolean return current().shown end)
+M.full=ui.computed(function(): boolean return current().full end)
+function M.set_full(full: boolean)
+    local chat=route.session:peek()
+    if chat and M.terminal:peek() and full~=M.full:peek() then
+        docks:set_key(chat.id,{shown=true,full=full})
+    end
+end
 local LEAST_LIST=require("@app/screens/shell/fit_policy").SIDEBAR_MIN
 -- What was asked of the dock while its chat's worktree was being made, opened there once it is.
 local held=ui.state("fork.terminal_held",{} :: {[string]: {any}})
@@ -68,7 +80,8 @@ end)
 function M.set_dock(on: boolean)
     local chat=route.session:peek()
     if not chat then return end
-    docks:set_key(chat.id,if on then true else nil)
+    local full=M.full:peek()
+    docks:set_key(chat.id,if on or full then {shown=on,full=full} else nil)
     -- (Hidden while it waits: no shell after all. An action asked for still runs.)
     local list=held:peek()[chat.id]
     if list and not on then
@@ -123,7 +136,7 @@ function M.Dock(props: any): Node
         if M.full:get() then return math.max(LEAST,(props.room.height or 800)-36) end
         return math.clamp(M.height:get(),LEAST,limit())
     end
-    local function size(h: number) M.full:set(false);M.height:set(math.clamp(h,LEAST,limit())) end
+    local function size(h: number) M.set_full(false);M.height:set(math.clamp(h,LEAST,limit())) end
     -- How far open it is, 0 to 1: eased as it opens and closes, as the
     -- shell's own columns are (@ds/motion, at once with motion reduced); a
     -- drag sizes it at once.
@@ -151,7 +164,7 @@ function M.Dock(props: any): Node
             end,
             on_hover=function(inside: boolean) over:set(inside) end,
             on_press=function(e: any)
-                if e.clicks==2 then M.full:set(false);M.height:set(280);return end
+                if e.clicks==2 then M.set_full(false);M.height:set(280);return end
                 from_y,from_h=e.y,height();dragging:set(true)
             end,
             on_pointer_move=function(e: any) if dragging:peek() then

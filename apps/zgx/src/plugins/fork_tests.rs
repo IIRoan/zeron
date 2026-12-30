@@ -2323,6 +2323,44 @@ fn the_panel_widens_for_the_explorer_and_goes_back() {
     assert_eq!(app.error(), None);
 }
 
+#[test]
+fn workbench_remembers_terminal_maximisation_per_chat() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.ui.scene.borrow_mut().resize(1500., 900.);
+    let visit = |app: &mut TestApp, name: &str| {
+        app.click(&format!("#shell-sidebar >> role:button \"{name}\""));
+        app.frames(60);
+    };
+    let shell = |app: &mut TestApp| {
+        app.click("#fork-activity >> role:button \"Shell terminal\"");
+        app.frames(60);
+    };
+    let height = |app: &mut TestApp| app.bounds("#fork-terminal-container").height;
+    visit(&mut app, "Write the docs");
+    shell(&mut app);
+    let normal = height(&mut app);
+    visit(&mut app, "Fix the build");
+    shell(&mut app);
+    app.click("#fork-terminal-toolbar >> role:button \"Maximise terminals\"");
+    app.frames(60);
+    let full = height(&mut app);
+    assert!(full > normal);
+    visit(&mut app, "Write the docs");
+    assert_eq!(height(&mut app), normal);
+    visit(&mut app, "Fix the build");
+    assert_eq!(height(&mut app), full);
+    shell(&mut app);
+    shell(&mut app);
+    assert_eq!(height(&mut app), full);
+    app.click("#fork-terminal-edge");
+    app.keys("ArrowDown");
+    app.frames(60);
+    assert!(height(&mut app) < full);
+    assert!(app.find("role:button \"Maximise terminals\"").is_some());
+    assert_eq!(app.error(), None);
+}
+
 /// The tools rail says which tool is in front, and the shell dock which
 /// terminal: one of its tabs selected, moved by click and by arrow, its
 /// height by its edge's keys.
