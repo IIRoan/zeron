@@ -11,7 +11,7 @@ M.CLOSED = 10
 local LASTING = { "id", "kind", "path", "file", "url", "n", "terminal", "device", "run", "plugin", "plugin_kind", "title", "named", "icon", "data", "chat" }
 
 local function lasting(tab: any): any
-	local out: any = {}
+	local out: any = { history = tab.history }
 	for _, field in LASTING do
 		out[field] = tab[field]
 	end
@@ -86,6 +86,9 @@ function M.restored(saved: any): ({ [string]: any }, number)
 					local t = lasting(tab)
 					-- (Its terminal may be gone: looked for as it shows.)
 					t.restored = if t.terminal then true else nil
+					if t.kind == "terminal" and (type(t.terminal) ~= "string" or t.terminal == "") then
+						t.terminal, t.ended = nil, true
+					end
 					if used[t.id] or not number_of(t.id) then
 						most += 1
 						t.id = `tab{most}`
@@ -112,7 +115,7 @@ end
 -- Explicit restart is the only way to repeat a closed action.
 function M.again(tab: any, id: string): any
 	local t = lasting(tab)
-	t.id, t.terminal = id, nil
+	t.id, t.terminal, t.history = id, nil, nil
 	return t
 end
 

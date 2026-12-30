@@ -30,6 +30,7 @@ use zeron_doc::TERMINAL_OUTPUT_BATCH_MS;
 use zeron_proto::{TerminalActivity, TerminalEvent, TerminalSession, TerminalStatus};
 
 mod cleanup;
+mod history;
 pub mod link;
 mod program_status;
 mod replies;
@@ -44,6 +45,7 @@ const EXITED_TTL: Duration = Duration::from_secs(30 * 60);
 const REAPER_INTERVAL: Duration = Duration::from_secs(60);
 
 struct LiveTerminal {
+    cwd: String,
     service: bool,
     #[cfg(unix)]
     service_session: Option<i32>,
@@ -240,6 +242,7 @@ impl LiveTerminal {
 }
 
 struct TerminalsInner {
+    history: Mutex<history::History>,
     sessions: Mutex<HashMap<String, Arc<Mutex<LiveTerminal>>>>,
     activity_tx: watch::Sender<Vec<(String, TerminalActivity)>>,
     opened_tx: watch::Sender<u64>,
@@ -422,9 +425,14 @@ pub(crate) fn is_powershell(shell: &str) -> bool {
 
 impl Terminals {
     pub fn new() -> Self {
+        Self::with_history(None)
+    }
+
+    pub(crate) fn with_history(root: Option<&std::path::Path>) -> Self {
         let (activity_tx, _) = watch::channel(Vec::new());
         let terminals = Self {
             inner: Arc::new(TerminalsInner {
+                history: Mutex::new(history::History::open(root)),
                 sessions: Mutex::new(HashMap::new()),
                 activity_tx,
                 opened_tx: watch::Sender::new(0),
@@ -744,6 +752,7 @@ impl Terminals {
             .map_err(|e| EngineError::Other(format!("pty writer: {e}")))?;
 
         let session = Arc::new(Mutex::new(LiveTerminal {
+            cwd: cwd.into(),
             service,
             #[cfg(unix)]
             service_session: service.then(|| child.process_id().expect("service pid") as i32),
@@ -1013,6 +1022,9 @@ impl Terminals {
     }
 
     pub fn close(&self, terminal_id: &str) -> Result<(), EngineError> {
+        if lock(&self.inner.history).forget(terminal_id).is_err() {
+            tracing::warn!("Could not remove local terminal history");
+        }
         let session = lock(&self.inner.sessions)
             .remove(terminal_id)
             .ok_or_else(|| EngineError::Other("Terminal not found".into()))?;
@@ -1062,6 +1074,7 @@ impl Terminals {
     }
 
     pub fn shutdown(&self) {
+        self.refresh_history();
         let sessions: Vec<_> = lock(&self.inner.sessions).drain().map(|(_, s)| s).collect();
         self.inner.publish_activity();
         for session in sessions {
@@ -1809,6 +1822,74 @@ mod windows_shell_tests {
 mod initial_command_tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn output_tail_and_cwd_survive_shutdown_only_for_opted_in_terminals() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("subdir");
+        std::fs::create_dir(&folder).unwrap();
+        let file = root.path().join("terminal-history.json");
+        let terminals = Terminals::with_history(Some(root.path()));
+        let shell = || {
+            terminals
+                .open_with_shell(root.path().to_str().unwrap(), 80, 24, Some("/bin/sh"))
+                .unwrap()
+        };
+        let saved = shell().id;
+        let other = shell().id;
+        terminals.refresh_history();
+        assert!(!file.exists());
+        terminals.history(&saved, "keep").unwrap();
+        let mut events = terminals.subscribe(&saved, None).unwrap();
+        terminals
+            .write_bytes(&saved, b"cd subdir && printf 'GITHUB_TOKEN=gho_%s\\nrestored_%s\\n' x output\n")
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let mut raw = Vec::new();
+            while let Some(TerminalEvent::Data { data, .. }) = events.recv().await {
+                raw.extend(BASE64.decode(data).unwrap());
+                if String::from_utf8_lossy(&raw).contains("restored_output") {
+                    return;
+                }
+            }
+            panic!("test shell exited early");
+        }).await.unwrap();
+        terminals.shutdown();
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o077, 0);
+        let fresh = Terminals::with_history(Some(root.path()));
+        assert!(!fresh.any_open());
+        assert!(fresh.history(&other, "read").unwrap().is_null());
+        let record = fresh.history(&saved, "read").unwrap();
+        assert!(record["output"].as_str().unwrap().contains("restored_output"));
+        assert!(record["output"].as_str().unwrap().contains("GITHUB_TOKEN=[redacted]"));
+        assert!(!record.to_string().contains("gho_x"));
+        assert_eq!(record["cwd"], folder.to_str().unwrap());
+        fresh.history(&saved, "forget").unwrap();
+        assert!(!file.exists());
+        assert!(zeron_rpc::local_only(zeron_rpc::methods::TERMINAL_HISTORY));
+        assert!(!zeron_rpc::agent_allowed(zeron_rpc::methods::TERMINAL_HISTORY));
+    }
+
+    #[tokio::test]
+    async fn output_tail_history_drops_old_entries_and_never_resurrects_a_closed_tab() {
+        let root = tempfile::tempdir().unwrap();
+        let terminals = Terminals::with_history(Some(root.path()));
+        let mut ids = Vec::new();
+        for _ in 0..17 {
+            let session = terminals
+                .open_with_shell(root.path().to_str().unwrap(), 80, 24, Some("/bin/sh"))
+                .unwrap();
+            terminals.history(&session.id, "keep").unwrap();
+            ids.push(session.id);
+        }
+        terminals.close(&ids[16]).unwrap();
+        terminals.shutdown();
+        let fresh = Terminals::with_history(Some(root.path()));
+        assert!(fresh.history(&ids[0], "read").unwrap().is_null());
+        assert!(!fresh.history(&ids[1], "read").unwrap().is_null());
+        assert!(fresh.history(&ids[16], "read").unwrap().is_null());
+    }
 
     #[tokio::test]
     async fn output_tail_survives_close_as_bounded_plain_text_with_exit_code() {

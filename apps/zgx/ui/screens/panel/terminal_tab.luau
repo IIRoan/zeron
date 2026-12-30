@@ -6,6 +6,7 @@ local Icon = require("@ds/icon")
 local SessionRow = require("@ds/session_row")
 local TabStrip = require("@ds/tab_strip")
 local api = require("@app/screens/panel/terminal_api")
+local state = require("@app/screens/panel/state")
 
 local M = {}
 
@@ -113,8 +114,45 @@ function M.seen(id: string)
 	end
 end
 
+-- Both a saved tab and a still-open window can discover an engine restart.
+-- Never treat a disconnected device or a timeout as a missing terminal.
+function M.missing(err: any): boolean
+	local message = if type(err) == "table" then err.message else err
+	return string.find(string.lower(tostring(message)), "terminal not found", 1, true) ~= nil
+end
+
+function M.retire(tab: any, status: any?)
+	local id = tab.id
+	local function finish(record: any?)
+		local key = state.place_of(id)
+		local current = if key then state.find(key, id) else nil
+		if not current or current.terminal ~= tab.terminal or current.ended then
+			return
+		end
+		local term = terms[id]
+		if term then
+			pcall(function()
+				term:close()
+			end)
+			M.forget(id)
+		end
+		local result = record or {}
+		if status and status.output then
+			result = { output = status.output, code = status.code, cwd = result.cwd }
+		end
+		state.set_result(id, if current.history then result else nil, true)
+	end
+	if tab.history then
+		api.history(tab.terminal, tab.device, "read"):after(finish, function()
+			finish(nil)
+		end)
+	else
+		finish(nil)
+	end
+end
+
 function M.check(tab: any)
-	if not tab.terminal then
+	if tab.ended or not tab.terminal then
 		return
 	end
 	local id = tab.id
@@ -138,7 +176,12 @@ function M.check(tab: any)
 		if not was or was.busy ~= next.busy or was.long ~= next.long or was.command ~= next.command or was.since ~= next.since then
 			statuses:set_key(id, next)
 		end
-	end, function() end)
+	end, function(err: any)
+		if tab.history and terms[id] and poll > (applied[id] or 0) and M.missing(err) then
+			applied[id] = poll
+			M.retire(tab)
+		end
+	end)
 end
 
 -- Mounted beside a strip while it shows: keeps its terminals' statuses.

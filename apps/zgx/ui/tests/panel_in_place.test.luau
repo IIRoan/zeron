@@ -971,6 +971,8 @@ end)
 local function kept_terminal(why: string): any
 	local app = open_panel()
 	app:set_state("test_term_status_error", why)
+	-- As tab_store.restored does, allocate the next id past the restored tab.
+	app:set_state("panel_next_id", 2)
 	app:set_state("panel_sessions", {
 		["chat:chat-1"] = { tabs = { { id = "tab1", kind = "terminal", n = 1, terminal = "term-9", restored = true } }, active = "tab1", visited = {} },
 	})
@@ -996,8 +998,12 @@ test("a terminal kept from before is found again by itself once it can be asked 
 	expect(term_calls(app)).to_be("start:tab1:bridge term-9")
 end)
 
-test("a terminal the engine no longer has gets a new shell", function()
+test("a terminal the engine no longer has waits for an explicit new shell", function()
 	local app = kept_terminal("Terminal not found")
+	expect(app:wait('role:button "New shell"', { timeout_ms = 15000 })).to_be(true)
+	expect(app:has('"Terminal ended"')).to_be(true)
+	expect(term_calls(app)).to_be("")
+	app:click('role:button "New shell"')
 	expect(app:wait("#stub-terminal", { timeout_ms = 15000 })).to_be(true)
 	expect(eventually(app, function(): boolean
 		return app:state("panel_sessions")["chat:chat-1"].tabs[1].terminal == "term-1"

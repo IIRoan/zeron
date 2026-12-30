@@ -116,3 +116,12 @@ test("a Files tab keeps the file it shows beside the one it was opened on", func
 	expect(tab.path).to_be("a.md")
 	expect(tab.file).to_be("b.md")
 end)
+
+test("a terminal's history preference is per id and its snapshot stays out of panel_tabs", function()
+	local tab = { id = "tab1", kind = "terminal", terminal = "old", history = true, result = { output = "sensitive", cwd = "/private" } }
+	local saved = store.saved({ a = { tabs = { tab }, visited = {} } })
+	expect(saved.a.tabs[1].history).to_be(true)
+	expect(saved.a.tabs[1].result).to_be_nil()
+	expect(store.again(tab, "tab2").history).to_be_nil()
+	expect(store.reopen(tab, "tab2").history).to_be_nil()
+end)

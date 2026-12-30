@@ -376,7 +376,7 @@ impl EngineCore {
                 })
             }),
         );
-        let terminals = Terminals::new();
+        let terminals = Terminals::with_history(Some(profile.store_root()));
         sessions.track_terminal_activity(terminals.clone(), workspace.clone());
         delegation::Supervisor {
             tasks: sessions.delegations(),

@@ -3687,6 +3687,10 @@
       "unsaved": "其中有未保存的更改。关闭标签页会舍弃这些更改。"
     },
     "terminal": {
+      "new_shell": "新建终端",
+      "keep": "在本地保存最近的输出和文件夹",
+      "forget": "删除本地终端历史记录",
+      "history_error": "无法更新本地终端历史记录",
       "run_again": "再次运行",
       "ended": "终端已结束",
       "exit_code": "退出代码为 {code}",

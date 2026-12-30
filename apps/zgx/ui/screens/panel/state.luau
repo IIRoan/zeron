@@ -18,7 +18,8 @@ export type Tab = {
 	command: string?,
 	claim: string?,
 	ended: boolean?,
-	result: { output: string?, code: number? }?,
+	result: { output: string?, code: number?, cwd: string? }?,
+	history: boolean?,
 	run: { [string]: any }?,
 	plugin: string?,
 	plugin_kind: string?,
@@ -403,8 +404,7 @@ function M.close(key: string, id: string, moving: boolean?)
 	end
 end
 
--- The close check runs before the tab is removed in both the panel and dock.
-function M.set_result(id: string, result: any)
+local function update_terminal(id: string, change: (Tab) -> ())
 	local key = M.place_of(id)
 	if not key then
 		return
@@ -413,12 +413,30 @@ function M.set_result(id: string, result: any)
 	for i, t in s.tabs do
 		if t.id == id then
 			local next_tab = table.clone(t)
-			next_tab.result = result
+			change(next_tab)
 			s.tabs[i] = next_tab
 			write(key, s)
 			return
 		end
 	end
+end
+
+function M.set_result(id: string, result: any, ended: boolean?)
+	update_terminal(id, function(tab)
+		tab.result = result
+		if ended then
+			tab.ended, tab.restored, tab.command, tab.claim = true, nil, nil, nil
+		end
+	end)
+end
+
+function M.set_history(id: string, enabled: boolean)
+	update_terminal(id, function(tab)
+		tab.history = if enabled then true else nil
+		if tab.ended and not enabled then
+			tab.result = nil
+		end
+	end)
 end
 
 function M.set_terminal(key: string, id: string, terminal: string?, device: string?, command: string?, claim: string?)

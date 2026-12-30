@@ -1,6 +1,7 @@
 -- A terminal tab: a shell on the session's device, in its folder, through the engine's terminal calls (src/terminal.rs), drawn by zgx's terminal.
 
 local ds = require("@ds")
+local toast = require("@ds/toast")
 local state = require("@app/screens/panel/state")
 local api = require("@app/screens/panel/terminal_api")
 local files_paths = require("@app/screens/files/paths")
@@ -28,8 +29,28 @@ local failures = ui.state("terminal_open_failures", {} :: { [string]: { key: str
 
 M.title = TermTab.title
 
+-- Consent is for this terminal id alone. No command, output or path is
+-- included in panel_tabs, and an explicit new shell starts with history off.
+function M.history_entry(tab: Tab): any
+	local terminal = tab.terminal
+	if not terminal or (tab.ended and not tab.history) or (tab.device and tab.device ~= sessions.now:peek().here) then
+		return nil
+	end
+	local enable = not tab.history
+	return {
+		label = ui.t(if enable then "panel.terminal.keep" else "panel.terminal.forget"):get(),
+		on_select = function()
+			api.history(terminal, tab.device, if enable then "keep" else "forget"):after(function()
+				state.set_history(tab.id, enable)
+			end, function()
+				toast.show { title = ui.t("panel.terminal.history_error"):get(), tone = "danger" }
+			end)
+		end,
+	}
+end
+
 function M.closing(tab: Tab, done: (boolean) -> ())
-	if not tab.terminal then
+	if tab.ended or not tab.terminal then
 		done(false)
 		return
 	end
@@ -178,23 +199,16 @@ M.Terminal = ui.component(function(props: Props): Node
 		elseif not t0.restored then
 			attach(known)
 		else
-			-- From before the app was opened. Never run a missing action again unasked.
-			local function gone()
-				if run then
-					state.close(key, id, true)
-				else
-					start()
-				end
-			end
+			-- A missing process is a result, never permission to start one.
 			checking = true
-			api.status(known, device):after(function(s: any)
+			api.status(known, device, t0.history):after(function(s: any)
 				checking = false
 				if not mounted then
 					return
 				end
 				failures:set_key(id, nil)
 				if s and s.exited then
-					gone()
+					TermTab.retire(t0, s)
 				else
 					attach(known)
 				end
@@ -204,9 +218,9 @@ M.Terminal = ui.component(function(props: Props): Node
 					return
 				end
 				-- Only the engine's word that it isn't there ends it. Other failures can be transient.
-				if string.find(string.lower(message(err)), "terminal not found", 1, true) then
+				if TermTab.missing(err) then
 					failures:set_key(id, nil)
-					gone()
+					TermTab.retire(t0)
 				else
 					fail(err)
 					ui.after(AGAIN_MS, function()
@@ -248,7 +262,10 @@ M.Terminal = ui.component(function(props: Props): Node
 			return "failed"
 		end
 		local t = tab()
-		return if t and t.ended then "ended" elseif t and t.command then "ready" else "opening"
+		if t and t.ended then
+			return if t.history then "saved" else "ended"
+		end
+		return if t and t.command then "ready" else "opening"
 	end
 	return ui.column {
 		id = `panel-terminal-{id}`,
@@ -256,17 +273,19 @@ M.Terminal = ui.component(function(props: Props): Node
 		grow = 1,
 		min_h = 0,
 		ui.presence(kind, function(which: string): Node
-			if which == "ended" then
+			if which == "ended" or which == "saved" then
 				local t = tab() :: Tab
 				local result = t.result or {}
 				return ui.column {
 					w_full = true, grow = 1, min_h = 0, p = "$space.3", gap = "$space.2",
 					ui.text { if result.code then ui.t("panel.terminal.exit_code", { code = result.code }) else ui.t("panel.terminal.ended") },
+					if result.cwd then ui.text { result.cwd, literal = true, wrap = true, color = "$text.secondary" } else nil,
 					ui.scroll {
 						w_full = true, grow = 1, min_h = 0,
 						ui.text { result.output or "", literal = true, wrap = true, font = "$font.mono", text_size = "$font.size.sm" },
 					},
-					ds.Button { ui.t("panel.terminal.run_again"), size = "sm", on_click = function()
+					ds.Button { ui.t(if t.run then "panel.terminal.run_again" else "panel.terminal.new_shell"), size = "sm", on_click = function()
+						M.close(t)
 						state.again(key, id)
 					end },
 				}

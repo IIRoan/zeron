@@ -29,6 +29,7 @@ end
 
 type TerminalModule = {
 	title: (tab: state.Tab) -> string?,
+	history_entry: (tab: state.Tab) -> any,
 	closing: (tab: state.Tab, done: (busy: boolean) -> ()) -> (),
 	close: (tab: state.Tab) -> (),
 	Terminal: (props: { key: string, tab: string, project: any?, session: any? }) -> Node,
@@ -1018,6 +1019,10 @@ M.Panel = ui.component(function(props: Props): Node
 						state.rename(k, id, title)
 					end)
 				end })
+				local history = if Terminal then Terminal.history_entry(tab) else nil
+				if history then
+					table.insert(more, history)
+				end
 				if M.to_dock then
 					table.insert(more, { label = locale.s("panel.tab.to_dock"), icon = "terminal", on_select = function()
 						(M.to_dock :: any)(k, id)
