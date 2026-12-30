@@ -1843,6 +1843,61 @@ fn find_in_files_is_the_explorer_s_code_view() {
     assert!(app.find("#file-tree >> role:treeitem \"README.md\"").is_some(), "{}", app.tree());
 }
 
+#[test]
+fn workbench_search_reveals_hits_in_the_dirty_editor() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.ui.scene.borrow_mut().resize(2200., 800.);
+    let text = "sample line\n".repeat(200);
+    app.host.shared("fixture.file", zgx_script::Value::Nil).set(zgx_script::Value::from(text.as_str()));
+    app.host.async_action("files.search_content", |_: zgx_script::Value| async {
+        Ok(super::json_value(&json!({ "matches": [
+            {"path":"README.md", "line":180, "column":8, "text":"sample line", "ranges":[{"from":7,"to":11}]}
+        ] })))
+    });
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Explorer\"");
+    app.frames(240);
+    app.click("#file-tree >> role:treeitem \"README.md\"");
+    app.frames(60);
+    app.click("role:radio \"Source\"");
+    app.frames(60);
+    let go_to_start = |app: &mut TestApp| {
+        // Position the caret by file line, independent of the virtual editor window.
+        app.click("role:button \"Go to line\"");
+        app.frames(30);
+        app.fill("role:textbox \"Line\"", "20:1");
+        app.keys("Enter");
+        app.frames(30);
+        assert_eq!(app.text("role:button \"Go to line\""), "Ln 20, Col 1");
+    };
+    go_to_start(&mut app);
+    app.ui.dispatch(zgx::input::InputEvent::Text("unsaved".into()));
+    app.frames(60);
+    assert!(app.find("role:img \"Unsaved changes\"").is_some(), "{}", app.tree());
+    for enter in [false, true] {
+        go_to_start(&mut app);
+        app.click("#fork-activity >> role:button \"Find in Files\"");
+        app.frames(60);
+        app.fill("#fork-code-search >> role:textbox \"Search code\"", "line");
+        let hit = "#fork-code-search >> role:button \"README.md:180 sample line\"";
+        assert!(app.wait_until(|a| a.find(hit).is_some()), "{}", app.tree());
+        app.frames(30);
+        if enter {
+            app.keys("Enter");
+        } else {
+            app.click(hit);
+        }
+        app.frames(60);
+        assert_eq!(app.text("role:button \"Go to line\""), "Ln 180, Col 8", "enter={enter}");
+        let (_, drafts) = app.host.states().into_iter().find(|(k, _)| k.ends_with("files_drafts")).unwrap();
+        let draft = super::value_json(&drafts);
+        assert!(draft["mac:/work/atlas"]["README.md"]["text"].as_str().is_some_and(|text| text.contains("unsaved")), "enter={enter}, drafts={draft}");
+        assert_eq!(app.error(), None);
+    }
+}
+
 /// A file picked in the Explorer's tree opens in a tab of its own, or goes to
 /// the tab that has it. The tree's own tab is the tree, across the whole pane;
 /// a file's tab is the file, across the whole pane, its tree hidden until the
