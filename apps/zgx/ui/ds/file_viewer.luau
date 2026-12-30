@@ -677,6 +677,8 @@ local function component(props: Props): Node
 				stale:set(draft ~= nil and d ~= nil and d.state == "ready" and not d.deleted and draft.base ~= t)
 			end)
 		elseif d and d.deleted then
+			-- Only Discard and Save apply once the other version is gone.
+			stale:set(false)
 			if base:peek() ~= "" then
 				base:set("")
 			end

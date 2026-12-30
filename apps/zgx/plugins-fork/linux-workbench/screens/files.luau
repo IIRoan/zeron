@@ -279,7 +279,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 			asked = ""
 		end
 	end)
-	local commands: { [string]: any } = {}
+	local commands = v.commands
 	local function selected(): string
 		return if commands.selected then commands.selected() else ""
 	end
