@@ -352,13 +352,78 @@ local UpdateLink = ui.component(function(props: { now: State<any> }): Node
 	})
 end)
 
+local Recovery = ui.component(function(props: { now: State<any> }): Node
+	local now = props.now
+	local busy = ui.use_state(false)
+	local function act(retry: boolean)
+		local it = now:peek()
+		if busy:peek() or device_now() or it.status ~= "on" or not it.failed then
+			return
+		end
+		busy:set(true)
+		local promise = if retry then state.retry(it.id, it.hash) else state.set_off(it.id, true, nil)
+		if promise == nil then
+			busy:set(false)
+			return
+		end
+		local title = if retry then "plugins.page.couldnt_retry" else "plugins.page.couldnt_switch"
+		local warn = failed(ui.t(title, { name = it.name }))
+		promise:after(function()
+			busy:set(false)
+		end, function(err: any)
+			busy:set(false)
+			warn(err)
+		end)
+	end
+	return ui.row {
+		w_full = true,
+		flex_wrap = true,
+		gap = "$space.2",
+		px = "$space.2",
+		pb = "$space.2",
+		ds.Button {
+			ui.t("plugins.page.retry"),
+			tone = "secondary",
+			size = "sm",
+			disabled = busy,
+			on_click = function() act(true) end,
+		},
+		ds.Button {
+			ui.t("plugins.page.disable"),
+			tone = "ghost",
+			size = "sm",
+			disabled = busy,
+			on_click = function() act(false) end,
+		},
+		ds.Button {
+			ui.t("plugins.page.copy_diagnostics"),
+			tone = "ghost",
+			size = "sm",
+			on_click = function()
+				local it = now:peek()
+				if it.failed then
+					ui.clipboard.write(`{it.name} ({it.id}) {it.version}\n{it.failed}`)
+					ds.toast.show { title = ui.t("plugins.page.copied_diagnostics"), tone = "success" }
+				end
+			end,
+		},
+	}
+end)
+
 local function row(p: state.Item, _i: number, now: State<any>): Node
-	return ds.Settings.Row {
+	local function recoverable(): boolean
+		local it = now:get()
+		return device() == nil and it.status == "on" and it.failed ~= nil
+	end
+	local summary = ds.Settings.Row {
 		label = function(): string
 			return now:get().name
 		end,
 		description = function(): string
 			local it = now:get()
+			if recoverable() then
+				return it.description or ""
+			end
 			local problem = (it :: any).problem
 			if type(problem) == "string" and problem ~= "" and it.status == "on" then
 				return problem
@@ -370,7 +435,7 @@ local function row(p: state.Item, _i: number, now: State<any>): Node
 		end,
 		lead = words.tile(p, 20),
 		detail = function(): string?
-			return words.update(now:get())
+			return if recoverable() then words.about(now:get()) else words.update(now:get())
 		end,
 		detail_action = UpdateLink { now = now },
 		truncate = true,
@@ -405,6 +470,13 @@ local function row(p: state.Item, _i: number, now: State<any>): Node
 			}),
 			Control { now = now, on = device_now() },
 		},
+	}
+	return ui.column {
+		w_full = true,
+		summary,
+		ui.show(recoverable, function(): Node
+			return Recovery { now = now }
+		end),
 	}
 end
 
