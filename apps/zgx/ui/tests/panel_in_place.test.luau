@@ -146,8 +146,13 @@ test("closing a tab with unsaved changes asks first; ⌘W closes the active one"
 	open_files(app)
 	pick(app, "code.luau")
 	type_into(app, "code.luau", "x")
-	app:hover('#panel-strip >> role:tab "code.luau"')
-	app:hover('#panel-strip >> role:tab "code.luau"')
+	local file = '#panel-strip >> role:tab "code.luau"'
+	local dot = file .. ' >> role:img "Unsaved changes"'
+	app:hover(file)
+	expect(app:has(dot)).to_be(false)
+	app:hover("#outside")
+	expect(app:has(dot)).to_be(true)
+	app:hover(file)
 	app:click('#panel-strip >> role:button "Close tab"')
 	expect(app:wait('"Close code.luau?"', { timeout_ms = 15000 })).to_be(true)
 	app:wait('"never shown, only waited past"', { timeout_ms = 400 })
