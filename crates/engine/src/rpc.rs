@@ -6435,6 +6435,21 @@ impl RpcService for EngineRpc {
                     .unwrap_or_default();
                 Ok(RpcReply::Stream(self.commands.watch(chat.to_owned())))
             }
+            methods::TERMINAL_HISTORY => {
+                if !zeron_rpc::caller().is_local() {
+                    return Err(RpcError::Failed("Terminal history is local to this device".into()));
+                }
+                let terminals = self.terminals.clone();
+                let action = params["action"].as_str().unwrap_or_default().to_owned();
+                let p: TerminalIdParams = parse_params(params)?;
+                let record = tokio::task::spawn_blocking(move || {
+                    terminals.history(&p.terminal_id, &action)
+                })
+                .await
+                .map_err(|e| RpcError::Failed(e.to_string()))?
+                .map_err(|e| RpcError::Failed(e.to_string()))?;
+                RpcReply::value(&record)
+            }
             methods::TERMINAL_STATUS => {
                 let include_output = params["includeOutput"] == true;
                 let p: TerminalIdParams = parse_params(params)?;

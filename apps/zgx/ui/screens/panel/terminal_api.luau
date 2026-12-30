@@ -18,6 +18,10 @@ function M.status(id: string, device: string?, output: boolean?): any
 	return ui.call("terminal.status", { id = id, device = device, output = output })
 end
 
+function M.history(id: string, device: string?, action: string): any
+	return ui.call("terminal.history", { id = id, device = device, action = action })
+end
+
 function M.close(id: string, device: string?): any
 	return ui.call("terminal.close", { id = id, device = device })
 end

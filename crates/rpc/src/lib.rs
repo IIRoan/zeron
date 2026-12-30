@@ -228,6 +228,7 @@ pub mod methods {
     pub const WRITE_TERMINAL: &str = "WriteTerminal";
     pub const RESIZE_TERMINAL: &str = "ResizeTerminal";
     pub const CLOSE_TERMINAL: &str = "CloseTerminal";
+    pub const TERMINAL_HISTORY: &str = "TerminalHistory";
     pub const TERMINAL_STATUS: &str = "TerminalStatus";
     pub const RUN_COMMAND: &str = "RunCommand";
     pub const READ_COMMAND_OUTPUT: &str = "ReadCommandOutput";
@@ -389,6 +390,7 @@ pub fn local_only(method: &str) -> bool {
     matches!(
         method,
         methods::ACCESS_TOKEN
+            | methods::TERMINAL_HISTORY
             | methods::STEP_UP
             | methods::GET_BACKGROUND_SETTINGS
             | methods::SET_BACKGROUND_SETTINGS

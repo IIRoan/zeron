@@ -213,6 +213,10 @@ return ui.component(function(_: any): Node
 				end },
 				{ separator = true },
 			}
+			local history = Terminal.history_entry(tab)
+			if history then
+				table.insert(shell, #shell, history)
+			end
 			-- (A log has no shell to start again, nor a place in the panel: Services has its output there.)
 			local out = if tab.kind == "plugin" then { shell[1], shell[#shell] } else shell
 			local more = TabMenu.entries {

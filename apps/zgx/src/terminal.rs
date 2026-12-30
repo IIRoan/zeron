@@ -49,6 +49,21 @@ pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
             ]))
         }
     });
+    host.async_action("terminal.history", |arg| {
+        let allowed = crate::plugins::preview::refuse_plugin("terminal.history");
+        async move {
+            allowed?;
+            if crate::files::route_to(opt_text(arg.field("device"))).await.is_some() {
+                return Err("Only local terminals can keep history".into());
+            }
+            let params = json!({
+                "terminalId": current(text(arg.field("id"))),
+                "action": text(arg.field("action")),
+            });
+            let reply = engine::get().call("TerminalHistory", params).await.map_err(said)?;
+            Ok(crate::plugins::json_value(&reply))
+        }
+    });
     host.async_action("terminal.close", |arg| async move {
         call_for("CloseTerminal", &arg, Map::new()).await?;
         // (Linux fork) The shell its bridge opened in its place, closed too.
@@ -827,8 +842,8 @@ fn subscribe(socket: &mut Socket, id: u64, terminal: &Json, after: Option<u64>, 
 // (Linux fork) A shell the bridge opened is opened again in its tab as it
 // ends, below what it showed (the desktop app's terminal/panel.rs
 // `restart_tab`): by itself when the sandbox container it ran in stopped
-// under it (a Rebuild, the container stopped or restarted, the engine
-// restarted), else when Enter is pressed. The app keeps the id it claimed;
+// under it (a Rebuild or a container stop), else when Enter is pressed.
+// An engine restart always waits for the person. The app keeps the id it claimed;
 // the bridge leaves the one running now beside the claims (`moved-<id>`),
 // and the app's calls about its id reach that one (`current`).
 
@@ -879,14 +894,11 @@ enum Next {
 }
 
 /// Whether a shell opens again by itself: one the sandbox container's stop
-/// killed while no one was typing (`TerminalSession::reconnects`), or one
-/// its engine's restart ended.
+/// killed while no one was typing (`TerminalSession::reconnects`).
 fn by_itself(sandboxed: bool, end: &End, alive: Duration, idle: Option<Duration>) -> bool {
     match end {
         End::Exit(code) => zeron_proto::TerminalSession::reconnects(sandboxed, *code, alive, idle),
-        // (Killed, as it were: not the person's doing.)
-        End::Gone(_) => zeron_proto::TerminalSession::reconnects(sandboxed, 128 + 9, alive, None),
-        End::Lost | End::Closed => false,
+        End::Gone(_) | End::Lost | End::Closed => false,
     }
 }
 
@@ -923,7 +935,7 @@ fn next_shell(socket: &mut Socket, args: &Args, shell: &Shell, end: &End, alive:
         }
     }
     if by_itself(shell.sandboxed, end, alive, idle) {
-        say(if matches!(end, End::Exit(_)) { "the sandbox container stopped; opening a new shell in it" } else { "opening a new shell in the sandbox" });
+        say("the sandbox container stopped; opening a new shell in it");
         // (The container may still be coming back.)
         let mut why = String::new();
         for wait in [500, 1000, 2000, 4000] {
@@ -1149,7 +1161,7 @@ mod tests {
         // Ctrl-C, then `exit`, a moment ago.
         assert!(!by_itself(true, &End::Exit(130), minute, Some(Duration::from_millis(200))));
         // Its engine restarted under it.
-        assert!(by_itself(true, &End::Gone("Terminal not found".into()), minute, Some(Duration::ZERO)));
+        assert!(!by_itself(true, &End::Gone("Terminal not found".into()), minute, Some(Duration::ZERO)));
         assert!(!by_itself(false, &End::Gone("Terminal not found".into()), minute, None));
         // A container that dies as a shell opens isn't tried over and over.
         assert!(!by_itself(true, &End::Exit(137), Duration::from_secs(1), None));

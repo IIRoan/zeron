@@ -17,6 +17,9 @@ end }
 ui.command { id = "test.reject_run", title = "Action failed", run = function()
 	reject("Action did not start")
 end }
+ui.command { id = "test.poll_terminal", title = "Poll terminal", run = function()
+	tabs.check(state.find("chat:chat-1", "tab1"))
+end }
 ui.command { id = "test.finish_command", title = "Complete a command during a status check", run = function()
 	tabs.check(state.find("chat:chat-1", "tab1"))
 	tabs.ended("tab1", 1)
@@ -27,8 +30,19 @@ ui.command { id = "test.reopen_action", title = "Reopen closed tab", run = funct
 end }
 
 local api = require("@app/screens/panel/terminal_api") :: any
+local history = ui.state("test_terminal_history", "")
+api.history = function(id: string, _device: string?, action: string): any
+	history:set(`{action}:{id}`)
+	return require("@app/files_stub").settle(if action == "read" then { output = "test output", cwd = "/proj/sub" } else nil)
+end
 local start, claimed, status = api.start, api.claimed, api.status
 api.status = function(id: string, device: string?, output: boolean?): any
+	if id == "gone" then
+		return require("@app/files_stub").settle(nil, "Terminal not found")
+	end
+	if id == "exited" then
+		return require("@app/files_stub").settle({ busy = false, exited = true, output = "final output", code = 7 })
+	end
 	if id == "action-shell" and output then
 		return require("@app/files_stub").settle({ busy = false, output = "previous action output" })
 	end

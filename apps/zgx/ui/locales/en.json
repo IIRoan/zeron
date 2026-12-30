@@ -3704,6 +3704,10 @@
       "unsaved": "It has unsaved changes. Closing the tab lets them go."
     },
     "terminal": {
+      "new_shell": "New shell",
+      "keep": "Save recent output and folder locally",
+      "forget": "Delete local terminal history",
+      "history_error": "Couldn’t update local terminal history",
       "run_again": "Run again",
       "ended": "Terminal ended",
       "exit_code": "Exited with code {code}",

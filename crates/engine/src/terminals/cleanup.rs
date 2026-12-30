@@ -110,6 +110,10 @@ pub(super) async fn reaper_task(inner: Weak<TerminalsInner>) {
         }
         tick.tick().await;
         let Some(inner) = inner.upgrade() else { break };
+        if !lock(&inner.history).is_empty() {
+            let terminals = Terminals { inner: inner.clone() };
+            let _ = tokio::task::spawn_blocking(move || terminals.refresh_history()).await;
+        }
         sweep(&inner, Instant::now());
     }
 }
