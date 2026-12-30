@@ -43,6 +43,7 @@ export type Workspace = {
 	meta: { [string]: Meta },
 	dirty: { [string]: boolean },
 	saving: { [string]: boolean },
+	next_save: { [string]: string },
 	creating: { [string]: boolean },
 	inflight: { [string]: boolean },
 	again: { [string]: boolean },
@@ -302,6 +303,7 @@ function M.get(key: string, target: Target, name: string): Workspace
 		meta = {},
 		dirty = {},
 		saving = {},
+		next_save = {},
 		creating = {},
 		inflight = {},
 		again = {},
@@ -804,28 +806,43 @@ local function reread(v: View, path: string, conflict: boolean?)
 	end, function() end)
 end
 
-function M.save(v: View, path: string, text: string)
+function M.save(v: View, path: string, text: string, written_base: string?)
 	local w = v.w
+	-- A second Save needs the first write's hash. Keep the last requested
+	-- revision separate from any typing that follows it.
+	if w.saving[path] then
+		w.next_save[path] = text
+		return
+	end
+	local function finish_save(): string?
+		local queued = w.next_save[path]
+		w.next_save[path], w.saving[path] = nil, nil
+		return if queued ~= text then queued else nil
+	end
 	local d0 = v.doc:peek()
 	-- If the write fails after switching files, recover against the original disk
 	-- text. A draft based on this pending save already contains any later typing.
 	local disk = ""
-	if d0 and d0.path == path then
+	if written_base ~= nil then
+		disk = written_base
+	elseif d0 and d0.path == path then
 		disk = if d0.deleted then "" else d0.text or ""
 	else
 		local pending = w.drafts:peek()[path]
 		disk = if pending then pending.base else ""
 	end
 	local function not_landed()
+		local requested = finish_save() or text
 		local draft = w.drafts:peek()[path]
-		local latest = if draft and draft.base == text then draft.text else text
+		local latest = if draft and draft.base == requested then draft.text else requested
 		w.dirty[path] = true
 		if not v.closed and v.active:peek() == path then
 			v.dirty:set(true)
 		end
 		w.drafts:set_key(path, { text = latest, base = disk })
 	end
-	if d0 and d0.path == path and d0.deleted then
+	if written_base == nil and d0 and d0.path == path and d0.deleted then
+		w.saving[path] = true
 		api.create(w.target, path, false, w.checkout or ""):after(function(r: any)
 			if r.status ~= "applied" and r.reason ~= "destinationExists" then
 				not_landed()
@@ -852,7 +869,7 @@ function M.save(v: View, path: string, text: string)
 					next_doc.text = f.text
 					v.doc:set(next_doc)
 				end
-				M.save(v, path, text)
+				M.save(v, path, finish_save() or text, "")
 			end, function(err: any)
 				not_landed()
 				w.problem:set(trouble("files.workspace.not_saved", path, err))
@@ -884,14 +901,14 @@ function M.save(v: View, path: string, text: string)
 		encoding = meta.encoding,
 		line_ending = meta.line_ending,
 	}):after(function(r: any)
-		w.saving[path] = nil
 		if r.status == "written" then
+			local queued = finish_save()
 			meta.hash = r.hash
 			set_meta(w, path, meta)
 			-- A background retry has no mounted viewer to retire its draft.
 			local draft = w.drafts:peek()[path]
 			local active = not v.closed and v.active:peek() == path
-			if draft and draft.text == text and not (active and v.commands.save_file) then
+			if not queued and draft and draft.text == text and not (active and v.commands.save_file) then
 				w.drafts:set_key(path, nil)
 				w.dirty[path] = nil
 				if active then
@@ -912,6 +929,9 @@ function M.save(v: View, path: string, text: string)
 			if p and p.retry then
 				w.problem:set(nil)
 			end
+			if queued then
+				M.save(v, path, queued, text)
+			end
 		elseif r.reason == "deleted" then
 			not_landed()
 			M.mark_deleted(v, path)
@@ -920,7 +940,6 @@ function M.save(v: View, path: string, text: string)
 			reread(v, path, true)
 		end
 	end, function(err: any)
-		w.saving[path] = nil
 		not_landed()
 		w.retry = function()
 			-- A retry belongs to the revision that failed. A disk change, deletion
@@ -938,8 +957,8 @@ function M.save(v: View, path: string, text: string)
 				v.commands.save_file()
 			else
 				local draft = w.drafts:peek()[path]
-				if draft and draft.text == text then
-					M.save(v, path, text)
+				if draft and draft.base == disk then
+					M.save(v, path, draft.text)
 				end
 			end
 		end
