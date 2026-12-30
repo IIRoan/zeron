@@ -183,7 +183,8 @@ local function watch(chat: string, message: string, p: sessions.Project, path: s
 				end)
 			end)
 			update(chat, function(c)
-				if phase == "preparing" then
+				-- A quick failure can be the first report of this step.
+				if state and (phase == "preparing" or phase == "failed") then
 					local at = M.place(c.steps, state.step, c.at)
 					if at ~= c.at then
 						local steps = table.clone(c.steps)
@@ -191,7 +192,8 @@ local function watch(chat: string, message: string, p: sessions.Project, path: s
 						steps[at].seen = os.time()
 						c.steps, c.at = steps, at
 					end
-				else
+				end
+				if phase ~= "preparing" then
 					c.ended = os.time()
 				end
 				c.required, c.attempt = required, pending and pending.attempt

@@ -216,9 +216,12 @@ for label, choice in { Retry = "retry", ["Start anyway"] = "startAnyway", Cancel
 		app:set_state("defaults", { requireSuccessfulSetup = true })
 		app:set_state("snapshot", {
 			pendingSetup = { messageId = "m1", attempt = "attempt-1", error = "install failed" },
-			worktrees = { { path = "/trees/keen-falcon", state = { phase = "failed" } } },
+			settings = { dependencies = "install", installCommand = "npm ci" },
+			worktrees = { { path = "/trees/keen-falcon", state = { phase = "failed", step = "Installing dependencies" } } },
 		})
 		run(app, "send")
+		local card = app:state("worktrees_setup_cards").c1
+		expect(card.steps[card.at].key).to_be("install")
 		expect(app:tree("#worktree-setup")).to_contain("Message held until you choose what to do.")
 		expect(app:has('~"The agent started without it."')).to_be(false)
 		expect(app:has('role:button "Set up again"')).to_be(false)
