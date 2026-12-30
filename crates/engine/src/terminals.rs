@@ -954,6 +954,37 @@ impl Terminals {
             .map_err(|e| EngineError::Other(format!("Terminal resize failed: {e}")))
     }
 
+    /// Take a read-only copy before close destroys the replay buffer. Ordinary
+    /// status polls never copy output or change the terminal's attachment.
+    pub(crate) fn output_tail(&self, terminal_id: &str) -> Result<(String, Option<i32>), EngineError> {
+        let session = self.session(terminal_id)?;
+        let live = lock(&session);
+        let mut chunks = Vec::new();
+        let mut code = None;
+        let mut size = 0;
+        for event in live.replay.iter().rev() {
+            match event {
+                TerminalEvent::Exit { exit_code, .. } => code = Some(*exit_code),
+                TerminalEvent::Data { data, .. } => {
+                    chunks.push(data.clone());
+                    size += data.len();
+                    if size >= 32 * 1024 {
+                        break;
+                    }
+                }
+            }
+        }
+        drop(live);
+        let mut bytes = Vec::with_capacity(size);
+        for data in chunks.into_iter().rev() {
+            let _ = BASE64.decode_vec(data, &mut bytes);
+        }
+        let mut text = zeron_proto::redact::redact_command_output(&String::from_utf8_lossy(&bytes));
+        text.retain(|c| !c.is_control() || matches!(c, '\n' | '\t'));
+        let start = text.ceil_char_boundary(text.len().saturating_sub(16 * 1024));
+        Ok((text.split_off(start), code))
+    }
+
     pub fn status(&self, terminal_id: &str) -> Result<TerminalStatus, EngineError> {
         let session = self.session(terminal_id)?;
         let live = lock(&session);
@@ -1778,6 +1809,26 @@ mod windows_shell_tests {
 mod initial_command_tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[tokio::test]
+    async fn output_tail_survives_close_as_bounded_plain_text_with_exit_code() {
+        let root = tempfile::tempdir().unwrap();
+        let terminals = Terminals::new();
+        let session = terminals
+            .open_with_shell(root.path().to_str().unwrap(), 80, 24, Some("/bin/sh"))
+            .unwrap();
+        let mut events = terminals.subscribe(&session.id, None).unwrap();
+        terminals.write_bytes(&session.id, b"printf '%20000s\\n' x; printf '\\033[32mfinished\\033[0m\\n'; exit 7\n").unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while events.recv().await.is_some() {}
+        }).await.unwrap();
+        let (output, code) = terminals.output_tail(&session.id).unwrap();
+        terminals.close(&session.id).unwrap();
+        assert_eq!(code, Some(7));
+        assert!(output.len() <= 16 * 1024);
+        assert!(output.contains("finished"));
+        assert!(!output.contains('\x1b'));
+    }
 
     #[cfg(unix)]
     #[tokio::test]

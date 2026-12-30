@@ -32,13 +32,22 @@ pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
         let device = crate::files::route_to(opt_text(arg.field("device"))).await;
         command(arg, device)
     } });
-    host.async_action("terminal.status", |arg| async move {
-        let reply = call_for("TerminalStatus", &arg, Map::new()).await?;
-        Ok(Value::record([
-            ("busy", Value::Bool(reply["busy"].as_bool().unwrap_or(false))),
-            ("exited", Value::Bool(reply["exited"].as_bool().unwrap_or(false))),
-            ("command", reply["command"].as_str().map_or(Value::Nil, Value::from)),
-        ]))
+    host.async_action("terminal.status", |arg| {
+        let output = arg.field("output").is_some_and(Value::truthy) && crate::plugins::preview::current().is_none();
+        async move {
+            let mut params = Map::new();
+            if output {
+                params.insert("includeOutput".into(), Json::Bool(true));
+            }
+            let reply = call_for("TerminalStatus", &arg, params).await?;
+            Ok(Value::record([
+                ("busy", Value::Bool(reply["busy"].as_bool().unwrap_or(false))),
+                ("exited", Value::Bool(reply["exited"].as_bool().unwrap_or(false))),
+                ("command", reply["command"].as_str().map_or(Value::Nil, Value::from)),
+                ("output", reply["output"].as_str().map_or(Value::Nil, Value::from)),
+                ("code", reply["exitCode"].as_f64().map_or(Value::Nil, Value::Num)),
+            ]))
+        }
     });
     host.async_action("terminal.close", |arg| async move {
         call_for("CloseTerminal", &arg, Map::new()).await?;
@@ -1062,6 +1071,34 @@ mod tests {
     use super::{parse, quote, quote_posix, quote_windows, said};
     #[cfg(windows)]
     use std::path::PathBuf;
+
+    #[test]
+    fn reloading_during_a_project_action_never_launches_it_again() {
+        use zgx_script::{ScriptHost, testing::TestApp};
+        let mut app = TestApp::new(|runtime| {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/terminal_fixture.luau");
+            ScriptHost::new(runtime, path)
+        });
+        app.ui.scene.borrow_mut().resize(900., 640.);
+        app.frames(30);
+        let tabs = serde_json::json!({ "chat:chat-1": {
+            "active": "tab1", "visited": ["tab1"],
+            "tabs": [{ "id":"tab1", "kind":"terminal", "run":{"space":"p1","chat":"chat-1","action":"dev"} }]
+        }});
+        app.host.set_state("panel_sessions", crate::plugins::json_value(&tabs)).unwrap();
+        app.frames(30);
+        let runs = |app: &TestApp| app.host.states().into_iter()
+            .find(|(k, _)| k.ends_with("test_terminal_runs")).unwrap().1.as_f64();
+        assert_eq!(runs(&app), Some(1.), "{}", app.tree());
+        app.host.reload().unwrap();
+        app.frames(30);
+        assert_eq!(app.error(), None);
+        assert_eq!(runs(&app), Some(1.), "a reload ran the action again");
+        assert!(app.find("role:button \"Try again\"").is_some(), "{}", app.tree());
+        app.click("role:button \"Try again\"");
+        app.frames(20);
+        assert_eq!(runs(&app), Some(2.));
+    }
 
     #[test]
     fn a_claim_changes_hands_once_and_a_late_one_is_never_left_with_no_one() {

@@ -201,7 +201,7 @@ return ui.component(function(_: any): Node
 				{ label = locale.s("panel.tab.to_panel"), icon = "split-columns", on_select = function()
 					fork_layout.give_back(id)
 				end },
-				{ label = locale.s("panel.tab.restart"), icon = "refresh", on_select = function()
+				{ label = locale.s(if tab.run then "panel.terminal.run_again" else "panel.tab.restart"), icon = "refresh", on_select = function()
 					ask_first(k, tab, function()
 						local now = state.find(k, id)
 						if now then

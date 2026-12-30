@@ -6426,11 +6426,22 @@ impl RpcService for EngineRpc {
                 Ok(RpcReply::Stream(self.commands.watch(chat.to_owned())))
             }
             methods::TERMINAL_STATUS => {
+                let include_output = params["includeOutput"] == true;
                 let p: TerminalIdParams = parse_params(params)?;
                 let status = self
                     .terminals
                     .status(&p.terminal_id)
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
+                if include_output {
+                    let (output, code) = self
+                        .terminals
+                        .output_tail(&p.terminal_id)
+                        .map_err(|e| RpcError::Failed(e.to_string()))?;
+                    let mut reply = serde_json::json!(status);
+                    reply["output"] = output.into();
+                    reply["exitCode"] = code.into();
+                    return RpcReply::value(&reply);
+                }
                 RpcReply::value(&status)
             }
             methods::LIST_AGENT_ACCOUNTS => {

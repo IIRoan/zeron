@@ -18,6 +18,14 @@ local statuses = ui.state("terminal_tab_status", {} :: { [string]: Status })
 
 -- The sessions attached in this run, by tab. (Asking zgx for one it hasn't would start a shell of its own.)
 local terms: { [string]: any } = {}
+-- Reading the badge clears it, but the result is still useful on reopen.
+local codes: { [string]: number } = {}
+function M.code(id: string): number?
+	return codes[id]
+end
+-- Responses can arrive after a newer status or the command's exit event.
+local sequence = 0
+local applied: { [string]: number } = {}
 local attached = ui.state("terminal_tab_attached", 0)
 function M.attached(id: string, term: any)
 	if terms[id] ~= term then
@@ -31,6 +39,8 @@ function M.term(id: string): any
 end
 function M.forget(id: string)
 	terms[id] = nil
+	codes[id] = nil
+	applied[id] = nil
 	statuses:set_key(id, nil)
 end
 
@@ -89,7 +99,9 @@ end
 
 -- (A command ended: its exit code, where the shell tells it.)
 function M.ended(id: string, code: number?)
-	if code then
+	if code and terms[id] then
+		codes[id] = code
+		applied[id] = sequence
 		statuses:set_key(id, { busy = false, ended = if code == 0 then "done" else "failed" })
 	end
 end
@@ -106,10 +118,13 @@ function M.check(tab: any)
 		return
 	end
 	local id = tab.id
+	sequence += 1
+	local poll = sequence
 	api.status(tab.terminal, tab.device):after(function(now: any)
-		if type(now) ~= "table" or not terms[id] then
+		if type(now) ~= "table" or not terms[id] or poll <= (applied[id] or 0) then
 			return
 		end
+		applied[id] = poll
 		local was = statuses:peek()[id]
 		local busy = now.busy == true
 		local since = if busy then (if was and was.busy then was.since else ui.now()) else nil

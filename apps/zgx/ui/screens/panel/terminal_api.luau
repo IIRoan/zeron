@@ -14,8 +14,8 @@ function M.command(id: string, device: string?): any
 	return ui.call("terminal.command", { id = id, device = device })
 end
 
-function M.status(id: string, device: string?): any
-	return ui.call("terminal.status", { id = id, device = device })
+function M.status(id: string, device: string?, output: boolean?): any
+	return ui.call("terminal.status", { id = id, device = device, output = output })
 end
 
 function M.close(id: string, device: string?): any
