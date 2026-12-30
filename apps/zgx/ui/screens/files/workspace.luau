@@ -66,6 +66,7 @@ export type View = {
 	doc: State<Doc?>,
 	dirty: State<boolean>,
 	opening: number,
+	commands: { [string]: any },
 	-- Closed, its edits let go.
 	closed: boolean?,
 }
@@ -424,6 +425,7 @@ function M.view(w: Workspace, id: string): View
 		doc = slot.doc,
 		dirty = slot.dirty,
 		opening = 0,
+		commands = {},
 	}
 	if v then
 		v.w.views[id] = nil
@@ -824,6 +826,16 @@ function M.save(v: View, path: string, text: string)
 				return
 			end
 			api.read(w.target, path):after(function(f: api.File)
+				-- Someone else may have recreated the file, even between create and read.
+				-- Never use their hash as permission to overwrite it.
+				if r.status ~= "applied" or f.text ~= "" or f.readonly then
+					not_landed(v, path, text)
+					local current = v.doc:peek()
+					if current and current.path == path then
+						show(v, path, f, v.opening, true)
+					end
+					return
+				end
 				set_meta(w, path, { hash = f.hash, checkout = f.checkout, encoding = f.encoding, line_ending = f.line_ending })
 				local d = v.doc:peek()
 				if d and d.path == path then
@@ -856,11 +868,12 @@ function M.save(v: View, path: string, text: string)
 	end
 	w.saving[path] = true
 	w.retry = nil
+	local hash, checkout = meta.hash :: string, meta.checkout or w.checkout or ""
 	api.write(w.target, {
 		path = path,
 		text = text,
-		hash = meta.hash :: string,
-		checkout = meta.checkout or w.checkout or "",
+		hash = hash,
+		checkout = checkout,
 		encoding = meta.encoding,
 		line_ending = meta.line_ending,
 	}):after(function(r: any)
@@ -893,7 +906,25 @@ function M.save(v: View, path: string, text: string)
 		w.saving[path] = nil
 		not_landed(v, path, text)
 		w.retry = function()
-			M.save(v, path, text)
+			-- A retry belongs to the revision that failed. A disk change, deletion
+			-- or discard since then requires a fresh decision in the editor.
+			local current, doc = w.meta[path], v.doc:peek()
+			if not current or current.hash ~= hash or (current.checkout or w.checkout or "") ~= checkout then
+				return
+			end
+			if not w.dirty[path] or (doc and doc.path == path and (doc.deleted or doc.conflict)) then
+				return
+			end
+			-- Go through the viewer so it saves the latest edits and updates
+			-- its clean state, just as a fresh Save would.
+			if doc and doc.path == path and v.commands.save_file then
+				v.commands.save_file()
+			else
+				local draft = w.drafts:peek()[path]
+				if draft and draft.text == text then
+					M.save(v, path, text)
+				end
+			end
 		end
 		w.problem:set(trouble("files.workspace.not_saved", path, err, true))
 	end)

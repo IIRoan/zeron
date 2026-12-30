@@ -30,6 +30,7 @@ export type Props = {
 	line_numbers: boolean?,
 	wrap: (boolean | State<boolean>)?,
 	on_save: ((text: string) -> ())?,
+	can_save: (() -> boolean)?,
 	reveal: State<any>?,
 	find_open: State<boolean>?,
 	status: boolean?,
@@ -84,6 +85,7 @@ local OWN = {
 	line_numbers = true,
 	wrap = true,
 	on_save = true,
+	can_save = true,
 	reveal = true,
 	find_open = true,
 	status = true,
@@ -1382,7 +1384,7 @@ return ui.component(function(props: Props): Node
 	end
 
 	local function save()
-		if readonly then
+		if readonly or (props.can_save and not props.can_save()) then
 			return
 		end
 		reconcile()

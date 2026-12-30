@@ -393,6 +393,13 @@ ui.command {
 	end,
 }
 ui.command {
+	id = "disk_recreated_unheard",
+	title = "Someone else recreated long.txt before Save",
+	run = function()
+		disk["long.txt"] = "new contents"
+	end,
+}
+ui.command {
 	id = "disk_edit_unheard",
 	title = "long.txt changed on disk, its change not heard yet",
 	run = function()

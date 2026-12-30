@@ -1065,7 +1065,14 @@ local function component(props: Props): Node
 			return openable() and f()
 		end
 	end
+	-- A save would use the new disk hash before the person has chosen which version to keep.
+	local function can_save(): boolean
+		return not stale:peek()
+	end
 	local function save()
+		if not can_save() then
+			return
+		end
 		if editing() then
 			if editor_commands.save then
 				editor_commands.save()
@@ -1079,6 +1086,12 @@ local function component(props: Props): Node
 		landing = text:peek()
 		props.on_save(d.path, landing :: string)
 		base:set(landing :: string)
+	end
+	if props.commands then
+		editor_commands.save_file = save
+		ui.on_cleanup(function()
+			if editor_commands.save_file == save then editor_commands.save_file = nil end
+		end)
 	end
 	if props.autosave and not readonly then
 		local delay_of = props.autosave
@@ -1506,6 +1519,7 @@ local function component(props: Props): Node
 			block_view = props.block_view,
 			on_add_block = props.on_add_block,
 			on_block_moved = props.on_block_moved,
+			can_save = can_save,
 			on_save = function(t: string)
 				if not readonly and not file.readonly and props.on_save then
 					landing = t

@@ -96,7 +96,8 @@ function M.run(api: Api, target: any, hits: { Hit }, with: string, keep: boolean
 		if not edited(path) then
 			pcall(function()
 				local file = api.read(target, path):await()
-				if type(file.text) ~= "string" or file.readonly or file.truncated or not file.hash then
+				-- The editor may have changed while the read was in flight.
+				if edited(path) or type(file.text) ~= "string" or file.readonly or file.truncated or not file.hash then
 					return
 				end
 				local text, n = M.apply(file.text, by[path], with, keep)

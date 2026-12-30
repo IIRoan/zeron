@@ -64,6 +64,25 @@ test("replace: files with unsaved edits are left alone, and one undo puts the re
 	expect(table.concat(Replace.undo(api, {}, done.written, edited), ",")).to_be("a")
 end)
 
+test("replace: an edit made while a file is being read prevents a write", function()
+	local dirty, wrote = false, false
+	local api = {
+		read = function()
+			return { await = function()
+				dirty = true
+				return { text = "one", hash = "1" }
+			end }
+		end,
+		write = function()
+			wrote = true
+			return settled({ status = "written", hash = "2" })
+		end,
+	}
+	local done = Replace.run(api, {}, { hit("a", 1, "one", { 0, 3 }) }, "two", false, function() return dirty end)
+	expect(wrote).to_be(false)
+	expect(table.concat(done.skipped, ",")).to_be("a")
+end)
+
 test("replace: a match that starts in the indentation, or a line cut short, leaves the file as it is", function()
 	-- (The engine answers `    foo` as the text after the indentation, from its start.)
 	local inside = hit("a", 1, "foo", { 0, 3 })
