@@ -339,14 +339,11 @@ local Opened = ui.component(function(props: { now: () -> Tool, pictures: ReplyPi
 	}
 end)
 
-local function single_line_command(t: Tool): string
-	local raw = if type(t.call_raw) == "string" and t.call_raw ~= ""
-		then t.call_raw
-		elseif type(t.call) == "string" and t.call ~= "" then t.call
-		else (t.target or "")
-	local nl = string.find(raw, "\n", 1, true)
-	local first = if nl then string.sub(raw, 1, nl - 1) else raw
-	return (string.gsub(first, "%s+$", ""))
+local function expanded_command(t: Tool): string
+	if type(t.call_raw) == "string" and t.call_raw ~= "" then
+		return t.call_raw
+	end
+	return if type(t.call) == "string" and t.call ~= "" then t.call else (t.target or "")
 end
 
 local function copy_command_text(t: Tool): string
@@ -1044,16 +1041,17 @@ row = function(
 		return ui.row {
 			w_full = true,
 			min_w = 0,
-			h = ROW,
+			min_h = ROW,
+			py = ui.raw(2, "align the controls with the first line"),
 			pl = "$space.2",
 			pr = "$space.1",
 			gap = "$space.2",
-			items = "center",
+			items = "start",
 			ui.row {
 				grow = 1,
 				min_w = 0,
 				gap = "$space.1",
-				items = "center",
+				items = "start",
 				ui.button {
 					h = 24,
 					p = 0,
@@ -1082,18 +1080,17 @@ row = function(
 						end,
 					},
 				},
-				ui.scroll_x {
-					grow = 1,
+				ui.row {
+					class = "tool-command",
 					min_w = 0,
-					fade_x = { 12, 24 },
-					fade_overflow = true,
-					class = "tool-command-scroll",
+					grow = 1,
+					basis = 0,
 					ui.presence(function(): string
-						return single_line_command(now())
+						return expanded_command(now())
 					end, function(cmd: string): Node
 						return ToolDetail.highlighted_node(cmd, "shell", {
-							shrink = 0,
-							pr = "$space.2",
+							wrap = true,
+							line_height = ui.raw(24, "match the adjacent toggle"),
 							color = "$text.primary",
 						})
 					end),

@@ -652,7 +652,8 @@ local function call_needs_block(t: Tool, embedded: boolean): boolean
 		if t.prose then
 			return call ~= t.target or #call > 56
 		end
-		return string.find(call, "\n", 1, true) ~= nil
+		-- The expanded activity header already shows the entire shell command.
+		return false
 	end
 	return call ~= t.target or #call > 56
 end
