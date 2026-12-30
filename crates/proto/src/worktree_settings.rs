@@ -95,6 +95,8 @@ pub struct WorktreeSettings {
     pub on_last_archive: Option<WorktreeArchiveChoice>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub new_chats_in: Option<NewChatCheckout>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub require_successful_setup: Option<bool>,
     /// A checkout's own app services: None inherits the project's, Some(empty)
     /// disables them. Project services and databases are stored only in the
     /// project service profile, so saving these settings never changes them.
@@ -122,6 +124,7 @@ impl Default for WorktreeSettings {
             rename_from_title: None,
             on_last_archive: None,
             new_chats_in: None,
+            require_successful_setup: None,
             services: None,
         }
     }
@@ -163,6 +166,9 @@ pub struct WorktreeEnvironmentEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeSettingsSnapshot {
+    /// Only returned for the chat waiting on this checkout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_setup: Option<PendingWorktreeSetup>,
     pub defaults: WorktreeSettings,
     pub settings: WorktreeSettings,
     pub checkout: Option<String>,
@@ -182,6 +188,22 @@ pub struct WorktreeSettingsSnapshot {
     pub app_services: Vec<crate::ProjectTerminalService>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingWorktreeSetup {
+    pub message_id: String,
+    pub attempt: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorktreeSetupChoice {
+    Retry,
+    StartAnyway,
+    Cancel,
+}
+
 /// One question or action about a project's checkouts (`ProjectWorktrees`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -196,6 +218,11 @@ pub enum ProjectWorktreesOp {
         branch: Option<String>,
     },
     List,
+    ResolveSetup {
+        chat_id: String,
+        attempt: String,
+        choice: WorktreeSetupChoice,
+    },
     /// One checkout, with its changed files.
     Status { path: String },
     /// The folder's size on disk. Read when asked, never by itself.

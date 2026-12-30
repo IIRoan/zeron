@@ -1377,21 +1377,21 @@ impl Repos {
         branch: &str,
     ) -> Result<Worktree, EngineError> {
         let worktree = self.create_worktree_as(repo_path, branch, None, None).await?;
-        self.prepare_created(repo_path, &worktree).await;
+        let _ = self.prepare_created(repo_path, &worktree).await;
         Ok(worktree)
     }
 
     /// Its environment. A failure is kept on the worktree's setup state and
     /// never undoes the worktree.
-    pub(crate) async fn prepare_created(&self, repo_path: &Path, worktree: &Worktree) {
-        if let Err(error) = self
+    pub(crate) async fn prepare_created(&self, repo_path: &Path, worktree: &Worktree) -> Result<(), EngineError> {
+        self
             .inner
             .worktree_settings
             .prepare(repo_path, Path::new(&worktree.path), false)
             .await
-        {
-            tracing::warn!(%error, worktree = %worktree.path, "worktree environment needs attention");
-        }
+            .inspect_err(|error| {
+                tracing::warn!(%error, worktree = %worktree.path, "worktree environment needs attention");
+            })
     }
 
     /// Creates it without preparing its environment. `name` is a wish: a

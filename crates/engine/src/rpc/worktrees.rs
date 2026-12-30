@@ -74,6 +74,10 @@ impl EngineRpc {
             Op::Propose { name, branch } => {
                 RpcReply::value(&repos.propose_worktree(&root, name.as_deref(), branch.as_deref()).await.map_err(failed)?)
             }
+            Op::ResolveSetup { chat_id, attempt, choice } => {
+                self.doc_host.resolve_setup(&root, &chat_id, &attempt, choice).map_err(failed)?;
+                RpcReply::value(&serde_json::json!({ "ok": true }))
+            }
             Op::List => RpcReply::value(&repos.worktree_overviews(&root).await.map_err(failed)?),
             Op::Status { path } => {
                 RpcReply::value(&repos.worktree_overview(&root, Path::new(&path)).await.map_err(failed)?)

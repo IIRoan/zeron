@@ -1,6 +1,6 @@
 -- A new worktree's setup, in the chat that made it: a card where the turn will
 -- start, with the engine's steps and the end of their output. A setup that
--- fails never holds the agent back; the card stays, saying so.
+-- fails only holds the prompt when the project requires successful setup.
 
 local ds = require("@ds")
 local StatusGlyph = require("@ds/status_glyph")
@@ -22,6 +22,8 @@ export type Card = {
 	project: string,
 	path: string,
 	phase: string,
+	required: boolean?,
+	attempt: string?,
 	steps: { Step },
 	at: number,
 	error: string?,
@@ -140,7 +142,7 @@ local function watch(chat: string, message: string, p: sessions.Project, path: s
 	watching[chat] = true
 	local quiet = 0
 	local function poll()
-		data.call(p.device, "GetWorktreeSettings", { spaceId = p.id, checkoutPath = path }, function(snapshot: any)
+		data.call(p.device, "GetWorktreeSettings", { spaceId = p.id, checkoutPath = path, chatId = chat }, function(snapshot: any)
 			local state: any = nil
 			local entry: any = nil
 			for _, w in snapshot.worktrees or {} do
@@ -148,7 +150,12 @@ local function watch(chat: string, message: string, p: sessions.Project, path: s
 					state, entry = w.state, w
 				end
 			end
-			local phase = if state then state.phase else "notPrepared"
+			local required = snapshot.defaults and snapshot.defaults.requireSuccessfulSetup == true
+			local pending = snapshot.pendingSetup
+			if pending and pending.messageId ~= message then
+				pending = nil
+			end
+			local phase = if pending then "failed" elseif state then state.phase else "notPrepared"
 			local card = M.cards:peek()[chat]
 			if card and (card.message ~= message or card.path ~= path) then
 				card = nil
@@ -176,7 +183,8 @@ local function watch(chat: string, message: string, p: sessions.Project, path: s
 				end)
 			end)
 			update(chat, function(c)
-				if phase == "preparing" then
+				-- A quick failure can be the first report of this step.
+				if state and (phase == "preparing" or phase == "failed") then
 					local at = M.place(c.steps, state.step, c.at)
 					if at ~= c.at then
 						local steps = table.clone(c.steps)
@@ -184,12 +192,17 @@ local function watch(chat: string, message: string, p: sessions.Project, path: s
 						steps[at].seen = os.time()
 						c.steps, c.at = steps, at
 					end
-				else
+				end
+				if phase ~= "preparing" then
 					c.ended = os.time()
 				end
-				c.phase, c.error = phase, state and state.error
+				c.required, c.attempt = required, pending and pending.attempt
+				c.phase, c.error = phase, if pending then pending.error else state and state.error
 			end)
-			if phase == "preparing" then
+			-- A checkout can report failure just before the send registers
+			-- its decision, or still show the previous run on a retry.
+			if phase == "preparing" or (required and not pending and quiet < 2) then
+				quiet = if phase == "preparing" then 0 else quiet + 1
 				ui.after(POLL, poll)
 			else
 				watching[chat] = nil
@@ -242,7 +255,7 @@ function M.waiting(session: any, message: string): string?
 		watch(session.id, message, at.project, at.path)
 		return nil
 	end
-	return if card.phase == "preparing" then s("not_sent_yet", { name = at.name }) else nil
+	return if card.attempt then s("setup_held") elseif card.phase == "preparing" then s("not_sent_yet", { name = at.name }) else nil
 end
 
 function M.retry(chat: string)
@@ -275,7 +288,7 @@ end
 
 function M.preparing(chat: string): boolean
 	local c = M.cards:peek()[chat]
-	return c ~= nil and c.phase == "preparing"
+	return c ~= nil and (c.phase == "preparing" or c.attempt ~= nil)
 end
 
 -- Gives up the setup and the send: the worktree stays, and the message goes
@@ -322,10 +335,44 @@ local Panel = ui.component(function(props: { chat: string }): Node
 		local last = if list:len() > 0 then list:at(list:len()) else nil
 		return c ~= nil and last ~= nil and last.id == c.message and last.waiting == "sending"
 	end)
+	local function held(): boolean
+		local c = card:get()
+		return c ~= nil and c.attempt ~= nil and waits:get()
+	end
+	local resolving = ui.use_state(false)
+	local function resolve(choice: string)
+		local c = card:peek()
+		local p = if c then data.project(c.project) else nil
+		if not c or not p or not held() or resolving:peek() then
+			return
+		end
+		resolving:set(true)
+		-- Only the engine resumes the original Run. Never send another copy
+		-- or launch an independent PrepareWorktree for a held prompt.
+		data.ask(p, "resolveSetup", { chatId = chat, attempt = c.attempt, choice = choice }, function()
+			resolving:set(false)
+			update(chat, function(now)
+				if now.attempt == c.attempt then
+					now.attempt = nil
+					if choice == "retry" then
+						now.phase, now.error, now.at, now.before = "preparing", nil, 1, now.log
+						now.began, now.ended = os.time(), nil
+					end
+				end
+			end)
+			if choice == "retry" then
+				watch(chat, c.message, p, c.path)
+			end
+		end, function(why: string)
+			resolving:set(false)
+			ds.toast.show { title = ui.t("common.something_went_wrong"):get(), body = why, tone = "danger" }
+			watch(chat, c.message, p, c.path)
+		end)
+	end
 	-- (The app was closed while it ran.)
 	ui.effect(function()
 		local c = card:peek()
-		local p = if c and c.phase == "preparing" then data.project(c.project) else nil
+		local p = if c and (c.phase == "preparing" or c.attempt) then data.project(c.project) else nil
 		if c and p then
 			ui.after(0, function()
 				watch(chat, c.message, p, c.path)
@@ -490,6 +537,9 @@ local Panel = ui.component(function(props: { chat: string }): Node
 					items = "center",
 					ui.text {
 						function(): string
+							if held() then
+								return s("setup_held")
+							end
 							if waits:get() then
 								return if phase() == "ready" then "" else s("sent_when_done")
 							end
@@ -514,7 +564,8 @@ local Panel = ui.component(function(props: { chat: string }): Node
 						end,
 					}),
 					ui.show(function(): boolean
-						return phase() == "preparing"
+						local now = card:get()
+						return phase() == "preparing" and not (now and now.required and waits:get())
 					end, ds.Button {
 						function(): string
 							return s(if waits:get() then "start_now" else "stop_setup")
@@ -536,7 +587,10 @@ local Panel = ui.component(function(props: { chat: string }): Node
 							M.cancel(chat)
 						end,
 					}),
-					ui.show(bad, ui.row {
+					ui.show(function(): boolean
+						local now = card:get()
+						return bad() and not (now and (now.attempt or (now.required and waits:get())))
+					end, ui.row {
 						gap = "$space.2",
 						ds.Button {
 							ui.t("worktrees.edit_setup"),
@@ -556,6 +610,16 @@ local Panel = ui.component(function(props: { chat: string }): Node
 						},
 					}),
 				},
+				ui.show(held, function(): Node
+					return ui.row {
+						w_full = true,
+						justify = "end",
+						gap = "$space.2",
+						ds.Button { ui.t("common.cancel"), size = "sm", tone = "ghost", disabled = resolving, on_click = function() resolve("cancel") end },
+						ds.Button { ui.t("worktrees.start_anyway"), size = "sm", tone = "secondary", disabled = resolving, on_click = function() resolve("startAnyway") end },
+						ds.Button { ui.t("worktrees.setup_retry"), size = "sm", disabled = resolving, on_click = function() resolve("retry") end },
+					}
+				end),
 			}
 		end),
 		Dialog {

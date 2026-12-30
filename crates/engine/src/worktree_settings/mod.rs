@@ -148,6 +148,14 @@ impl WorktreeSettingsStore {
         Ok(result)
     }
 
+    /// Look up the opt-in without creating defaults for an unmanaged checkout.
+    pub(crate) fn requires_successful_setup(&self, root: &Path) -> bool {
+        let Ok(key) = canonical(root) else { return false };
+        self.with(false, |projects| {
+            Ok(projects.get(&key).and_then(|p| p.defaults.require_successful_setup) == Some(true))
+        }).unwrap_or(false)
+    }
+
     pub fn defaults(&self, root: &Path) -> Result<WorktreeSettings, EngineError> {
         let key = canonical(root)?;
         if let Some(settings) = self.with(false, |p| Ok(p.get(&key).map(|p| p.defaults.clone())))? {
@@ -201,6 +209,7 @@ impl WorktreeSettingsStore {
             settings.rename_from_title = defaults.rename_from_title;
             settings.on_last_archive = defaults.on_last_archive;
             settings.new_chats_in = defaults.new_chats_in;
+            settings.require_successful_setup = defaults.require_successful_setup;
             Ok(settings)
         })
     }
@@ -286,7 +295,13 @@ impl WorktreeSettingsStore {
         self.with(true, |projects| {
             let project = projects.entry(key).or_insert_with(|| Project { defaults, ..Project::default() });
             if let Some(cwd) = cwd {
-                let settings = settings.map(|s| WorktreeSettings { rename_from_title: None, on_last_archive: None, new_chats_in: None, ..s });
+                let settings = settings.map(|s| WorktreeSettings {
+                    rename_from_title: None,
+                    on_last_archive: None,
+                    new_chats_in: None,
+                    require_successful_setup: None,
+                    ..s
+                });
                 project.checkouts.entry(cwd).or_default().settings = settings;
             } else {
                 let (settings, saved) = (settings.unwrap(), &project.defaults);
@@ -294,6 +309,7 @@ impl WorktreeSettingsStore {
                     rename_from_title: settings.rename_from_title.or(saved.rename_from_title),
                     on_last_archive: settings.on_last_archive.or(saved.on_last_archive),
                     new_chats_in: settings.new_chats_in.or(saved.new_chats_in),
+                    require_successful_setup: settings.require_successful_setup.or(saved.require_successful_setup),
                     ..settings
                 };
             }
@@ -429,6 +445,7 @@ impl WorktreeSettingsStore {
                 }
             }
             Ok(WorktreeSettingsSnapshot {
+                pending_setup: None,
                 defaults,
                 settings,
                 checkout: cwd,
@@ -1429,6 +1446,7 @@ fn preparation_hash(settings: &WorktreeSettings) -> Result<String, EngineError> 
     preparation.rename_from_title = None;
     preparation.on_last_archive = None;
     preparation.new_chats_in = None;
+    preparation.require_successful_setup = None;
     preparation.activate_command.clear();
     preparation.cleanup_command.clear();
     preparation.create_command.clear();

@@ -84,6 +84,11 @@ data.host.call = function(name: string, arg: any): any
 	elseif what == "GetWorktreeSettings" then
 		answer = table.clone(snapshot:peek())
 		answer.defaults = defaults:peek()
+	elseif what == "resolveSetup" then
+		note(`decide:{p.chatId}:{p.attempt}:{p.choice}`)
+	elseif what == "SaveWorktreeSettings" then
+		note(`require:{p.spaceId}:{p.changes.requireSuccessfulSetup}`)
+		defaults:set(p.changes)
 	elseif what == "GetWorktreeSetupLog" then
 		answer = "one\ntwo\nthree\nfour\nfive\n\27[1;36msix\27[0m\n\27]0;title\7\27[32mseven\27[39m 10%\r\27[2K\27[32mseven\27[39m 100%\r\n"
 	elseif what == "GetProjectTerminals" then
@@ -234,6 +239,9 @@ return ui.row {
 		h_full = true,
 		ui.show(ui.state("show_pane", false), function(): Node
 			return pane.Tab { data = { project = "atlas" } }
+		end),
+		ui.show(ui.state("show_settings", false), function(): Node
+			return require("@app/screens/worktrees/settings") { project = "atlas" }
 		end),
 		ui.show(ui.state("show_archived", false), function(): Node
 			return require("@app/screens/settings/archived").view()
