@@ -208,6 +208,29 @@ test("joining a worktree the project has works in its folder, on its branch", fu
 	expect(calls).to_contain("run:/tmp/atlas-wt/render-loop|local|fix/render-loop")
 end)
 
+test("late project defaults leave an explicit checkout alone, even when reselecting New", function()
+	for _, pick in { "existing", "new", "untouched" } do
+		local app = mount("chat_fixture.luau")
+		home(app)
+		if pick == "existing" then
+			pick_in(app, "Existing worktree", "render-loop")
+		elseif pick == "new" then
+			check_in(app, "New worktree")
+		end
+		app:set_state("worktrees_settings", { atlas = { defaults = { newChatsIn = "main" } } })
+		settle(app)
+		send(app, "Use my checkout")
+		local calls = app:state("calls")
+		if pick == "existing" then
+			expect(calls).to_contain("run:/tmp/atlas-wt/render-loop|local|fix/render-loop")
+		elseif pick == "new" then
+			expect(calls).to_contain("run:/tmp/atlas|worktree|main")
+		else
+			expect(calls).to_contain("run:/tmp/atlas|local|main")
+		end
+	end
+end)
+
 test("a branch picked with the main checkout before, checked out in a worktree, still runs there", function()
 	local app = mount("chat_fixture.luau")
 	home(app)

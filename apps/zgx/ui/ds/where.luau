@@ -328,7 +328,7 @@ local function new_block(corridor: Menu.Corridor, branch: State<string?>, branch
 		}
 	end
 	local lines: { Node } = {
-		submenu(corridor, locale.t("ds.where.from"), branch, branches, 1, locale.s("ds.composer.branch.search"), nil, nil, nil, nil, true, empty),
+		submenu(corridor, locale.t("ds.where.from"), branch, branches, 1, locale.s("ds.composer.branch.search"), nil, nil, w.on_pick, nil, true, empty),
 	}
 	if w.from_note then
 		table.insert(lines, ui.show(function(): boolean
