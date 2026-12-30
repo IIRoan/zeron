@@ -191,6 +191,25 @@ end
 
 M.showing_now = M.owner
 
+export type QueueEdit = { chat: string?, item: string, aside: string, aside_cargo: { any }?, aside_atoms: { any }?, aside_quotes: { [string]: string }? }
+export type MessageDraft = { text: string, atoms: { ComposerAtoms.AtomEntry }?, cargo: { any }, quotes: { [string]: string } }
+export type DraftFields = { text: State<string>, atoms: State<{ ComposerAtoms.AtomEntry }>, quotes: State<{ [string]: string }> }
+
+-- The window and the focused split share one composer, even if the lane
+-- acquired the edit lease and the page's queue has no editing flag.
+M.editing = ui.state("chat_editing", nil :: QueueEdit?)
+
+function M.park_edit(key: string, item: string, draft: MessageDraft)
+	local old = kept:peek()[key] or {}
+	kept:set_key(key, {
+		text = draft.text, atoms = draft.atoms, cargo = draft.cargo, quotes = draft.quotes, chosen = old.chosen,
+		edit = {
+			chat = key, item = item, aside = old.text or "", aside_atoms = old.atoms,
+			aside_cargo = old.cargo or {}, aside_quotes = old.quotes,
+		},
+	})
+end
+
 function M.show(key: string)
 	local was = here:peek()
 	if was == key then
@@ -199,8 +218,9 @@ function M.show(key: string)
 	ui.batch(function()
 		local all = table.clone(kept:peek())
 		local text, atoms, cargo, quotes, chosen = M.text:peek(), ComposerAtoms.live(M.atoms), M.cargo:peek(), M.quotes:peek(), M.chosen:peek()
-		if text ~= "" or #cargo > 0 or next(chosen) ~= nil then
-			all[was] = { text = text, atoms = atoms, cargo = cargo, quotes = quotes, chosen = chosen }
+		local edit = M.editing:peek()
+		if edit or text ~= "" or #cargo > 0 or next(chosen) ~= nil then
+			all[was] = { text = text, atoms = atoms, cargo = cargo, quotes = quotes, chosen = chosen, edit = edit }
 		else
 			all[was] = nil
 		end
@@ -208,6 +228,7 @@ function M.show(key: string)
 		all[key] = nil
 		kept:set(all)
 		here:set(key)
+		M.editing:set(if now then now.edit else nil)
 		ComposerAtoms.apply(
 			M.text,
 			M.atoms,
@@ -219,14 +240,6 @@ function M.show(key: string)
 		M.chosen:set(if now and now.chosen then now.chosen else {})
 	end)
 end
-
-export type QueueEdit = { chat: string?, item: string, aside: string, aside_cargo: { any }?, aside_atoms: { any }?, aside_quotes: { [string]: string }? }
-export type MessageDraft = { text: string, atoms: { ComposerAtoms.AtomEntry }?, cargo: { any }, quotes: { [string]: string } }
-export type DraftFields = { text: State<string>, atoms: State<{ ComposerAtoms.AtomEntry }>, quotes: State<{ [string]: string }> }
-
--- The window and the focused split share one composer, even if the lane
--- acquired the edit lease and the page's queue has no editing flag.
-M.editing = ui.state("chat_editing", nil :: QueueEdit?)
 
 function M.take(): (string, MessageDraft)
 	local draft = M.lift() or { text = "", atoms = {}, cargo = {}, quotes = {} }
@@ -258,6 +271,8 @@ function M.restore(key: string, d: MessageDraft, side: DraftFields?, editing: St
 	-- While the composer is borrowed by a queue edit, the draft lives in aside.
 	local edit = if editing then editing:peek() else nil
 	if edit and edit.chat ~= key then edit = nil end
+	local parked = if not fields then kept:peek()[key] else nil
+	if parked then edit = parked.edit end
 	local old = if edit then {
 		text = edit.aside, atoms = edit.aside_atoms, quotes = edit.aside_quotes,
 	} elseif fields then {
@@ -295,11 +310,15 @@ function M.restore(key: string, d: MessageDraft, side: DraftFields?, editing: St
 		end
 		table.insert(atoms, a)
 	end
-	if edit and editing then
+	if edit then
 		local saved = table.clone(edit)
 		saved.aside, saved.aside_atoms, saved.aside_cargo = prefix .. d.text, atoms, cargo
 		saved.aside_quotes = quotes
-		editing:set(saved)
+		if parked then
+			kept:set_key({ key, "edit" }, saved)
+		elseif editing then
+			editing:set(saved)
+		end
 	elseif fields then
 		ui.batch(function()
 			ComposerAtoms.apply(fields.text, fields.atoms, prefix .. d.text, atoms)

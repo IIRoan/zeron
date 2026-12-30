@@ -62,6 +62,9 @@ struct Chats {
     ask_parts: RefCell<HashMap<String, Json>>,
     // The transcript can be released while the user is still answering its questions.
     question_pages: RefCell<HashMap<String, QuestionPages>>,
+    // The composer can park edits across chat switches, even after the
+    // transcript cache evicts the corresponding Open. Keep renewing each one.
+    queue_edits: RefCell<HashMap<String, Rc<Lease>>>,
     ask_tries: RefCell<HashMap<String, u32>>,
     answered: RefCell<std::collections::HashSet<String>>,
     ask_parts_shared: RefCell<Vec<Shared>>,
@@ -994,7 +997,6 @@ struct Open {
     queue: Vec<Json>,
     waiting: Vec<Json>,
     session_seen: Json,
-    editing: Option<Rc<Lease>>,
     watches: Vec<Watch>,
     built: HashMap<Rc<str>, Built>,
     built_model: Option<Option<String>>,
@@ -3370,9 +3372,6 @@ impl View {
         });
         let has_rows = next.as_ref().is_some_and(|o| o.heard);
         let old = self.open.replace(next);
-        if let Some(old) = &old && let Some(lease) = &old.editing {
-            cancel_edit(&old.id, lease);
-        }
         if !was_snapshot {
             chats.keep_let_go(old);
         }
@@ -3402,10 +3401,7 @@ impl View {
         }
         self.generation.set(self.generation.get() + 1);
         self.snapshot.set(true);
-        let old = self.open.replace(Some(Open { id: id.clone(), ..Open::default() }));
-        if let Some(old) = old && let Some(lease) = old.editing {
-            cancel_edit(&old.id, &lease);
-        }
+        self.open.replace(Some(Open { id: id.clone(), ..Open::default() }));
         self.messages.set(Value::List(zgx_script::List::from([])));
         self.subagents.set(Value::List(zgx_script::List::from([])));
         self.switches.set(Value::List(zgx_script::List::from([])));
@@ -4382,6 +4378,9 @@ impl View {
         let id = args.field("id").map(text).unwrap_or_default();
         let item = args.field("item").map(text).unwrap_or_default();
         let chat = chats.chat(&id).ok_or("missing")?;
+        if chats.queue_edits.borrow().contains_key(&id) {
+            return Err("locked");
+        }
         let mut params = json!({
             "chatId": id,
             "id": item,
@@ -4408,16 +4407,16 @@ impl View {
             hash: answer["baseTextHash"].clone(),
         });
         {
-            let mut slot = self.open.borrow_mut();
-            let Some(open) = slot.as_mut().filter(|o| o.id == id && o.editing.is_none()) else {
+            let mut edits = chats.queue_edits.borrow_mut();
+            if self.open_id().as_deref() != Some(&id) || edits.contains_key(&id) {
                 // Acquisition completed after this view moved to another chat.
                 cancel_edit(&id, &lease);
                 return Err("missing");
             };
-            open.editing = Some(lease.clone());
+            edits.insert(id.clone(), lease.clone());
         }
         self.publish_session();
-        Self::keep_lease(id, Rc::downgrade(&lease), answer["expiresAtMs"].as_f64());
+        Self::keep_lease(id, chats.target(&chat), Rc::downgrade(&lease), answer["expiresAtMs"].as_f64());
         let attachments: Vec<Value> = answer["attachments"]
             .as_array()
             .into_iter()
@@ -4433,7 +4432,7 @@ impl View {
 
     // The editor owns the lease until Save hands it to finish_edit. Keep it
     // renewed through uploads even if the user opens a different chat.
-    fn keep_lease(chat: String, held: Weak<Lease>, expires: Option<f64>) {
+    fn keep_lease(chat: String, target: Option<String>, held: Weak<Lease>, expires: Option<f64>) {
         engine::get().spawn(async move {
             let mut expires = expires;
             loop {
@@ -4441,11 +4440,12 @@ impl View {
                 let wait = expires.map_or(10_000., |at| ((at - now) / 2.).clamp(1_000., 30_000.));
                 zgx::timer::sleep(std::time::Duration::from_millis(wait as u64)).await;
                 let Some(lease) = held.upgrade() else { return };
+                let mut params = json!({ "chatId": chat, "id": lease.item, "leaseId": lease.lease });
+                if let Some(t) = &target {
+                    params["targetDeviceId"] = json!(t);
+                }
                 let answer = engine::get()
-                    .call(
-                        "RenewQueuedMessageEdit",
-                        json!({ "chatId": chat, "id": lease.item, "leaseId": lease.lease }),
-                    )
+                    .call("RenewQueuedMessageEdit", params)
                     .await;
                 match answer {
                     Ok(a) if a["outcome"].as_str() == Some("renewed") => expires = a["expiresAtMs"].as_f64(),
@@ -4462,15 +4462,9 @@ impl View {
         let id = args.field("id").map(text).unwrap_or_default();
         let action = args.field("action").map(text).unwrap_or_else(|| "cancel".into());
         let item = args.field("item").map(text).ok_or("missing")?;
-        let lease = self
-            .open
-            .borrow_mut()
-            .as_mut()
-            .filter(|o| o.id == id)
-            .and_then(|o| o.editing.take_if(|e| e.item == item))
-            .ok_or("missing")?;
-        self.publish_session();
+        let lease = chats.queue_edits.borrow().get(&id).filter(|e| e.item == item).cloned().ok_or("missing")?;
         let Some(chat) = chats.chat(&id) else {
+            chats.queue_edits.borrow_mut().remove(&id);
             cancel_edit(&id, &lease);
             return Err("missing");
         };
@@ -4504,16 +4498,7 @@ impl View {
                     match upload(&path, &name, target.as_deref()).await {
                         Ok(path) => paths.push(path),
                         Err(why) => {
-                            // Reopen for retry. Cancelling here would release the
-                            // unedited prompt to run while the user is fixing it.
-                            let mut slot = self.open.borrow_mut();
-                            let Some(open) = slot.as_mut().filter(|o| o.id == id && o.editing.is_none()) else {
-                                cancel_edit(&id, &lease);
-                                return Err(why);
-                            };
-                            open.editing = Some(lease);
-                            drop(slot);
-                            self.publish_session();
+                            // Leave the lease with the chat for retry, even if it is now hidden.
                             return Err(if why == "too_large" { "edit_upload_too_large" } else { "edit_upload_failed" });
                         }
                     }
@@ -4521,6 +4506,8 @@ impl View {
                 params["attachments"] = json!(paths);
             }
         }
+        chats.queue_edits.borrow_mut().remove(&id);
+        self.publish_session();
         if let Some(t) = &target {
             params["targetDeviceId"] = json!(t);
         }
@@ -7829,7 +7816,7 @@ fn session_value(chats: &Chats, open: &Open, offline: bool) -> Value {
             if let Some(ms) = q["issuedAt"].as_f64() {
                 fields.push(("at", Value::Num(ms / 1000.)));
             }
-            let mine = open.editing.as_ref().is_some_and(|e| q["id"].as_str() == Some(&e.item));
+            let mine = chats.queue_edits.borrow().get(&open.id).is_some_and(|e| q["id"].as_str() == Some(&e.item));
             if mine {
                 fields.push(("editing", Value::Bool(true)));
             }

@@ -915,9 +915,6 @@ local function Composer(): Node
 		if shared.showing() == key then
 			return
 		end
-		if editing:peek() then
-			end_edit("cancel")
-		end
 		shared.show(key)
 	end)
 

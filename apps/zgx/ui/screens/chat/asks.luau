@@ -111,7 +111,9 @@ function M.queue_edits(e: Edits): { [string]: any }
 			local retry = why == "edit_upload_failed" or why == "edit_upload_too_large"
 			if action == "commit" then
 				local draft = { text = raw_words, atoms = atoms, cargo = cargo, quotes = quotes }
-				if retry and e.id() == id and not e.editing:peek() then
+				if retry and e.id() ~= id then
+					Shared.park_edit(id, now.item, draft)
+				elseif retry and not e.editing:peek() then
 					-- The host still holds the lease. Keep any newer typing as the draft behind the edit.
 					start(id, now.item, draft)
 				else

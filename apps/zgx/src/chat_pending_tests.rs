@@ -434,7 +434,9 @@ fn a_queue_upload_failure_keeps_the_edit_lease_for_retry() {
         hash: json!("base"),
     });
     let held = Rc::downgrade(&lease);
-    view.open.borrow_mut().as_mut().unwrap().editing = Some(lease);
+    CHATS.with(|chats| chats.queue_edits.borrow_mut().insert(chat.into(), lease));
+    view.open_chat(None);
+    assert!(held.upgrade().is_some(), "switching away must keep renewal alive");
     let missing = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml/missing.png");
     let args = Value::record([
         ("id", Value::from(chat)),
@@ -448,8 +450,8 @@ fn a_queue_upload_failure_keeps_the_edit_lease_for_retry() {
     ]);
     let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
     assert_eq!(rt.block_on(view.finish_edit(args)), Err("edit_upload_failed"));
-    let open = view.open.borrow();
-    let editing = open.as_ref().unwrap().editing.as_ref().unwrap();
-    assert!(Rc::ptr_eq(editing, &held.upgrade().unwrap()));
+    view.open_chat(Some(chat.into()));
+    let editing = CHATS.with(|chats| chats.queue_edits.borrow()[chat].clone());
+    assert!(Rc::ptr_eq(&editing, &held.upgrade().unwrap()));
     assert_eq!(editing.item, "q");
 }
