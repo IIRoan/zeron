@@ -220,22 +220,17 @@ function M.show(key: string)
 	end)
 end
 
-function M.take(): (string, { any }, string, { ComposerAtoms.AtomEntry })
-	local raw = M.text:peek()
-	local atoms = ComposerAtoms.live(M.atoms)
-	local encoded = ComposerAtoms.encode(raw, atoms)
-	local text = Quote.expand(encoded, Quote.kept(encoded, M.quotes:peek()))
-	local cargo = M.cargo:peek()
-	ui.batch(function()
-		M.text:set("")
-		M.atoms:set({})
-		M.cargo:set({})
-		M.quotes:set({})
-	end)
+export type QueueEdit = { chat: string?, item: string, aside: string, aside_cargo: { any }?, aside_atoms: { any }? }
+export type MessageDraft = { text: string, atoms: { ComposerAtoms.AtomEntry }?, cargo: { any }, quotes: { [string]: string } }
+type DraftFields = { text: State<string>, atoms: State<{ ComposerAtoms.AtomEntry }>, quotes: State<{ [string]: string }> }
+
+function M.take(): (string, MessageDraft)
+	local draft = M.lift() or { text = "", atoms = {}, cargo = {}, quotes = {} }
+	local encoded = ComposerAtoms.encode(draft.text, draft.atoms)
 	if here:peek() == "" then
 		save_new()
 	end
-	return text, cargo, raw, atoms
+	return Quote.expand(encoded, Quote.kept(encoded, draft.quotes)), draft
 end
 
 function M.lift(): { text: string, atoms: { ComposerAtoms.AtomEntry }, cargo: { any }, quotes: { [string]: string } }?
@@ -252,36 +247,68 @@ function M.lift(): { text: string, atoms: { ComposerAtoms.AtomEntry }, cargo: { 
 	return { text = text, atoms = atoms, cargo = cargo, quotes = quotes }
 end
 
-function M.lay(d: { text: string, atoms: { ComposerAtoms.AtomEntry }?, cargo: { any }, quotes: { [string]: string } })
-	local here_text, here_atoms, here_cargo = M.text:peek(), ComposerAtoms.live(M.atoms), M.cargo:peek()
-	ui.batch(function()
-		if here_text == "" and #here_cargo == 0 then
-			ComposerAtoms.apply(M.text, M.atoms, d.text, if type(d.atoms) == "table" then d.atoms else {})
-			M.cargo:set(d.cargo)
-			M.quotes:set(d.quotes)
-			return
+-- A send can fail after navigation or while the next message is being written.
+-- Put the original, unexpanded draft back with its own attachments and quote keys.
+function M.restore(key: string, d: MessageDraft, side: DraftFields?, editing: State<QueueEdit?>?)
+	local fields: DraftFields? = side or (if here:peek() == key then M else nil)
+	-- While the composer is borrowed by a queue edit, the draft lives in aside.
+	local edit = if editing then editing:peek() else nil
+	if edit and edit.chat ~= key then edit = nil end
+	local old = if edit then {
+		text = edit.aside, atoms = edit.aside_atoms, quotes = if fields then fields.quotes:peek() else {},
+	} elseif fields then {
+		text = fields.text:peek(), atoms = ComposerAtoms.live(fields.atoms), quotes = fields.quotes:peek(),
+	} else kept:peek()[key] or {}
+	local words = old.text or ""
+	local prefix = if words == "" or d.text == "" then words else words .. "\n\n"
+	local atoms = table.clone(old.atoms or {})
+	local quotes = table.clone(old.quotes or {})
+	for line, passage in d.quotes do
+		quotes[line] = passage
+	end
+	local cargo = table.clone(if edit then edit.aside_cargo or {} else M.peek_cargo(key))
+	local top = 0
+	for _, item in cargo do
+		top = math.max(top, item.mention or 0)
+	end
+	local links: { [string]: string } = {}
+	for _, item in d.cargo do
+		if item.path and item.mention and item.mention <= top then
+			item = table.clone(item)
+			item.mention = top + 1
+			links[item.id] = Carried.mention(item)
 		end
-		local quotes = table.clone(M.quotes:peek())
-		for line, passage in d.quotes do
-			quotes[line] = passage
+		top = math.max(top, item.mention or 0)
+		table.insert(cargo, item)
+	end
+	for _, a in ComposerAtoms.shift(d.atoms, ComposerAtoms.char_len(prefix)) do
+		local data = a.data
+		local link = if data and data.cargo_id then links[data.cargo_id] else nil
+		if link and data then
+			local updated = table.clone(data)
+			updated.link = link
+			a.data = updated
 		end
-		M.quotes:set(quotes)
-		if d.text ~= "" then
-			local prefix_chars = if here_text == "" then 0 else ComposerAtoms.char_len(here_text .. "\n\n")
-			local combined = table.clone(here_atoms)
-			if type(d.atoms) == "table" and #d.atoms > 0 then
-				for _, a in ComposerAtoms.shift(d.atoms, prefix_chars) do
-					table.insert(combined, a)
-				end
-			end
-			ComposerAtoms.apply(M.text, M.atoms, if here_text == "" then d.text else `{here_text}\n\n{d.text}`, combined)
-		end
-		for _, item in d.cargo do
-			local moved = table.clone(item)
-			moved.mention = nil
-			M.push_cargo(nil, moved)
-		end
-	end)
+		table.insert(atoms, a)
+	end
+	if edit and editing then
+		local saved = table.clone(edit)
+		saved.aside, saved.aside_atoms, saved.aside_cargo = prefix .. d.text, atoms, cargo
+		editing:set(saved)
+		if fields then fields.quotes:set(quotes) end
+	elseif fields then
+		ui.batch(function()
+			ComposerAtoms.apply(fields.text, fields.atoms, prefix .. d.text, atoms)
+			fields.quotes:set(quotes)
+			M.set_cargo_of(key, cargo)
+		end)
+	else
+		kept:set_key(key, { text = prefix .. d.text, atoms = atoms, cargo = cargo, quotes = quotes, chosen = old.chosen })
+	end
+end
+
+function M.lay(d: MessageDraft)
+	M.restore(here:peek(), d)
 	M.focus:add(1)
 end
 
@@ -399,14 +426,6 @@ function M.take_cargo_of(key: string): { any }
 		set_cargo(key, {})
 	end
 	return list
-end
-
-function M.restore_cargo_of(key: string, list: { any })
-	local all = table.clone(list)
-	for _, item in M.peek_cargo(key) do
-		table.insert(all, item)
-	end
-	set_cargo(key, all)
 end
 
 function M.insert_cargo_chips(items: { any }, target: { text: State<string>, atoms: State<{ ComposerAtoms.AtomEntry }> }?)

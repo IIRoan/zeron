@@ -296,6 +296,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 	end
 	local notice = ui.use_state(nil :: any)
 	local asks = Asks.bind {
+		text = draft,
 		id = function(): string?
 			return chat
 		end,
@@ -335,8 +336,12 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 			return s ~= nil and s.running == true
 		end,
 	}
-	local editing = ui.state(`chat_lane_editing_{chat}`, nil :: { item: string, aside: string, aside_cargo: { any }?, aside_atoms: { any }? }?)
+	local editing = ui.state(`chat_lane_editing_{chat}`, nil :: Shared.QueueEdit?)
+	local function recover(id: string, words: Shared.MessageDraft)
+		Shared.restore(id, words, { text = draft, atoms = atoms, quotes = quotes }, editing)
+	end
 	local edits = Asks.queue_edits {
+		recover = recover,
 		id = function(): string?
 			return chat
 		end,
@@ -717,11 +722,7 @@ local function composer(chat: string, view: any, name: string, focus: State<numb
 		req.attachments = pack.attachments
 		req.appshots = Appshots.of_cargo(chips)
 		local function failed(err: any)
-			ui.batch(function()
-				ComposerAtoms.apply(draft, atoms, text, said_atoms)
-				quotes:set(said_quotes)
-			end)
-			Shared.restore_cargo_of(chat, chips)
+			recover(chat, { text = text, atoms = said_atoms, quotes = said_quotes, cargo = chips })
 			local why = if type(err) == "table" and err.message then tostring(err.message) elseif type(err) == "string" then err else nil
 			notice:set({
 				tone = "danger",

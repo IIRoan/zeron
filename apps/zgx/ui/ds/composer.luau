@@ -423,9 +423,11 @@ return ui.component(function(props: Props): Node
 			end
 		end
 		if props.on_answer then
-			props.on_answer({ values = values, text = value:peek() })
+			props.on_answer({ values = values, text = if #values == 0 then value:peek() else "" })
+			if #values == 0 then
+				value:set("")
+			end
 		end
-		value:set("")
 	end
 	local function editing_at(): number?
 		if props.queue then

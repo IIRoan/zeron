@@ -12,13 +12,15 @@ local ENTER_SETTLES = Ask.ENTER_SETTLES
 Ask.sends_with = prefs.send_with
 local PASSES = 10000
 
+local Shared = require("@app/screens/chat/shared")
 local M = {}
 
 export type Edits = {
 	id: () -> string?,
 	text: State<string>,
 	atoms: State<{ any }>?,
-	editing: State<{ item: string, aside: string, aside_cargo: { any }?, aside_atoms: { any }? }?>,
+	editing: State<Shared.QueueEdit?>,
+	recover: (string, Shared.MessageDraft) -> (),
 	focus: () -> (),
 	say: (tone: string, key: string) -> (),
 	cargo: (() -> { any })?,
@@ -26,7 +28,7 @@ export type Edits = {
 }
 
 local chips = 0
-function M.chips_of(attachments: { any }?): { any }
+function M.chips_of(attachments: { any }?, queued: boolean?): { any }
 	local out = {}
 	for _, a in attachments or {} do
 		chips += 1
@@ -34,24 +36,29 @@ function M.chips_of(attachments: { any }?): { any }
 			id = `queued-file-{chips}`,
 			kind = a.kind,
 			name = a.name,
-			src = a.src,
+			src = a.src or (if queued == false and a.kind == "image" then a.path else nil),
 			path = a.path,
-			on_host = true,
+			rel = a.rel,
+			mention = if queued == false then #out + 1 else nil,
+			on_host = queued ~= false or a.on_host,
 		})
 	end
 	return out
 end
 
 function M.queue_edits(e: Edits): { [string]: any }
+	local pending: string? = nil
 	local function finish(action: string)
 		local now = e.editing:peek()
-		local id = e.id()
+		local id = if now then now.chat or e.id() else nil
 		if not now or not id then
 			return
 		end
 		local raw_words = e.text:peek()
-		local words = if e.atoms then ComposerAtoms.encode(raw_words, ComposerAtoms.live(e.atoms)) else raw_words
-		local files = if e.cargo then Carried.pack(e.cargo(), "", "").attachments else nil
+		local atoms = if e.atoms then ComposerAtoms.live(e.atoms) else {}
+		local cargo = if e.cargo then e.cargo() else {}
+		local words = ComposerAtoms.encode(raw_words, atoms)
+		local files = if e.cargo then Carried.pack(cargo, "", "").attachments else nil
 		ui.batch(function()
 			e.editing:set(nil)
 			if e.atoms then
@@ -64,6 +71,10 @@ function M.queue_edits(e: Edits): { [string]: any }
 			end
 		end)
 		store.queue_finish(id, now.item, action, if action == "commit" then words else nil, if action == "commit" then files else nil):after(function() end, function(err: any)
+			if action == "commit" then
+				e.recover(id, { text = raw_words, atoms = atoms, cargo = cargo, quotes = {} })
+			end
+			if e.id() ~= id then return end
 			local why = err and err.message
 			e.say("danger", if why == "conflict" then "chat.composer.edit_conflict" elseif why == "too_large" then "chat.composer.file_too_large" else "chat.composer.edit_not_saved")
 		end)
@@ -72,12 +83,19 @@ function M.queue_edits(e: Edits): { [string]: any }
 		finish = finish,
 		on_queue_edit = function(item: string)
 			local id = e.id()
-			if not id or e.editing:peek() then
+			if not id or pending == id or e.editing:peek() then
 				return
 			end
+			pending = id
 			store.queue_edit(id, item):after(function(got: any)
+				if pending == id then pending = nil end
+				if e.id() ~= id or e.editing:peek() then
+					store.queue_finish(id, item, "cancel"):after(function() end, function() end)
+					return
+				end
 				ui.batch(function()
 					e.editing:set {
+						chat = id,
 						item = item,
 						aside = e.text:peek(),
 						aside_cargo = if e.cargo then e.cargo() else nil,
@@ -93,6 +111,8 @@ function M.queue_edits(e: Edits): { [string]: any }
 				end)
 				e.focus()
 			end, function(err: any)
+				if pending == id then pending = nil end
+				if e.id() ~= id then return end
 				e.say("warning", if err and err.message == "locked" then "chat.composer.edit_locked" else "chat.composer.edit_unavailable")
 			end)
 		end,
@@ -107,6 +127,7 @@ end
 
 export type Bind = {
 	id: () -> string?,
+	text: State<string>?,
 	session: () -> any,
 	chosen: State<{ [string]: boolean }>,
 	asked: State<any>,
@@ -150,6 +171,29 @@ function M.bind(b: Bind): { [string]: any }
 	local function page_of(a: any): number?
 		return if a and a.question then a.question.page or 1 else nil
 	end
+	local pending_back: { id: string, request: string, page: number, labels: { string } }? = nil
+	local function restore_back(a: any)
+		local back = pending_back
+		if not back then return end
+		if not a or a.chat ~= back.id or a.request ~= back.request then
+			pending_back = nil
+			return
+		end
+		if page_of(a) ~= back.page then return end
+		pending_back = nil
+		local now: { [string]: boolean } = {}
+		for _, option in a.question.options do
+			if table.find(back.labels, option.value) then now[option.value] = true end
+		end
+		b.asked:set { id = back.id, request = back.request, page = back.page }
+		b.chosen:set(now)
+		-- A free-form answer also travels as a label. Restore it where it can be edited.
+		local text = b.text
+		if text and not next(now) and #back.labels == 1 then
+			local old = text:peek()
+			text:set(if old == "" then back.labels[1] else old .. "\n\n" .. back.labels[1])
+		end
+	end
 	ui.effect(function()
 		local a = ask:get()
 		local now = { id = b.id(), request = if a then a.request else nil, page = page_of(a) }
@@ -160,6 +204,7 @@ function M.bind(b: Bind): { [string]: any }
 				b.chosen:set({})
 			end
 		end
+		restore_back(a)
 	end)
 	local function list(key: string): any
 		return ui.computed(function(): { any }
@@ -227,8 +272,8 @@ function M.bind(b: Bind): { [string]: any }
 		if #values == 0 and not string.find(text, "%S") then
 			return false
 		end
-		store.answer(a.chat, a.request, { values = values, text = text })
-		return true
+		store.answer(a.chat, a.request, { values = values, text = if #values == 0 then text else "" })
+		return #values == 0
 	end
 	return {
 		ask = ask,
@@ -270,13 +315,10 @@ function M.bind(b: Bind): { [string]: any }
 		on_back = on_ask(function(id: string, request: string)
 			local to = (page_of(ask:peek()) or 1) - 1
 			store.question_back(id, request):after(function(picked: any)
-				local now: { [string]: boolean } = {}
-				for _, v in picked or {} do
-					now[v] = true
+				if picked then
+					pending_back = { id = id, request = request, page = to, labels = picked }
+					restore_back(ask:peek())
 				end
-				-- (Whether that page shows yet or not, these are its picks.)
-				b.asked:set { id = id, request = request, page = to }
-				b.chosen:set(now)
 			end, function() end)
 		end),
 		on_approve = function(scope: string, drawn: any?)
@@ -326,6 +368,7 @@ end
 -- The same ask as a card in the transcript, answered with the chat's own
 -- draft too (`typed`).
 function M.view(b: Bind, typed: State<string>): any
+	b.text = typed
 	local asks = M.bind(b)
 	return {
 		ask = function(): any
