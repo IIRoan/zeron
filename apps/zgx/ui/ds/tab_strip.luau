@@ -174,13 +174,10 @@ local function lead_alone(props: Props, id: string): boolean
 	return props.tool ~= nil and props.tool(id) and props.active() ~= id
 end
 
--- What a tab shows of itself: its lead (or, under the pointer, the × in its place: `closes`), its label, what's said after it.
-local function face(props: Props, id: string, lit: (() -> boolean)?, closes: (() -> boolean)?): { Node }
+-- The icon, label and count stay in place when the close button appears.
+local function face(props: Props, id: string, lit: (() -> boolean)?): { Node }
 	local function count(): string?
 		return if props.count then props.count(id) else nil
-	end
-	local function closing(): boolean
-		return closes ~= nil and closes()
 	end
 	local function pinned(): boolean
 		return props.pinned ~= nil and props.pinned(id)
@@ -192,31 +189,12 @@ local function face(props: Props, id: string, lit: (() -> boolean)?, closes: (()
 			items = "center",
 			justify = "center",
 			min_w = SLOT,
-			relative = true,
-			ui.row {
-				items = "center",
-				opacity = function(): number
-					if closing() then
-						return 0
-					end
-					-- (A state's glyph is never dimmed.)
-					local quiet = lit ~= nil and not lit() and not (props.status ~= nil and props.status(id) ~= nil)
-					return if quiet then 0.75 else 1
-				end,
-				props.lead(id),
-			},
-			ui.show(closing, function(): Node
-				return ui.row {
-					absolute = true,
-					left = 0,
-					right = 0,
-					top = 0,
-					bottom = 0,
-					items = "center",
-					justify = "center",
-					cross(),
-				}
-			end),
+			opacity = function(): number
+				-- (A state's glyph is never dimmed.)
+				local quiet = lit ~= nil and not lit() and not (props.status ~= nil and props.status(id) ~= nil)
+				return if quiet then 0.75 else 1
+			end,
+			props.lead(id),
 		},
 		ui.show(
 			function(): boolean
@@ -676,7 +654,7 @@ M.Bar = ui.component(function(props: Props): Node
 
 	local function tab(id: string): Node
 		local hovered = ui.use_state(false)
-		-- (An icon pressed to open its tool is no × under the same pointer: it comes as the pointer comes back.)
+		-- Wait for a fresh hover after an icon-only tab expands.
 		local came_open = ui.use_state(false)
 		local on_cross = false
 		local over = ui.use_state(false)
@@ -699,8 +677,11 @@ M.Bar = ui.component(function(props: Props): Node
 		local function lifted_now(): boolean
 			return held:get() == id
 		end
+		local function close_slot(): boolean
+			return closable() and not pinned() and not lead_alone(props, id)
+		end
 		local function closing(): boolean
-			return hovered:get() and came_open:get() and closable() and not pinned() and not lead_alone(props, id) and not lifted_now()
+			return hovered:get() and came_open:get() and close_slot() and not lifted_now()
 		end
 		local tooltip: any
 		if props.card then
@@ -795,7 +776,8 @@ M.Bar = ui.component(function(props: Props): Node
 			end),
 			on_press = function(e: any)
 				grab = e.local_x
-				on_cross = closing() and e.local_x >= PAD and e.local_x < PAD + SLOT and math.abs(e.local_y - M.H / 2) <= SLOT / 2
+				local right = (ref.width or 0) - PAD
+				on_cross = closing() and e.local_x >= right - SLOT and e.local_x < right and math.abs(e.local_y - M.H / 2) <= SLOT / 2
 			end,
 			on_drag = function(): any
 				local payload: { [string]: any } = (if props.payload then props.payload(id) else nil) or {}
@@ -881,10 +863,11 @@ M.Bar = ui.component(function(props: Props): Node
 				opacity = function(): number
 					return if lifted_now() then 0 else 1
 				end,
-				table.unpack(face(props, id, active, closing)),
+				table.unpack(face(props, id, active)),
 			},
+			-- The close button shares the trailing slot with the status dot.
 			ui.show(function(): boolean
-				return not pinned() and props.dot ~= nil and props.dot(id) ~= nil
+				return close_slot() or (not pinned() and props.dot ~= nil and props.dot(id) ~= nil)
 			end, ui.row {
 				w = SLOT,
 				h = SLOT,
@@ -894,11 +877,11 @@ M.Bar = ui.component(function(props: Props): Node
 				opacity = function(): number
 					return if lifted_now() then 0 else 1
 				end,
-				ui.presence(function(): string
-					return (if props.dot then props.dot(id) else nil) or ""
-				end, function(which: string): Node
-					return if which == "" then ui.div {} else M.Dot(which)
-				end, { shrink = 0 }),
+				ui.show(closing, cross, function(): Node
+					return ui.presence(function(): string?
+						return if props.dot then props.dot(id) else nil
+					end, M.Dot, { shrink = 0 })
+				end),
 			}),
 		}
 		for k, v in if props.extra then props.extra(id) else {} do

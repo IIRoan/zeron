@@ -1482,7 +1482,6 @@ fn a_services_log_is_a_tab_of_the_dock() {
     assert!(app.find("service-log").is_none() && shows(&mut app, "No project open"), "{}", app.tree());
     publish(&app, &items);
     assert!(app.wait_until(|a| a.find("#dock-plugin >> #service-log").is_some() && shows(a, "Frontend · Stopped")), "{}", app.tree());
-    // (A tab's cross stands in its icon's place under the pointer.)
     app.hover("#dock-tab-tab90");
     app.frames(30);
     app.click("#dock-tab-tab90 >> role:button \"Close tab\"");

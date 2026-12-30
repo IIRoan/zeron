@@ -49,8 +49,9 @@ test("a side chat's tab leads with what it's at, as a chat's does; its × under 
 	expect(app:has('#panel-tab-tab1 >> role:button "Close tab"')).to_be(true)
 end)
 
-test("a panel tab's × is 16 square, in its middle and where its lead was", function()
+test("a panel tab keeps its size and shows the close button on the right", function()
 	local app = open()
+	local x, _, width = box(app, "#panel-tab-tab1", "#panel-tab-tab1")
 	app:hover("#panel-tab-tab1")
 	app:frames(10)
 	local tx, ty, tw, th = box(app, "#panel-tab-tab1", "#panel-tab-tab1")
@@ -59,7 +60,9 @@ test("a panel tab's × is 16 square, in its middle and where its lead was", func
 	expect(ch).to_be(16)
 	expect(cy - ty).to_be(6)
 	expect(ty + th - (cy + ch)).to_be(6)
-	expect(cx - tx).to_be(10)
+	expect(tx).to_be(x)
+	expect(tw).to_be(width)
+	expect(tx + tw - (cx + cw)).to_be(10)
 end)
 
 test("@ in a side chat offers the files of where it works", function()
