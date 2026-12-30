@@ -3787,6 +3787,7 @@
         "using": "{name} is using this page",
         "ago": "{n}s ago",
         "take_over": "Take over",
+        "tab_limit": "This chat has {n} tabs under agent control. Close one and open the link again.",
         "take_over_tip": "Turn agent control off for this tab. The turn goes on.",
         "stop": "Stop",
         "stop_tip": "Stop the agent's turn",

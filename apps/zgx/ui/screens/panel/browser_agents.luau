@@ -24,6 +24,7 @@
 
 local state = require("@app/screens/panel/state")
 local api = require("@app/screens/panel/browser_api")
+local toast = require("@ds/toast")
 
 type Tab = state.Tab
 
@@ -235,8 +236,12 @@ function M.popup(key: string, id: string, url: string): boolean
 		return true
 	end
 	local made = open_tab(chat, url, from)
-	if made and shown:peek()[id] and not driving:peek()[id] then
-		state.activate(key, made)
+	if shown:peek()[id] then
+		if not made then
+			toast.show { tone = "warning", title = ui.t("panel.browser.agent.tab_limit", { n = MOST }) }
+		elseif not driving:peek()[id] then
+			state.activate(key, made)
+		end
 	end
 	return true
 end

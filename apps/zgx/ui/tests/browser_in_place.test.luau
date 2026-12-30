@@ -416,3 +416,18 @@ test("browser: a background popup stays behind the current page and respects the
 	app:frames(5)
 	expect(#strip(app).tabs).to_be(9)
 end)
+
+test("browser: a visible tab explains why it cannot open another popup", function()
+	local app = open_panel()
+	for _ = 1, 8 do
+		agent_asks(app, { action = "new_tab", url = "https://example.org/" })
+	end
+	app:set_state("test_web_window", "https://example.org/ninth")
+	app:set_state("test_web_window_from", strip(app).active)
+	app:command("test.web_new_window")
+	app:frames(5)
+	expect(#strip(app).tabs).to_be(8)
+	local notices = app:state("ds_toasts") or {}
+	expect(#notices).to_be(1)
+	expect(notices[1].tone).to_be("warning")
+end)
