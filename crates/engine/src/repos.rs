@@ -1977,6 +1977,19 @@ impl Repos {
         force: bool,
         delete_branch: bool,
     ) -> Result<(), EngineError> {
+        self.remove_worktree_with_branch(repo_path, worktree_path, force, delete_branch)
+            .await
+            .map(drop)
+    }
+
+    /// The branch at removal time, which may differ from the last UI snapshot.
+    pub(crate) async fn remove_worktree_with_branch(
+        &self,
+        repo_path: &Path,
+        worktree_path: &Path,
+        force: bool,
+        delete_branch: bool,
+    ) -> Result<String, EngineError> {
         struct Removal(crate::worktree_settings::WorktreeSettingsStore, PathBuf);
         impl Drop for Removal {
             fn drop(&mut self) {
@@ -2077,7 +2090,7 @@ impl Repos {
         self.inner
             .worktree_settings
             .forget(repo_path, worktree_path)?;
-        Ok(())
+        Ok(branch)
     }
 
     pub fn worktree_settings(&self) -> crate::worktree_settings::WorktreeSettingsStore {

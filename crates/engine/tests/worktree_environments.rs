@@ -3575,3 +3575,44 @@ async fn one_changed_setting_leaves_every_other_saved_one() {
     assert_eq!(core.project_actions.project_terminals.snapshot("project", &f.root).unwrap().config, services);
     core.shutdown().await;
 }
+
+#[tokio::test]
+async fn removal_reports_the_actual_restore_branch_after_merge() {
+    // Deletion can be requested and refused: Git renamed the branch outside
+    // Zeron, so the project no longer owns it.
+    for (delete, renamed) in [(true, false), (false, false), (true, true)] {
+        let (f, _) = workflow_repository();
+        let (core, ask, wt) = worktrees_app(&f).await;
+        let path = Path::new(&wt.path);
+        let branch = if renamed {
+            git(path, &["branch", "-m", "renamed"]);
+            "renamed"
+        } else {
+            &wt.branch
+        };
+        core.workspace.create_chat("chat", Some("project"), Some(&core.device_id), None, None).unwrap();
+        core.workspace.set_chat_cwd("chat", &wt.path).unwrap();
+        commit(path, "feature.txt", "feature");
+        let done = ask(serde_json::json!({"op": "merge", "path": wt.path})).await.unwrap();
+        assert_eq!(done["state"], "merged");
+        let result = zeron_rpc::memory_client(core.rpc_service()).call(
+            zeron_rpc::methods::DELETE_WORKTREE,
+            serde_json::json!({
+                "repoPath": f.root, "worktreePath": wt.path,
+                "deleteBranch": delete, "archiveSessions": true,
+            }),
+        ).await.unwrap();
+        assert!(core.workspace.chat("chat").unwrap().unwrap().archived);
+        assert!(!path.exists());
+        if delete && !renamed {
+            assert_eq!(result["restoreBranch"], "");
+            assert!(git(&f.root, &["branch", "--list", branch]).is_empty());
+        } else {
+            assert_eq!(result["restoreBranch"], branch);
+            ask(serde_json::json!({"op": "restore", "path": wt.path, "branch": branch})).await.unwrap();
+            assert!(path.join("feature.txt").exists());
+            assert_eq!(git(path, &["branch", "--show-current"]), branch);
+        }
+        core.shutdown().await;
+    }
+}

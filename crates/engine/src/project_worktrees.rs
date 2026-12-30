@@ -252,8 +252,8 @@ impl Repos {
         .map_err(|e| fail(e.to_string()))
     }
 
-    /// Checks a worktree whose folder is gone out again, from its branch.
-    pub(crate) async fn restore_worktree(
+    /// Check the same constraints when offering Undo and again when it runs.
+    pub(crate) async fn check_worktree_restore(
         &self,
         root: &Path,
         path: &Path,
@@ -271,6 +271,23 @@ impl Repos {
         if !self.branch_exists(root, branch).await {
             return Err(fail(format!("The branch {branch} is gone, so its worktree can't be recreated.")));
         }
+        let list = text(root, &["worktree", "list", "--porcelain", "-z"]).await?;
+        if let Some(other) = checked_out_at(&list, branch)
+            && crate::sandbox::resolve(Path::new(&other)) != crate::sandbox::resolve(path)
+        {
+            return Err(fail(format!("The branch {branch} is already checked out in {other}.")));
+        }
+        Ok(())
+    }
+
+    /// Checks a worktree whose folder is gone out again, from its branch.
+    pub(crate) async fn restore_worktree(
+        &self,
+        root: &Path,
+        path: &Path,
+        branch: &str,
+    ) -> Result<(), EngineError> {
+        self.check_worktree_restore(root, path, branch).await?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }

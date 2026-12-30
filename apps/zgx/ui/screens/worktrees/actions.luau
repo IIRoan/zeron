@@ -175,8 +175,7 @@ local function kept(at: Target?): string?
 	return if row and adrift(at) == 0 then row.kept else nil
 end
 
--- (`merged`: its commits are in the base now, so its branch goes too, and the
--- merge has said so already.)
+-- A merge requests branch deletion. The engine tells us what survived.
 local function remove(at: Target, forced: boolean, failed: ((why: string) -> ())?, merged: boolean?)
 	local here = route.current:peek()
 	local ids: { string }, opened = {}, nil :: string?
@@ -193,13 +192,18 @@ local function remove(at: Target, forced: boolean, failed: ((why: string) -> ())
 		force = forced,
 		deleteBranch = merged == true,
 		archiveSessions = true,
-	}, function()
+	}, function(result: any)
 		if opened then
 			route.new_chat()
 		end
 		data.refresh(at.project.id)
 		if #ids > 0 then
-			M.archived_toast(ids, opened, s("archived_removed", { name = at.name }), at)
+			-- Older engines never reported whether a merged branch survived.
+			local branch = result and result.restoreBranch
+			if branch == nil and not merged and at.row then
+				branch = at.row.branch
+			end
+			M.archived_toast(ids, opened, s("archived_removed", { name = at.name }), at, branch)
 		elseif not merged then
 			ds.toast.show { title = s("removed", { name = at.name }), tone = "success" }
 		end
@@ -266,35 +270,63 @@ function M.archive(id: string, plain: () -> ())
 	end)
 end
 
+local function reopen_in_project(p: Project, chat: string)
+	local function failed(err: any)
+		complain(s("couldnt_move"), tostring(if type(err) == "table" then err.message else err))
+	end
+	data.ask(p, "status", { path = p.path }, function(row: Row)
+		if not row.main or row.missing then
+			failed(s("unread"))
+			return
+		end
+		local branch = if row.branch ~= "" then row.branch else "HEAD"
+		data.host.call("sessions.move", { id = chat, cwd = p.path, branch = branch }):after(function()
+			sessions.unarchive(chat)
+			M.open_chat(chat)
+		end, failed)
+	end, failed)
+end
+
 -- Said once chats are put away, with the way back. `opened`: the one that was
 -- on screen, which comes back there. Put away one after another (a section's
 -- Archive all), they are one toast's.
 local just_archived: { ids: { string }, opened: string?, at: number } = { ids = {}, at = 0 }
--- `gone`: the worktree that went with them, which Undo makes again.
-function M.archived_toast(ids: { string }, opened: string?, title: string?, gone: Target?)
+function M.archived_toast(ids: { string }, opened: string?, title: string?, gone: Target?, branch: string?)
 	if #ids == 0 then
 		return
 	end
+	-- A removed checkout has its own recovery action. Never fold it into
+	-- an unrelated group of chats whose folders still exist.
 	if not title and os.clock() - just_archived.at < 1 then
 		ids = table.move(ids, 1, #ids, #just_archived.ids + 1, table.clone(just_archived.ids))
 		opened = opened or just_archived.opened
 	end
-	just_archived = { ids = ids, opened = opened, at = os.clock() }
+	just_archived = if gone then { ids = {}, at = 0 } else { ids = ids, opened = opened, at = os.clock() }
 	local one = chat_of(ids[1])
+	local chat = opened
+	if gone and not chat then
+		chat = if gone.chat and table.find(ids, gone.chat) then gone.chat else ids[1]
+	end
+	local function undo()
+		for _, id in ids do
+			sessions.unarchive(id)
+		end
+		if chat then
+			M.open_chat(chat)
+		end
+	end
+	local in_project = gone ~= nil and (not branch or branch == "")
 	ds.toast.show {
 		title = title or (if #ids == 1 then s("archived_one", { title = title_of(one) }) else s("archived_some", { n = #ids })),
 		key = "archived",
 		tone = "success",
-		action = { label = s("undo_archive"), run = function()
-			for _, id in ids do
-				sessions.unarchive(id)
-			end
-			if opened then
-				route.open_session(opened)
-			end
-			if gone then
-				-- (It says so when it can't: a merged one's branch went too.)
-				M.restore(gone.project, gone.path, if gone.row then gone.row.branch else "")
+		action = { label = s(if in_project then "reopen_in_project" else "undo_archive"), run = function()
+			if gone and in_project then
+				reopen_in_project(gone.project, chat or ids[1])
+			elseif gone and branch then
+				M.restore(gone.project, gone.path, branch, undo)
+			else
+				undo()
 			end
 		end },
 	}
@@ -671,13 +703,16 @@ function M.forget(p: Project, path: string)
 		complain(s("couldnt_forget"), why)
 	end)
 end
-function M.restore(p: Project, path: string, branch: string)
+function M.restore(p: Project, path: string, branch: string, done: (() -> ())?)
 	-- (One toast: what came of it takes the place of the one that said so.)
 	local key = `recreate:{path}`
 	ds.toast.show { title = s("recreating", { name = data.folder(path) }), key = key, duration = 0 }
 	data.ask(p, "restore", { path = path, branch = branch }, function()
 		data.refresh(p.id)
 		ds.toast.show { title = s("recreated", { name = data.folder(path) }), tone = "success", key = key }
+		if done then
+			done()
+		end
 	end, function(why: string)
 		complain(s("couldnt_recreate", { name = data.folder(path) }), why, key)
 	end)
