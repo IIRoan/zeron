@@ -64,6 +64,25 @@ test("replace: files with unsaved edits are left alone, and one undo puts the re
 	expect(table.concat(Replace.undo(api, {}, done.written, edited), ",")).to_be("a")
 end)
 
+test("replace: an edit made while a file is being read prevents a write", function()
+	local dirty, wrote = false, false
+	local api = {
+		read = function()
+			return { await = function()
+				dirty = true
+				return { text = "one", hash = "1" }
+			end }
+		end,
+		write = function()
+			wrote = true
+			return settled({ status = "written", hash = "2" })
+		end,
+	}
+	local done = Replace.run(api, {}, { hit("a", 1, "one", { 0, 3 }) }, "two", false, function() return dirty end)
+	expect(wrote).to_be(false)
+	expect(table.concat(done.skipped, ",")).to_be("a")
+end)
+
 test("replace: a match that starts in the indentation, or a line cut short, leaves the file as it is", function()
 	-- (The engine answers `    foo` as the text after the indentation, from its start.)
 	local inside = hit("a", 1, "foo", { 0, 3 })
@@ -87,4 +106,35 @@ test("replace: a match that starts in the indentation, or a line cut short, leav
 		return false
 	end)
 	expect(table.concat(done.skipped, ",")).to_be("long.js")
+end)
+
+test("replace: a changed indentation leaves an ambiguous match alone", function()
+	-- A search for "  foo" in "    foo" loses the spaces in its preview.
+	-- The file was dedented after the search and no longer matches.
+	local found = hit("a", 1, "foo", { 0, 3 })
+	found.column = 3
+	expect((Replace.apply("foo\n", { found }, "bar", false))).to_be_nil()
+	-- A hit made entirely of spaces loses both ends of its range.
+	local spaces = hit("a", 1, "foo", { 0, 0 })
+	spaces.column = 1
+	expect((Replace.apply("foo\n", { spaces }, "bar", false))).to_be_nil()
+end)
+
+test("replace: pending saves and later edits in the original folder protect a batch and its undo", function()
+	local w = { dirty = {}, saving = { a = true }, drafts = { peek = function() return {} end } }
+	local edited = Replace.edited_in(w)
+	local writes = 0
+	local api = {
+		read = function() return settled({ text = "one", hash = "1" }) end,
+		write = function()
+			writes += 1
+			return settled({ status = "written", hash = "2" })
+		end,
+	}
+	local hits = { hit("a", 1, "one", { 0, 3 }), hit("b", 1, "one", { 0, 3 }) }
+	local done = Replace.run(api, {}, hits, "two", false, edited)
+	expect(table.concat(done.skipped, ",")).to_be("a")
+	w.dirty.b = true
+	expect(table.concat(Replace.undo(api, {}, done.written, edited), ",")).to_be("b")
+	expect(writes).to_be(1)
 end)

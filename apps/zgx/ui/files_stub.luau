@@ -348,6 +348,14 @@ ui.command {
 	end,
 }
 ui.command {
+	id = "disk_rename_over",
+	title = "long.txt replaces zeta.txt on disk",
+	run = function()
+		disk["zeta.txt"], disk["long.txt"] = disk["long.txt"], nil
+		tell({ { kind = "renamed", old_path = "long.txt", path = "zeta.txt" } })
+	end,
+}
+ui.command {
 	id = "disk_md_rename",
 	title = "docs/guide.md renamed on disk",
 	run = function()
@@ -390,6 +398,13 @@ ui.command {
 		ui.shared("plugins.menus", {} :: { any }):set({
 			{ plugin = "counter", plugin_name = "Line Counter", kind = "file", id = "count", label = "Count Lines" },
 		})
+	end,
+}
+ui.command {
+	id = "disk_recreated_unheard",
+	title = "Someone else recreated long.txt before Save",
+	run = function()
+		disk["long.txt"] = "new contents"
 	end,
 }
 ui.command {

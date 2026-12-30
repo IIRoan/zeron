@@ -311,6 +311,7 @@ local function folder(w: Workspace, v: View, props: Props, here: () -> Where?): 
 					return if d then token.file(d.path) else nil
 				end),
 			},
+			commands = v.commands,
 			doc = v.doc,
 			drafts = w.drafts,
 			keeps = function(): boolean

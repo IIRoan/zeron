@@ -39,12 +39,16 @@ function M.apply(text: string, hits: { Hit }, with: string, keep: boolean): (str
 			by[line] = nil
 			local indent = #(string.match(whole, "^%s*") :: string)
 			local body = string.sub(whole, indent + 1)
-			if string.gsub(body, "\r$", "") ~= string.gsub(hit.text, "\r$", "") or (hit.column or math.huge) - 1 < indent then
+			local first = hit.ranges[1]
+			if not first or (hit.column and hit.column - 1 ~= indent + first.from) then
+				return nil, 0
+			end
+			if string.gsub(body, "\r$", "") ~= string.gsub(hit.text, "\r$", "") then
 				return nil, 0
 			end
 			local parts, from = { string.sub(whole, 1, indent) }, 1
 			for _, r in hit.ranges do
-				if r.from + 1 < from or r.to > #body then
+				if r.from + 1 < from or r.to <= r.from or r.to > #body then
 					return nil, 0
 				end
 				table.insert(parts, string.sub(body, from, r.from))
@@ -79,6 +83,14 @@ local function put(api: Api, target: any, path: string, file: any, text: string,
 	}):await()
 end
 
+-- A batch and its Undo still target the original folder after switching chats.
+-- Save clears the editor's dot before the write has finished.
+function M.edited_in(w: any): (string) -> boolean
+	return function(path: string): boolean
+		return w ~= nil and (w.dirty[path] == true or w.saving[path] == true or w.drafts:peek()[path] ~= nil)
+	end
+end
+
 -- Replaces every hit, one file after another (call it in a task). `edited`
 -- says which files are open with unsaved edits: those are left alone.
 function M.run(api: Api, target: any, hits: { Hit }, with: string, keep: boolean, edited: (string) -> boolean): Done
@@ -96,7 +108,8 @@ function M.run(api: Api, target: any, hits: { Hit }, with: string, keep: boolean
 		if not edited(path) then
 			pcall(function()
 				local file = api.read(target, path):await()
-				if type(file.text) ~= "string" or file.readonly or file.truncated or not file.hash then
+				-- The editor may have changed while the read was in flight.
+				if edited(path) or type(file.text) ~= "string" or file.readonly or file.truncated or not file.hash then
 					return
 				end
 				local text, n = M.apply(file.text, by[path], with, keep)

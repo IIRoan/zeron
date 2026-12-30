@@ -311,10 +311,6 @@ return ui.component(function(props: { head: number?, lead: (() -> number)?, open
 
 	-- Replacing. A file open with unsaved edits is never written.
 	local busy = ui.use_state(false)
-	local function edited(path: string): boolean
-		local w = S.workspace
-		return w ~= nil and (w.dirty[path] == true or w.drafts:peek()[path] ~= nil)
-	end
 	local function names(paths: { string }): string
 		local out = {}
 		for i, path in paths do
@@ -344,6 +340,7 @@ return ui.component(function(props: { head: number?, lead: (() -> number)?, open
 		if busy:peek() or stale() or #matches() == 0 or not target then
 			return
 		end
+		local edited = Replace.edited_in(S.workspace)
 		busy:set(true)
 		local listed, gone = answer().matches, skipped:peek()
 		local with, keep = S.with:peek(), S.keep_case:peek()

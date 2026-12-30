@@ -43,6 +43,7 @@ export type Workspace = {
 	meta: { [string]: Meta },
 	dirty: { [string]: boolean },
 	saving: { [string]: boolean },
+	next_save: { [string]: string },
 	creating: { [string]: boolean },
 	inflight: { [string]: boolean },
 	again: { [string]: boolean },
@@ -66,6 +67,7 @@ export type View = {
 	doc: State<Doc?>,
 	dirty: State<boolean>,
 	opening: number,
+	commands: { [string]: any },
 	-- Closed, its edits let go.
 	closed: boolean?,
 }
@@ -301,6 +303,7 @@ function M.get(key: string, target: Target, name: string): Workspace
 		meta = {},
 		dirty = {},
 		saving = {},
+		next_save = {},
 		creating = {},
 		inflight = {},
 		again = {},
@@ -424,6 +427,7 @@ function M.view(w: Workspace, id: string): View
 		doc = slot.doc,
 		dirty = slot.dirty,
 		opening = 0,
+		commands = {},
 	}
 	if v then
 		v.w.views[id] = nil
@@ -458,6 +462,11 @@ function M.close(id: string)
 		end
 	end
 	M.release(id)
+end
+
+function M.view_target(id: string): Target?
+	local v = view_cache[id]
+	return if v then v.w.target else nil
 end
 
 function M.view_file(id: string): (string?, boolean)
@@ -802,51 +811,93 @@ local function reread(v: View, path: string, conflict: boolean?)
 	end, function() end)
 end
 
--- A save that didn't land: what was to be written is edits again, whether or not its tab still shows.
-local function not_landed(v: View, path: string, text: string)
-	local w = v.w
-	local d = v.doc:peek()
-	w.dirty[path] = true
-	if v.active:peek() == path then
-		v.dirty:set(true)
-	end
-	w.drafts:set_key(path, { text = text, base = if d and d.path == path and not d.deleted then d.text or "" else "" })
-end
+-- A save outlives the dirty indicator and can outlive the editor itself.
+-- Retain only its destination until the write (or recreation) settles.
+M.pending_writes = ui.state("files_pending_writes", {} :: { [string]: any })
 
-function M.save(v: View, path: string, text: string)
+function M.save(v: View, path: string, text: string, written_base: string?)
 	local w = v.w
+	-- A second Save needs the first write's hash. Keep the last requested
+	-- revision separate from any typing that follows it.
+	if w.saving[path] then
+		w.next_save[path] = text
+		return
+	end
+	local write_key = `{w.key}\n{path}`
+	local function begin_save()
+		w.saving[path] = true
+		M.pending_writes:set_key(write_key, { device = w.target.device, root = w.target.root, path = path, tab = v.id })
+	end
+	local function finish_save(): string?
+		M.pending_writes:set_key(write_key, nil)
+		local queued = w.next_save[path]
+		w.next_save[path], w.saving[path] = nil, nil
+		return if queued ~= text then queued else nil
+	end
 	local d0 = v.doc:peek()
-	if d0 and d0.path == path and d0.deleted then
+	-- If the write fails after switching files, recover against the original disk
+	-- text. A draft based on this pending save already contains any later typing.
+	local disk = ""
+	if written_base ~= nil then
+		disk = written_base
+	elseif d0 and d0.path == path then
+		disk = if d0.deleted then "" else d0.text or ""
+	else
+		local pending = w.drafts:peek()[path]
+		disk = if pending then pending.base else ""
+	end
+	local function not_landed()
+		local requested = finish_save() or text
+		local draft = w.drafts:peek()[path]
+		local latest = if draft and draft.base == requested then draft.text else requested
+		w.dirty[path] = true
+		if not v.closed and v.active:peek() == path then
+			v.dirty:set(true)
+		end
+		w.drafts:set_key(path, { text = latest, base = disk })
+	end
+	if written_base == nil and d0 and d0.path == path and d0.deleted then
+		begin_save()
 		api.create(w.target, path, false, w.checkout or ""):after(function(r: any)
 			if r.status ~= "applied" and r.reason ~= "destinationExists" then
-				not_landed(v, path, text)
+				not_landed()
 				w.problem:set(trouble("files.workspace.not_remade", path, r.message or ""))
 				return
 			end
 			api.read(w.target, path):after(function(f: api.File)
+				-- Someone else may have recreated the file, even between create and read.
+				-- Never use their hash as permission to overwrite it.
+				if r.status ~= "applied" or f.text ~= "" or f.readonly then
+					not_landed()
+					local current = v.doc:peek()
+					if current and current.path == path then
+						show(v, path, f, v.opening, true)
+					end
+					return
+				end
 				set_meta(w, path, { hash = f.hash, checkout = f.checkout, encoding = f.encoding, line_ending = f.line_ending })
 				local d = v.doc:peek()
 				if d and d.path == path then
 					local next_doc = table.clone(d)
 					next_doc.deleted = nil
 					next_doc.state = "ready"
-					next_doc.text = text
+					next_doc.text = f.text
 					v.doc:set(next_doc)
 				end
-				M.save(v, path, text)
+				M.save(v, path, finish_save() or text, "")
 			end, function(err: any)
-				not_landed(v, path, text)
+				not_landed()
 				w.problem:set(trouble("files.workspace.not_saved", path, err))
 			end)
 		end, function(err: any)
-			not_landed(v, path, text)
+			not_landed()
 			w.problem:set(trouble("files.workspace.not_remade", path, err))
 		end)
 		return
 	end
 	local meta = w.meta[path]
 	if not meta or not meta.hash then
-		not_landed(v, path, text)
+		not_landed()
 		w.problem:set(trouble("files.workspace.not_saved", path, { ours = "files.workspace.not_read_yet" }))
 		return
 	end
@@ -854,20 +905,31 @@ function M.save(v: View, path: string, text: string)
 		w.problem:set(trouble("files.workspace.cant_save_here", path, { ours = "files.workspace.read_only" }))
 		return
 	end
-	w.saving[path] = true
+	begin_save()
 	w.retry = nil
+	local hash, checkout = meta.hash :: string, meta.checkout or w.checkout or ""
 	api.write(w.target, {
 		path = path,
 		text = text,
-		hash = meta.hash :: string,
-		checkout = meta.checkout or w.checkout or "",
+		hash = hash,
+		checkout = checkout,
 		encoding = meta.encoding,
 		line_ending = meta.line_ending,
 	}):after(function(r: any)
-		w.saving[path] = nil
 		if r.status == "written" then
+			local queued = finish_save()
 			meta.hash = r.hash
 			set_meta(w, path, meta)
+			-- A background retry has no mounted viewer to retire its draft.
+			local draft = w.drafts:peek()[path]
+			local active = not v.closed and v.active:peek() == path
+			if not queued and draft and draft.text == text and not (active and v.commands.save_file) then
+				w.drafts:set_key(path, nil)
+				w.dirty[path] = nil
+				if active then
+					v.dirty:set(false)
+				end
+			end
 			for _, o in w.views do
 				local d = o.doc:peek()
 				if d and d.path == path and d.state == "ready" then
@@ -882,18 +944,38 @@ function M.save(v: View, path: string, text: string)
 			if p and p.retry then
 				w.problem:set(nil)
 			end
+			if queued then
+				M.save(v, path, queued, text)
+			end
 		elseif r.reason == "deleted" then
-			not_landed(v, path, text)
+			not_landed()
 			M.mark_deleted(v, path)
 		else
-			not_landed(v, path, text)
+			not_landed()
 			reread(v, path, true)
 		end
 	end, function(err: any)
-		w.saving[path] = nil
-		not_landed(v, path, text)
+		not_landed()
 		w.retry = function()
-			M.save(v, path, text)
+			-- A retry belongs to the revision that failed. A disk change, deletion
+			-- or discard since then requires a fresh decision in the editor.
+			local current, doc = w.meta[path], v.doc:peek()
+			if not current or current.hash ~= hash or (current.checkout or w.checkout or "") ~= checkout then
+				return
+			end
+			if not w.dirty[path] or (doc and doc.path == path and (doc.deleted or doc.conflict)) then
+				return
+			end
+			-- Go through the viewer so it saves the latest edits and updates
+			-- its clean state, just as a fresh Save would.
+			if doc and doc.path == path and v.commands.save_file then
+				v.commands.save_file()
+			else
+				local draft = w.drafts:peek()[path]
+				if draft and draft.base == disk then
+					M.save(v, path, draft.text)
+				end
+			end
 		end
 		w.problem:set(trouble("files.workspace.not_saved", path, err, true))
 	end)
@@ -941,6 +1023,16 @@ function M.apply(w: Workspace, frame: api.Frame, defer_flush: boolean?)
 					if c.kind == "renamed" and c.old_path and under(d.path, c.old_path) then
 						local to = c.path .. string.sub(d.path, #c.old_path + 1)
 						local draft = w.drafts:peek()[d.path]
+						-- A rename can replace a second edited file. Leave its draft
+						-- in place and let the source recover as a deletion.
+						if w.dirty[to] or w.drafts:peek()[to] then
+							if draft or w.dirty[d.path] then
+								M.mark_deleted(v, d.path)
+							else
+								v.doc:set({ path = d.path, state = "gone", absolute = d.absolute })
+							end
+							continue
+						end
 						w.moved[to] = d.path
 						w.dirty[to], w.dirty[d.path] = w.dirty[d.path], nil
 						if draft then
