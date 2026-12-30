@@ -5913,8 +5913,8 @@ impl RpcService for EngineRpc {
                 let profiles=self.project_actions.project_terminals.clone();
                 let root=std::path::PathBuf::from(&p.repo_path); let cwd=std::path::PathBuf::from(&p.worktree_path);
                 tokio::task::spawn_blocking(move||profiles.stop_checkout(&root,&cwd)).await.map_err(|e|RpcError::Failed(e.to_string()))?.map_err(|e|RpcError::Failed(e.to_string()))?;
-                self.repos
-                    .remove_worktree(
+                let branch = self.repos
+                    .remove_worktree_with_branch(
                         std::path::Path::new(&p.repo_path),
                         std::path::Path::new(&p.worktree_path),
                         force,
@@ -5922,13 +5922,21 @@ impl RpcService for EngineRpc {
                     )
                     .await
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
-                if p.archive_sessions {
+                let mut result = serde_json::json!({ "ok": true });
+                if p.archive_sessions && !chats.is_empty() {
+                    // Git can decline deletion or a custom cleanup can remove
+                    // the branch itself. Offer only a checkout we can recreate.
+                    let root = std::path::Path::new(&p.repo_path);
+                    let path = std::path::Path::new(&p.worktree_path);
+                    let can_restore = !branch.is_empty() && branch != "HEAD"
+                        && self.repos.check_worktree_restore(root, path, &branch).await.is_ok();
+                    result["restoreBranch"] = if can_restore { branch } else { String::new() }.into();
                     for chat in chats {
                         self.workspace.set_chat_archived(&chat.id, true)
                             .map_err(|e| RpcError::Failed(e.to_string()))?;
                     }
                 }
-                RpcReply::value(&serde_json::json!({ "ok": true }))
+                RpcReply::value(&result)
             }
             methods::LIST_PROJECT_ACTIONS => {
                 let p: ListProjectActionsParams = parse_params(params)?;

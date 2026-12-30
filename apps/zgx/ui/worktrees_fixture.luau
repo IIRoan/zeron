@@ -57,12 +57,17 @@ local rows = ui.state("rows", {
 })
 local defaults = ui.state("defaults", {} :: { [string]: any })
 local snapshot = ui.state("snapshot", { worktrees = {}, databases = {}, settings = {} } :: any)
+local restore_branch = ui.state("restore_branch", "")
 local merge_answer = ui.state("merge_answer", { state = "merged", base = "main", pushed = false, commits = 2 } :: any)
 local refuses = ui.state("refuses", "")
 -- How long the engine takes to list the checkouts.
 local list_ms = ui.state("list_ms", 0)
 
 data.host.call = function(name: string, arg: any): any
+	if name == "sessions.move" then
+		note(`move:{arg.id}:{arg.cwd}:{arg.branch}`)
+		return { after = function(_: any, ok: () -> ()) ok() end }
+	end
 	local p, method = arg.params, arg.method
 	local what = if method == "ProjectWorktrees" then p.op else method
 	if what ~= "list" and what ~= "size" and what ~= "status" and what ~= "GetWorktreeSettings" and what ~= "GetWorktreeSetupLog" and what ~= "GetProjectTerminals" then
@@ -98,7 +103,10 @@ data.host.call = function(name: string, arg: any): any
 		answer = { config = { services = { { id = "web" }, { id = "worker" }, { id = "db", setupPrerequisite = {} } } }, runs = runs }
 	elseif what == "merge" then
 		answer = merge_answer:peek()
+	elseif what == "restore" then
+		note(`restore-branch:{p.branch}`)
 	elseif what == "DeleteWorktree" then
+		answer = { ok = true, restoreBranch = restore_branch:peek() }
 		local left = {}
 		for _, r in rows:peek() do
 			if r.path ~= p.worktreePath then
@@ -208,6 +216,9 @@ ui.command { id = "remove_heron", title = "q", run = function()
 	actions.ask_remove(data.project("atlas") :: any, "/trees/still-heron")
 end }
 ui.command { id = "merge_c1", title = "e", run = function()
+	actions.open_chat = function(id: string)
+		note(`open:{id}`)
+	end
 	actions.ask_merge(data.project("atlas") :: any, "/trees/cobalt-lynx", "c2")
 end }
 ui.command { id = "merge_dirty", title = "f", run = function()

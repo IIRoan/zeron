@@ -4736,6 +4736,7 @@
     "shared_work": "Another agent is working in {name}. They can write over each other's changes.",
     "archived_one": "Archived “{title}”",
     "archived_some": "{n, plural, one {# chat} other {# chats}} archived",
+    "reopen_in_project": "Reopen chat in project",
     "undo_archive": "Undo",
     "services_running_in": "Services are running in {name}",
     "services_failed_in": "A service failed in {name}",
