@@ -717,6 +717,8 @@ function M.restyle(atoms: { AtomEntry }?): { AtomEntry }
 	end
 	local out: { AtomEntry } = {}
 	for _, a in atoms do
+		-- Restored chips share the id space with the next insertion.
+		seq = math.max(seq, tonumber(string.match(a.id, "^chip%-(%d+)$")) or 0)
 		table.insert(out, {
 			id = a.id,
 			from = a.from,

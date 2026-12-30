@@ -450,6 +450,12 @@ local function settled(value: any): any
 end
 local hold_send = ui.state("hold_send", false)
 local queued_id = ui.state("fixture_queued_id", nil :: string?)
+local accept_send: (() -> ())? = nil
+ui.command { id = "accept_send", title = "The pending send went through", run = function()
+	local done = accept_send
+	accept_send = nil
+	if done then done() end
+end }
 local refuse_send: ((any) -> ())? = nil
 ui.command { id = "refuse_send", title = "The pending send didn't go", run = function()
 	local refuse = refuse_send
@@ -496,7 +502,8 @@ stub.send = function(req: any)
 		note(`stamped:{req.text}`)
 	end
 	if hold_send:peek() then
-		return { after = function(_: any, _ok: any, bad: (any) -> ())
+		return { after = function(_: any, ok: any, bad: (any) -> ())
+			accept_send = ok
 			refuse_send = bad
 		end }
 	end
@@ -1945,6 +1952,18 @@ ui.command {
 	title = "Add two project files to the chat",
 	run = function()
 		require("@app/screens/chat/shared").add_to_chat({ "src/lib.rs", "docs/notes.md" }, "/tmp/atlas")
+	end,
+}
+local notes_missing = ui.state("fixture_notes_missing", false)
+local fixture_shared = chat.shared :: any
+fixture_shared.attachment_missing = function(path: string): boolean
+	return path == "/tmp/notes.txt" and notes_missing:get()
+end
+ui.command {
+	id = "draft_reference",
+	title = "Attach a local file",
+	run = function()
+		chat.shared.attach_files({ { name = "notes.txt", path = "/tmp/notes.txt" } })
 	end,
 }
 ui.command {

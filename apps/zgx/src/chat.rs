@@ -1053,6 +1053,7 @@ pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
     });
 
     reply_functions(host);
+    host.function("chat.attachment_missing", |arg| Value::Bool(attachment_missing(&text(&arg))));
     host.function("chat.image_previewable", |arg| {
         let path = text(&arg);
         Value::Bool(path.is_empty() || previewable_local_image(&path))
@@ -4815,6 +4816,11 @@ async fn command_with(chat: &str, command: Json, transfers: &[Json]) -> Result<(
 const MAX_ATTACHMENT_BYTES: u64 = 24 * 1024 * 1024;
 const MAX_IMAGE_PREVIEW_BYTES: u64 = MAX_ATTACHMENT_BYTES;
 const UPLOAD_RAW_CHUNK: usize = (CHUNK / 4) * 3;
+
+fn attachment_missing(path: &str) -> bool {
+    // Metadata only. A transient access error is not proof the file is gone.
+    matches!(std::path::Path::new(path).try_exists(), Ok(false))
+}
 
 fn previewable_local_image(path: &str) -> bool {
     match std::fs::metadata(path) {
