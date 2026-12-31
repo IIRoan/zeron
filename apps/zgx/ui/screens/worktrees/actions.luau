@@ -865,6 +865,10 @@ local function in_the_way(at: Target?): string?
 		return s("commit_first", { n = row.changes, name = at.name })
 	elseif row.ahead == 0 then
 		return s("nothing_new", { base = row.base })
+	elseif pr_open:get() and not row.head then
+		return s("outdated")
+	elseif pr_open:get() and not row.repository then
+		return s("unread")
 	end
 	for _, c in data.chats_in(at.project.device, at.path) do
 		if c.status == "working" or c.status == "waiting" then
@@ -1051,12 +1055,17 @@ local function pr_dialog(): Node
 			end,
 			on_click = function()
 				local now = finishing:peek()
-				if not now then
+				local row = now and now.row
+				if not now or not row or not row.head or not row.repository then
 					return
 				end
 				busy:set(true)
 				problem:set("")
-				data.ask(now.project, "pullRequest", { path = now.path, title = pr_title:peek(), body = pr_body:peek(), draft = pr_draft:peek() }, function(answer: any)
+				data.ask(now.project, "pullRequest", {
+					path = now.path,
+					expected = { branch = row.branch, head = row.head, base = row.base, repository = row.repository },
+					title = pr_title:peek(), body = pr_body:peek(), draft = pr_draft:peek(),
+				}, function(answer: any)
 					busy:set(false)
 					pr_open:set(false)
 					data.refresh(now.project.id)
@@ -1082,7 +1091,7 @@ local function pr_dialog(): Node
 			local now = finishing:get()
 			local row = now and now.row
 			return if now and row
-				then s("pr_body", { n = row.ahead, branch = row.branch, base = row.base, repo = now.project.github or "GitHub" })
+				then s("pr_body", { n = row.ahead, branch = row.branch, base = row.base, repo = row.repository or now.project.github or "GitHub" })
 				else ""
 		end),
 		TextField { value = pr_title, label = t("pr_name"), w_full = true, autofocus = true },

@@ -99,9 +99,9 @@ impl EngineRpc {
             Op::Merge { path, push } => {
                 RpcReply::value(&repos.merge_worktree(&root, Path::new(&path), push).await.map_err(failed)?)
             }
-            Op::PullRequest { path, title, body, draft } => RpcReply::value(
+            Op::PullRequest { path, expected, title, body, draft } => RpcReply::value(
                 &repos
-                    .open_pull_request(&root, Path::new(&path), &title, &body, draft)
+                    .open_pull_request(&root, Path::new(&path), &expected, &title, &body, draft)
                     .await
                     .map_err(failed)?,
             ),

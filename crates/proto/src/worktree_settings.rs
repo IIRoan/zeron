@@ -241,12 +241,22 @@ pub enum ProjectWorktreesOp {
     },
     PullRequest {
         path: String,
+        /// Required even from older clients. A path alone never authorizes a push.
+        expected: WorktreePullRequestTarget,
         title: String,
         #[serde(default)]
         body: String,
         #[serde(default)]
         draft: bool,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreePullRequestTarget {
+    pub branch: String,
+    pub head: String,
+    pub base: String,
+    pub repository: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -278,6 +288,11 @@ pub struct WorktreeOverview {
     pub path: String,
     pub name: String,
     pub branch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    /// Origin's GitHub owner/name. Only Status fills this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
     /// The project's own folder.
     pub main: bool,
     pub managed: bool,

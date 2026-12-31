@@ -11,9 +11,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use zeron_proto::{WorktreeEnvironmentEntry, WorktreeFinish, WorktreeOverview, WorktreeProposal};
+use zeron_proto::{
+    WorktreeEnvironmentEntry, WorktreeFinish, WorktreeOverview, WorktreeProposal,
+    WorktreePullRequestTarget,
+};
 
-use crate::checkout_git::{publish, run, state, text};
+use crate::checkout_git::{run, state, text};
 use crate::repos::checked_out_at;
 use crate::{EngineError, Repos};
 
@@ -181,6 +184,7 @@ impl Repos {
             let files = self.read_overview(&wanted, &mut entry).await?;
             entry.files = files.into_iter().take(FILES_SHOWN).collect();
             if !entry.main {
+                entry.repository = self.github_repo(&wanted).await;
                 let refused = self.validate_worktree_removal(root, &wanted, true).await;
                 entry.kept = refused.err().map(|error| error.to_string());
             }
@@ -198,9 +202,8 @@ impl Repos {
         entry.conflicts = conflicts;
         let git = state(path).await?;
         entry.branch = git.branch.clone().unwrap_or_default();
-        if git.head.is_none() {
-            return Ok(files); // no commits yet
-        }
+        entry.head = git.head;
+        let Some(head) = entry.head.as_deref() else { return Ok(files) }; // no commits yet
         entry.upstream = git.upstream;
         entry.upstream_ahead = git.ahead.unwrap_or(0) as u32;
         entry.upstream_behind = git.behind.unwrap_or(0) as u32;
@@ -208,7 +211,7 @@ impl Repos {
         let base = format!("refs/heads/{}", entry.base);
         // (The project folder can be detached with no base branch at all.)
         if self.branch_exists(path, &entry.base).await {
-            (entry.behind, entry.ahead) = apart(path, &base, "HEAD").await?;
+            (entry.behind, entry.ahead) = apart(path, &base, head).await?;
             entry.unpushed = text(path, &["rev-list", "--count", "HEAD", "--not", &base, "--remotes"])
                 .await?
                 .parse()
@@ -421,12 +424,42 @@ impl Repos {
         Ok(Some(checkout))
     }
 
+    async fn confirmed_push_url(
+        &self,
+        root: &Path,
+        path: &Path,
+        expected: &WorktreePullRequestTarget,
+    ) -> Result<String, EngineError> {
+        let changed = || fail("The pull request target changed. Close this dialog and review it again.");
+        let git = state(path).await?;
+        if git.branch.as_ref() != Some(&expected.branch)
+            || git.head.as_ref() != Some(&expected.head)
+            || self.base_branch(root).await? != expected.base
+            || self.github_repo(path).await.as_ref() != Some(&expected.repository)
+        {
+            return Err(changed());
+        }
+        // A separate pushurl can redirect origin or fan out to several repositories.
+        let url = text(path, &["remote", "get-url", "--push", "--all", "origin"]).await?;
+        // Only pass credential-free GitHub URLs to the push process.
+        let slug = ["https://github.com/", "http://github.com/", "ssh://git@github.com/", "git@github.com:"]
+            .into_iter()
+            .find_map(|prefix| url.strip_prefix(prefix))
+            .ok_or_else(changed)?
+            .trim_end_matches('/');
+        if !slug.strip_suffix(".git").unwrap_or(slug).eq_ignore_ascii_case(&expected.repository) {
+            return Err(changed());
+        }
+        Ok(url)
+    }
+
     /// Pushes the branch to origin and opens the pull request there: never in
     /// a fork's parent, which `gh` would pick by itself.
     pub(crate) async fn open_pull_request(
         &self,
         root: &Path,
         path: &Path,
+        expected: &WorktreePullRequestTarget,
         title: &str,
         body: &str,
         draft: bool,
@@ -434,19 +467,23 @@ impl Repos {
         if title.trim().is_empty() {
             return Err(fail("Give the pull request a title."));
         }
-        let (path, branch, base) = self.finishing(root, path).await?;
-        if apart(&path, &format!("refs/heads/{base}"), "HEAD").await?.1 == 0 {
+        let (path, _, _) = self.finishing(root, path).await?;
+        let url = self.confirmed_push_url(root, &path, expected).await?;
+        let (branch, base) = (&expected.branch, &expected.base);
+        if apart(&path, &format!("refs/heads/{base}"), &expected.head).await?.1 == 0 {
             return Err(fail(format!("{branch} has no commits that {base} doesn't.")));
         }
-        let repository = self
-            .github_repo(&path)
+        // Neither HEAD nor origin should be resolved anew by the push.
+        let remote_ref = format!("refs/heads/{branch}");
+        let refspec = format!("{}:{remote_ref}", expected.head);
+        run(&path, &["push", "--no-follow-tags", "--", &url, &refspec], None).await?;
+        self.confirmed_push_url(root, &path, expected).await.map_err(|error| {
+            fail(format!("The branch was pushed but no pull request was opened. {error}"))
+        })?;
+        crate::checkout_git::verify_publication(&path, &url, branch, &expected.head)
             .await
-            .ok_or_else(|| fail("This project's origin isn't on GitHub."))?;
-        publish(&path, "origin", &branch).await?;
-        let url = crate::source_control::create_pull_request(
-            &path, &repository, &base, &branch, title.trim(), body, draft,
-        )
-        .await?;
+            .map_err(|error| fail(format!("The branch was pushed but no pull request was opened. {error}")))?;
+        let url = crate::source_control::create_pull_request(&path, expected, title.trim(), body, draft).await?;
         Ok(WorktreeFinish::PullRequest { url })
     }
 }
@@ -454,7 +491,7 @@ impl Repos {
 /// Merges `from` into the checkout's branch. `Some` when it stopped on
 /// conflicts, which stay in this checkout to be resolved or aborted.
 async fn merge_in(path: &Path, from: &str, base: &str) -> Result<Option<WorktreeFinish>, EngineError> {
-    let Err(error) = run(path, &["merge", "--no-edit", "--", from], None).await else {
+    let Err(error) = run(path, &["merge", "--no-edit", "--no-overwrite-ignore", "--", from], None).await else {
         return Ok(None);
     };
     let files = text(path, &["diff", "--name-only", "--diff-filter=U", "-z"]).await?;

@@ -1428,6 +1428,18 @@ async fn removing_a_worktree_never_loses_submodule_commits_that_are_nowhere_else
         .unwrap();
     assert!(!untouched.exists());
 
+    // A clean checkout can still be the only home of a commit held by a tag.
+    let (tagged, module, _) = worktree().await;
+    let original = git(&module, &["rev-parse", "HEAD"]);
+    let local = commit(&module, "tagged.txt", "only here");
+    git(&module, &["tag", "-a", "local", "-m", "local"]);
+    git(&module, &["switch", "--detach", &original]);
+    assert_eq!(git(&tagged, &["status", "--porcelain"]), "");
+    refused(&tagged, "libs/module").await;
+    assert_eq!(git(&module, &["rev-parse", "local^{commit}"]), local);
+    git(&module, &["push", "origin", "local^{commit}:refs/heads/saved"]);
+    repos.remove_worktree(&f.root, &tagged, false, false).await.unwrap();
+
     // On no branch, as `git submodule update` leaves it.
     let (path, module, inner) = worktree().await;
     commit(&module, "detached.txt", "only here");
@@ -3289,6 +3301,24 @@ async fn merging_moves_the_base_forward_only_from_an_up_to_date_clean_worktree()
 }
 
 #[tokio::test]
+async fn updating_keeps_an_ignored_file_of_the_worktree() {
+    let (f, _) = workflow_repository();
+    let original = commit(&f.root, ".gitignore", ".env\n");
+    let (core, ask, wt) = worktrees_app(&f).await;
+    let path = Path::new(&wt.path);
+    std::fs::write(path.join(".env"), "mine").unwrap();
+    commit(&f.root, ".gitignore", "");
+    commit(&f.root, ".env", "theirs");
+    let error = ask(serde_json::json!({"op": "update", "path": wt.path}))
+        .await
+        .unwrap_err();
+    assert!(error.contains(".env"), "{error}");
+    assert_eq!(std::fs::read_to_string(path.join(".env")).unwrap(), "mine");
+    assert_eq!(git(path, &["rev-parse", "HEAD"]), original);
+    core.shutdown().await;
+}
+
+#[tokio::test]
 async fn merging_keeps_an_ignored_file_of_the_main_checkout() {
     let (f, _) = workflow_repository();
     let main = commit(&f.root, ".gitignore", ".env\n");
@@ -3615,4 +3645,48 @@ async fn removal_reports_the_actual_restore_branch_after_merge() {
         }
         core.shutdown().await;
     }
+}
+
+#[tokio::test]
+async fn worktree_pull_request_requires_the_confirmed_publication_target() {
+    let (f, _) = workflow_repository();
+    let (core, ask, wt) = worktrees_app(&f).await;
+    let path = Path::new(&wt.path);
+    // A regression must never contact GitHub.
+    git(path, &["config", "protocol.https.allow", "never"]);
+    let origin = "https://github.com/acme/atlas.git";
+    git(path, &["remote", "add", "origin", origin]);
+    let head = commit(path, "feature.txt", "first");
+    let row = ask(serde_json::json!({"op": "status", "path": wt.path})).await.unwrap();
+    assert_eq!(row["branch"], wt.branch);
+    assert_eq!(row["head"], head);
+    assert_eq!(row["base"], "main");
+    assert_eq!(row["repository"], "acme/atlas");
+    let mut request = serde_json::json!({
+        "op": "pullRequest", "path": wt.path, "title": "Feature",
+    });
+    assert!(ask(request.clone()).await.is_err(), "legacy request without confirmation");
+    request["expected"] = serde_json::json!({
+        "branch": row["branch"], "head": row["head"],
+        "base": row["base"], "repository": row["repository"],
+    });
+    let refused = async || {
+        let error = ask(request.clone()).await.unwrap_err();
+        assert!(error.contains("pull request target changed"), "{error}");
+    };
+    git(path, &["branch", "-m", "other"]);
+    refused().await;
+    git(path, &["branch", "-m", &wt.branch]);
+    git(&f.root, &["branch", "-m", "master"]);
+    refused().await;
+    git(&f.root, &["branch", "-m", "main"]);
+    git(path, &["remote", "set-url", "origin", "https://github.com/other/atlas.git"]);
+    refused().await;
+    git(path, &["remote", "set-url", "origin", origin]);
+    git(path, &["remote", "set-url", "--push", "origin", "https://github.com/other/atlas.git"]);
+    refused().await;
+    git(path, &["config", "--unset", "remote.origin.pushurl"]);
+    commit(path, "feature.txt", "second");
+    refused().await;
+    core.shutdown().await;
 }

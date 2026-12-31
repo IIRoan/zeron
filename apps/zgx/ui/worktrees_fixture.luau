@@ -108,6 +108,10 @@ data.host.call = function(name: string, arg: any): any
 		answer = { config = { services = { { id = "web" }, { id = "worker" }, { id = "db", setupPrerequisite = {} } } }, runs = runs }
 	elseif what == "merge" then
 		answer = merge_answer:peek()
+	elseif what == "pullRequest" then
+		local expected = p.expected
+		note(`confirmed:{expected.branch}:{expected.head}:{expected.base}:{expected.repository}`)
+		answer = { state = "pullRequest", url = "https://github.com/acme/atlas/pull/1" }
 	elseif what == "restore" then
 		note(`restore-branch:{p.branch}`)
 	elseif what == "DeleteWorktree" then
@@ -225,6 +229,9 @@ ui.command { id = "merge_c1", title = "e", run = function()
 		note(`open:{id}`)
 	end
 	actions.ask_merge(data.project("atlas") :: any, "/trees/cobalt-lynx", "c2")
+end }
+ui.command { id = "pr_c2", title = "pr", run = function()
+	actions.ask_pull_request(data.project("atlas") :: any, "/trees/cobalt-lynx", "c2")
 end }
 ui.command { id = "merge_dirty", title = "f", run = function()
 	actions.ask_merge(data.project("atlas") :: any, "/trees/keen-falcon", "c1")

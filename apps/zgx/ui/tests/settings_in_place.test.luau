@@ -1065,4 +1065,3 @@ test("the wallpaper's rows stand inline in one card, each only while it applies"
 	expect(rows()).to_be("wallpaper")
 	expect(app:state("shell_wallpaper_image")).never.to_be_nil()
 end)
-

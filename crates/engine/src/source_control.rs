@@ -2120,21 +2120,22 @@ trait ProcessRunner: Send + Sync {
 
 struct SystemProcessRunner;
 
-/// Opens a pull request in `repository` ("owner/name") and returns its URL.
+/// Opens a pull request against the same target the person confirmed.
 /// The repository is always named: `gh` prefers a fork's parent.
 pub(crate) async fn create_pull_request(
     checkout: &Path,
-    repository: &str,
-    base: &str,
-    head: &str,
+    target: &zeron_proto::WorktreePullRequestTarget,
     title: &str,
     body: &str,
     draft: bool,
 ) -> Result<String, crate::EngineError> {
     let fail = |message: String| crate::EngineError::Other(message);
-    let mut args: Vec<String> = ["pr", "create", "--repo", repository, "--base", base, "--head", head]
-        .map(String::from)
-        .into();
+    let repository = format!("github.com/{}", target.repository);
+    let mut args: Vec<String> = [
+        "pr", "create", "--repo", &repository, "--base", &target.base, "--head", &target.branch,
+    ]
+    .map(String::from)
+    .into();
     args.extend([format!("--title={title}"), "--body-file=-".into()]);
     if draft {
         args.push("--draft".into());

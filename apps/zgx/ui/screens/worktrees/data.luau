@@ -11,6 +11,8 @@ export type Row = {
 	path: string,
 	name: string,
 	branch: string,
+	head: string?,
+	repository: string?,
 	main: boolean,
 	managed: boolean,
 	missing: boolean,

@@ -1798,8 +1798,6 @@ impl Repos {
     /// are nowhere else. Its Git folder is the worktree's own, so it goes with
     /// it: forced or not, and also when the checkout is gone already. A check
     /// that fails refuses too.
-    // ponytail: a tag doesn't count, as nothing says whether it was fetched or
-    // made here: a commit that only a local tag still has is not seen.
     pub(crate) async fn check_submodules(
         &self,
         root: &Path,
@@ -1894,7 +1892,6 @@ impl Repos {
                 "--work-tree=.",
                 "rev-list",
                 "--max-count=100",
-                "--exclude=refs/tags/*",
                 "--exclude=refs/zeron/*",
                 "--all",
                 "--not",
