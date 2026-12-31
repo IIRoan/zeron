@@ -138,6 +138,16 @@ stub_sessions.fork = function(source: string, _parent: string?, id: string?): an
 	end
 	return settled(true, id)
 end
+ui.command { id = "parent_no_model", title = "The parent runs on its agent's default", run = function()
+	local parent = table.clone(store.session:peek() :: any)
+	parent.model = nil
+	store.session:set(parent)
+	local catalog = table.clone(store.catalog:peek()) :: any
+	catalog.models = table.clone(catalog.models)
+	catalog.models[2] = table.clone(catalog.models[2])
+	catalog.models[2].default = true
+	store.catalog:set(catalog)
+end }
 ui.command { id = "side_on_registry", title = "A side chat on Factory Droid", run = function()
 	ui.shared("agent_icons", {} :: { [string]: string }):set({
 		["acp.factory-droid"] = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="currentColor" d="M8 1l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/></svg>',
@@ -191,12 +201,20 @@ stub_store.interrupt = function(id: string)
 	note(`stop:{id}`)
 end
 local stub_lanes = lanes :: any
+local sides_late = ui.state("lanes_sides_late", false)
+ui.command { id = "sides_late", title = "A side chat's session comes later than its tab", run = function()
+	sides_late:set(true)
+end }
 stub_lanes.watch = function(slot: string, id: string?, frozen: boolean?, _chat: string?)
 	note(`watch:{id or "none"}{if frozen then ":frozen" else ""}`)
 	if id then
 		lanes.view(slot).messages:set({ { id = `{id}-m`, role = "assistant", text = `This is {id}` } })
 		if id == "side-a" then
 			lanes.view(slot).session:set({ id = id, state = "ready", harness = "codex", model = "codex/gpt-6.1", effort = "medium", access = "edits", project = "p1", device = "d", branch = "feature", cwd = "/proj/.zeron/worktrees/feature", running = false, steers = true, context_tokens = 52000, context_window = 200000 })
+		elseif sides_late:peek() then
+			ui.after(3000, function()
+				lanes.view(slot).session:set({ id = id, state = "ready", harness = "claude-code", model = "claude-code/opus-5.5", effort = "high", access = "supervised", project = "p1", device = "d", running = false })
+			end)
 		end
 	end
 end
@@ -244,6 +262,20 @@ ui.command { id = "side_offline", title = "Its device goes away", run = function
 end }
 ui.command { id = "side_fast", title = "It runs on Fast, in plan mode", run = function()
 	side_says({ fast = true, plan = true })
+end }
+ui.command { id = "side_out_of_usage", title = "A turn of its changed files and ran out", run = function()
+	side_says({ cwd = "/proj" })
+	local messages = lanes.view("tab1").messages
+	messages:push({ id = "ou", role = "user", text = "Fix them", copy = "Fix them" })
+	messages:push({ id = "oa", role = "assistant", text = "", changed = { files = 1, added = 2, removed = 1 }, blocks = { { id = "bad", kind = "error", text = "Claude usage limit reached, resets at 5:00 PM." } } })
+end }
+ui.command { id = "project_gone", title = "Its project is taken away", run = function()
+	local now = table.clone(sessions.now:peek()) :: any
+	now.projects = {}
+	sessions.now:set(now)
+end }
+ui.command { id = "side_elsewhere", title = "It works in a worktree of its own", run = function()
+	side_says({ cwd = "/proj/.zeron/worktrees/feature" })
 end }
 ui.command { id = "side_failed", title = "A message of its didn't go", run = function()
 	lanes.view("tab1").messages:push({ id = "lost1", role = "user", text = "Lost on the way", waiting = "failed" })
@@ -320,8 +352,9 @@ end
 stub_store.approve = function(id: string, request: string, scope: string)
 	note(`approve:{id}:{request}:{scope}`)
 end
-stub_store.answer = function(id: string, request: string, _answer: any)
+stub_store.answer = function(id: string, request: string, _answer: any, failed: (() -> ())?)
 	note(`answer:{id}:{request}`)
+	if send_fails:peek() and failed then failed() end
 end
 local stub_toast = ds.toast :: any
 stub_toast.show = function(t: any): number
@@ -395,7 +428,15 @@ lanes.visible:set(true)
 
 local session = ui.state("test_lanes_session", { id = "chat-1", cwd = "/proj" } :: any)
 
+local bubbled_escape = ui.state("bubbled_escape", 0)
 return ui.row {
+	-- Where the window would hear an Esc nothing took.
+	on_key = function(e): boolean
+		if e.key == "Escape" then
+			bubbled_escape:add(1)
+		end
+		return false
+	end,
 	w_full = true,
 	h_full = true,
 	gap = "$space.4",

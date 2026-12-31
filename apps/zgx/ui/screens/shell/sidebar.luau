@@ -15,7 +15,6 @@ local view = require("@app/screens/shell/view")
 local fit = require("@app/screens/shell/fit")
 local motion = require("@ds/motion")
 local boundary = require("@app/screens/shell/boundary")
-local control = require("@ds/control")
 local locale = require("@ds/locale")
 local ds_session_row = require("@ds/session_row")
 local activity = require("@app/screens/shell/activity")
@@ -30,7 +29,7 @@ export type Props = {
 }
 
 local shared = {
-	compact = ui.persist("shell_sidebar_compact", true),
+	compact = ui.persist("shell_sidebar_compact", false),
 	organize = ui.persist("shell_sidebar_organize", { "project", "device" } :: any),
 	organize_order = ui.persist("shell_sidebar_organize_order", { "project", "device" }),
 	sort = ui.persist("shell_sidebar_sort", "updated"),
@@ -204,7 +203,9 @@ end
 
 local NO_PROJECT = "none"
 local asks = ui.shared("chat.asks", {} :: { [string]: string })
-local ASKED: { [string]: string } = { approval = "approval", question = "input" }
+local ASKED: { [string]: string } = { approval = "approval", question = "input", plan = "plan" }
+-- (The filter has no words of its own for these.)
+local NARROWED: { [string]: string } = { plan = "approval", limited = "failed" }
 local function asked_under(c: sessions.Chat, asked: { [string]: string }): string?
 	if next(asked) == nil then
 		return nil
@@ -212,8 +213,8 @@ local function asked_under(c: sessions.Chat, asked: { [string]: string }): strin
 	local found: string? = nil
 	for _, child in sessions.children(c.id) do
 		local ask = asked[child.id]
-		if child.child_kind == "subagent" and ask then
-			if ask == "approval" then
+		if child.child_kind == "subagent" and ASKED[ask or ""] then
+			if ask ~= "question" then
 				return "approval"
 			elseif c.status == nil or c.status == "done" or c.status == "waiting" then
 				found = "input"
@@ -434,12 +435,12 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			continue
 		end
 		local group = (c.project and by[c.project]) or loose
-		local status = ASKED[asked[c.id] or ""] or asked_under(c, asked) or c.status
+		local status = ASKED[asked[c.id] or ""] or asked_under(c, asked) or if c.status == "failed" and asked[c.id] == "limited" then "limited" else c.status
 		local act = activity.on:get()
 		if act and c.woke and (status == nil or status == "done") then
 			status = "woke"
 		end
-		if only and not only.statuses[status or "idle"] then
+		if only and not only.statuses[NARROWED[status or ""] or status or "idle"] then
 			continue
 		end
 		local on_shelf = activity.shelf(c, status)
@@ -592,7 +593,6 @@ local function user(): User
 	return { name = locale.s("shell.sidebar.local") }
 end
 
-local star: () -> Node
 local CONNECTION: { [string]: string } = {
 	unsaved = "shell.sidebar.connection.unsaved",
 	offline = "shell.sidebar.connection.offline",
@@ -642,76 +642,17 @@ local function connection_line(): Node
 end
 
 local function foot_notes(): Node
-	local notice_h = ui.use_state(0)
 	return ui.column {
 		w_full = true,
 		shrink = 0,
 		connection_line(),
 		ui.div {
 			w_full = true,
-			on_resize = function(size)
-				if math.abs(notice_h:peek() - size.h) >= 0.5 then
-					notice_h:set(size.h)
-				end
-			end,
 			boundary.screen(boundary.named("shell.boundary.screen.update_notice"), "@app/screens/engine/update", function(update): Node
 				return update.Notice()
 			end, { pass = true }),
 		},
-		ui.div {
-			w_full = true,
-			mt = function(): any
-				return if notice_h:get() > 0 then "$zeron.list.gap" else 0
-			end,
-			star(),
-		},
 	}
-end
-
-local REPO = "https://github.com/zeronsh/comet"
-local starred = ui.persist("shell_star_banner_dismissed", false)
-function star(): Node
-	local function away()
-		starred:set(true)
-	end
-	return ui.show(
-		function(): boolean
-			return not starred:get()
-		end,
-		ui.row {
-			id = "star-banner",
-			role = "link",
-			label = ui.t("shell.sidebar.star"),
-			w_full = true,
-			h = ui.raw(30, "a sidebar row's height (ds/sidebar's SLOT)"),
-			shrink = 0,
-			pl = "$space.2",
-			pr = "$space.1",
-			gap = "$zeron.space.tight",
-			items = "center",
-			rounded = "$radius.lg",
-			bg = "$zeron.tone.accent.wash",
-			hover = { bg = "$zeron.tone.accent.edge" },
-			color = "$zeron.tone.accent.ink",
-			cursor = "pointer",
-			on_click = function()
-				ui.invoke("open_url", REPO)
-				away()
-			end,
-			context_menu = require("@ds/links").outside_menu(function(): string
-				return REPO
-			end, function()
-				ui.invoke("open_url", REPO)
-				away()
-			end),
-			ui.div { shrink = 0, y = 0.5, ds.Icon { name = "star-bold", size = 12 } },
-			ui.text { ui.t("shell.sidebar.star"), grow = 1, min_w = 0, text_size = "$font.size.xs", weight = "$font.weight.medium" },
-			ui.div {
-				theme = { zeron = { icon_button = { radius = control.nest("$radius.lg", "$space.1") } } },
-				ds.IconButton { icon = "close", label = ui.t("common.dismiss"), tooltip = locale.s("common.dismiss"), size = "sm", tone = "quiet", on_click = away },
-			},
-		}
-	)
 end
 
 local renaming = ui.state("shell_renaming", nil :: string?)
@@ -869,6 +810,8 @@ ui.effect(function()
 end)
 export type Card = { id: string, x: number, y: number, w: number, h: number }
 M.card = ui.state("shell_session_card", nil :: Card?)
+-- The pointer is on the card itself (it has buttons).
+M.card_over = ui.state("shell_session_card_over", false)
 fit.sidebar_width(function(): number
 	return shared.width:get()
 end)
@@ -1091,6 +1034,30 @@ local function ask_delete(ids: { string })
 	end
 end
 
+local function notify_menu(ids: { string }): { any }
+	local notices = require("@app/screens/settings/chat_notices")
+	local out: { any } = {}
+	for _, about in { "done", "needs" } :: { "done" | "needs" } do
+		local function on(): boolean
+			for _, id in ids do
+				if not notices.tells(id, about) then
+					return false
+				end
+			end
+			return true
+		end
+		table.insert(out, {
+			label = locale.s(`shell.sidebar.menu.notify_{about}`),
+			checked = on,
+			keep_open = true,
+			on_select = function()
+				notices.set_tells(ids, about, not on())
+			end,
+		})
+	end
+	return out
+end
+
 local function menu_of(wanted: { string }): { any }?
 	local ids: { string } = {}
 	local chats: { sessions.Chat } = {}
@@ -1138,6 +1105,13 @@ local function menu_of(wanted: { string }): { any }?
 		not side and activity.on:peek() and sleep_entry(chats),
 		stop_waiting_entry(chats),
 		stop_delegated_entry(chats),
+		not side and {
+			label = locale.s("shell.sidebar.menu.notify"),
+			icon = "bell",
+			submenu = notify_menu(ids),
+		},
+		-- (Plugins' own go here: Delete ends the menu.)
+		{ tail = true },
 		{ separator = true },
 		{
 			label = locale.s("common.archive"),
@@ -1162,16 +1136,20 @@ local function menu_of(wanted: { string }): { any }?
 		},
 	}
 	local entries: { any } = {}
-	for _, e in all do
-		if e then
-			table.insert(entries, e)
-		end
-	end
 	local menus: { extend: ((entries: { any }, kind: string, context: { [string]: any }) -> { any })? }? =
 		boundary.load("@app/screens/plugins/menus")
 	local extend = menus and menus.extend
-	if extend and one then
-		return extend(entries, "session", { id = one.id })
+	local function own_entries()
+		if extend and one then
+			entries = extend(entries, "session", { id = one.id })
+		end
+	end
+	for _, e in all do
+		if e and e.tail then
+			own_entries()
+		elseif e then
+			table.insert(entries, e)
+		end
 	end
 	return entries
 end
@@ -1544,7 +1522,11 @@ M.Sidebar = ui.component(function(props: Props): Node
 			else function(): boolean
 				return M.jump_hints:get()
 			end,
+		jump = function(id: string): number?
+			return require("@app/screens/shell/session_tabs").jump_of(id)
+		end,
 		renaming_session = if props.island then nil else renaming_row,
+		card_over = if props.island then nil else M.card_over,
 		on_card = if props.island
 			then nil
 			else function(c: Card?)

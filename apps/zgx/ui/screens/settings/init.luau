@@ -22,6 +22,7 @@ local browser_history = require("@app/screens/settings/browser_history")
 local shortcuts = require("@app/screens/settings/shortcuts")
 local voice = require("@app/screens/settings/voice")
 local appshots = require("@app/screens/settings/appshots")
+local locale = require("@ds/locale")
 local members = require("@app/screens/settings/members")
 local about = require("@app/screens/settings/about")
 local cloud_page = require("@app/screens/settings/cloud")
@@ -50,22 +51,39 @@ local function add(m: Module, icon: string, group: string)
 	}
 end
 
+-- Shown only where they apply: Appshots are macOS's, an organization's members need an account.
+local function own(module: Module, icon: string, group: string, applies: () -> boolean, terms: { any })
+	settings.add { id = module.ID, title = module.TITLE, icon = icon, group = group, view = module.view, before = ahead(), when = applies }
+	ui.effect(function()
+		if applies() then
+			search.index(table.unpack(terms))
+		else
+			search.unindex(module.ID)
+		end
+	end)
+end
+
 add(general, "settings-minimalistic", "Personal")
 add(appearance, "tuning", "Personal")
 add(activity_page, "inbox", "Personal")
 add(notifications, "bell", "Personal")
-add(voice, "microphone", "Personal")
-add(files, "folder", "Personal")
 add(shortcuts, "keyboard", "Personal")
-add(appshots, "gallery", "Personal")
+add(files, "folder", "Personal")
+add(voice, "microphone", "Personal")
+own(appshots, "gallery", "Personal", function(): boolean
+	local at = locale.platform()
+	return at ~= "linux" and at ~= "windows"
+end, appshots.INDEX)
 add(profile, "user-rounded", "Personal")
-add(browser, "global", "Browser")
-add(browser_history, "clock-circle", "Browser")
 add(providers, "widget", "Devices")
 add(mcp_page, "remote-server", "Devices")
 add(devices, "laptop", "Devices")
 add(projects_page, "folder-with-files", "Devices")
-add(members, "users-group-rounded", "Organization")
+add(browser, "global", "Browser")
+add(browser_history, "clock-circle", "Browser")
+own(members, "users-group-rounded", "Organization", function(): boolean
+	return auth.state:get() == "signed_in"
+end, members.INDEX)
 settings.add {
 	id = about.ID,
 	title = about.TITLE,

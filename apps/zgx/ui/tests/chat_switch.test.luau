@@ -40,7 +40,7 @@ local function chip_text(app: any, name: string): string
 end
 
 local function rest(app: any)
-	app:wait("#never-shown", { timeout_ms = 400 })
+	app:wait("#never-shown", { timeout_ms = 700 })
 end
 
 test("another chat swaps the transcript's rows; the transcript itself stays", function()

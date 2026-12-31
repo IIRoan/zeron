@@ -1,4 +1,4 @@
-local DELETE_ONE = `role:dialog "Delete session?"`
+local DELETE_ONE = `role:dialog "Delete chat?"`
 local ROW = '#shell-sidebar >> role:button "Tidy the tests"'
 
 local function delete(app: any)
@@ -29,4 +29,25 @@ test("a delete the host makes says nothing", function()
 	delete(app)
 	expect(app:has(ROW)).to_be(false)
 	expect(app:has('"Couldn’t delete “Tidy the tests”"')).to_be(false)
+end)
+
+test("the key a delete shows works each time it opens, and a stray Enter doesn't delete", function()
+	local app = mount("shell_fixture.luau")
+	app:resize(1200, 900)
+	app:frames(30)
+	local function ask()
+		app:right_click(ROW)
+		app:frames(20)
+		app:click('role:menuitem "Delete…"')
+		app:frames(30)
+	end
+	ask()
+	app:key("Enter")
+	app:frames(30)
+	expect(app:has(ROW)).to_be(true)
+	ask()
+	expect(app:tree(`{DELETE_ONE} >> role:button "Cancel"`)).to_contain("focused")
+	app:key("cmd+enter")
+	app:frames(40)
+	expect(app:has(ROW)).to_be(false)
 end)

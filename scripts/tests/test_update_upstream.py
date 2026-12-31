@@ -119,6 +119,34 @@ class UpdateUpstreamTests(unittest.TestCase):
         self.assertEqual((self.fork / "shared.txt").read_text(), "fork edit\n")
         self.assertEqual(self.git(self.fork, "status", "--porcelain"), "")
 
+    def test_template_copies_the_fork_dropped_stay_out(self):
+        copy = "apps/zgx/ui/templates/zeron-v2/ds/sidebar.luau"
+        kept = "apps/zgx/ui/templates/zeron-v2/screens/shell/page.luau"
+        for path in (copy, kept, "other.txt"):
+            (self.upstream / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.upstream / path).write_text("base\n")
+        self.commit(self.upstream, "a template")
+        self.git(self.fork, "pull", "-q", "--no-rebase", "--no-edit", "upstream", "main")
+        self.git(self.fork, "rm", "-q", copy)
+        self.commit(self.fork, "the template uses the app's own sidebar")
+        (self.upstream / copy).write_text("upstream edit\n")
+        (self.upstream / kept).write_text("upstream page\n")
+        self.release()
+        result = self.update()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Left out, as the fork has it: " + copy, result.stdout)
+        self.assertFalse((self.fork / copy).exists())
+        self.assertEqual((self.fork / kept).read_text(), "upstream page\n")
+
+    def test_other_files_the_fork_deleted_still_need_a_person(self):
+        self.git(self.fork, "rm", "-q", "shared.txt")
+        self.commit(self.fork, "drop a shared file")
+        (self.upstream / "shared.txt").write_text("upstream fix\n")
+        self.release()
+        result = self.update()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("DU shared.txt", self.git(self.fork, "status", "--porcelain"))
+
     def test_version_conflict_leaves_clear_recovery_instructions(self):
         (self.fork / "Cargo.toml").write_text('[workspace.package]\nversion="9.9.7"\n')
         self.commit(self.fork, "fork version edit")

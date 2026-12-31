@@ -98,7 +98,9 @@ pub fn command_output_end(
     max_lines: usize,
     max_bytes: usize,
 ) -> Option<CommandTail> {
-    let bytes = text.len() as u64;
+    let cut = zeron_proto::cut_command_output(text);
+    let text = cut.map_or(text, |cut| cut.text);
+    let bytes = cut.map_or(text.len() as u64, |cut| cut.bytes);
     if text.trim().is_empty() {
         return None;
     }
@@ -116,6 +118,7 @@ pub fn command_output_end(
         return None;
     }
     let lines = body.bytes().filter(|b| *b == b'\n').count() as u64 + 1;
+    let lines = cut.map_or(lines, |cut| cut.lines.max(lines));
     let mut start = 0;
     let mut newlines = 0;
     for (i, b) in body.bytes().enumerate().rev() {
@@ -141,7 +144,7 @@ pub fn command_output_end(
         text: body[start..].to_owned(),
         bytes,
         lines,
-        truncated: start > 0,
+        truncated: start > 0 || cut.is_some(),
     })
 }
 
@@ -196,6 +199,17 @@ pub enum SubagentStatus {
     Failed,
 }
 
+/// When a subagent began and ended (ms), and whether it was stopped, which its status calls done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubagentRun {
+    pub started_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum MessagePart {
@@ -243,8 +257,11 @@ pub enum MessagePart {
         subagent_ref: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         subagent_status: Option<SubagentStatus>,
+        /// What it is doing now, in a few words. Stale once it has ended.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         subagent_tail: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subagent_run: Option<SubagentRun>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         preview_paths: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -295,6 +312,12 @@ pub enum MessagePart {
 }
 
 impl MessagePart {
+    /// A move to another agent. (A switch of model within one is a `Switch` between the same harness.)
+    pub fn is_provider_switch(&self) -> bool {
+        matches!(self, MessagePart::Switch { from_harness, to_harness, .. }
+            if from_harness.is_none() || from_harness != to_harness)
+    }
+
     pub fn id(&self) -> &str {
         match self {
             MessagePart::Text { id, .. }
@@ -461,6 +484,7 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
                     subagent_ref: None,
                     subagent_status: None,
                     subagent_tail: None,
+                    subagent_run: None,
                     preview_paths: Vec::new(),
                     exit_code: None,
                     output_truncated: false,
@@ -473,6 +497,7 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
             }
         }
         AgentEvent::Handed {
+            failure,
             index,
             chat_id,
             title,
@@ -487,10 +512,18 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
                     && (*message
                         || request.title.is_none()
                         || title.as_deref().is_some_and(|t| t.starts_with(request.title.as_deref().unwrap_or_default())))
+                    && request.failure.is_none()
                     && chats.get(*index).is_none_or(String::is_empty);
                 if fits {
                     if chats.len() < requests.len() {
                         chats.resize(requests.len(), String::new());
+                    }
+                    if let Some(reason) = failure
+                        && let ToolCall::Mcp { input: Some(input), .. } | ToolCall::Unknown { input: Some(input), .. } = call
+                        && let Some(row) = input.get_mut("requests").and_then(|rows| rows.get_mut(*index))
+                        && row.is_object()
+                    {
+                        row["startFailure"] = serde_json::json!(reason);
                     }
                     chats[*index] = chat_id.clone();
                     break;
@@ -689,6 +722,69 @@ pub fn fold_event_into_parts(out: &mut Vec<MessagePart>, event: &AgentEvent) {
     }
 }
 
+/// What an event of a subagent says of its run, noted on the call that started it: when it began
+/// and ended, and what it does now. The folding above has no clock, and may be a replay.
+pub fn note_subagent(parts: &mut [MessagePart], event: &AgentEvent, now: i64) {
+    let AgentEvent::Subagent { parent_tool_use_id, event } = event else { return };
+    for part in parts.iter_mut().rev() {
+        if let MessagePart::Tool { id, call, subagent_run, subagent_tail, .. } = part
+            && id == parent_tool_use_id
+            && call.is_subagent_spawn()
+        {
+            let (run, doing) = subagent_step(*subagent_run, event, now);
+            *subagent_run = Some(run);
+            if doing.is_some() {
+                *subagent_tail = doing;
+            }
+            return;
+        }
+    }
+}
+
+pub(crate) fn subagent_step(run: Option<SubagentRun>, event: &AgentEvent, now: i64) -> (SubagentRun, Option<String>) {
+    let begun = SubagentRun { started_at: now, ended_at: None, stopped: false };
+    match event {
+        AgentEvent::Done { status, .. } => {
+            let run = run.unwrap_or(begun);
+            let ended = SubagentRun {
+                ended_at: Some(now),
+                stopped: *status == zeron_proto::DoneStatus::Interrupted,
+                ..run
+            };
+            (if run.ended_at.is_some() { run } else { ended }, None)
+        }
+        // Spoken to again, it runs again.
+        AgentEvent::UserMessage { .. } | AgentEvent::Steered { .. } => {
+            (run.filter(|run| run.ended_at.is_none()).unwrap_or(begun), None)
+        }
+        AgentEvent::ToolCall { call, .. } => (run.unwrap_or(begun), subagent_doing(call)),
+        _ => (run.unwrap_or(begun), None),
+    }
+}
+
+const SUBAGENT_DOING_MAX_BYTES: usize = 120;
+
+/// A call in a few words: what it is done to, never what is written.
+fn subagent_doing(call: &ToolCall) -> Option<String> {
+    let base = |path: &str| path.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or(path).to_owned();
+    let (verb, target) = match sanitize_tool_call(call) {
+        ToolCall::Exec { command } => ("Running", command),
+        ToolCall::ReadFile { path } => ("Reading", base(&path)),
+        ToolCall::WriteFile { path, .. } => ("Writing", base(&path)),
+        ToolCall::EditFile { path, .. } => ("Editing", base(&path)),
+        ToolCall::ApplyPatch { path } => ("Editing", base(&path.unwrap_or_default())),
+        ToolCall::Search { pattern, .. } => ("Searching", pattern),
+        ToolCall::Glob { pattern } => ("Listing", pattern),
+        ToolCall::WebFetch { url, .. } => ("Fetching", url),
+        ToolCall::WebSearch { query } => ("Searching", query),
+        ToolCall::Todo { .. } => return None,
+        ToolCall::Mcp { server, tool, .. } => ("Using", format!("{server}.{tool}")),
+        ToolCall::Unknown { name, .. } => ("Using", name),
+    };
+    let target = target.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
+    Some(cap_utf8_bytes(format!("{verb} {target}").trim_end(), SUBAGENT_DOING_MAX_BYTES))
+}
+
 pub fn apply_sidecar_refs(chat_id: &str, parts: &mut [MessagePart]) {
     for part in parts.iter_mut() {
         if let MessagePart::Tool {
@@ -866,11 +962,21 @@ pub fn sanitize_tool_call(call: &ToolCall) -> ToolCall {
             tool: cap_utf8_bytes(tool, TOOL_CALL_FIELD_MAX_BYTES),
             input: spawn_badge(call).or_else(|| zeron_proto::delegation::badge(call)),
         },
-        ToolCall::Unknown { name, .. } => ToolCall::Unknown {
+        ToolCall::Unknown { name, input } => ToolCall::Unknown {
             name: cap_utf8_bytes(name, TOOL_CALL_FIELD_MAX_BYTES),
-            input: spawn_badge(call).or_else(|| zeron_proto::delegation::badge(call)),
+            input: spawn_badge(call)
+                .or_else(|| zeron_proto::delegation::badge(call))
+                .or_else(|| proposed_plan(name, input.as_ref()?)),
         },
     }
+}
+
+/// The plan a person is asked to approve, which the approval shows: it is said to them, unlike
+/// every other input.
+fn proposed_plan(name: &str, input: &serde_json::Value) -> Option<serde_json::Value> {
+    let plan = (name == "ExitPlanMode").then(|| input.get("plan")?.as_str())?.map(str::trim)?;
+    (!plan.is_empty())
+        .then(|| serde_json::json!({ "plan": cap_utf8_bytes(plan, TOOL_CALL_FIELD_MAX_BYTES) }))
 }
 
 fn spawn_badge(call: &ToolCall) -> Option<serde_json::Value> {
@@ -1499,6 +1605,23 @@ mod tests {
     }
 
     #[test]
+    fn sanitize_keeps_a_proposed_plan_and_nothing_beside_it() {
+        let call = |name: &str, input| ToolCall::Unknown { name: name.into(), input };
+        let given = Some(serde_json::json!({ "plan": "1. Look", "allowedPrompts": ["secret"] }));
+        let kept = call("ExitPlanMode", Some(serde_json::json!({ "plan": "1. Look" })));
+        assert_eq!(sanitize_tool_call(&call("ExitPlanMode", given.clone())), kept);
+        assert_eq!(sanitize_tool_call(&kept), kept);
+        assert_eq!(sanitize_tool_call(&call("SomeTool", given)), call("SomeTool", None));
+        let blank = Some(serde_json::json!({ "plan": "  " }));
+        assert_eq!(sanitize_tool_call(&call("ExitPlanMode", blank)), call("ExitPlanMode", None));
+        let long = Some(serde_json::json!({ "plan": "x".repeat(TOOL_CALL_FIELD_MAX_BYTES * 2) }));
+        let ToolCall::Unknown { input: Some(input), .. } = sanitize_tool_call(&call("ExitPlanMode", long)) else {
+            panic!("the plan is kept");
+        };
+        assert!(input["plan"].as_str().unwrap().len() <= TOOL_CALL_FIELD_MAX_BYTES);
+    }
+
+    #[test]
     fn sanitize_drops_a_spawn_input_that_names_nothing_worth_keeping() {
         let call = ToolCall::Unknown {
             name: "Agent".into(),
@@ -1539,6 +1662,7 @@ mod tests {
                 subagent_ref: None,
                 subagent_status: None,
                 subagent_tail: None,
+                subagent_run: None,
                 preview_paths: Vec::new(),
                 exit_code: None,
                 output_truncated: false,
@@ -1981,6 +2105,44 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_output_s_tail_counts_all_there_was() {
+        let long: String = (1..=5000).map(|i| format!("row {i}\n")).collect();
+        let kept = zeron_proto::command_output_cap(&long).unwrap();
+        let tail = command_output_tail("make", &kept).unwrap();
+        assert_eq!((tail.lines, tail.bytes, tail.truncated), (5000, long.len() as u64, true));
+        assert!(tail.text.ends_with("row 5000"));
+        let whole = command_output_end("make", &kept, usize::MAX, usize::MAX).unwrap();
+        assert!(whole.truncated && whole.text.starts_with("row ") && !whole.text.contains("Zeron kept"));
+    }
+
+    #[test]
+    fn a_subagent_s_call_notes_its_time_and_what_it_does_but_nothing_it_writes() {
+        use zeron_proto::DoneStatus;
+        let sub = |event| AgentEvent::Subagent { parent_tool_use_id: "s".into(), event: Box::new(event) };
+        let step = |call| sub(AgentEvent::ToolCall { id: "t".into(), call });
+        let done = |status| sub(AgentEvent::Done { status, result: None, error: None, session_id: None });
+        let spawn = AgentEvent::ToolCall { id: "s".into(), call: ToolCall::Unknown { name: "Agent: look".into(), input: None } };
+        let mut parts = Vec::new();
+        fold_event_into_parts(&mut parts, &spawn);
+        let mut at = |event: &AgentEvent, now| {
+            fold_event_into_parts(&mut parts, event);
+            note_subagent(&mut parts, event, now);
+            let MessagePart::Tool { subagent_run, subagent_tail, .. } = &parts[0] else { panic!() };
+            (subagent_run.unwrap(), subagent_tail.clone())
+        };
+        let run = |started_at, ended_at, stopped| SubagentRun { started_at, ended_at, stopped };
+        assert_eq!(at(&sub(AgentEvent::UserMessage { text: "go".into() }), 10), (run(10, None, false), None));
+        let edit = step(ToolCall::EditFile { path: "/w/src/a.rs".into(), old_string: Some("SECRET_OLD".into()), new_string: Some("SECRET_NEW".into()) });
+        assert_eq!(at(&edit, 20), (run(10, None, false), Some("Editing a.rs".into())));
+        let (_, doing) = at(&step(ToolCall::Exec { command: format!("\n  make {}\nrm x", "é".repeat(200)) }), 30);
+        let doing = doing.unwrap();
+        assert!(doing.starts_with("Running make é") && doing.len() <= SUBAGENT_DOING_MAX_BYTES && !doing.contains('\n'));
+        assert_eq!(at(&done(DoneStatus::Interrupted), 40).0, run(10, Some(40), true));
+        assert_eq!(at(&done(DoneStatus::Completed), 50).0, run(10, Some(40), true), "it ended once");
+        assert_eq!(at(&sub(AgentEvent::Steered { assistant_message_id: None, next_assistant_message_id: None }), 60).0, run(60, None, false));
+    }
+
+    #[test]
     fn subagent_events_refresh_the_spawn_chip_in_place() {
         use zeron_proto::DoneStatus;
         let mut parts = Vec::new();
@@ -2176,6 +2338,30 @@ mod tests {
     }
 
     #[test]
+    fn failed_batch_badges_keep_only_the_failed_step_even_without_tool_output() {
+        let call = ToolCall::Mcp {
+            server: "zeron".into(),
+            tool: "create_chats".into(),
+            input: Some(serde_json::json!({ "requests": [
+                { "title": "Audit", "prompt": "private", "startFailure": "private text" },
+                { "title": "Fix" }
+            ] })),
+        };
+        let mut parts = Vec::new();
+        fold_event_into_parts(&mut parts, &AgentEvent::ToolCall { id: "batch".into(), call: sanitize_tool_call(&call) });
+        fold_event_into_parts(&mut parts, &AgentEvent::Handed {
+            index: 0, chat_id: String::new(), title: Some("Audit".into()), message: false,
+            failure: Some(zeron_proto::delegation::StartFailure::Model),
+        });
+        let MessagePart::Tool { call, chats, .. } = &parts[0] else { panic!() };
+        assert_eq!(chats, &["", ""]);
+        assert_eq!(sanitize_tool_call(call), *call);
+        let badge = serde_json::to_string(call).unwrap();
+        assert!(badge.contains("model"));
+        assert!(!badge.contains("private"));
+    }
+
+    #[test]
     fn handed_chats_land_on_their_requests() {
         let call = |tool: &str, input| ToolCall::Mcp {
             server: "zeron".into(),
@@ -2193,12 +2379,12 @@ mod tests {
         for (index, chat, title) in [(1, "cb", "B"), (0, "ca", "A"), (0, "cl", "Lone")] {
             fold_event_into_parts(
                 &mut parts,
-                &AgentEvent::Handed { index, chat_id: chat.into(), title: Some(title.into()), message: false },
+                &AgentEvent::Handed { failure: None, index, chat_id: chat.into(), title: Some(title.into()), message: false },
             );
         }
         fold_event_into_parts(
             &mut parts,
-            &AgentEvent::Handed { index: 0, chat_id: "ca".into(), title: None, message: true },
+            &AgentEvent::Handed { failure: None, index: 0, chat_id: "ca".into(), title: None, message: true },
         );
         let chats: Vec<_> = parts
             .iter()
@@ -2304,6 +2490,7 @@ mod tests {
         fold_event_into_parts(
             &mut bridge_parts,
             &AgentEvent::Handed {
+                failure: None,
                 index: 0,
                 chat_id: "c-handed".into(),
                 title: Some("Fix PR".into()),

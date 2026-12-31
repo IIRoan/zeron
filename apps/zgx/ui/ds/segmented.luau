@@ -8,7 +8,7 @@ export type Props = {
 	label: Label?,
 }
 
-local H = 26
+local H = 24
 local TRACK_RADIUS = "$radius.md"
 
 local motion = require("@self/motion")
@@ -18,7 +18,7 @@ local recipe = ui.variants {
 	base = {
 		cursor = "pointer",
 		rounded = "$radius.sm",
-		focus = { outline = 1, outline_offset = -1, outline_color = "$focus.ring" },
+		focus = { outline = "$zeron.focus.width", outline_offset = -1, outline_color = "$zeron.focus.ring" },
 	},
 	variants = {
 		chosen = {
@@ -62,7 +62,7 @@ return function(props: Props): Node
 				grow = if props.fill then 1 else nil,
 				basis = if props.fill then 0 else nil,
 				min_w = if props.fill then 0 else nil,
-				px = if fixed or props.fill then nil else "$space.3",
+				px = if fixed or props.fill then nil else "$zeron.space.snug",
 				shrink = if props.fill then 1 else 0,
 				h_full = true,
 				items = "center",
@@ -119,7 +119,7 @@ return function(props: Props): Node
 				return sum
 			end,
 		relative = true,
-		bg = "$zeron.secondary.bg",
+		bg = "$zeron.segmented.track",
 		ui.show(
 			measured,
 			ui.div {

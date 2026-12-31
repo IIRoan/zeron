@@ -3,16 +3,17 @@
 local ds = require("@ds")
 local control = require("@ds/control")
 local token = require("@ds/token")
-local motion = require("@ds/motion")
+local locale = require("@ds/locale")
+local levels = require("@app/screens/shell/levels")
 local TabStrip = require("@ds/tab_strip")
 local Icon = require("@ds/icon")
 local FileIcon = require("@ds/file_icons")
-local FadeText = require("@ds/fade_text")
-local Dock = require("@app/screens/chat/dock")
-local ContextMenu = require("@ds/context_menu")
 local IconButton = require("@ds/icon_button").IconButton
 
 local state = require("@app/screens/panel/state")
+local TermTab = require("@app/screens/panel/terminal_tab")
+local TabDialogs = require("@app/screens/panel/tab_dialogs")
+local TabMenu = require("@app/screens/panel/tab_menu")
 require("@app/screens/panel/lanes_seen")
 local Files = require("@app/screens/files")
 local FilePaths = require("@app/screens/files/paths")
@@ -28,6 +29,7 @@ end
 
 type TerminalModule = {
 	title: (tab: state.Tab) -> string?,
+	history_entry: (tab: state.Tab) -> any,
 	closing: (tab: state.Tab, done: (busy: boolean) -> ()) -> (),
 	close: (tab: state.Tab) -> (),
 	Terminal: (props: { key: string, tab: string, project: any?, session: any? }) -> Node,
@@ -48,7 +50,7 @@ type LaneModule = {
 	Tab: (props: { tab: any }) -> Node,
 	title: (tab: any) -> string,
 	icon: (tab: any) -> string,
-	tile: (tab: any) -> Node,
+	tile: (tab: any, size: number?) -> Node,
 	state: (tab: any) -> string?,
 	open_find: (tab: any) -> boolean,
 	open_model: (tab: any) -> boolean,
@@ -111,11 +113,11 @@ function M.home_key(e: any): boolean
 	return Home ~= nil and Home.key(e)
 end
 
-local strip_offset_now = ui.state("panel_strip_offset", 0)
-local strip_offsets = ui.state("panel_strip_offsets", {} :: { [string]: number })
+-- (Which the chat's own side chats and forks aren't, until they're sent.)
+state.transient = function(tab: any): boolean
+	return lanes_card ~= nil and tab.chat ~= nil and (lanes_card.unsent:get()[tab.chat] ~= nil or lanes_card.forks:get()[tab.chat] ~= nil)
+end
 
-local focus_in: string? = nil
-local claimed = false
 local close_gen: { [string]: number } = {}
 local closer: ((id: string) -> ())? = nil
 local held_id: ((k: string) -> string?)? = nil
@@ -144,35 +146,10 @@ end
 
 local function terminal_focused(k: string): boolean
 	local tab = active_tab(k)
-	if not tab or tab.kind ~= "terminal" then
-		return false
-	end
-	local ok, term = pcall(function(): any
-		return (require :: any)("@app/screens/panel/terminal_api").term(tab.id)
-	end)
-	if not ok or not term then
-		return false
-	end
-	local ok2, focused = pcall(function(): any
-		return term.focused
-	end)
-	return ok2 and focused == true
+	return tab ~= nil and tab.kind == "terminal" and TermTab.focused(tab.id)
 end
 
-function M.focus_moved()
-	if not claimed then
-		focus_in = nil
-	end
-	claimed = false
-end
-
-local pressed_in = false
-function M.press_moved()
-	if not pressed_in then
-		focus_in = nil
-	end
-	pressed_in = false
-end
+M.focus_moved = levels.moved
 
 local no_project_panel = false
 
@@ -181,6 +158,14 @@ local function shell_route(): any
 		return (require :: any)("@app/screens/shell/route")
 	end)
 	return if ok then route else nil
+end
+
+-- (Where the chats are composed: whose panel it is, and where a side chat's tab can be dropped.)
+local function shell_split(): any
+	local ok, found = pcall(function(): any
+		return (require :: any)("@app/screens/shell/split")
+	end)
+	return if ok then found else nil
 end
 
 local function route_key(): string?
@@ -213,13 +198,27 @@ end
 local function open_if_shown(k: string)
 	if k == (route_key() or (if shown_key then shown_key() else nil)) then
 		set_panel(true)
+		levels.take("panel")
 	end
 end
+
+-- With nothing open the panel shows the launcher, no tab of anyone's yet.
+local ALONE: { Tab } = { { id = "launcher", kind = "launcher" } }
 
 local function finish_before_open(k: string)
 	if finish_hold then
 		finish_hold(k)
 	end
+end
+
+-- Whether the panel has the keys: its tab's own content too (a terminal, a page).
+local function has_keys(k: string): boolean
+	return levels.now:peek() == "panel" or terminal_focused(k)
+end
+
+-- (Files': its tree's tab, not a file's.)
+local function is_first(t: Tab, kind: state.Kind): boolean
+	return t.kind == kind and t.path == nil
 end
 
 local function toggle_kind(kind: state.Kind): boolean
@@ -230,7 +229,7 @@ local function toggle_kind(kind: state.Kind): boolean
 	finish_before_open(k)
 	local s = state.of(k)
 	local active = active_tab(k)
-	if panel_open() and active and active.kind == kind then
+	if panel_open() and active and is_first(active, kind) then
 		if is_shown == nil or is_shown() then
 			set_panel(false)
 		else
@@ -240,17 +239,18 @@ local function toggle_kind(kind: state.Kind): boolean
 	end
 	local first: string? = nil
 	for _, t in s.tabs do
-		if t.kind == kind then
+		if is_first(t, kind) then
 			first = t.id
 			break
 		end
 	end
 	if first then
-		state.activate(k, first)
+		state.choose(k, first)
 	else
 		state.open(k, kind)
 	end
 	set_panel(true)
+	levels.take("panel")
 	return true
 end
 
@@ -260,7 +260,7 @@ local function show_kind(kind: state.Kind): boolean
 		return false
 	end
 	local active = active_tab(k)
-	if panel_open() and active and active.kind == kind then
+	if panel_open() and active and is_first(active, kind) then
 		if is_shown and not is_shown() then
 			set_panel(true)
 		end
@@ -281,6 +281,7 @@ function M.show_terminal(): boolean
 	finish_before_open(k)
 	state.open(k, "terminal")
 	set_panel(true)
+	levels.take("panel")
 	return true
 end
 
@@ -301,7 +302,7 @@ end
 
 function M.step_tab(by: number): boolean
 	local k = visible_key()
-	if not k or (focus_in ~= k and not terminal_focused(k)) then
+	if not k or (not has_keys(k)) then
 		return false
 	end
 	local tabs = live_tabs(k, if held_id then held_id(k) else nil)
@@ -322,6 +323,38 @@ function M.step_tab(by: number): boolean
 	return true
 end
 
+-- The launcher, as the panel's New tab; the panel opens for it.
+function M.new_tab(): boolean
+	local k = route_key() or (if shown_key then shown_key() else nil)
+	if not k then
+		return false
+	end
+	finish_before_open(k)
+	state.open_launcher(k)
+	set_panel(true)
+	levels.take("panel")
+	return true
+end
+
+function M.reopen_tab(n: number?): boolean
+	local k = visible_key()
+	if not k then
+		return false
+	end
+	finish_before_open(k)
+	return state.reopen(k, n) ~= nil
+end
+
+-- The app's ⌘F, in a code editor with the keys: its find bar.
+function M.find_in_editor(): boolean
+	local k = visible_key()
+	if not k or not has_keys(k) then
+		return false
+	end
+	local tab = active_tab(k)
+	return tab ~= nil and tab.kind == "files" and Files.find ~= nil and Files.find(tab.id)
+end
+
 function M.find_in_browser(): boolean
 	local k = visible_key()
 	if not k or not Browser then
@@ -331,7 +364,7 @@ function M.find_in_browser(): boolean
 	if not tab or tab.kind ~= "browser" then
 		return false
 	end
-	if focus_in ~= k and not Browser.has_keyboard(tab) then
+	if not has_keys(k) and not Browser.has_keyboard(tab) then
 		return false
 	end
 	Browser.open_find(tab)
@@ -340,7 +373,7 @@ end
 
 function M.find_in_lane(): boolean
 	local k = visible_key()
-	if not k or not Lanes or focus_in ~= k then
+	if not k or not Lanes or not has_keys(k) then
 		return false
 	end
 	local tab = active_tab(k)
@@ -352,7 +385,7 @@ end
 
 function M.model_in_lane(): boolean
 	local k = visible_key()
-	if not k or not Lanes or focus_in ~= k then
+	if not k or not Lanes or not has_keys(k) then
 		return false
 	end
 	local tab = active_tab(k)
@@ -372,7 +405,7 @@ function M.address_in_browser(): boolean
 	if not tab or tab.kind ~= "browser" then
 		return false
 	end
-	if focus_in ~= k and not Browser.page_has_keyboard(tab) then
+	if not has_keys(k) and not Browser.page_has_keyboard(tab) then
 		return false
 	end
 	return Browser.focus_address(tab)
@@ -380,7 +413,7 @@ end
 
 function M.focus_in_lane(): boolean
 	local k = if shown_key then shown_key() else nil
-	if not k or not Lanes or focus_in ~= k or (is_shown and not is_shown()) then
+	if not k or not Lanes or not has_keys(k) or (is_shown and not is_shown()) then
 		return false
 	end
 	local s = state.of(k)
@@ -398,40 +431,41 @@ function M.close_active_tab(): boolean
 		return false
 	end
 	local active = active_tab(k)
-	if not active then
+	if not active and #state.of(k).tabs > 0 then
 		return false
 	end
-	close_tab(active.id)
+	close_tab(if active then active.id else ALONE[1].id)
 	return true
 end
 
 function M.close_focused_tab(): boolean
 	local k = visible_key()
-	if not k or (focus_in ~= k and not terminal_focused(k)) then
+	if not k or (not has_keys(k)) then
 		return false
 	end
 	return M.close_active_tab()
 end
 
-local CHIP_H = 28
-local LABEL_MAX = 160
-local SLOT = 20
-local CHIP_INSET = (CHIP_H - SLOT) / 2
-local BAND_H = Dock.head()
-local STRIP_EDGE = (BAND_H - CHIP_H) / 2
-local STRIP_START = ui.raw(STRIP_EDGE, "a strip's tabs as far in from the card's side as from its top")
-local CARD_EDGE = 1
-local STRIP_FADE = 36
+local BAND_H = 40
 
 local read = control.value :: (v: any) -> any
 local base_name = require("@app/screens/files/paths").base_name
 local SessionRow = require("@ds/session_row")
 
+-- The file a Files tab shows, or will once it's built. (Where the tab with no
+-- path is the tree's, a file saved with it isn't its: `Files.tree_tabs`.)
+local function kept_file(t: Tab): string?
+	return if t.path or not Files.tree_tabs then t.file or t.path else nil
+end
+
+local function file_of(t: Tab): string?
+	return (Files.tab_file(t.id)) or kept_file(t)
+end
+
 function M.tab_with_file(key: string, path: string, except: string?): string?
 	for _, t in state.of(key).tabs do
 		if t.kind == "files" and t.id ~= except then
-			local shown = Files.tab_file(t.id)
-			if (shown or t.path) == path then
+			if file_of(t) == path then
 				return t.id
 			end
 		end
@@ -449,9 +483,9 @@ function M.open_file(session: any, path: string, project: any?, at: any?)
 	local active = active_tab(k)
 	local shown: string
 	if other then
-		state.activate(k, other)
+		state.choose(k, other)
 		shown = other
-	elseif active and active.kind == "files" and Files.show_in_tab(active.id, path) then
+	elseif active and active.kind == "files" and active.path and Files.show_in_tab(active.id, path) then
 		shown = active.id
 	else
 		shown = state.open(k, "files", { path = path })
@@ -460,6 +494,21 @@ function M.open_file(session: any, path: string, project: any?, at: any?)
 		Files.show_line(shown, path, at)
 	end
 	open_if_shown(k)
+end
+
+function M.show_browser_tab(session: any, id: string): boolean
+	local k = state.key(session, nil)
+	if not k then
+		return false
+	end
+	finish_before_open(k)
+	local tab = state.find(k, id)
+	if not tab or tab.kind ~= "browser" then
+		return false
+	end
+	state.choose(k, id)
+	open_if_shown(k)
+	return true
 end
 
 function M.open_url(session: any, url: string?, project: any?, page: any?): boolean
@@ -471,13 +520,13 @@ function M.open_url(session: any, url: string?, project: any?, page: any?): bool
 	local found: string? = nil
 	if url then
 		for _, t in state.of(k).tabs do
-			if t.kind == "browser" and t.url == url then
+			if t.kind == "browser" and not t.profile and t.url == url then
 				found = t.id
 			end
 		end
 	end
 	if found then
-		state.activate(k, found)
+		state.choose(k, found)
 	else
 		state.open(k, "browser", { url = url })
 	end
@@ -485,7 +534,65 @@ function M.open_url(session: any, url: string?, project: any?, page: any?): bool
 	return true
 end
 
+-- What a plugin last said on its tab (`badge`), by the panel and the kind of tab.
+local badges = state.badges
+local function badge_now(tab: Tab, k: string?): state.Badge?
+	return if k and tab.kind == "plugin" then badges:get()[`{k}\0{tab.plugin}\0{tab.plugin_kind}`] else nil
+end
+
+-- (The Linux Workbench's dock: a plugin's "shell-terminal" opens there.)
+M.open_dock = nil :: ((session: any) -> ())?
+-- (There too: a project's action, and a terminal moved out of the panel.)
+M.run_in_dock = nil :: ((title: string, run: { [string]: any }) -> ())?
+M.to_dock = nil :: ((from: string, id: string) -> ())?
+
+-- A badge is a count, or one status dot; nothing else.
+local BADGES = { failed = true, running = true, waiting = true }
+local function badge_of(v: any): state.Badge?
+	if type(v) ~= "table" then
+		return nil
+	end
+	if type(v.count) == "number" and v.count >= 1 then
+		return { count = math.floor(v.count) }
+	end
+	return if BADGES[v.dot] then { dot = v.dot } else nil
+end
+
+-- Whether a plugin's tab says anything of its own: one that only says whose it is (its chat, its project) is the only one of its kind.
+local function plain(data: any): boolean
+	for name in if type(data) == "table" then data else {} do
+		if name ~= "session" and name ~= "project" and name ~= "badge" and name ~= "scope" and name ~= "opened" then
+			return false
+		end
+	end
+	return true
+end
 function M.open_plugin_tab(session: any, tab: { [string]: any })
+	if tab.plugin == "project-sandbox" and tab.kind == "shell-terminal" and M.open_dock then
+		M.open_dock(session)
+		return
+	end
+	-- (A service's port: a page of the browser's.)
+	if tab.plugin == "project-services" and tab.kind == "browser" then
+		local url = type(tab.data) == "table" and tab.data.url
+		if type(url) == "string" and string.match(url, "^http://localhost:%d+$") then
+			M.open_url(session, url, nil, tab.page)
+		end
+		return
+	end
+	-- (Source control's checkout chip: the app's own tab.)
+	if tab.plugin == "zeron-git" and tab.kind == "worktrees" then
+		local chat = if type(session) == "table" then session else (require :: any)("@app/screens/worktrees/data").chat(session)
+		if chat then
+			(require :: any)("@app/screens/worktrees/actions").show(chat)
+		end
+		return
+	end
+	-- (A service's log stands with the shells, where there's a dock.)
+	if tab.plugin == "project-services" and tab.kind == "service-log" and M.plugin_in_dock then
+		M.plugin_in_dock(tab)
+		return
+	end
 	local page = tab.page
 	if type(page) == "table" and page.plugin ~= tab.plugin then
 		return
@@ -494,21 +601,29 @@ function M.open_plugin_tab(session: any, tab: { [string]: any })
 	if not k then
 		return
 	end
+	-- (What it says on its tab, with the tab or on its own: `badge_only` opens nothing.)
+	local data = if type(tab.data) == "table" then tab.data else {}
+	if data.badge ~= nil then
+		badges:set_key(`{k}\0{tab.plugin}\0{tab.kind}`, badge_of(data.badge))
+	end
+	if data.badge_only then
+		return
+	end
 	finish_before_open(k)
-	local key = if type(tab.data) == "table" then tab.data.key else nil
-	local address = if type(tab.data) == "table" then tab.data.url else nil
+	local key = data.key
+	local address = data.url
 	local found: string? = nil
 	for _, t in state.of(k).tabs do
 		if t.kind == "plugin" and t.plugin == tab.plugin and t.plugin_kind == tab.kind then
 			local there = if type(t.data) == "table" then t.data else {}
-				local same = if key ~= nil then there.key == key else t.title == tab.title or (address ~= nil and there.url == address)
+				local same = if key ~= nil then there.key == key else (plain(data) and plain(there)) or t.title == tab.title or (address ~= nil and there.url == address)
 			if same then
 				found = t.id
 			end
 		end
 	end
 	if found then
-		state.activate(k, found)
+		state.choose(k, found)
 	else
 		state.open(k, "plugin", { plugin = tab.plugin, plugin_kind = tab.kind, title = tab.title, icon = tab.icon, data = tab.data })
 	end
@@ -528,7 +643,7 @@ function M.open_lane_tab(session: string, lane: { kind: string, id: string, titl
 		end
 	end
 	if found then
-		state.activate(k, found)
+		state.choose(k, found)
 	else
 		state.open(k, lane.kind :: any, { chat = lane.id, title = lane.title, data = lane.data })
 	end
@@ -551,6 +666,9 @@ function M.tab_menu(tab: Tab): { any }
 end
 
 local function title_of(tab: Tab): (string, boolean)
+	if tab.kind == "launcher" then
+		return ui.t("panel.strip.new_tab"):get(), false
+	end
 	if (tab.kind == "side_chat" or tab.kind == "subagent") and Lanes then
 		return Lanes.title(tab), false
 	end
@@ -563,21 +681,13 @@ local function title_of(tab: Tab): (string, boolean)
 	end
 	if tab.kind == "files" then
 		local path, dirty = Files.tab_file(tab.id)
+		path = path or kept_file(tab)
 		return if path then base_name(path) else ui.t("panel.tab.files"):get(), dirty
 	end
-	if tab.title and tab.title ~= "" then
-		return tab.title, false
-	end
-	if Terminal and Terminal.title then
-		local t = Terminal.title(tab)
-		if t and t ~= "" then
-			return t, false
-		end
-	end
-	return ui.t("panel.tab.terminal", { n = tab.n or 1 }):get(), false
+	return TermTab.title(tab), false
 end
 
-export type Props = { project: any?, session: any?, page: any?, visible: (() -> boolean)?, on_last_closed: (() -> ())?, content: { [any]: any }?, [any]: any }
+export type Props = { project: any?, session: any?, page: any?, visible: (() -> boolean)?, on_last_closed: (() -> ())?, content: { [any]: any }?, head: { [any]: any }?, [any]: any }
 
 
 M.Panel = ui.component(function(props: Props): Node
@@ -602,27 +712,27 @@ M.Panel = ui.component(function(props: Props): Node
 		local l = leaving:get()
 		return if l and l.key == k then l.tab else nil
 	end
+	-- (With none open, the launcher stands alone, no tab of anyone's yet.)
 	local function tabs(): { Tab }
 		local k = key:get()
 		local h = held(k)
-		return if h then { h } else state.of(k).tabs
+		if h then
+			return { h }
+		end
+		local list = state.of(k).tabs
+		return if #list == 0 then ALONE else list
 	end
-	local tab_list = ui.computed(function(): { Tab }
-		return tabs()
-	end)
 	local function active(): string?
 		local k = key:get()
 		local h = held(k)
-		return if h then h.id else state.of(k).active
+		if h then
+			return h.id
+		end
+		local s = state.of(k)
+		return if #s.tabs == 0 then ALONE[1].id else s.active
 	end
 
-	local asking = ui.use_state(false)
-	local asked = ui.use_state(nil :: { key: string, id: string, title: string, why: string, gen: number }?)
-	ui.effect(function()
-		if not asking:get() and asked:peek() then
-			asked:set(nil)
-		end
-	end)
+	local dialogs = TabDialogs.new()
 	local function let_go(k: string, tab: Tab)
 		close_gen[`{k}\0{tab.id}`] = nil
 		if tab.kind == "terminal" and Terminal and Terminal.close then
@@ -665,6 +775,13 @@ M.Panel = ui.component(function(props: Props): Node
 		end
 		return false
 	end
+	local function hide()
+		if props.on_last_closed then
+			props.on_last_closed()
+		else
+			set_panel(false)
+		end
+	end
 	local function close_now(k: string, id: string)
 		if disposed then
 			if held_id and held_id(k) == id then
@@ -689,15 +806,7 @@ M.Panel = ui.component(function(props: Props): Node
 		if close_with_last and #list == 1 and list[1].id == id and key:peek() == k then
 			local shell_files = if shell_view then shell_view.files else nil
 			local was_open = shell_files ~= nil and shell_files:peek() == true
-			local on_last = props.on_last_closed
-			if on_last then
-				on_last()
-			else
-				local set_files = (if shell_view then shell_view.set_files else nil) :: ((boolean) -> ())?
-				if set_files then
-					set_files(false)
-				end
-			end
+			hide()
 			if was_open and shell_files and shell_files:peek() == false then
 				leaving:set({ key = k, tab = tab })
 				return
@@ -720,12 +829,29 @@ M.Panel = ui.component(function(props: Props): Node
 		local tab = state.find(k, id)
 		if not tab then
 			close_gen[request] = nil
+			if id == ALONE[1].id and #state.of(k).tabs == 0 then
+				hide()
+			end
 			return
 		end
 		local title, dirty = title_of(tab)
+		local function ask(why: "unsaved" | "running")
+			dialogs.ask {
+				tab = id,
+				title = title,
+				why = why,
+				still = function(): boolean
+					return close_gen[request] == gen and state.find(k, id) ~= nil
+				end,
+				yes = function()
+					if close_gen[request] == gen and not (disposed and why == "running") then
+						close_now(k, id)
+					end
+				end,
+			}
+		end
 		if dirty then
-			asked:set({ key = k, id = id, title = title, why = "unsaved", gen = gen })
-			asking:set(true)
+			ask("unsaved")
 		elseif tab.kind == "terminal" and Terminal and Terminal.closing then
 			Terminal.closing(tab, function(busy: boolean)
 				if close_gen[request] ~= gen then
@@ -734,8 +860,7 @@ M.Panel = ui.component(function(props: Props): Node
 				if not busy then
 					close_now(k, id)
 				elseif not disposed then
-					asked:set({ key = k, id = id, title = title, why = "running", gen = gen })
-					asking:set(true)
+					ask("running")
 				end
 			end)
 		else
@@ -748,298 +873,75 @@ M.Panel = ui.component(function(props: Props): Node
 		end
 	end
 
-	local chip_refs: { [string]: any } = {}
-	local chip_faces: { [string]: () -> Node } = {}
-	local chips_mounted = ui.use_state(0)
-	local function chip_ref(id: string): any
-		chips_mounted:get()
-		return chip_refs[id]
-	end
-	local strip: any
-
-	local function chip(tab: Tab, _i: number): Node
-		local id = tab.id
-		local hovered = ui.use_state(false)
-		local ref = ui.ref()
-		chip_refs[id] = ref
-		ui.on_cleanup(function()
-			if chip_refs[id] == ref then
-				chip_refs[id], chip_faces[id] = nil, nil
-			end
-		end)
-		local function is_active(): boolean
-			return active() == id
-		end
-		local function title(): string
-			local t = title_of(tab)
-			return t
-		end
-		local function dirty(): boolean
-			local _, d = title_of(tab)
-			return d
-		end
-		local function make_icon(): Node
-			return if tab.kind == "terminal"
-			then Icon { name = "terminal", size = 14 }
-			elseif tab.kind == "browser" then ui.presence(function(): string
-					return if Browser then Browser.icon(tab) or "" else ""
-				end, function(path: string): Node
-					if path == "" then
-						return Icon { name = "global", size = 14 }
-					end
-					return ui.image { src = path, w = 14, h = 14, fit = "contain", rounded = "$radius.sm" }
-				end)
-			elseif tab.kind == "plugin" then Icon { name = (tab.icon or "widget") :: any, size = 14 }
-			elseif (tab.kind == "side_chat" or tab.kind == "subagent") and Lanes then Icon { name = Lanes.icon(tab) :: any, size = 14 }
-			else ui.presence(function(): string
-				if tab.kind == "files" then
-					local path = Files.tab_file(tab.id)
-					return if path then base_name(path) else ""
-				end
-				return title()
-			end, function(name: string): Node
-				if name == "" then
-					return Icon { name = "folder-with-files", size = 14 }
-				end
-				return FileIcon { name = name, size = 14 }
-			end)
-		end
-		local function make_tile(): Node
-			if tab.kind == "side_chat" and Lanes then
-				return Lanes.tile(tab)
-			end
-			return ds.Tile { size = SLOT, inside = make_icon() }
-		end
-		chip_faces[id] = function(): Node
-			return ui.row {
-				grow = 1,
-				min_w = 0,
-				h_full = true,
-				pl = ui.raw(CHIP_INSET, "as far in as the tile is from its top"),
-				pr = ui.raw(CHIP_INSET, "the tab's inset"),
-				gap = "$zeron.space.tight",
-				items = "center",
-				make_tile(),
-				FadeText {
-					title,
-					max_w = LABEL_MAX,
-					min_w = 0,
-					grow = 1,
-					text_size = "$font.size.sm",
-					weight = "$font.weight.medium",
-				},
-			}
-		end
-		local function others(side: string?): { string }
-			local out: { string } = {}
-			local list = tabs()
-			local me = 0
-			for i, t in list do
-				if t.id == id then
-					me = i
-				end
-			end
-			for i, t in list do
-				if t.id ~= id and (side == nil or (side == "left" and i < me) or (side == "right" and i > me)) then
-					table.insert(out, t.id)
-				end
-			end
-			return out
-		end
-		return ContextMenu {
-			label = ui.t("panel.tab.actions"),
-			ring = "$radius.lg",
-			shrink = 0,
-			items = function(): { any }
-				local entries: { any } = {
-					{ label = ui.t("panel.tab.close"):get(), icon = "close-thin", shortcut = "cmd+w", on_select = function()
-						close(id)
-					end },
-					{ label = ui.t("panel.tab.close_others"):get(), on_select = function()
-						close_many(others(nil))
-					end },
-					{ label = ui.t("panel.tab.close_left"):get(), on_select = function()
-						close_many(others("left"))
-					end },
-					{ label = ui.t("panel.tab.close_right"):get(), on_select = function()
-						close_many(others("right"))
-					end },
-				}
-				local more = M.tab_menu(tab)
-				if #more > 0 then
-					table.insert(entries, { separator = true })
-					for _, e in more do
-						table.insert(entries, e)
-					end
-				end
-				return entries
-			end,
-			ui.row {
-				id = `panel-tab-{id}`,
-				ref = ref,
-				on_mount = function()
-					chips_mounted:set(chips_mounted:peek() + 1)
-				end,
-				class = if tab.kind == "files" then "panel-tab file-tab" else "panel-tab",
-				provide = if tab.kind == "files"
-					then {
-						panel = id,
-						file = ui.computed(function(): string?
-							return token.file(Files.tab_file(id) or tab.path)
-						end),
-					}
-					else { panel = id },
-				role = "tab",
-				label = title,
-				selected = is_active,
-				h = CHIP_H,
-				shrink = 0,
-				pl = ui.raw(CHIP_INSET, "as far in as the tile is from its top"),
-				pr = ui.raw(CHIP_INSET, "the tab's inset"),
-				gap = "$zeron.space.tight",
-				items = "center",
-				rounded = "$radius.lg",
-				cursor = "pointer",
-				relative = true,
-				active = { bg = "$pressed" },
-				color = function(): string
-					return if is_active() or hovered:get() then "$text.primary" else "$text.secondary"
-				end,
-				on_hover = function(inside: boolean)
-					hovered:set(inside)
-				end,
-				on_click = function()
-					local k = key:peek()
-					if k and not held(k) and state.find(k, id) then
-						state.activate(k, id)
-					end
-				end,
-				on_aux_click = function(e)
-					if e.button == "middle" then
-						close(id)
-					end
-				end,
-				focus = control.ring,
-				on_key = TabStrip.keys(id, function(): { string }
-					return strip.order:peek()
-				end, function(other: string)
-					local k = key:peek()
-					if k and not held(k) and state.find(k, other) then
-						state.activate(k, other, false)
-					end
-				end, function(other: string): any
-					return chip_refs[other]
-				end),
-				on_press = function(e: any)
-					strip.press(e)
-				end,
-				on_drag = function(): any
-					strip.begin(id)
-					local payload: any = { panel_tab = id }
-					if tab.kind == "files" then
-						local path = Files.tab_file(id) or tab.path
-						if path then
-							local target = FilePaths.target_of(project, session)
-							payload.paths = { path }
-							payload.root = if target then target.root else nil
-						end
-					elseif tab.kind == "side_chat" and tab.chat and lanes_card
-						and lanes_card.unsent:peek()[tab.chat] == nil and lanes_card.forks:peek()[tab.chat] == nil then
-						payload.session = tab.chat
-					end
-					return payload
-				end,
-				drag_preview = function(): Node
-					return strip.preview(id)
-				end,
-				on_drag_end = function(payload: any, accepted: boolean)
-					strip.ended(payload, accepted)
-				end,
-				opacity = function(): number
-					return strip.opacity(id)
-				end,
-				TabStrip.Wash(function(): boolean
-					return hovered:get() and not is_active()
-				end),
-				make_tile(),
-				FadeText {
-					title,
-					max_w = LABEL_MAX,
-					min_w = 0,
-					text_size = "$font.size.sm",
-					weight = "$font.weight.medium",
-				},
-				ui.row {
-					w = SLOT,
-					h = SLOT,
-					shrink = 0,
-					items = "center",
-					justify = "center",
-					ui.presence(function(): string
-						if hovered:get() then
-							return "close"
-						elseif dirty() then
-							return "dirty"
-						end
-						return (if tab.kind == "side_chat" and Lanes then Lanes.state(tab) else nil) or ""
-					end, function(which: string): Node
-						if which == "" then
-							return ui.div {}
-						elseif which == "close" then
-							return IconButton {
-								label = ui.t("panel.tab.close"),
-								-- zgx-lint: allow(untracked-get)
-								tooltip = ui.t("panel.tab.close_tooltip", { key = ui.shortcut_text("cmd+w") }):get(),
-								tooltip_side = "bottom",
-								size = "sm",
-								tone = "quiet",
-								w = SLOT,
-								h = SLOT,
-								rounded = "$radius.sm",
-								on_click = function()
-									close(id)
-								end,
-								Icon { name = "close", size = 12 },
-							}
-						elseif which == "dirty" then
-							return ui.div {
-								role = "img",
-								label = ui.t("panel.tab.unsaved"),
-								w = 6,
-								h = 6,
-								rounded = "$radius.full",
-								bg = "$accent",
-							}
-						end
-						return ui.div { id = `panel-tab-{id}-state`, SessionRow.state(which :: any) }
-					end, { shrink = 0 }),
-				},
-			},
-		}
-	end
-
-	local strip_offset = strip_offset_now
-	local strip_for = key:peek()
-	local strip_wanted: number? = strip_offset:peek()
+	-- The file each Files tab shows, kept with it: a file picked in its tree takes the place of the one it was opened on.
 	ui.effect(function()
 		local k = key:get()
-		if k ~= strip_for then
-			strip_for = k
-			strip_wanted = if k then strip_offsets:peek()[k] or 0 else 0
-			strip_offset:set(strip_wanted :: number)
+		for _, t in if k then state.of(k).tabs else {} do
+			local file = if t.kind == "files" then (Files.tab_file(t.id)) else nil
+			if k and file then
+				state.set_file(k, t.id, file)
+			end
 		end
 	end)
-	ui.effect(function()
-		local v = strip_offset:get()
-		local k = key:peek()
-		if k and strip_offsets:peek()[k] ~= v then
-			strip_offsets:set_key(k, v)
+
+	local shell_files = if shell_view then shell_view.files else nil
+	local function files_shown(): boolean
+		return shell_files == nil or shell_files:get() == true
+	end
+	local function find(id: string): Tab?
+		for _, t in tabs() do
+			if t.id == id then
+				return t
+			end
 		end
-	end)
-	local strip_ref = ui.ref()
-	local strip_content = ui.ref()
-	strip = TabStrip.new {
+		return nil
+	end
+	local function lead(id: string): Node
+		local tab = find(id)
+		if not tab then
+			return ui.div {}
+		elseif tab.kind == "launcher" then
+			return Icon { name = "plus", size = 16 }
+		elseif tab.kind == "terminal" then
+			return TermTab.lead(tab)
+		elseif tab.kind == "browser" and tab.profile then
+			-- (Linux fork) One an agent opened, in a session of its own.
+			return Icon { name = "bot", size = 16 }
+		elseif tab.kind == "browser" then
+			return ui.presence(function(): string
+				return if Browser then Browser.icon(tab) or "" else ""
+			end, function(path: string): Node
+				if path == "" then
+					return Icon { name = "global", size = 16 }
+				end
+				return ui.image { src = path, w = 16, h = 16, fit = "contain", rounded = "$radius.sm" }
+			end)
+		elseif tab.kind == "plugin" then
+			return Icon { name = (tab.icon or "widget") :: any, size = 16 }
+		elseif tab.kind == "side_chat" or tab.kind == "subagent" then
+			return ui.presence(function(): string
+				return if Lanes then Lanes.state(tab) or "" else ""
+			end, function(kind: string): Node
+				if kind ~= "" then
+					return SessionRow.state(kind :: any)
+				end
+				return if tab.kind == "side_chat" and Lanes then Lanes.tile(tab, 16) else Icon { name = "side-chat", size = 16 }
+			end)
+		end
+		return ui.presence(function(): string
+			local path = file_of(tab)
+			return if path then base_name(path) else ""
+		end, function(name: string): Node
+			return if name == "" then Icon { name = "folder-with-files", size = 16 } else FileIcon { name = name, size = 16 }
+		end)
+	end
+	local strip = TabStrip.Bar {
 		key = "panel_tab",
+		name = "panel-strip",
+		label = ui.t("panel.strip.label") :: any,
+		scope = function(): string
+			return key:get() or ""
+		end,
 		items = function(): { string }
 			local out: { string } = {}
 			for _, t in tabs() do
@@ -1047,172 +949,271 @@ M.Panel = ui.component(function(props: Props): Node
 			end
 			return out
 		end,
-		width = function(id: string): number
-			local r = chip_ref(id)
-			return if r then r.width or 0 else 0
+		active = active,
+		tool = function(id: string): boolean
+			local tab = find(id)
+			return tab ~= nil and state.tool(tab) and (tab.kind ~= "files" or file_of(tab) == nil)
 		end,
-		content = strip_content,
-		offset = strip_offset,
-		selected = active,
-		face = function(id: string): Node
-			local f = chip_faces[id]
-			return if f then f() else ui.div {}
+		title = function(id: string): string
+			local tab = find(id)
+			return if tab then (title_of(tab)) else ""
 		end,
-		commit = function(id: string, index: number)
+		lead = lead,
+		count = function(id: string): string?
+			local tab = find(id)
+			local badge = if tab then badge_now(tab, key:get()) else nil
+			return if badge and badge.count then tostring(badge.count) else nil
+		end,
+		dot = function(id: string): string?
+			local tab = find(id)
+			if not tab then
+				return nil
+			end
+			local _, dirty = title_of(tab)
+			local badge = badge_now(tab, key:get())
+			return if dirty then "unsaved" elseif badge then badge.dot else nil
+		end,
+		status = function(id: string): string?
+			local tab = find(id)
+			if not tab then
+				return nil
+			elseif tab.kind == "terminal" then
+				local kind = TermTab.kind(id)
+				return if kind == "running" then nil else kind
+			elseif (tab.kind == "side_chat" or tab.kind == "subagent") and Lanes then
+				return Lanes.state(tab)
+			end
+			local badge = badge_now(tab, key:get())
+			return if badge and badge.dot == "failed" then "failed" elseif badge and badge.dot == "waiting" then "approval" else nil
+		end,
+		go = function(id: string, take_keys: boolean?)
+			local k = key:peek()
+			if k and not held(k) and state.find(k, id) then
+				state.activate(k, id, take_keys)
+				levels.set("panel")
+			end
+		end,
+		close = close,
+		move = function(id: string, after: string?, before: string?)
 			local k = key:peek()
 			if k then
-				state.move(k, id, index)
+				state.place(k, id, after, before)
 			end
 		end,
-		h = CHIP_H,
-		rounded = "$radius.lg",
-	}
-	local shown_tabs = ui.computed(function(): { Tab }
-		local by: { [string]: Tab } = {}
-		for _, t in tab_list:get() do
-			by[t.id] = t
-		end
-		local out: { Tab } = {}
-		local seen: { [string]: boolean } = {}
-		for _, id in strip.order:get() do
-			local t = by[id]
-			if t and not seen[id] then
-				seen[id] = true
-				table.insert(out, t)
+		menu = function(id: string): { any }
+			local k = key:peek()
+			local tab = find(id)
+			if not k or not tab then
+				return {}
 			end
-		end
-		return out
-	end)
-	ui.effect(function()
-		local a = active()
-		local list = tabs()
-		local _ = strip_content.width
-		local view = strip_ref.width or 0
-		if not a or view <= 0 then
-			return
-		end
-		for _, t in list do
-			local r = chip_ref(t.id)
-			if not r or (r.width or 0) <= 0 then
-				return
-			end
-		end
-		if strip.busy() then
-			return
-		end
-		if strip_wanted then
-			local w = strip_wanted
-			strip_wanted = nil
-			strip_offset:set(w)
-			return
-		end
-		local left = 0
-		local gap = (ui.theme.get("zeron.space.hair") :: number?) or 2
-		for i, t in list do
-			local r = chip_refs[t.id]
-			local w = if r then r.width or 0 else 0
-			if t.id ~= a then
-				left += w + gap
-			else
-				local right = left + w
-				local off = strip_offset:peek()
-				if left < off then
-					strip_offset:set(left)
-				elseif i == #list then
-					strip_offset:set(1e6)
-				elseif right > off + view then
-					strip_offset:set(right - view)
+			local function others(side: string?): { string }
+				local out: { string } = {}
+				local list = tabs()
+				local me = table.find(list, tab) or 0
+				for i, t in list do
+					if t.id ~= id and (side == nil or (side == "left" and i < me) or (side == "right" and i > me)) then
+						table.insert(out, t.id)
+					end
 				end
-				return
+				return out
 			end
-		end
-	end)
-	local function new_tab_button(): Node
-		return IconButton {
+			local entries: { any } = TabMenu.entries {
+				close = function()
+					close(id)
+				end,
+				close_side = function(side: string?)
+					close_many(others(side))
+				end,
+				reopen = if #(state.closed:peek()[k] or {}) > 0
+					then function()
+						M.reopen_tab()
+					end
+					else nil,
+			}
+			local more = M.tab_menu(tab)
+			if tab.kind == "terminal" then
+				table.insert(more, { label = locale.s("panel.tab.rename"), icon = "pen", on_select = function()
+					dialogs.rename(title_of(tab), function(title: string)
+						state.rename(k, id, title)
+					end)
+				end })
+				local history = if Terminal then Terminal.history_entry(tab) else nil
+				if history then
+					table.insert(more, history)
+				end
+				if M.to_dock then
+					table.insert(more, { label = locale.s("panel.tab.to_dock"), icon = "terminal", on_select = function()
+						(M.to_dock :: any)(k, id)
+					end })
+				end
+			end
+			if #more > 0 then
+				table.insert(entries, { separator = true })
+				table.move(more, 1, #more, #entries + 1, entries)
+			end
+			return entries
+		end,
+		payload = function(id: string): any
+			local tab = find(id)
+			local payload: any = {}
+			if tab and tab.kind == "files" then
+				local path = file_of(tab)
+				if path then
+					local target = FilePaths.target_of(project, session)
+					payload.paths = { path }
+					payload.root = if target then target.root else nil
+				end
+			elseif tab and tab.kind == "side_chat" and tab.chat and not state.transient(tab) then
+				payload.session = tab.chat
+			end
+			return payload
+		end,
+		on_away = function(away: boolean)
+			local splits = shell_split()
+			if splits then
+				splits.dragging:set(away)
+			end
+		end,
+		extra = function(id: string): { [string]: any }
+			local tab = find(id)
+			if not tab or tab.kind ~= "files" then
+				return { class = "panel-tab", provide = { panel = id } }
+			end
+			return {
+				class = "panel-tab file-tab",
+				provide = {
+					panel = id,
+					file = ui.computed(function(): string?
+						return token.file(file_of(tab))
+					end),
+				},
+			}
+		end,
+		closed = function(): { TabStrip.Closed }
+			local k = key:get()
+			local out = {}
+			local stack = if k then state.closed:get()[k] or {} else {}
+			for i = #stack, 1, -1 do
+				table.insert(out, { title = (title_of(stack[i].tab)) })
+			end
+			return out
+		end,
+		reopen = function(n: number)
+			M.reopen_tab(n)
+		end,
+		tail = IconButton {
 			label = ui.t("panel.strip.new_tab"),
+			-- zgx-lint: allow(untracked-get)
+			tooltip = `{ui.t("panel.strip.new_tab"):get()}  {ui.shortcut_text("cmd+t")}`,
 			tooltip_side = "bottom",
 			size = "sm",
 			tone = "quiet",
-			w = CHIP_H,
-			h = CHIP_H,
-			rounded = "$radius.lg",
+			w = TabStrip.H,
+			h = TabStrip.H,
 			on_click = function()
 				local k = key:peek()
 				if k then
 					finish(k)
-					state.activate(k, nil)
+					state.open_launcher(k)
+					levels.take("panel")
 				end
 			end,
-			Icon { name = "plus", size = 14 },
-		}
-	end
-	local pinned_now = false
-	local new_pinned = ui.computed(function(): boolean
-		if #tabs() == 0 then
-			pinned_now = false
-			return false
-		end
-		local view = strip_ref.width or 0
-		if view <= 0 then
-			return pinned_now
-		end
-		local content = strip_content.width or 0
-		local hair = (ui.theme.get("zeron.space.hair") :: number?) or 2
-		local one = (ui.theme.get("space.1") :: number?) or 4
-		local needs = content + (if pinned_now then CHIP_H + hair else 0)
-		local room = view + (if pinned_now then CHIP_H + one else 0)
-		local threshold = if pinned_now then -2 else 0.5
-		pinned_now = needs > room + threshold
-		return pinned_now
-	end)
-	local strip_row = ui.row(strip.zone {
-		id = "panel-strip",
-		role = "tablist",
-		label = ui.t("panel.strip.label"),
+			Icon { name = "plus", size = 16 },
+		},
+	}
+	local head: { [any]: any } = {
+		id = "panel-head",
 		w_full = true,
-		h = BAND_H,
+		h = "$zeron.size.bar",
 		shrink = 0,
-		pl = STRIP_START,
-		pr = STRIP_START,
+		px = "$space.1",
+		border_sides = { 0, 0, 1, 0 },
+		border_color = "$border",
+		gap = "$space.1",
 		items = "center",
 		window_drag = true,
-		strip.Frame(ui.scroll_x {
-			ref = strip_ref,
-			offset = strip_offset,
-			grow = 1,
-			min_w = 0,
-			h = CHIP_H,
-			fade_x = { STRIP_FADE, STRIP_FADE },
-			fade_overflow = true,
-			ui.row {
-				ref = strip_content,
-				relative = true,
-				gap = "$zeron.space.hair",
+		strip,
+		-- (Zeron's own page has one in its title bar; the Workbench asks for it here.)
+		if M.maximise and shell_view
+			then ui.presence(function(): string
+				return if string.sub(key:get() or "", 1, 5) ~= "chat:" then "" elseif shell_view.expanded:get() then "collapse" else "expand"
+			end, function(which: string): Node
+				if which == "" then
+					return ui.div {}
+				end
+				return IconButton {
+					id = "panel-maximise",
+					icon = if which == "collapse" then "collapse-arrows" else "expand-arrows",
+					label = ui.t(if which == "collapse" then "panel.strip.restore" else "panel.strip.maximise"),
+					size = "sm",
+					tone = "quiet",
+					w = TabStrip.H,
+					h = TabStrip.H,
+					on_click = shell_view.toggle_expanded,
+				}
+			end)
+			else nil,
+		ui.show(function(): boolean
+			local splits = shell_split()
+			return splits ~= nil and #splits.members:get() >= 2 and string.sub(key:get() or "", 1, 5) == "chat:"
+		end, function(): Node
+			local function owner(): string
+				return shell_split().title(string.sub(key:get() or "", 6))
+			end
+			return ui.row {
+				id = "panel-owner",
+				h = "$zeron.size.button_sm",
+				min_w = 0,
+				-- (It gives way before the tabs do.)
+				shrink = 1000,
+				max_w = 180,
+				px = "$space.2",
 				items = "center",
-				strip.Highlight(),
-				ui.each(shown_tabs, chip, {
-					key = function(t: Tab): string
-						return t.id
-					end,
-					direction = "row",
-					gap = "$zeron.space.hair",
-					animate = motion.tab_slide(),
-				}),
-				ui.show(function(): boolean
-					return #tabs() > 0 and not new_pinned:get()
-				end, new_tab_button()),
-				ui.row { hook = "panel.strip", items = "center", gap = "$space.1" },
-			},
-		}),
-		ui.show(new_pinned, ui.div { shrink = 0, ml = "$space.1", new_tab_button() }),
-	})
+				rounded = "$radius.md",
+				border = 1,
+				border_color = "$border",
+				tooltip = ds.Tooltip { function(): string
+					return locale.s("panel.strip.owner", { title = owner() })
+				end },
+				ui.text { owner, literal = true, min_w = 0, truncate = true, text_size = "$font.size.xs", color = "$text.tertiary" },
+			}
+		end),
+		ui.row { hook = "panel.strip", items = "center", gap = "$space.1", shrink = 0 },
+		TermTab.Watch {
+			tabs = function(): { any }
+				return if files_shown() then tabs() else {}
+			end,
+			front = function(): string?
+				return if files_shown() then active() else nil
+			end,
+		},
+	}
+
+	-- (A layout's own: where the strip stands, what else is on it.)
+	for k, v in props.head or {} do
+		if type(k) == "number" then
+			table.insert(head, v)
+		else
+			head[k] = v
+		end
+	end
+	local strip_row = ui.row(head)
 
 	local function open_kind(kind: state.Kind)
 		local k = key:peek()
-		if k then
-			finish(k)
-			state.open(k, kind)
+		if not k then
+			return
 		end
+		finish(k)
+		for _, t in state.of(k).tabs do
+			if kind == "files" and is_first(t, kind) and Files.tab_file(t.id) == nil then
+				state.choose(k, t.id)
+				levels.take("panel")
+				return
+			end
+		end
+		state.open(k, kind)
+		levels.take("panel")
 	end
 	local function empty_page(k: string, visible: () -> boolean): Node
 		if not Home then
@@ -1227,12 +1228,23 @@ M.Panel = ui.component(function(props: Props): Node
 		local sid = if string.sub(k, 1, 5) == "chat:" then string.sub(k, 6) else nil
 		return Home.Page {
 			key = k,
+			open_now = function(): { [string]: boolean }
+				local out: { [string]: boolean } = {}
+				for _, t in state.of(k).tabs do
+					if t.kind == "plugin" and t.plugin_kind then
+						out[t.plugin_kind] = true
+					elseif t.kind == "files" and t.path == nil then
+						out.files = true
+					end
+				end
+				return out
+			end,
 			session = sid,
 			showing = visible,
 			keys_on = function(): boolean
-				return visible() and (props.visible == nil or props.visible())
+				return visible() and (props.visible == nil or props.visible()) and levels.now:peek() == "panel"
 			end,
-			above = BAND_H + CARD_EDGE,
+			above = BAND_H,
 			open_kind = function(kind: string)
 				open_kind(kind :: state.Kind)
 			end,
@@ -1241,7 +1253,11 @@ M.Panel = ui.component(function(props: Props): Node
 			end,
 			open_action = function(title: string, run: { [string]: any })
 				finish(k)
-				state.open(k, "terminal", { title = title, run = run })
+				if M.run_in_dock then
+					M.run_in_dock(title, run)
+				else
+					state.open(k, "terminal", { title = title, run = run })
+				end
 			end,
 			new_side_chat = if lanes_card then lanes_card.new_side_chat else nil,
 			fork = if lanes_card then lanes_card.fork else nil,
@@ -1265,23 +1281,10 @@ M.Panel = ui.component(function(props: Props): Node
 		end
 		if tab.kind == "plugin" then
 			local plugin = tab.plugin or ""
-			return ui.column {
-				grow = 1,
-				w_full = true,
-				provide = { tab = { kind = tab.plugin_kind, title = tab.title, data = tab.data } },
-				ui.column {
-					class = `plugin-tab plugin-{plugin}`,
-					grow = 1,
-					w_full = true,
-					ds.EmptyState {
-						icon = "widget",
-						size = "sm",
-						fill = true,
-						title = (tab.title or ui.t("panel.tab.plugin")) :: any,
-						body = ui.t("panel.plugin_off") :: any,
-					},
-				},
-			}
+			if plugin == "zeron" and tab.plugin_kind == "worktrees" then
+				return require("@app/screens/worktrees/pane").Tab(tab)
+			end
+			return require("@app/screens/panel/plugin_body")(tab)
 		end
 		if tab.kind == "browser" then
 			if Browser then
@@ -1308,9 +1311,9 @@ M.Panel = ui.component(function(props: Props): Node
 				project = project,
 				session = session,
 				view = tab.id,
-				initial = tab.path,
+				initial = kept_file(tab),
 				escape_hint = ui.t("panel.escape_hint"):get(),
-				open_elsewhere = function(path: string): boolean
+				open_elsewhere = function(path: string, at: any?): boolean
 					local h = held(k)
 					if h and h.id == tab.id then
 						return true
@@ -1318,6 +1321,9 @@ M.Panel = ui.component(function(props: Props): Node
 					local other = M.tab_with_file(k, path, tab.id)
 					if other then
 						state.activate(k, other)
+						if at ~= nil and Files.show_line then
+							Files.show_line(other, path, at)
+						end
 						return true
 					end
 					return false
@@ -1384,13 +1390,13 @@ M.Panel = ui.component(function(props: Props): Node
 			return "none"
 		end
 		local a = active()
-		if a then
+		if a and a ~= ALONE[1].id then
 			return `{k}\0{a}`
 		end
 		if closed() then
 			return "shut"
 		end
-		return `{k}\0empty`
+		return `{k}\0{ALONE[1].id}`
 	end, function(which: string): Node
 		local k = key:peek()
 		if which == "shut" then
@@ -1411,7 +1417,7 @@ M.Panel = ui.component(function(props: Props): Node
 		if not tab and h and h.key == k then
 			tab = h.tab
 		end
-		if not tab then
+		if not tab or tab.kind == "launcher" then
 			return empty_page(k, showing)
 		end
 		local ok, built = pcall(body, k, tab)
@@ -1437,42 +1443,9 @@ M.Panel = ui.component(function(props: Props): Node
 		content,
 	}
 
-	local question = ui.div {
-		ds.Dialog {
-			open = asking,
-			title = ui.t("panel.close_question.title") :: any,
-			tone = "danger",
-			confirm = {
-				label = ui.t("common.close") :: any,
-				on_click = function()
-					local a = asked:peek()
-					if a and close_gen[`{a.key}\0{a.id}`] == a.gen and not (disposed and a.why == "running") then
-						close_now(a.key, a.id)
-					end
-				end,
-			},
-			ui.text {
-				function(): string
-					local a = asked:get()
-					if not a then
-						return ""
-					end
-					if a.why == "running" then
-						return ui.t("panel.close_question.running", { title = a.title }):get()
-					end
-					return ui.t("panel.close_question.unsaved", { title = a.title }):get()
-				end,
-				literal = true,
-				wrap = true,
-				text_size = "$font.size.md",
-				color = "$text.secondary",
-			},
-		},
-	}
-
 	local box: { [any]: any } = {}
 	for k, v in props do
-		if k ~= "project" and k ~= "session" and k ~= "page" and k ~= "no_project" and k ~= "visible" and k ~= "on_last_closed" and k ~= "children" and k ~= "content" then
+		if k ~= "project" and k ~= "session" and k ~= "page" and k ~= "no_project" and k ~= "visible" and k ~= "on_last_closed" and k ~= "children" and k ~= "content" and k ~= "head" then
 			box[k] = v
 		end
 	end
@@ -1495,13 +1468,60 @@ M.Panel = ui.component(function(props: Props): Node
 	shown_key = function(): string?
 		return key:peek()
 	end
+	box.focusable = true
+	box.focus = { outline = 0 }
 	box.on_focus = function()
-		focus_in = key:peek()
-		claimed = true
+		levels.claim("panel")
 	end
 	box.on_press = function()
-		pressed_in = true
+		levels.claim("panel")
 	end
+	local root = box.ref or own
+	ui.on_cleanup(levels.add("panel", {
+		shown = function(): boolean
+			return key:get() ~= nil and (if props.visible then props.visible() else showing())
+		end,
+		holds = function(): boolean
+			local k = key:get()
+			local id = if k then state.of(k).active else nil
+			local tab = if id then find(id) else nil
+			if not tab then
+				return false
+			end
+			return if tab.kind == "terminal" then TermTab.focused(tab.id) else tab.kind == "browser" and Browser ~= nil and Browser.page_has_keyboard(tab)
+		end,
+		focus = function()
+			local k = key:peek()
+			local tab = if k then active_tab(k) else nil
+			if k and tab and tab.kind == "terminal" then
+				state.want_keys(k, tab.id)
+				return
+			elseif tab and (tab.kind == "side_chat" or tab.kind == "subagent") and Lanes and Lanes.focus_composer(tab) then
+				return
+			end
+			-- (An empty browser tab's is its address, which takes them itself as it's made.)
+			if tab and tab.kind == "browser" and not tab.url and Browser then
+				Browser.focus_address(tab)
+				return
+			end
+			local el = root:peek()
+			if el then
+				el:focus()
+			end
+		end,
+		close = function()
+			M.close_active_tab()
+		end,
+		step = function(by: number)
+			M.step_tab(by)
+		end,
+		new = function()
+			M.new_tab()
+		end,
+		reopen = function()
+			M.reopen_tab()
+		end,
+	}))
 	ui.on_cleanup(function()
 		local l = leaving:peek()
 		if l then
@@ -1509,7 +1529,7 @@ M.Panel = ui.component(function(props: Props): Node
 		end
 		disposed = true
 		if closer == close then
-			closer, finish_hold, held_id, shown_key, focus_in, is_shown = nil, nil, nil, nil, nil, nil
+			closer, finish_hold, held_id, shown_key, is_shown = nil, nil, nil, nil, nil
 		end
 	end)
 	box.on_key = function(e): boolean?
@@ -1518,20 +1538,18 @@ M.Panel = ui.component(function(props: Props): Node
 			return nil
 		end
 		local s = state.of(k)
-		if e.key == "Escape" and not (e.cmd or e.ctrl or e.alt or e.shift) and s.active then
-			local r = chip_refs[s.active]
-			local el = if r then r:peek() else nil
-			if el and el:focus() then
-				return true
+		if e.key == "Escape" and not (e.cmd or e.ctrl or e.alt or e.shift) then
+			-- (The launcher goes; from anything else, back to the chat.)
+			local front = active_tab(k)
+			if front and front.kind == "launcher" then
+				close(front.id)
+			else
+				levels.take("page")
 			end
-			return nil
+			return true
 		end
 		if e.cmd and not e.shift and not e.alt and string.lower(e.key) == "w" then
-			if s.active then
-				close(s.active)
-				return true
-			end
-			return nil
+			return M.close_active_tab()
 		end
 		if e.ctrl and string.lower(e.key) == "tab" then
 			local h = held(k)
@@ -1572,7 +1590,7 @@ M.Panel = ui.component(function(props: Props): Node
 		inner.w_full = nil
 		inner.w = function(): number
 			local v = if type(w) == "function" then w() else w
-			return ui.raw(math.max(v - 2 * CARD_EDGE, 0), "the width the shell lays it out at, inside the card's edge")
+			return ui.raw(math.max(v, 0), "the width the shell lays it out at")
 		end
 	end
 	box[#box + 1] = ui.column {
@@ -1581,13 +1599,11 @@ M.Panel = ui.component(function(props: Props): Node
 		min_h = 0,
 		relative = true,
 		overflow = "hidden",
-		rounded = "$zeron.inset.radius",
-		bg = "$zeron.inset.bg",
-		border = CARD_EDGE,
-		border_color = "$zeron.inset.edge",
+		rounded = props.rounded or "$zeron.inset.radius",
+		bg = "$zeron.sheet",
 		ui.column(inner),
 	}
-	box[#box + 1] = question
+	box[#box + 1] = dialogs.node
 	return ui.column(box)
 end)
 

@@ -191,7 +191,8 @@ function M.anchor(key: string, row: Node, fit: boolean?): Node
 			bottom = 0,
 			pointer_events = "none",
 			aria_hidden = true,
-			bg = "$zeron.selected.flat.bg",
+			rounded = "$radius.md",
+			bg = "$zeron.tone.accent.wash",
 			opacity = function()
 				return if M.lit:get() == key then 1 else 0
 			end,
@@ -233,7 +234,7 @@ local function titled(title: string): Node
 			end
 		end
 		table.insert(runs, ui.span { part("before") })
-		table.insert(runs, ui.span { part("match"), bg = "$zeron.match.wash", color = "$zeron.match.ink", radius = ui.raw(2, "a match's tint hugs its letters, inside the line") })
+		table.insert(runs, ui.span { part("match"), color = "$accent", weight = "$font.weight.semibold" :: any })
 		table.insert(runs, ui.span { part("after") })
 	end
 	local props: { [any]: any } = { text_size = "$font.size.md", line_height = "$font.line.md" }
@@ -313,8 +314,8 @@ function M.Field(): Node
 			selected = on,
 			cursor = "pointer",
 			w_full = true,
+			h = "$zeron.size.row",
 			px = "$space.2",
-			py = "$space.1",
 			gap = "$space.2",
 			items = "center",
 			rounded = "$radius.md",
@@ -330,20 +331,17 @@ function M.Field(): Node
 				M.open(hit:peek())
 			end,
 			ui.div { shrink = 0, y = -0.5, Icon { name = icon_of(hit:peek().page), size = 16 } },
-			ui.column {
-				grow = 1,
+			ui.div { shrink = 0, max_w = "70%", overflow = "hidden", titled(hit:peek().title) },
+			ui.div { grow = 1 },
+			ds.FadeText {
+				function()
+					return hit:get().where
+				end,
+				shrink = 1,
 				min_w = 0,
-				titled(hit:peek().title),
-				ui.show(function()
-					return hit:get().where ~= ""
-				end, ui.text {
-					function()
-						return hit:get().where
-					end,
-					text_size = "$font.size.xs",
-					line_height = "$font.line.xs",
-					color = "$text.tertiary",
-				}),
+				text_size = "$font.size.sm",
+				line_height = "$font.line.sm",
+				color = "$text.tertiary",
 			},
 		}
 	end

@@ -100,6 +100,8 @@ struct DocPartJson {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     subagent_tail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    subagent_run: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     preview_paths: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     exit_code: Option<i32>,
@@ -165,6 +167,7 @@ fn to_doc_part(part: &MessagePart) -> Result<DocPartJson, DocError> {
             subagent_ref,
             subagent_status,
             subagent_tail,
+            subagent_run,
             preview_paths,
             exit_code,
             output_truncated,
@@ -194,6 +197,7 @@ fn to_doc_part(part: &MessagePart) -> Result<DocPartJson, DocError> {
                 .to_owned()
             }),
             subagent_tail: subagent_tail.clone(),
+            subagent_run: subagent_run.as_ref().map(serde_json::to_value).transpose()?,
             preview_paths: (!preview_paths.is_empty()).then(|| preview_paths.clone()),
             exit_code: *exit_code,
             output_truncated: output_truncated.then_some(true),
@@ -287,6 +291,7 @@ fn from_doc_part(p: DocPartJson) -> MessagePart {
                     _ => None,
                 }),
                 subagent_tail: p.subagent_tail,
+                subagent_run: p.subagent_run.and_then(|run| serde_json::from_value(run).ok()),
                 preview_paths: p.preview_paths.unwrap_or_default(),
                 exit_code: p.exit_code,
                 output_truncated: p.output_truncated.unwrap_or(false),
@@ -637,6 +642,25 @@ impl SessionDoc {
             self.doc
                 .get_map("meta")
                 .insert("forkHistorySession", session_id)?;
+            self.commit();
+        }
+        Ok(())
+    }
+
+    /// What the last turn ran on: its harness and its model.
+    pub fn ran_model(&self) -> Option<(String, String)> {
+        let Some(loro::ValueOrContainer::Value(LoroValue::String(value))) = self.doc.get_map("meta").get("ranModel")
+        else {
+            return None;
+        };
+        value.split_once('/').map(|(harness, model)| (harness.to_owned(), model.to_owned()))
+    }
+
+    pub fn set_ran_model(&self, harness: &str, model: &str) -> Result<(), DocError> {
+        if self.ran_model().is_none_or(|(h, m)| h != harness || m != model) {
+            self.doc
+                .get_map("meta")
+                .insert("ranModel", format!("{harness}/{model}").as_str())?;
             self.commit();
         }
         Ok(())
@@ -1257,6 +1281,27 @@ impl SessionDoc {
         self.update_subagent_part(part_id, subagent_ref, status, tail, None)
     }
 
+    /// `parts::note_subagent` for a call whose entry has closed: the start and end of the run and
+    /// each step, not every word it says.
+    pub fn note_subagent(&self, event: &zeron_proto::AgentEvent, now: i64) -> Result<bool, DocError> {
+        use zeron_proto::AgentEvent as E;
+        let E::Subagent { parent_tool_use_id, event } = event else { return Ok(false) };
+        if !matches!(**event, E::ToolCall { .. } | E::Done { .. } | E::UserMessage { .. } | E::Steered { .. }) {
+            return Ok(false);
+        }
+        let Some(part) = self.newest_tool_part(parent_tool_use_id).filter(is_spawn_part) else {
+            return Ok(false);
+        };
+        let was = part.get("subagentRun").and_then(|run| serde_json::from_value(run.get_deep_value().to_json_value()).ok());
+        let (run, doing) = crate::parts::subagent_step(was, event, now);
+        part.insert("subagentRun", loro_value_from_json(&serde_json::to_value(run)?))?;
+        if let Some(doing) = doing {
+            part.insert("subagentTail", doing.as_str())?;
+        }
+        self.commit();
+        Ok(true)
+    }
+
     /// A forked Skill is identified after its original entry may have closed.
     /// Refresh that chip in place; the harness only sends this after observing
     /// actual child traffic. Other ordinary tools cannot be promoted.
@@ -1663,6 +1708,9 @@ fn push_part(parts: &LoroList, part: &MessagePart) -> Result<(), DocError> {
     if let Some(subagent_tail) = &doc_part.subagent_tail {
         map.insert("subagentTail", subagent_tail.as_str())?;
     }
+    if let Some(run) = &doc_part.subagent_run {
+        map.insert("subagentRun", loro_value_from_json(run))?;
+    }
     if let Some(preview_paths) = &doc_part.preview_paths {
         map.insert(
             "previewPaths",
@@ -1843,6 +1891,7 @@ fn salvage_part(part: &serde_json::Value, entry_id: &str, ix: usize) -> Option<M
             subagent_ref: None,
             subagent_status: None,
             subagent_tail: None,
+            subagent_run: None,
             preview_paths: obj
                 .get("previewPaths")
                 .and_then(|value| serde_json::from_value(value.clone()).ok())
@@ -2176,6 +2225,9 @@ fn update_part_fields(map: &LoroMap, part: &MessagePart) -> Result<(), DocError>
     }
     if let Some(subagent_tail) = &doc_part.subagent_tail {
         map.insert("subagentTail", subagent_tail.as_str())?;
+    }
+    if let Some(run) = &doc_part.subagent_run {
+        map.insert("subagentRun", loro_value_from_json(run))?;
     }
     if let Some(preview_paths) = &doc_part.preview_paths {
         map.insert(
@@ -2941,6 +2993,7 @@ mod tests {
             subagent_ref: None,
             subagent_status: None,
             subagent_tail: None,
+            subagent_run: None,
             preview_paths: Vec::new(),
             exit_code: None,
             output_truncated: false,
@@ -3008,6 +3061,7 @@ mod tests {
             subagent_ref: None,
             subagent_status: None,
             subagent_tail: None,
+            subagent_run: None,
             preview_paths: Vec::new(),
             exit_code: None,
             output_truncated: false,
@@ -3064,6 +3118,7 @@ mod tests {
             subagent_ref: None,
             subagent_status: None,
             subagent_tail: None,
+            subagent_run: None,
             preview_paths: Vec::new(),
             exit_code: None,
             output_truncated: false,
@@ -3101,6 +3156,18 @@ mod tests {
             )
             .unwrap()
         );
+        // The entry has closed: its run is noted on the document's own part, which reads back whole.
+        let step = |parent: &str, event| zeron_proto::AgentEvent::Subagent { parent_tool_use_id: parent.into(), event: Box::new(event) };
+        let read = zeron_proto::AgentEvent::ToolCall { id: "r".into(), call: zeron_proto::ToolCall::ReadFile { path: "/w/a.rs".into() } };
+        let done = zeron_proto::AgentEvent::Done { status: zeron_proto::DoneStatus::Completed, result: None, error: None, session_id: None };
+        assert!(doc.note_subagent(&step("toolu_spawn", read.clone()), 5).unwrap());
+        assert!(doc.note_subagent(&step("toolu_spawn", done), 9).unwrap());
+        assert!(!doc.note_subagent(&step("toolu_spawn", zeron_proto::AgentEvent::TextDelta { text: "x".into() }), 9).unwrap());
+        assert!(!doc.note_subagent(&step("toolu_bash", read), 9).unwrap());
+        let entries = doc.read_entries().unwrap();
+        let MessagePart::Tool { subagent_run, subagent_tail, .. } = &entries[0].parts[1] else { panic!() };
+        assert_eq!(*subagent_run, Some(crate::SubagentRun { started_at: 5, ended_at: Some(9), stopped: false }));
+        assert_eq!(subagent_tail.as_deref(), Some("Reading a.rs"));
         assert!(
             !doc.update_subagent_chip(
                 "toolu_bash",
@@ -3629,6 +3696,7 @@ mod tests {
                 subagent_ref: None,
                 subagent_status: None,
                 subagent_tail: None,
+                subagent_run: None,
                 preview_paths: Vec::new(),
                 exit_code: None,
                 output_truncated: false,

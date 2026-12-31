@@ -53,6 +53,7 @@ def main():
     files = {
         units / "app-zeronchecks.slice": (source / "app-zeronchecks.slice", 0o644),
         units / "zeron-check-.service.d/80-timeouts.conf": (source / "80-check-timeouts.conf", 0o644),
+        units / "zeron-host.service.d/groups.conf": (source / "zeron-host-groups.conf", 0o644),
         home / ".local/bin/zeron-check": (source / "zeron-check.py", 0o755),
         skill / "SKILL.md": (source / "skills/zeron-checks/SKILL.md", 0o644),
     }

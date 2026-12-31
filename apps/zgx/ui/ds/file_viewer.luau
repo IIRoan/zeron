@@ -17,6 +17,9 @@ local Syntax = require("@self/syntax")
 local SelectionMenu = require("@self/selection_menu")
 local Motion = require("@self/motion")
 local locale = require("@self/locale")
+local Dialog = require("@self/dialog")
+local Git = require("@self/git")
+local LineDiff = require("@self/line_diff")
 
 export type Status = "modified" | "added" | "untracked" | "renamed" | "deleted" | "conflict" | "ignored"
 export type Head = "line" | "stack" | "path"
@@ -34,6 +37,8 @@ export type Doc = {
 	readonly: boolean?,
 	conflict: boolean?,
 	deleted: boolean?,
+	-- The path it had: renamed under what is open, whose edits go with it.
+	was: string?,
 }
 export type Props = {
 	doc: State<Doc?> | () -> Doc?,
@@ -62,17 +67,31 @@ export type Props = {
 	on_add_block: ((line: number) -> ())?,
 	on_block_moved: ((key: string, line: number) -> ())?,
 	drafts: State<{ [string]: { text: string, base: string } }>?,
+	-- False once its edits were let go: nothing of them is kept as it goes.
+	keeps: (() -> boolean)?,
+	-- A file as it was at its last commit.
+	base_text: ((path: string) -> string?)?,
+	-- Filled with what the editor can be asked: `selected`.
+	commands: { [string]: any }?,
+	-- Preview, or Source.
+	rendered: State<boolean>?,
 	places: State<{ [string]: CodeEditor.Spot }>?,
 	head: Head?,
 	lead: (number | () -> number)?,
 	hooks: { actions: string? }?,
+	-- After the file's name: what went wrong.
+	notice: Node?,
+	-- Whether its find bar shows, the caller's to open.
+	find_open: State<boolean>?,
+	-- In `reveal_line`'s place: a line asked for, by the file its editor shows.
+	reveal_for: ((path: string) -> State<any>?)?,
 	[any]: any,
 }
 
 local function head_height(head: Head?): number
 	return (ui.theme.get(if head == "stack" then "zeron.files.stack" else "zeron.files.head") :: number?) or 40
 end
-local FOOT = 26
+local FOOT = 28
 local ROOM_SWITCH, ROOM_TOOLS, ROOM_ALL = 440, 440, 640
 local QUIET = 140
 local STEPS = { 0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8, 12, 16 }
@@ -160,11 +179,11 @@ local function tip(key: string, keys: string?, args: { [string]: any }?): string
 	return if keys then `{label}  {ui.shortcut_text(keys)}` else label
 end
 local function action(key: string, icon: Icon.Name | () -> Icon.Name, on_click: () -> (), keys: string?, args: { [string]: any }?): Node
-	local button: IconButtonModule.Props = { label = locale.t(key, args), tooltip = tip(key, keys, args), tooltip_side = "bottom", icon = icon, size = "lg", tone = "quiet", on_click = on_click }
+	local button: IconButtonModule.Props = { label = locale.t(key, args), tooltip = tip(key, keys, args), tooltip_side = "bottom", icon = icon, size = "md", tone = "quiet", on_click = on_click }
 	return IconButton(button)
 end
 local function toggle(key: string, icon: Icon.Name, on: State<boolean>, keys: string?): Node
-	local button: ToggleButton.Props = { label = locale.t(key) :: any, tooltip = tip(key, keys), tooltip_side = "bottom", icon = icon, on = on, size = "lg", tone = "quiet" }
+	local button: ToggleButton.Props = { label = locale.t(key) :: any, tooltip = tip(key, keys), tooltip_side = "bottom", icon = icon, on = on, size = "md", tone = "quiet" }
 	return ToggleButton(button)
 end
 
@@ -218,9 +237,42 @@ local function loading(): Node
 	return ui.column(bars)
 end
 
-local function image_view(doc: Doc, zoom_label: State<string>, commands: { [string]: () -> () }): Node
+-- A drawing's own size, from its width and height or its viewBox; and its words, with the viewBox it needs to be drawn whole at any size.
+local PX: { [string]: number } = { [""] = 1, px = 1, pt = 4 / 3, pc = 16, mm = 96 / 25.4, cm = 96 / 2.54, ["in"] = 96 }
+local function svg_size(text: string): (number?, number?, string)
+	local from, to = string.find(text, "<svg%f[%s>/][^>]*>")
+	if not from or not to then
+		return nil, nil, text
+	end
+	local tag = string.sub(text, from, to)
+	local function length(name: string): number?
+		local n, unit = string.match(tag, `%s{name}%s*=%s*["']%s*([%d%.]+)%s*([%a%%]*)`)
+		local v = if n and PX[unit] then tonumber(n) else nil
+		return if v and v > 0 then v * PX[unit] else nil
+	end
+	local w, h = length("width"), length("height")
+	local box = string.match(tag, `%sviewBox%s*=%s*["']([^"']*)`)
+	if box then
+		local parts = {}
+		for v in string.gmatch(box, "[^%s,]+") do
+			table.insert(parts, tonumber(v) or 0)
+		end
+		local bw, bh = parts[3] or 0, parts[4] or 0
+		if bw > 0 and bh > 0 then
+			w, h = w or (if h then h * bw / bh else bw), h or (if w then w * bh / bw else bh)
+		end
+	elseif w and h then
+		text = `{string.sub(text, 1, from + 3)} viewBox="0 0 {w} {h}"{string.sub(text, from + 4)}`
+	end
+	return w, h, text
+end
+
+local function image_view(doc: Doc, zoom_label: State<string>, commands: { [string]: () -> () }, size_now: State<{ w: number, h: number }>): Node
 	local frame = ui.ref()
-	local natural = ui.use_state({ w = doc.width or 0, h = doc.height or 0 })
+	local natural = size_now
+	if natural:peek().w ~= (doc.width or 0) or natural:peek().h ~= (doc.height or 0) then
+		natural:set({ w = doc.width or 0, h = doc.height or 0 })
+	end
 	local fitted = ui.use_state(true)
 	local view = { s = 1, x = 0, y = 0 }
 	local tick = ui.use_state(0)
@@ -234,7 +286,9 @@ local function image_view(doc: Doc, zoom_label: State<string>, commands: { [stri
 		if nat.w <= 0 or nat.h <= 0 or fw <= 0 or fh <= 0 then
 			return 1
 		end
-		return math.min(1, (fw - 48) / nat.w, (fh - 48) / nat.h)
+		-- A drawing has no pixels to blur: a small one opens large enough to see.
+		local most = if doc.svg then math.max(1, 256 / math.max(nat.w, nat.h)) else 1
+		return math.min(most, (fw - 48) / nat.w, (fh - 48) / nat.h)
 	end
 	local function say_zoom()
 		zoom_label:set(`{math.floor(view.s * 100 + 0.5)}%`)
@@ -362,10 +416,18 @@ local function image_view(doc: Doc, zoom_label: State<string>, commands: { [stri
 		local w, h = nat.w * view.s, nat.h * view.s
 		return (fw - w) / 2 + view.x, (fh - h) / 2 + view.y, w, h
 	end
+	local function drawing(props: any): Node
+		if doc.svg then
+			props.src = `code:{doc.svg}`
+			props.fit = nil
+			return ui.svg(props)
+		end
+		props.src = doc.image or ""
+		return ui.image(props)
+	end
 	local measure = if doc.width
 		then nil
-		else ui.image {
-			src = doc.image or "",
+		else drawing {
 			absolute = true,
 			left = 0,
 			top = 0,
@@ -489,8 +551,7 @@ local function image_view(doc: Doc, zoom_label: State<string>, commands: { [stri
 				end
 			end,
 		},
-		ui.image {
-			src = doc.image or "",
+		drawing {
 			label = base_name(doc.path),
 			absolute = true,
 			fit = "contain",
@@ -528,7 +589,7 @@ local function component(props: Props): Node
 		end
 		return (doc_of :: State<Doc?>):peek()
 	end
-	local find_open = ui.use_state(false)
+	local find_open = props.find_open or ui.use_state(false)
 	local wrap = ui.use_state(if props.wrap_default then props.wrap_default() else false)
 	if props.wrap_default then
 		local default = props.wrap_default
@@ -541,8 +602,9 @@ local function component(props: Props): Node
 			end
 		end)
 	end
-	local rendered: State<boolean> = ui.use_state(true)
+	local rendered: State<boolean> = props.rendered or ui.use_state(true)
 	local zoom_label = ui.use_state("100%")
+	local picture_size = ui.use_state({ w = 0, h = 0 })
 	local copied = ui.use_state(false)
 	local copied_v = 0
 	local image_commands: { [string]: () -> () } = {}
@@ -550,8 +612,10 @@ local function component(props: Props): Node
 	local base = ui.use_state("")
 	local dirty = ui.use_state(false)
 	local stale = ui.use_state(false)
+	-- Saved, and not yet heard back from disk.
+	local landing: string? = nil
 	local readonly = props.readonly == true or props.on_save == nil
-	local editor_commands: { [string]: () -> () } = {}
+	local editor_commands: { [string]: any } = props.commands or {}
 	type Draft = { text: string, base: string }
 	local own_drafts: { [string]: Draft } = {}
 	local kept_drafts = props.drafts
@@ -589,6 +653,9 @@ local function component(props: Props): Node
 		if is_markdown(d.path) then
 			return "markdown"
 		end
+		if ext(d.path) == "svg" and d.text then
+			return "svg"
+		end
 		return "code"
 	end
 	ui.effect(function()
@@ -596,10 +663,10 @@ local function component(props: Props): Node
 		local path = if d then d.path else nil
 		local t = if d and d.state == "ready" then d.text or "" else ""
 		if path ~= opened then
-			if opened and dirty:peek() then
-				keep_draft(opened, { text = text:peek(), base = base:peek() })
+			if opened and (dirty:peek() or stale:peek()) then
+				keep_draft(if d and path and d.was == opened then path else opened, { text = text:peek(), base = base:peek() })
 			end
-			opened = path
+			opened, landing = path, nil
 			local draft = if path then draft_of(path) else nil
 			if path then
 				keep_draft(path, nil)
@@ -610,10 +677,16 @@ local function component(props: Props): Node
 				stale:set(draft ~= nil and d ~= nil and d.state == "ready" and not d.deleted and draft.base ~= t)
 			end)
 		elseif d and d.deleted then
+			-- Only Discard and Save apply once the other version is gone.
+			stale:set(false)
 			if base:peek() ~= "" then
 				base:set("")
 			end
 		elseif d and d.state == "ready" and t ~= base:peek() then
+			if landing ~= nil and landing == base:peek() and not d.conflict then
+				return
+			end
+			landing = nil
 			if dirty:peek() or d.conflict then
 				stale:set(true)
 			else
@@ -622,17 +695,30 @@ local function component(props: Props): Node
 					text:set(t)
 				end)
 			end
+		elseif d and d.state == "ready" then
+			landing = nil
+			if stale:peek() and not d.conflict and t == text:peek() then
+				stale:set(false)
+			end
+		end
+	end)
+	-- Edits are the words, not the editor: a preview builds none, and its
+	-- ticked tasks are edits too.
+	ui.effect(function()
+		local on = text:len() ~= base:len() or text:peek() ~= base:peek()
+		if dirty:peek() ~= on then
+			dirty:set(on)
 		end
 	end)
 	ui.effect(function()
-		local on = dirty:get()
+		local on = dirty:get() or stale:get()
 		if props.on_dirty and opened then
 			props.on_dirty(opened, on)
 		end
 	end)
 	if kept_drafts then
 		local function stash()
-			if not opened then
+			if not opened or (props.keeps and not props.keeps()) then
 				return
 			end
 			if dirty:peek() or stale:peek() then
@@ -657,9 +743,18 @@ local function component(props: Props): Node
 			local now = doc()
 			local path = opened
 			local d = if path then all[path] else nil
-			if not d or dirty:peek() then
+			if not d then
 				return
 			end
+			if dirty:peek() then
+				-- (A save that didn't land, typed over since: it is measured from disk again.)
+				if landing ~= nil and d.base ~= base:peek() then
+					landing = nil
+					base:set(d.base)
+				end
+				return
+			end
+			landing = nil
 			if not now or now.path ~= path or now.state ~= "ready" then
 				return
 			end
@@ -935,9 +1030,14 @@ local function component(props: Props): Node
 			return table.find(kinds, kind()) ~= nil
 		end
 	end
+	-- A picture to zoom: an image, or a drawing on its preview.
+	local function picture(): boolean
+		local k = kind()
+		return k == "image" or (k == "svg" and rendered:get())
+	end
 	local function editing(): boolean
 		local k = kind()
-		return k == "code" or (k == "markdown" and not rendered:get())
+		return k == "code" or ((k == "markdown" or k == "svg") and not rendered:get())
 	end
 	local function zoom(name: string): () -> ()
 		return function()
@@ -967,10 +1067,33 @@ local function component(props: Props): Node
 			return openable() and f()
 		end
 	end
+	-- A save would use the new disk hash before the person has chosen which version to keep.
+	local function can_save(): boolean
+		return not stale:peek()
+	end
 	local function save()
-		if editor_commands.save then
-			editor_commands.save()
+		if not can_save() then
+			return
 		end
+		if editing() then
+			if editor_commands.save then
+				editor_commands.save()
+			end
+			return
+		end
+		local d = doc_peek()
+		if readonly or not d or d.readonly or type(d.text) ~= "string" or not props.on_save then
+			return
+		end
+		landing = text:peek()
+		props.on_save(d.path, landing :: string)
+		base:set(landing :: string)
+	end
+	if props.commands then
+		editor_commands.save_file = save
+		ui.on_cleanup(function()
+			if editor_commands.save_file == save then editor_commands.save_file = nil end
+		end)
 	end
 	if props.autosave and not readonly then
 		local delay_of = props.autosave
@@ -1013,7 +1136,7 @@ local function component(props: Props): Node
 			IconButton {
 				label = locale.t("ds.file_viewer.fit_or_actual"),
 				tooltip = locale.s("ds.file_viewer.fit_or_actual_tip", { fit = ui.shortcut_text("cmd+0"), actual = ui.shortcut_text("cmd+1") }),
-				size = "lg",
+				size = "md",
 				w = 52,
 				on_click = zoom("toggle"),
 				ui.text { zoom_label, text_size = "$font.size.sm", tabular = true },
@@ -1030,7 +1153,7 @@ local function component(props: Props): Node
 			icon = function(): Icon.Name
 				return if rendered:get() then "file-code" else "eye"
 			end,
-			size = "lg",
+			size = "md",
 			tone = "quiet",
 			on_click = function()
 				rendered:toggle()
@@ -1073,7 +1196,7 @@ local function component(props: Props): Node
 			if r.checked
 				then ui.show(r.checked, ui.div { color = "$text.secondary", shrink = 0, Icon { name = "check", size = 14 } })
 				else nil,
-			if r.keys then Kbd { keys = r.keys, look = "plain", size = "md", tone = "quiet" } else nil,
+			if r.keys then Kbd { keys = r.keys, tone = "quiet" } else nil,
 		}), i, menu_lit, menu_els)))
 	end
 	local function narrower(width: number, also: (() -> boolean)?): () -> boolean
@@ -1129,10 +1252,10 @@ local function component(props: Props): Node
 			end
 		end,
 	}
-	row { label = "ds.file_viewer.zoom_in", icon = "plus", keys = "cmd+=", when = narrower(ROOM_SWITCH, shows({ "image" })), on_click = zoom("zoom_in") }
-	row { label = "ds.file_viewer.zoom_out", icon = "minus", keys = "cmd+-", when = narrower(ROOM_SWITCH, shows({ "image" })), on_click = zoom("zoom_out") }
-	row { label = "ds.file_viewer.fit", keys = "cmd+0", when = shows({ "image" }), on_click = zoom("fit") }
-	row { label = "ds.file_viewer.actual_size", keys = "cmd+1", when = shows({ "image" }), on_click = zoom("actual") }
+	row { label = "ds.file_viewer.zoom_in", icon = "plus", keys = "cmd+=", when = narrower(ROOM_SWITCH, picture), on_click = zoom("zoom_in") }
+	row { label = "ds.file_viewer.zoom_out", icon = "minus", keys = "cmd+-", when = narrower(ROOM_SWITCH, picture), on_click = zoom("zoom_out") }
+	row { label = "ds.file_viewer.fit", keys = "cmd+0", when = picture, on_click = zoom("fit") }
+	row { label = "ds.file_viewer.actual_size", keys = "cmd+1", when = picture, on_click = zoom("actual") }
 	row { label = "ds.file_viewer.copy_path", icon = "copy", keys = "alt+cmd+c", when = narrower(ROOM_ALL, has_file), on_click = copy_path }
 	if reveal_file then
 		row { label = "ds.file_viewer.reveal", args = { platform = locale.platform() }, icon = "folder", keys = "alt+cmd+r", when = and_openable(narrower(ROOM_ALL, has_file)), on_click = reveal_file }
@@ -1174,7 +1297,7 @@ local function component(props: Props): Node
 	local own_group = Menu.Group(menu_rows :: any)
 	local extras_list = ui.each(extras, function(item: Extra, i: number): Node
 		if item.heading then
-			return Menu.Heading { item.heading, first = i == 1 }
+			return Menu.Heading { item.heading }
 		end
 		local label = item.label or ""
 		return ui.menu_item(Menu.lights(Menu.look({
@@ -1201,7 +1324,7 @@ local function component(props: Props): Node
 		label = locale.t("common.more"),
 		tooltip = locale.s("common.more"),
 		icon = "more-horizontal",
-		size = "lg",
+		size = "md",
 		tone = "quiet",
 		tooltip_side = "bottom",
 		lit = function(): boolean
@@ -1225,12 +1348,13 @@ local function component(props: Props): Node
 		pl = function(): any
 			return ui.raw(math.max((ui.theme.get("space.3") :: number?) or 12, lead()), "past the room kept for the pane's control")
 		end,
-		pr = ui.raw((head_height(props.head) - 28) / 2, "a 28 control as far from the end as from the band's top and foot"),
+		pr = "$zeron.space.tight",
 		gap = "$space.2",
 		items = "center",
 		border_sides = { 0, 0, 1, 0 },
-		border_color = "$border.subtle",
+		border_color = "$border",
 		title(),
+		props.notice,
 		ui.row {
 			hook = if props.hooks then props.hooks.actions else nil,
 			shrink = 0,
@@ -1245,15 +1369,15 @@ local function component(props: Props): Node
 			ui.show(editing, ui.row {
 				gap = "$zeron.space.hair",
 				mr = function(): any
-					return if shows({ "markdown" })() then "$space.1" else 0
+					return if shows({ "markdown", "svg" })() then "$space.1" else 0
 				end,
 				toggle("ds.file_viewer.find", "search", find_open, "cmd+f"),
 				ui.show(function(): boolean
 					return room() >= ROOM_TOOLS
 				end, toggle("ds.file_viewer.wrap_lines", "wrap-text", wrap, "alt+z")),
 			}),
-			ui.show(shows({ "markdown" }), source_switch()),
-			ui.show(shows({ "image" }), zoom_controls()),
+			ui.show(shows({ "markdown", "svg" }), source_switch()),
+			ui.show(picture, zoom_controls()),
 			ui.show(function(): boolean
 				return has_file() and room() >= ROOM_ALL
 			end, ui.row {
@@ -1311,49 +1435,81 @@ local function component(props: Props): Node
 			{
 				label = locale.t("common.save") :: any,
 				primary = true,
-				on_click = function()
-					if editor_commands.save then
-						editor_commands.save()
-					end
-				end,
+				on_click = save,
 			},
 		},
 	})
 
+	local comparing = ui.use_state(false)
+	local function keep_mine()
+		base:set(disk())
+		stale:set(false)
+	end
+	local function reload()
+		local t = disk()
+		ui.batch(function()
+			base:set(t)
+			text:set(t)
+			stale:set(false)
+		end)
+	end
 	local conflict = ui.show(stale, banner.Banner {
 		edge = true,
 		tone = "warning",
 		title = function(): string
 			return locale.s("ds.file_viewer.changed_on_disk")
 		end,
+		body = locale.t("ds.file_viewer.edits_kept") :: any,
 		actions = {
 			{
-				label = locale.t("ds.file_viewer.keep_mine") :: any,
+				label = locale.t("ds.file_viewer.compare") :: any,
 				on_click = function()
-					base:set(disk())
-					stale:set(false)
+					comparing:set(true)
 				end,
 			},
-			{
-				label = locale.t("common.reload") :: any,
-				primary = true,
-				on_click = function()
-					local t = disk()
-					ui.batch(function()
-						base:set(t)
-						text:set(t)
-						stale:set(false)
-					end)
-				end,
-			},
+			{ label = locale.t("ds.file_viewer.keep_mine") :: any, on_click = keep_mine },
+			{ label = locale.t("common.reload") :: any, primary = true, on_click = reload },
 		},
 	})
+	local compare = Dialog.Dialog {
+		open = comparing,
+		size = "lg",
+		title = function(): string
+			local d = doc()
+			return locale.s("ds.file_viewer.compare_title", { name = if d then base_name(d.path) else "" })
+		end,
+		body = locale.t("ds.file_viewer.compare_body") :: any,
+		aside = { label = locale.t("common.reload") :: any, on_click = reload },
+		confirm = { label = locale.t("ds.file_viewer.keep_mine") :: any, on_click = keep_mine },
+		build = function(): Node
+			local theirs, mine = LineDiff.split(disk()), LineDiff.split(text:peek())
+			local hunks = LineDiff.hunks(theirs, mine)
+			local add, del = 0, 0
+			for _, h in hunks do
+				add += h.news
+				del += h.olds
+			end
+			local d = doc_peek()
+			return ui.scroll {
+				id = "file-compare",
+				w_full = true,
+				max_h = 460,
+				scrollbar = true,
+				Git.diff({ path = if d then d.path else "", status = "modified", add = add, del = del }, Git.parse(LineDiff.patch(theirs, mine, hunks), 2000)),
+			}
+		end,
+	}
 
 	local function code(language: string?, file: Doc): Node
 		local path = file.path
 		return CodeEditor {
 			value = text,
 			saved = base,
+			base_text = if props.base_text
+				then function(): string?
+					return (props.base_text :: any)(path)
+				end
+				else nil,
 			dirty = dirty,
 			commands = editor_commands,
 			language = language,
@@ -1365,8 +1521,10 @@ local function component(props: Props): Node
 			block_view = props.block_view,
 			on_add_block = props.on_add_block,
 			on_block_moved = props.on_block_moved,
+			can_save = can_save,
 			on_save = function(t: string)
 				if not readonly and not file.readonly and props.on_save then
+					landing = t
 					props.on_save(path, t)
 				end
 			end,
@@ -1382,7 +1540,7 @@ local function component(props: Props): Node
 				else nil,
 			label = base_name(path),
 			text_size = if props.code_size then props.code_size() else nil,
-			reveal = props.reveal_line,
+			reveal = if props.reveal_for then props.reveal_for(path) else props.reveal_line,
 			escape_hint = props.escape_hint,
 			w_full = true,
 			h_full = true,
@@ -1478,7 +1636,7 @@ local function component(props: Props): Node
 				}
 			)
 		elseif k == "image" then
-			return image_view(doc_, zoom_label, image_commands)
+			return image_view(doc_, zoom_label, image_commands, picture_size)
 		end
 		local language = Syntax.language(doc_.path)
 		if (readonly or doc_.readonly) and (doc_.text or "") == "" then
@@ -1488,12 +1646,23 @@ local function component(props: Props): Node
 				return locale.s("ds.file_viewer.empty.body")
 			end)
 		end
-		if k == "markdown" then
+		if k == "markdown" or k == "svg" then
 			return ui.presence(rendered, function(on: boolean): Node
+				if on and k == "svg" then
+					-- The words as they are now, unsaved edits included.
+					return ui.presence(text :: any, function(now: string): Node
+						local drawn = table.clone(doc_) :: any
+						drawn.width, drawn.height, drawn.svg = svg_size(now)
+						return image_view(drawn, zoom_label, image_commands, picture_size)
+					end, { w_full = true, h_full = true })
+				end
 				if on then
 					return SelectionMenu { w_full = true, h_full = true, ui.scroll {
 						w_full = true,
 						h_full = true,
+						-- (Its keys: ⌘S saves the tasks ticked in it.)
+						focusable = true,
+						focus = { outline = 0 },
 						scrollbar = true,
 						items = "center",
 						ui.column {
@@ -1524,7 +1693,7 @@ local function component(props: Props): Node
 						},
 					} }
 				end
-				return code("markdown", doc_)
+				return code(if k == "svg" then language else "markdown", doc_)
 			end, {
 				w_full = true,
 				h_full = true,
@@ -1551,7 +1720,7 @@ local function component(props: Props): Node
 		gap = "$space.3",
 		items = "center",
 		border_sides = { 1, 0, 0, 0 },
-		border_color = "$border.subtle",
+		border_color = "$border",
 		ui.text {
 			function(): string
 				local d = doc()
@@ -1560,13 +1729,14 @@ local function component(props: Props): Node
 					return ""
 				end
 				local parts: { string } = {}
-				if k == "image" then
+				if picture() then
 					zoom_label:get()
-					if d.width and d.height then
-						table.insert(parts, `{d.width} × {d.height}`)
+					local size = picture_size:get()
+					if size.w > 0 and size.h > 0 then
+						table.insert(parts, `{math.floor(size.w + 0.5)} × {math.floor(size.h + 0.5)}`)
 					end
 					table.insert(parts, string.upper(ext(d.path)))
-				elseif k == "code" or k == "markdown" then
+				elseif k == "code" or k == "markdown" or k == "svg" then
 					local lang = Syntax.name(Syntax.language(d.path))
 					if lang ~= "" then
 						table.insert(parts, lang)
@@ -1586,24 +1756,39 @@ local function component(props: Props): Node
 			tabular = true,
 		},
 		ui.show(function(): boolean
-			return kind() == "image" and room() >= ROOM_SWITCH
+			return picture() and room() >= ROOM_SWITCH
 		end, ui.text { locale.t("ds.file_viewer.toggle_fit"), text_size = "$font.size.xs", color = "$text.tertiary" }),
 	}
 
 	local box: { [any]: any } = {}
 	for k, v in props do
-		if k ~= "doc" and k ~= "root" and k ~= "limit" and k ~= "readonly" and k ~= "blocks" and k ~= "block_view" and k ~= "head" and k ~= "lead" and k ~= "hooks" and k ~= "drafts" and k ~= "places" and k ~= "openable" and k ~= "more_menu" and k ~= "wrap_default" and k ~= "autosave" and k ~= "code_size" and k ~= "picture" and k ~= "reveal_line" and k ~= "escape_hint" and string.sub(tostring(k), 1, 3) ~= "on_" and k ~= "children" then
+		if k ~= "doc" and k ~= "root" and k ~= "limit" and k ~= "readonly" and k ~= "blocks" and k ~= "block_view" and k ~= "head" and k ~= "lead" and k ~= "hooks" and k ~= "drafts" and k ~= "keeps" and k ~= "rendered" and k ~= "base_text" and k ~= "commands" and k ~= "places" and k ~= "openable" and k ~= "more_menu" and k ~= "wrap_default" and k ~= "autosave" and k ~= "code_size" and k ~= "picture" and k ~= "reveal_line" and k ~= "reveal_for" and k ~= "find_open" and k ~= "notice" and k ~= "escape_hint" and string.sub(tostring(k), 1, 3) ~= "on_" and k ~= "children" then
 			box[k] = v
 		end
 	end
 	box.ref = focus_ref
+	box.on_key = function(e: any): boolean?
+		if not (e.cmd or e.ctrl) or e.alt then
+			return nil
+		end
+		local key = string.lower(e.key)
+		if key == "s" and not e.shift and not editing() then
+			save()
+			return true
+		elseif key == "v" and e.shift and shows({ "markdown", "svg" })() then
+			rendered:toggle()
+			return true
+		end
+		return nil
+	end
 	box[#box + 1] = header
 	box[#box + 1] = deleted
 	box[#box + 1] = conflict
+	box[#box + 1] = ui.div { compare }
 	box[#box + 1] = body
 	box[#box + 1] = ui.show(function(): boolean
 		local k = kind()
-		return k == "image" or (k == "markdown" and rendered:get())
+		return k == "image" or ((k == "markdown" or k == "svg") and rendered:get())
 	end, foot)
 	return ui.column(box)
 end

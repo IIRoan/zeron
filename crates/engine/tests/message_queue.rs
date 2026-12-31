@@ -95,6 +95,7 @@ impl Harness for HeldHarness {
         let answer = self.asks.then(|| {
             (controls.request_input)(vec![UserInputQuestion {
                 note: None,
+                about: None,
                 id: "q1".into(),
                 header: "Choose".into(),
                 question: "which one?".into(),
@@ -799,8 +800,13 @@ async fn queued_text_waits_for_a_steerable_turn_even_with_legacy_policy() {
     assert_eq!(user_messages(&core), vec!["opening"]);
 
     harness.finish.send(()).unwrap();
+    // (Its agent has started too: before that, nothing listens to be finished.)
     wait_for(
-        || user_messages(&core).iter().any(|m| m == "first queued"),
+        || {
+            user_messages(&core).iter().any(|m| m == "first queued")
+                && prompts.lock().unwrap().iter().any(|p| p == "first queued")
+                && harness.finish.receiver_count() > 0
+        },
         "first queued turn",
     )
     .await;
@@ -2027,8 +2033,9 @@ async fn a_send_issued_before_the_running_turn_started_is_the_next_turn_not_a_st
         .queue_command(&sent("second", "second, sent while away", 58_000))
         .unwrap();
     core.doc_host.enqueue_wakeup(CHAT).expect("wake the host");
+    // (The first is on its way to the agent while the second is queued.)
     wait_for(
-        || queue_texts(&core) == vec!["second, sent while away"],
+        || queue_texts(&core) == vec!["second, sent while away"] && prompts.lock().unwrap().len() >= 2,
         "the second to wait for the first turn",
     )
     .await;

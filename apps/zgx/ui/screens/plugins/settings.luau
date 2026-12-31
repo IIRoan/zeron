@@ -116,16 +116,22 @@ local function status_badge(plugin: string, id: string): Node
 		local st = status_of(plugin, id)
 		return if st and st.badge then st.badge else ""
 	end
-	return ui.show(function(): boolean
-		return badge() ~= ""
-	end, ds.Badge {
-		badge,
-		tone = function(): any
-			local st = status_of(plugin, id)
-			local tone = if st then st.tone else nil
-			return if tone and TONES[tone] then tone else "neutral"
-		end,
-	} :: any)
+	-- One badge per tone: a badge takes its tone as a word, not a function.
+	local function drawn(tone: string): Node
+		return ds.Badge { badge, tone = tone } :: any
+	end
+	return ui.switch(function(): string
+		local st = status_of(plugin, id)
+		if badge() == "" then
+			return "none"
+		end
+		return if st and st.tone and TONES[st.tone] then st.tone else "neutral"
+	end, {
+		neutral = drawn("neutral"),
+		success = drawn("success"),
+		warning = drawn("warning"),
+		danger = drawn("danger"),
+	})
 end
 
 local PermissionControl = ui.component(function(props: { permission: string }): Node
@@ -221,7 +227,7 @@ local Control = ui.component(function(props: { plugin: string, setting: Setting,
 		if s.style == "segmented" then
 			return ds.Segmented { value = bound(plugin, s), options = options, label = label }
 		end
-		return ds.Select { value = bound(plugin, s), options = options, name = label, w = 168 }
+		return ds.Select { size = "sm", value = bound(plugin, s), options = options, name = label, w = 168 }
 	elseif s.kind == "text" then
 		local text = ui.use_state(tostring(value_of(plugin, s.id) or ""))
 		local pending: (() -> ())? = nil
@@ -424,7 +430,6 @@ local WallpaperRows = ui.component(function(props: { plugin: string, setting: Se
 			return on:get()
 		end, ui.column {
 			w_full = true,
-			ds.Settings.Rule(),
 			search.anchor(
 				`{s.id}.effect`,
 				ds.Settings.Row {
@@ -440,10 +445,6 @@ local WallpaperRows = ui.component(function(props: { plugin: string, setting: Se
 end)
 
 local function view(plugin: string): Node
-	local function name(): string
-		local e = M.of(plugin)
-		return if e then e.name else plugin
-	end
 	local function item(): any
 		for _, p in require("@app/screens/plugins/state").now:get().list or {} do
 			if p.id == plugin then
@@ -451,6 +452,11 @@ local function view(plugin: string): Node
 			end
 		end
 		return nil
+	end
+	local function name(): string
+		local e = M.of(plugin)
+		local it = if e then nil else item()
+		return if e then e.name elseif it then it.name else plugin
 	end
 	return ds.Settings.Page {
 		title = name,
@@ -465,7 +471,11 @@ local function view(plugin: string): Node
 			end
 			return ui.t("plugins.settings.description", { name = name() }):get()
 		end,
-		ui.presence(function(): string
+		-- (Shown only with settings: an empty presence keeps its gap.)
+		ui.show(function(): boolean
+			local e = M.of(plugin)
+			return e ~= nil and #e.settings > 0
+		end, ui.presence(function(): string
 			return shape(M.of(plugin))
 		end, function(_key: string): Node
 			local e = M.of(plugin)
@@ -516,7 +526,32 @@ local function view(plugin: string): Node
 					ds.Settings.Group(rows :: any),
 				})
 			end
-			return ui.column { w_full = true, gap = "$space.6", table.unpack(out) }
+			return ui.column { w_full = true, gap = "$zeron.settings.gap", table.unpack(out) }
+		end, { w_full = true })),
+		-- What it can do, in the words its consent asked in.
+		ui.presence(function(): string
+			local out = {}
+			local it = item()
+			if it and it.status == "on" then
+				for _, line in words.can(it) do
+					table.insert(out, `{line.title} {line.detail or ""}`)
+				end
+			end
+			return table.concat(out, "\n")
+		end, function(key: string): Node
+			if key == "" then
+				return ui.div { hidden = true }
+			end
+			local rows: { Node } = {}
+			for _, line in words.can(item()) do
+				table.insert(rows, ds.Settings.Row {
+					label = line.title,
+					icon = line.icon :: any,
+					description = line.detail,
+					control = ui.div {},
+				})
+			end
+			return ds.Settings.Section { title = ui.t("plugins.settings.can"), ds.Settings.Group(rows :: any) }
 		end, { w_full = true }),
 	}
 end
@@ -532,7 +567,14 @@ local function icon_of(plugin: string): string?
 end
 local function pages(): { shell.Page }
 	local out: { shell.Page } = {}
-	for _, e in M.list:get() do
+	-- (One without settings has its page too: what it can do.)
+	local list: { { plugin: string, name: string } } = table.clone(M.list:get() :: any)
+	for _, p in require("@app/screens/plugins/state").now:get().list or {} do
+		if p.status == "on" and not M.of(p.id) then
+			table.insert(list, { plugin = p.id, name = p.name })
+		end
+	end
+	for _, e in list do
 		local plugin = e.plugin
 		table.insert(out, {
 			id = M.page_id(plugin),

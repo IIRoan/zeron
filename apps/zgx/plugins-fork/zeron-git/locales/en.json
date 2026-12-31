@@ -5,15 +5,13 @@
     "unknown": "this chat's device"
   },
   "tab": {
-    "changes": "Changes",
-    "history": "History",
+    "changes": "Source control",
     "asking": "Asking git…",
     "no_session_title": "No chat here",
     "no_session_body": "Git shows a chat's checkout. Open it from a chat's panel."
   },
   "empty_page": {
-    "changes": "Changes",
-    "history": "History"
+    "changes": "Source control"
   },
   "scope": {
     "label": "What changed",
@@ -75,7 +73,6 @@
   },
   "more": {
     "label": "More",
-    "fetch": "Fetch",
     "pull": "Pull",
     "discard_all": "Discard all changes"
   },
@@ -110,21 +107,10 @@
     "current": "current"
   },
   "history": {
-    "head": "{n, plural, one {# commit} other {# commits}} on {branch}",
-    "head_more": "{n} latest commits on {branch}",
-    "older": "Show older commits",
-    "fetch": "Fetch",
-    "back": "Back to history",
-    "empty_title": "No commits yet",
-    "empty_body": "This branch's first commit will show here.",
     "pick_title": "No commit chosen",
     "pick_body": "Choose a commit to see what it changed.",
     "no_files_title": "No files changed",
     "no_files_body": "This commit changes nothing its parent had.",
-    "ref_head": "{name}: the branch you're on",
-    "ref_branch": "Branch {name}",
-    "ref_remote": "{name}, on the remote",
-    "ref_tag": "Tag {name}",
     "no_subject": "(no subject)",
     "copy_sha": "Copy the commit's id",
     "copied": "Copied",
@@ -134,29 +120,8 @@
     "committed_by": "committed by {name}",
     "parents": "{n, plural, one {Parent} other {Parents}}",
     "files": "{n, plural, one {# file} other {# files}}",
-    "menu": {
-      "copy_sha": "Copy commit id",
-      "copy_subject": "Copy subject",
-      "branch_here": "New branch from here"
-    },
-    "found": "{n, plural, one {# commit found} other {# commits found}}",
-    "head_all": "{n, plural, one {# commit} other {# commits}} on every branch",
-    "head_all_more": "{n} latest commits on every branch",
-    "base_tip": "{ahead} ahead of {base}, {behind} behind",
-    "all_branches": "Every branch",
-    "fetching": "Fetching",
-    "search": "Search commits",
     "fetch_failed": "Couldn't fetch",
-    "none_found_title": "No commits found",
-    "none_found_body": "No commit's message says “{query}”.",
-    "branch_from": "From commit {sha}. Switches to it; your changes come along.",
-    "parents_n": "{n, plural, one {# parent} other {# parents}}",
-    "ref_line": {
-      "branch": "Branch: {name}",
-      "remote": "Remote branch: {name}",
-      "tag": "Tag: {name}"
-    },
-    "ref_more": "{n, plural, one {# more ref} other {# more refs}}"
+    "parents_n": "{n, plural, one {# parent} other {# parents}}"
   },
   "reason": {
     "offline": {

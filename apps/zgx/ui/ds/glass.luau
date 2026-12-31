@@ -1,37 +1,17 @@
-local material = require("@self/material")
-
+-- The one popover surface: menus, pickers, the palette, hover cards, tooltips,
+-- toasts and dialogs. Opaque (the name is from when it was frosted): a blur on
+-- screen makes zgx redraw the whole window every frame.
 export type Kind = "menu" | "island"
-
-local function frosted(): boolean
-	return material.see_through()
-end
 
 local M = {}
 
 function M.style(props: { [any]: any }, kind: Kind?): { [any]: any }
-	if kind == "island" then
-		props.rounded = props.rounded or "$zeron.island.radius"
-		props.bg = function()
-			return if frosted() then "$zeron.island.tint" else "$zeron.menu.solid"
-		end
-		props.backdrop_blur = function()
-			return if frosted() then "$zeron.island.blur" else 0
-		end
-		props.shadow = "$zeron.island.shadow"
-		props.border = 1
-		props.border_color = "$border.subtle"
-		return props
-	end
-	props.rounded = props.rounded or "$radius.lg"
-	props.bg = function()
-		return if material.menus_see_through() then "$zeron.menu.tint" else "$zeron.menu.solid"
-	end
-	props.backdrop_blur = function()
-		return if material.menus_see_through() then "$zeron.menu.blur" else 0
-	end
+	local island = kind == "island"
+	props.rounded = props.rounded or (if island then "$zeron.island.radius" else "$radius.xl")
+	props.bg = "$zeron.menu.solid"
 	props.border = 1
-	props.border_color = "$border"
-	props.shadow = "$zeron.menu.shadow"
+	props.border_color = "$border.strong"
+	props.shadow = if island then "$zeron.island.shadow" else "$zeron.menu.shadow"
 	return props
 end
 

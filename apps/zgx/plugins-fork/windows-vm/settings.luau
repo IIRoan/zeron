@@ -1,9 +1,10 @@
 --!strict
 -- How a project uses the Windows VM, a section of its page in Settings →
--- Projects: which of its ports reach the VM and back, which of its
--- services start it, whether its viewer opens. The VM itself is one
--- machine (scripts/winvm); a project connects to it.
+-- Projects: which of its services start with Windows and are reached from
+-- it, which other ports cross, whether its viewer opens. The VM itself is
+-- one machine (scripts/winvm); a project connects to it.
 local Button = require("@ds/button")
+local Dialog = require("@ds/dialog").Dialog
 local TextField = require("@ds/text_field")
 local Switch = require("@ds/switch")
 local Settings = require("@ds/settings")
@@ -30,10 +31,10 @@ return function(zeron: any, Model: any)
 		local vm = r.vm or {}
 		local line
 		if vm.state == "running" then
-			local ports = zeron.ports.format(vm.toVm)
-			line = if ports == ""
-				then "Connected · the VM is running. No port is connected yet."
-				else `Connected · the VM is running. Ports connected: {ports}.`
+			local names = m.overview().services or {}
+			line = if #names == 0
+				then "Connected · the VM is running. None of this project's services is on."
+				else `Connected · the VM is running and reaches {table.concat(names, ", ")}.`
 		elseif vm.state == "starting" then
 			line = "Connected · the VM is starting…"
 		elseif vm.state == "stopped" then
@@ -49,10 +50,14 @@ return function(zeron: any, Model: any)
 		local auto_ports = ui.use_state(true)
 		local to_vm = ui.use_state("")
 		local from_vm = ui.use_state("")
-		local start_with = ui.use_state("")
+		-- Ids of the services Windows uses; nil: all of them.
+		local chosen = ui.use_state(nil :: { string }?)
+		-- Whether the services `zeron vm enable --start-with` named still start Windows.
+		local starters = ui.use_state(true)
 		local viewer = ui.use_state(true)
 		local clipboard = ui.use_state(true)
 		local problem = ui.use_state("")
+		local stopping = ui.use_state(false)
 		local box = ui.ref()
 		-- Filled once the reply comes (and after a save answers), never
 		-- under the person's typing.
@@ -62,7 +67,8 @@ return function(zeron: any, Model: any)
 			auto_ports:set(not settings or settings.autoPorts ~= false)
 			to_vm:set(zeron.ports.format(settings and settings.toVm))
 			from_vm:set(zeron.ports.format(settings and settings.fromVm))
-			start_with:set(table.concat((settings and settings.startWith) or {}, ", "))
+			chosen:set(settings and settings.services)
+			starters:set(true)
 			viewer:set(not settings or settings.viewer ~= false)
 		end
 
@@ -80,7 +86,12 @@ return function(zeron: any, Model: any)
 				fill(r.settings)
 			end
 		end)
-		ui.every(1000, function() if Project.showing(zeron, box) then m.poll() end end)
+		ui.every(1000, function()
+			if Project.showing(zeron, box) then
+				m.poll()
+				m.watch_services()
+			end
+		end)
 
 		local function save()
 			problem:set("")
@@ -100,7 +111,8 @@ return function(zeron: any, Model: any)
 					autoPorts = auto_ports:peek(),
 					toVm = into,
 					fromVm = out,
-					startWith = zeron.words(start_with:peek()),
+					services = chosen:peek(),
+					startWith = if starters:peek() then ((m.reply:peek() or {}).settings or {}).startWith or {} else {},
 					viewer = viewer:peek(),
 				}, function()
 					filled = false
@@ -126,6 +138,43 @@ return function(zeron: any, Model: any)
 		end
 		local function switch(label: string, value: any, hint: string): Node
 			return Settings.Row { label = label, description = hint, control = Switch { value = value, label = label } }
+		end
+
+		-- One switch per service: on, it starts with Windows, which reaches it by the same address as here.
+		local function apps(): { any }
+			local out = {}
+			for _, s in m.services() or {} do
+				if not s.database then table.insert(out, { id = s.id, name = s.name }) end
+			end
+			return out
+		end
+		local function service(s: any): Node
+			local on = ui.use_state(true)
+			ui.effect(function()
+				local ids = chosen:get()
+				on:set(ids == nil or table.find(ids, s.id) ~= nil)
+			end)
+			return Settings.Row {
+				label = `Start {s.name} with Windows`,
+				control = Switch {
+					value = on,
+					label = `Start {s.name} with Windows`,
+					on_change = function(now: boolean)
+						local ids, all = {}, true
+						for _, other in apps() do
+							local want = if other.id == s.id then now else chosen:peek() == nil or table.find(chosen:peek() :: { string }, other.id) ~= nil
+							if want then table.insert(ids, other.id) else all = false end
+						end
+						chosen:set(if all then nil else ids)
+					end,
+				},
+			}
+		end
+
+		-- (Only turned off here: `zeron vm enable` names them.)
+		local function start_with(): { any }
+			local names = ((m.reply:get() or {}).settings or {}).startWith or {}
+			return if #names > 0 then { { id = "start-with", names = Model.listed(names) } } else {}
 		end
 
 		return Settings.Section {
@@ -162,6 +211,10 @@ return function(zeron: any, Model: any)
 							end,
 						},
 					},
+					fm.each(ui.computed(apps), function(s: any): any return s.id end, service),
+					fm.each(ui.computed(start_with), function(s: any): any return s.id end, function(s: any): Node
+						return switch(`Start Windows with {s.names}`, starters, "Starting a service named here also starts Windows. Only zeron vm enable adds more.")
+					end),
 					switch(
 						"Connect this project's servers automatically",
 						auto_ports,
@@ -169,7 +222,6 @@ return function(zeron: any, Model: any)
 					),
 					field("More ports into the VM", to_vm, "3000, 3001", "Ports of this machine Windows reaches as its own localhost."),
 					field("Ports from the VM", from_vm, "None", "Ports of a server in Windows this machine reaches."),
-					field("Start with services", start_with, "None", "Services of this project that start the VM when they start (their names)."),
 					switch("Open the viewer when the VM starts", viewer, "Windows' screen in a window of its own on this machine."),
 				},
 				ui.row {
@@ -208,7 +260,7 @@ return function(zeron: any, Model: any)
 					end, ui.row {
 						gap = "$space.2",
 						Button {
-							"Reconnect ports",
+							"Reconnect services",
 							tone = "secondary",
 							size = "sm",
 							disabled = busy,
@@ -226,12 +278,12 @@ return function(zeron: any, Model: any)
 							end,
 						},
 						Button {
-							"Stop VM",
+							"Stop VM…",
 							tone = "secondary",
 							size = "sm",
 							disabled = busy,
 							on_click = function()
-								m.control("stop")
+								stopping:set(true)
 							end,
 						},
 					}),
@@ -261,6 +313,16 @@ return function(zeron: any, Model: any)
 						on_click = save,
 					},
 				},
+			},
+			Dialog {
+				open = stopping,
+				title = "Shut Windows down?",
+				body = function(): string
+					return m.cut_off("")
+				end,
+				confirm = { label = "Shut down", on_click = function()
+						m.control("stop")
+					end },
 			},
 		}
 	end)

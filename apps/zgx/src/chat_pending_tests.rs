@@ -6,7 +6,7 @@ use std::{
 };
 use zgx_script::testing::TestApp;
 
-type Sending = Pin<Box<dyn Future<Output = Result<(), Outcome>>>>;
+type Sending = Pin<Box<dyn Future<Output = Result<Value, Outcome>>>>;
 
 fn pending_chat() -> (TestApp, Rc<View>, Sending) {
     let app = TestApp::new(|runtime| {
@@ -23,6 +23,7 @@ fn pending_chat() -> (TestApp, Rc<View>, Sending) {
         open: RefCell::default(),
         pending: RefCell::default(),
         subagents: app.host.shared("test.subagents", Value::Nil),
+        switches: app.host.shared("test.switches", Value::Nil),
         generation: Cell::new(0),
         snapshot: Cell::new(false),
     });
@@ -69,6 +70,12 @@ fn pending_chat() -> (TestApp, Rc<View>, Sending) {
 fn messages(view: &View) -> Json {
     view.messages
         .with_untracked(|value| serde_json::from_str(&value.to_json()).unwrap())
+}
+
+#[test]
+fn restored_attachment_check_distinguishes_existing_and_missing_paths() {
+    assert!(!attachment_missing(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")));
+    assert!(attachment_missing(concat!(env!("CARGO_MANIFEST_DIR"), "/missing-draft-attachment.png")));
 }
 
 #[test]
@@ -268,6 +275,7 @@ fn switch_chat_view(chat_id: &str) -> (TestApp, Rc<View>, Vec<Json>) {
         open: RefCell::default(),
         pending: RefCell::default(),
         subagents: app.host.shared("test.subagents", Value::Nil),
+        switches: app.host.shared("test.switches", Value::Nil),
         generation: Cell::new(0),
         snapshot: Cell::new(false),
     });
@@ -421,3 +429,35 @@ fn forgetting_pending_prompt_also_clears_its_optimistic_switch() {
     CHATS.with(|c| assert!(!c.pending_switches.borrow().contains_key("switch-chat-3")));
 }
 
+#[test]
+fn a_queue_upload_failure_keeps_the_edit_lease_for_retry() {
+    let chat = "edit-upload";
+    let (_app, view, _) = switch_chat_view(chat);
+    CHATS.with(|chats| chats.made(chat, json!({ "id": chat, "deviceId": "remote" })));
+    let lease = Rc::new(Lease {
+        item: "q".into(),
+        lease: "mine".into(),
+        hash: json!("base"),
+    });
+    let held = Rc::downgrade(&lease);
+    CHATS.with(|chats| chats.queue_edits.borrow_mut().insert(chat.into(), lease));
+    view.open_chat(None);
+    assert!(held.upgrade().is_some(), "switching away must keep renewal alive");
+    let missing = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml/missing.png");
+    let args = Value::record([
+        ("id", Value::from(chat)),
+        ("item", Value::from("q")),
+        ("action", Value::from("commit")),
+        ("text", Value::from("Revised prompt")),
+        (
+            "attachments",
+            Value::List(vec![Value::record([("path", Value::from(missing))])].into()),
+        ),
+    ]);
+    let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    assert_eq!(rt.block_on(view.finish_edit(args)), Err("edit_upload_failed"));
+    view.open_chat(Some(chat.into()));
+    let editing = CHATS.with(|chats| chats.queue_edits.borrow()[chat].clone());
+    assert!(Rc::ptr_eq(&editing, &held.upgrade().unwrap()));
+    assert_eq!(editing.item, "q");
+}

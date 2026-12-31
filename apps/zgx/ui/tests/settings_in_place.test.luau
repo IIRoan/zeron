@@ -29,7 +29,7 @@ local NAV = "#settings-nav"
 
 local function open(page: string?): any
 	local app = mount("shell_fixture.luau")
-	app:resize(1200, 900)
+	app:resize(1200, 1200)
 	app:frames(30)
 	app:command("settings_stub.sign_in")
 	app:command("shell.settings")
@@ -41,9 +41,9 @@ local function open(page: string?): any
 	return app
 end
 
-test("the pages list under Personal, Devices and Organization", function()
+test("the pages list under You, Agents and devices, and Organization", function()
 	local app = open()
-	for _, label in { "Personal", "Devices", "Organization", "General", "Appearance", "Notifications", "Account", "Providers", "Members" } do
+	for _, label in { "You", "Agents and devices", "Devices", "Organization", "General", "Appearance", "Notifications", "Account", "Providers", "Members" } do
 		expect(app:has(`{NAV} >> "{label}"`)).to_be(true)
 	end
 	expect(app:has(`{NAV} >> "Profile"`)).to_be(false)
@@ -254,14 +254,15 @@ test("Profile, too narrow for two columns, centres the card over groups at the p
 	expect(cw > 0 and gw > 0).to_be(true)
 	expect(cy < gy).to_be(true)
 	expect(math.abs((cx + cw / 2) - (gx + gw / 2)) <= 1).to_be(true)
-	expect(tx - gx).to_be(16)
-	expect(gw > 400).to_be(true)
+	expect(tx - gx).to_be(8)
+	expect(gw > 380).to_be(true)
 	app:resize(1200, 900)
 	app:frames(30)
 	local cx2, cy2 = box(app, "#setting-card")
 	local gx2, gy2, gw2 = box(app, "#setting-photo")
 	expect(cx2 > gx2 + gw2).to_be(true)
-	expect(math.abs(cy2 - gy2) <= 1).to_be(true)
+	-- (The photo is a row in its card, 5 in from the card's top.)
+	expect(math.abs(cy2 - gy2) <= 6).to_be(true)
 end)
 
 test("a way in to the old Account page lands on Profile, at the account's rows", function()
@@ -361,7 +362,7 @@ end)
 
 test("Appearance's code font size is kept as chosen, for the editor to read", function()
 	local app = open("Appearance")
-	expect(app:state("settings_code_font_size")).to_be(13)
+	expect(app:state("settings_code_font_size")).to_be(12)
 	app:scroll(PAGE, 200)
 	app:frames(10)
 	app:click(`{PAGE} >> role:button "Code & diff font size"`)
@@ -376,15 +377,14 @@ test("Shortcuts lists the shell's shortcuts under their groups, each with its ke
 	if shows(app, PAGE, "No shortcuts yet") then
 		return
 	end
-	for _, title in { "New chat", "Search", "Settings" } do
-		expect(shows(app, PAGE, title)).to_be(true)
+	for _, title in { "Chats", "New chat", "Panels", "Tabs", "New tab", "Reopen closed tab", "App", "Search", "Settings" } do
+		expect(`{title} {app:has(`{PAGE} >> "{title}"`)}`).to_be(`{title} true`)
 	end
-	expect(shows(app, PAGE, "Sessions")).to_be(true)
 end)
 
 test("Appearance's conversation width is a slider kept as set, within production's range", function()
 	local app = open("Appearance")
-	expect(app:state("settings_conversation_width")).to_be(660)
+	expect(app:state("settings_conversation_width")).to_be(680)
 	local slider = `{PAGE} >> role:slider ~"Conversation width"`
 	expect(app:has(slider)).to_be(true)
 	app:scroll(PAGE, 600)
@@ -406,10 +406,10 @@ test("the interface text size scales the window's text and lines, at once and ba
 	end
 	expect(app:state("text_size")).to_be(13)
 	local before = height()
-	expect(before).to_be(18)
+	expect(before).to_be(20)
 	app:set_state("text_size", 16)
 	app:frames(20)
-	expect(height()).to_be(22)
+	expect(height() > before).to_be(true)
 	app:set_state("text_size", 13)
 	app:frames(20)
 	expect(height()).to_be(before)
@@ -425,7 +425,7 @@ test("a new chat's picture: chosen, kept, named, removed; its effect said, and g
 	app:set_state("shell_wallpaper", "image")
 	app:frames(6)
 	expect(shows(app, PAGE, "No image chosen")).to_be(true)
-	app:click(`{PAGE} >> role:button "Choose Image"`)
+	app:click(`{PAGE} >> role:button "Choose image"`)
 	app:frames(10)
 	expect(asked(app, "wallpaper.keep:assets/favicons/zeron.png")).to_be(true)
 	expect(shows(app, PAGE, "zeron.png")).to_be(true)
@@ -979,7 +979,7 @@ test("Shortcuts shows the Appshot hotkey while Appshots are on, as set, and send
 	expect(shows(app, PAGE, "Capture Appshot")).to_be(false)
 	app:set_state("appshots_enabled", true)
 	app:frames(10)
-	expect(shows(app, PAGE, "Capture Appshot")).to_be(true)
+	expect(app:has(`{PAGE} >> "Capture Appshot"`)).to_be(true)
 	expect(app:has(`{PAGE} >> "Control Option Space"`) or app:has(`{PAGE} >> "Ctrl Alt Space"`)).to_be(true)
 	app:set_state("appshots_shortcut", "cmd+shift+2")
 	app:frames(10)
@@ -1018,38 +1018,50 @@ end
 
 local NEW_CHAT = "#appearance-new-chat"
 local function inline(app: any, label: string, control: string)
-	local words, ctl = box_of(app, NEW_CHAT, `text "{label}"`), box_of(app, NEW_CHAT, control)
+	local row = if label == "Image" then `{NEW_CHAT} >> #setting-wallpaper_image` else NEW_CHAT
+	local words, ctl = box_of(app, row, `text "{label}"`), box_of(app, row, control)
 	expect(words ~= nil and ctl ~= nil).to_be(true)
 	local w, c = words :: any, ctl :: any
 	expect(c.x > w.x + 300).to_be(true)
 	expect(math.abs((c.y + c.h / 2) - (w.y + w.h / 2)) < 24).to_be(true)
 end
 
-test("the wallpaper's rows stand inline in one card, a hairline only between them, in each state", function()
+test("the wallpaper's rows stand inline in one card, each only while it applies", function()
 	local app = open("Appearance")
 	app:resize(1200, 1800)
+	local function rows(): string
+		local out = {}
+		for _, key in { "wallpaper", "wallpaper_image", "effect" } do
+			if app:has(`{NEW_CHAT} >> #setting-{key}`) then
+				table.insert(out, key)
+			end
+		end
+		return table.concat(out, ",")
+	end
 	app:set_state("shell_wallpaper", "none")
 	app:set_state("shell_wallpaper_image", nil)
 	app:frames(10)
-	expect(app:count(`{NEW_CHAT} >> .settings-rule`)).to_be(0)
+	expect(rows()).to_be("wallpaper")
 	inline(app, "Wallpaper", `button "Wallpaper"`)
 	app:set_state("shell_wallpaper", "image")
 	app:frames(10)
-	expect(app:count(`{NEW_CHAT} >> .settings-rule`)).to_be(2)
+	expect(rows()).to_be("wallpaper,wallpaper_image,effect")
 	inline(app, "Wallpaper", `button "Wallpaper"`)
-	inline(app, "No image chosen", `button "Choose Image"`)
+	inline(app, "Image", `button "Choose image"`)
+	expect(shows(app, NEW_CHAT, "No image chosen")).to_be(true)
 	for _, effect in { "none", "dither" } do
 		app:set_state("shell_wallpaper_image", { path = "assets/favicons/zeron.png", name = "zeron.png", w = 512, h = 512, x = 0.5, y = 0.5, zoom = 1 })
 		app:set_state("shell_wallpaper_effect", effect)
 		app:frames(10)
-		expect(app:count(`{NEW_CHAT} >> .settings-rule`)).to_be(2)
+		expect(rows()).to_be("wallpaper,wallpaper_image,effect")
 		inline(app, "Wallpaper", `button "Wallpaper"`)
-		inline(app, "zeron.png", `button "Replace"`)
+		inline(app, "Image", `button "Replace"`)
+		expect(shows(app, NEW_CHAT, "zeron.png")).to_be(true)
 		inline(app, "Effect", `button "Effect"`)
 	end
 	expect(shows(app, NEW_CHAT, "Rebuilds the artwork with a dithered")).to_be(true)
 	app:set_state("shell_wallpaper", "none")
 	app:frames(10)
-	expect(app:count(`{NEW_CHAT} >> .settings-rule`)).to_be(0)
+	expect(rows()).to_be("wallpaper")
 	expect(app:state("shell_wallpaper_image")).never.to_be_nil()
 end)

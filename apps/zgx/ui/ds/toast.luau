@@ -1,5 +1,6 @@
 local motion = require("@self/motion")
 local Icon = require("@self/icon")
+local StatusGlyph = require("@self/status_glyph")
 local IconButton = require("@self/icon_button").IconButton
 local Button = require("@self/button")
 local glass = require("@self/glass")
@@ -16,17 +17,18 @@ export type Toast = {
 	action: { label: string | Message, run: string | (any) -> (), value: any?, keep: boolean? }?,
 	duration: number?,
 	key: string?,
+	-- Never pushed out of sight by later ones (a chat that needs you).
+	stays: boolean?,
 }
 
-local MAX = 4
-local DURATION: { [Tone]: number } = { neutral = 4000, info = 4000, success = 4000, warning = 7000, danger = 0 }
-local GLYPH: { [Tone]: Icon.Name } = {
-	neutral = "info-circle",
-	info = "info-circle",
-	success = "check-circle",
-	warning = "danger-triangle",
-	danger = "danger-triangle",
-}
+local MAX = 3
+local DURATION: { [Tone]: number } = { neutral = 6000, info = 6000, success = 6000, warning = 7000, danger = 0 }
+local function glyph(tone: Tone): Node
+	if tone == "success" or tone == "warning" or tone == "danger" then
+		return StatusGlyph { kind = if tone == "success" then "done" elseif tone == "warning" then "waiting" else "failed" }
+	end
+	return ui.div { color = if tone == "info" then "$zeron.tone.info.ink" else "$text.secondary", Icon { name = "info-circle", size = 16 } }
+end
 
 local toasts = ui.state("ds_toasts", {} :: { any })
 local hovered = ui.state("ds_toasts_hovered", false)
@@ -38,6 +40,36 @@ local function foot(): number
 	return if type(at) == "number" then at else 16
 end
 local actions: { [string]: (any) -> () } = {}
+
+-- The message boxes there are, each with the line under it: no message stands over one.
+local kept_clear: { any } = {}
+function M.keep_clear(box: any)
+	table.insert(kept_clear, box)
+	ui.on_cleanup(function()
+		local i = table.find(kept_clear, box)
+		if i then
+			table.remove(kept_clear, i)
+		end
+	end)
+end
+
+export type Box = { x: number, y: number, w: number, h: number }
+local OFF = 8
+-- How far off the window's bottom a stack `h` high stands between `left` and `right`: at `rest`, or over the
+-- lowest box it would cover, as long as it still fits in the window.
+function M.lift(rest: number, h: number, left: number, right: number, window_h: number, boxes: { Box }): number
+	local at = rest
+	for _ = 1, #boxes do
+		for _, b in boxes do
+			local foot = window_h - at
+			if b.x < right and b.x + b.w > left and b.y < foot + OFF and b.y + b.h > foot - h - OFF then
+				at = window_h - b.y + OFF
+			end
+		end
+	end
+	return if at + h > window_h then rest else at
+end
+
 local declared = ui.state("ds_toasts_declared", 0)
 local FN = "fn:"
 
@@ -68,6 +100,15 @@ function M.dismiss(id: number)
 	end
 end
 
+function M.put_away_key(key: string)
+	for _, t in toasts:peek() do
+		if t.key == key then
+			M.dismiss(t.id)
+			return
+		end
+	end
+end
+
 local function kept_action(given: any, id: number): any
 	if not given then
 		return nil
@@ -90,6 +131,11 @@ function M.show(given: Toast): number
 		local same = if t.key
 			then existing.key == t.key
 			else existing.key == nil and existing.title == t.title and existing.body == t.body and existing.tone == tone
+		if same and (existing.title ~= t.title or existing.body ~= t.body) then
+			-- The same matter, said anew: the new words take its place.
+			M.dismiss(existing.id)
+			break
+		end
 		if same then
 			local i = toasts:index_of("id", existing.id)
 			if i then
@@ -104,6 +150,7 @@ function M.show(given: Toast): number
 		id = id,
 		key = t.key,
 		group = t.group,
+		stays = t.stays == true or nil,
 		title = t.title,
 		body = t.body,
 		tone = tone,
@@ -140,7 +187,6 @@ end
 
 local Card = ui.component(function(props: { toast: any }): Node
 	local t = props.toast
-	local over = ui.use_state(false)
 	local tone: Tone = t.tone
 	if t.duration > 0 then
 		local timer: any = nil
@@ -175,78 +221,63 @@ local Card = ui.component(function(props: { toast: any }): Node
 	end
 	local card: ContainerProps = {
 		w = "$zeron.toast.width",
-		pl = "$space.4",
+		min_h = 48,
+		pl = "$space.3",
 		pr = "$space.2",
-		py = "$space.3",
-		gap = "$space.3",
-		items = "start",
-		rounded = "$radius.xl",
+		py = "$space.2",
+		gap = "$space.2",
+		items = "center",
 		role = if tone == "danger" then "alert" else "status",
 		live = if tone == "danger" then "assertive" else "polite",
-		on_hover = function(inside: boolean)
-			over:set(inside)
-		end,
-		ui.div {
-			pt = ui.raw(1, "centres the 16 glyph on an 18 line"),
-			shrink = 0,
-			color = if tone == "neutral" then "$text.secondary" else `$zeron.tone.{tone}.ink`,
-			Icon { name = GLYPH[tone], size = 16 },
-		},
+		ui.div { shrink = 0, glyph(tone) },
 		ui.column {
 			grow = 1,
 			min_w = 0,
-			gap = "$zeron.space.hair",
 			ui.text { t.title, literal = true, text_size = "$font.size.md", line_height = "$font.line.md", weight = "$font.weight.medium", color = "$text.primary", wrap = true },
 			if t.body
-				then ui.text { t.body, literal = true, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.secondary", wrap = true }
-				else nil,
-			if t.action
-				then ui.row {
-					pt = "$space.2",
-					Button {
-						t.action.label,
-						size = "sm",
-						tone = "secondary",
-						on_click = function()
-							local run = actions[t.action.run]
-							if not t.action.keep then
-								M.dismiss(t.id)
-							end
-							if run then
-								run(t.action.value)
-							end
-						end,
-					},
-				}
+				then ui.text { t.body, literal = true, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary", wrap = true }
 				else nil,
 		},
-		ui.div {
-			mt = ui.raw(-4, "as far from the top as from the end"),
-			theme = { zeron = { icon_button = { radius = control.nest("$radius.xl", 1, "$space.2") } } },
-			shrink = 0,
-			opacity = if t.duration == 0
-				then 1
-				else ui.tween(over, { duration = 120 }),
-			IconButton {
-				icon = "close",
-				label = locale.t("common.dismiss"),
+		if t.action
+			then Button {
+				t.action.label,
 				size = "sm",
-				tone = "quiet",
-				tooltip = false,
+				tone = "secondary",
+				shrink = 0,
 				on_click = function()
-					if t.key then
-						M.put_away:set_key(t.key, true)
+					local run = actions[t.action.run]
+					if not t.action.keep then
+						M.dismiss(t.id)
 					end
-					M.dismiss(t.id)
+					if run then
+						run(t.action.value)
+					end
 				end,
-			},
+			}
+			else nil,
+		IconButton {
+			icon = "close",
+			label = locale.t("common.dismiss"),
+			size = "sm",
+			tone = "quiet",
+			tooltip = false,
+			on_click = function()
+				if t.key then
+					M.put_away:set_key(t.key, true)
+				end
+				M.dismiss(t.id)
+			end,
 		},
 	}
 	glass.style(card, "menu")
 	return ui.row(card)
 end)
 
-local function Stack(up: () -> boolean): Node
+-- `over`: a layer of its own over the window, where there is no message box.
+local Stack = ui.component(function(props: { up: () -> boolean, right: (() -> number)?, over: boolean? }): Node
+	local up, right, over = props.up, props.right, props.over
+	local stack = ui.ref()
+	local bottom = ui.use_state(foot())
 	local visible = ui.computed(function(): { any }
 		if not up() then
 			return {}
@@ -258,11 +289,53 @@ local function Stack(up: () -> boolean): Node
 				table.insert(list, t)
 			end
 		end
+		-- The last MAX: those that stay first, then the newest.
+		local room, up_now = MAX, {} :: { [number]: boolean }
+		for _, stays in { true, false } do
+			for i = #list, 1, -1 do
+				if (list[i].stays == true) == stays and (room > 0 or stays) then
+					up_now[i] = true
+					room -= 1
+				end
+			end
+		end
 		local out = {}
-		for i = math.max(1, #list - MAX + 1), #list do
-			table.insert(out, list[i])
+		for i, t in list do
+			if up_now[i] then
+				table.insert(out, t)
+			end
 		end
 		return out
+	end)
+	local function place()
+		local rest = foot()
+		local el = stack:peek()
+		if over or not el or (el.height or 0) <= 0 then
+			bottom:set(rest)
+			return
+		end
+		local boxes: { Box } = {}
+		for _, ref in kept_clear do
+			local b = ref:peek()
+			if b and (b.width or 0) > 0 and (b.height or 0) > 0 then
+				table.insert(boxes, { x = b.x or 0, y = b.y or 0, w = b.width, h = b.height })
+			end
+		end
+		local left = el.x or 0
+		bottom:set(M.lift(rest, el.height, left, left + el.width, ui.window.size:peek().height, boxes))
+	end
+	local any = ui.computed(function(): boolean
+		return #visible:get() > 0
+	end)
+	ui.effect(function()
+		local _ = stack.height, foot()
+		place()
+	end)
+	-- (Where a box stands tells nobody when it changes: a pane moved, the terminal opened under it.)
+	ui.effect(function()
+		if any:get() and not over then
+			ui.every(200, place)
+		end
 	end)
 	return ui.each(visible, function(t: any): Node
 		return Card { toast = t }
@@ -273,16 +346,17 @@ local function Stack(up: () -> boolean): Node
 		animate = motion.layout({ duration = 260, ease = "out(3)" }),
 		enter = motion.transition({ opacity = { 0, 1 }, y = { 16, 0 }, duration = 260, ease = "out(3)" }),
 		exit = motion.transition({ opacity = { 1, 0 }, scale = { 1, 0.96 }, duration = 160, ease = "in(2)" }),
+		ref = stack,
 		absolute = true,
-		right = 16,
-		bottom = foot,
+		right = right or 16,
+		bottom = bottom,
 		gap = "$space.2",
 		items = "end",
 		on_hover = function(inside: boolean)
 			hovered:set(inside)
 		end,
 	})
-end
+end)
 
 local Front = ui.component(function(props: { up: () -> boolean }): Node
 	local up = ui.computed(props.up)
@@ -294,19 +368,21 @@ local Front = ui.component(function(props: { up: () -> boolean }): Node
 			end)
 		end
 	end)
-	return Stack(function(): boolean
+	return Stack { up = function(): boolean
 		return up:get()
-	end)
+	end, over = true }
 end)
 
-function M.Host(props: { front: (() -> boolean)?, [any]: any }?): Node
+-- `right`: how far off the window's right it stands, 16 unless said (a
+-- column there keeps its corner).
+function M.Host(props: { front: (() -> boolean)?, right: (() -> number)?, [any]: any }?): Node
 	local front = if props then props.front else nil
 	if front then
 		return Front { up = front }
 	end
-	return Stack(function(): boolean
+	return Stack { up = function(): boolean
 		return fronts:get() == 0
-	end)
+	end, right = if props then props.right else nil }
 end
 
 return M

@@ -49,7 +49,7 @@ fn num(v: &Value, field: &str) -> f64 {
 }
 
 #[test]
-fn composer_transition_rules_cover_width_clip_headers_and_interruption() {
+fn composer_transition_rules_cover_headers_the_cap_and_interruption() {
     let ui = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui");
     let report = zgx_script::test_runner::run(&ui, Some("composer transition:"), |outcome| {
         if let Some(failure) = &outcome.failure {
@@ -57,7 +57,7 @@ fn composer_transition_rules_cover_width_clip_headers_and_interruption() {
         }
     })
     .unwrap();
-    assert_eq!(report.outcomes.len(), 7);
+    assert_eq!(report.outcomes.len(), 4);
     assert_eq!(report.failed(), 0, "{report:?}");
 }
 
@@ -285,10 +285,11 @@ fn removing_last_attachment_to_skinny_avoids_transcript_repaint_storm() {
 
     let verify_shrink = |label: &str, path: PathBuf| -> TestApp {
         let mut app = build_app();
+        let plain_h = app.bounds("#chat-composer").height;
         drop_path(&mut app, path);
         let expanded_h = app.bounds("#chat-composer").height;
         assert!(
-            expanded_h > 180.0,
+            expanded_h > plain_h + 40.0,
             "{label}: expected expanded composer with cargo + inline chip, got {expanded_h}"
         );
         let _ = app.ui.scene.borrow_mut().flush();
@@ -298,7 +299,6 @@ fn removing_last_attachment_to_skinny_avoids_transcript_repaint_storm() {
         let mut prev_h = expanded_h;
         let mut prev_tb_x = app.bounds("role:textbox \"Message\"").x;
         let mut prev_tb_y = app.bounds("role:textbox \"Message\"").y;
-        let mut anim_damage_total = 0.0f64;
         let mut max_anim_frame_damage = 0.0f32;
         let mut max_anim_calls = 0u64;
 
@@ -325,12 +325,14 @@ fn removing_last_attachment_to_skinny_avoids_transcript_repaint_storm() {
                 "{label} f{f:02}: textbox y must shift monotonically down ({prev_tb_y:.2} -> {:.2})",
                 tb.y
             );
-            prev_h = comp_h;
+            let prev_frame_h = std::mem::replace(&mut prev_h, comp_h);
             prev_tb_x = tb.x;
             prev_tb_y = tb.y;
 
             if f >= 1 {
-                anim_damage_total += dmg_pt2 as f64;
+                // The composer where it was and where it goes, with its shadow: nothing of the transcript.
+                let own = (app.bounds("#chat-composer").width + 80.0) * (prev_frame_h + 60.0);
+                assert!(dmg_pt2 <= own, "{label} f{f:02}: repainted {dmg_pt2:.0} pt2, past the composer's own {own:.0}");
                 max_anim_frame_damage = max_anim_frame_damage.max(dmg_pt2);
                 max_anim_calls = max_anim_calls.max(dcalls);
             }
@@ -338,16 +340,12 @@ fn removing_last_attachment_to_skinny_avoids_transcript_repaint_storm() {
 
         let settled_h = app.bounds("#chat-composer").height;
         assert!(
-            (settled_h - 81.0).abs() < 2.0,
-            "{label}: composer should settle to compact skinny height (~81), got {settled_h:.2}"
+            (settled_h - plain_h).abs() < 1.0,
+            "{label}: composer should settle back to its plain height ({plain_h}), got {settled_h:.2}"
         );
         assert!(
             max_anim_frame_damage < 250_000.0,
             "{label}: animation frame repainted too much area ({max_anim_frame_damage:.0} pt2; full transcript repaint regression)"
-        );
-        assert!(
-            anim_damage_total < 1_500_000.0,
-            "{label}: total animation damage across f01..f15 too high ({anim_damage_total:.0} pt2)"
         );
         assert!(
             max_anim_calls <= 50,

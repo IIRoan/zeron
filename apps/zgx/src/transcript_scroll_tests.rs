@@ -35,8 +35,11 @@ pub(crate) fn shown(app: &mut TestApp) -> Vec<(String, f32)> {
 }
 
 pub(crate) fn moved(before: &[(String, f32)], after: &[(String, f32)]) -> (Option<f32>, usize) {
+    // Only words said once: a label every step repeats would be paired with its neighbour's.
+    let once = |list: &[(String, f32)], words: &str| list.iter().filter(|(w, _)| w == words).count() == 1;
     let mut deltas: Vec<f32> = before
         .iter()
+        .filter(|(words, _)| once(before, words) && once(after, words))
         .filter_map(|(words, y)| after.iter().find(|(w, _)| w == words).map(|(_, y2)| y2 - y))
         .collect();
     deltas.sort_by(f32::total_cmp);

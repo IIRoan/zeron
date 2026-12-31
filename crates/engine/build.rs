@@ -70,7 +70,7 @@ fn compute_builtin_plugins_metadata(repo_root: &Path) -> Option<(String, String)
         inventory.insert(name, files);
     }
     // Only the Linux fork installer ships these additional built-ins.
-    // Mirror bundle-fork-plugins.py, including the Git plugin's icon tree.
+    // Mirror bundle-fork-plugins.py, including the icons it adds to two of them.
     println!("cargo:rerun-if-env-changed=ZERON_LINUX_FORK_BUNDLE");
     if std::env::var("ZERON_LINUX_FORK_BUNDLE").as_deref() == Ok("1") {
         let fork = repo_root.join("apps/zgx/plugins-fork");
@@ -88,6 +88,19 @@ fn compute_builtin_plugins_metadata(repo_root: &Path) -> Option<(String, String)
                 let icons = repo_root.join("apps/zgx/ui/assets/icons/files");
                 println!("cargo:rerun-if-changed={}", icons.display());
                 collect_plugin_files(&icons, "assets/icons/files", &mut files)?;
+            }
+            // The marks of the agents that can use Windows.
+            if name == "windows-vm" {
+                let icons = repo_root.join("apps/zgx/ui/assets/icons");
+                println!("cargo:rerun-if-changed={}", icons.display());
+                for icon in std::fs::read_dir(&icons).ok()? {
+                    let icon = icon.ok()?;
+                    let mark = icon.file_name().into_string().ok()?;
+                    if mark.contains("-mark") && icon.file_type().ok()?.is_file() {
+                        let bytes = std::fs::read(icon.path()).ok()?;
+                        files.insert(format!("assets/icons/{mark}"), sha256_hex(&bytes));
+                    }
+                }
             }
             assert!(inventory.insert(name, files).is_none(), "duplicate built-in");
         }

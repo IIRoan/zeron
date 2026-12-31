@@ -18,7 +18,7 @@ if M.dictation_model:peek() == "cohere-transcribe-q5" then
 end
 M.dictation_keep = ui.persist("settings_dictation_keep", 300)
 M.dictation_clean = ui.persist("settings_dictation_clean", false)
-M.escape_stops = ui.persist("settings_escape_stops", false)
+M.escape_stops = ui.persist("settings_escape_stops", true)
 M.close_panel_with_last_tab = ui.persist("settings_close_panel_with_last_tab", true)
 M.compact_transcript = ui.persist("settings_compact_transcript", false)
 local compact_shown = ui.shared("chat.compact", false)
@@ -52,11 +52,11 @@ function M.AUTOSAVE_DELAYS(): { { value: number, label: string } }
 	}
 end
 
-M.code_font_size = ui.persist("settings_code_font_size", 13)
+M.code_font_size = ui.persist("settings_code_font_size", 12)
 M.CODE_FONT_SIZES = { 11, 12, 13, 14, 15, 16 }
 
 M.CONVERSATION_WIDTH = { min = 560, max = 1200, step = 20 }
-M.conversation_width = ui.persist("settings_conversation_width", 660)
+M.conversation_width = ui.persist("settings_conversation_width", 680)
 
 M.heavier_text = ui.persist("settings_heavier_text", false)
 ui.effect(function()

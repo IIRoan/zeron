@@ -37,7 +37,7 @@ pub fn ask_now(port: u16, data_dir: &Path, method: &str, params: Value, within: 
     socket.send(tungstenite::Message::text(request)).ok()?;
     let answer = loop {
         let left = until.checked_duration_since(std::time::Instant::now())?;
-        let _ = socket.get_mut().set_read_timeout(Some(left.max(Duration::from_millis(1))));
+        let _ = tcp(&socket).set_read_timeout(Some(left.max(Duration::from_millis(1))));
         let tungstenite::Message::Text(text) = socket.read().ok()? else { continue };
         let Ok(mut frame) = serde_json::from_str::<Value>(&text) else { continue };
         if frame.get("id").and_then(Value::as_u64) != Some(1) {
@@ -96,9 +96,19 @@ impl Frames {
     }
 }
 
-type Socket = tungstenite::WebSocket<TcpStream>;
+use tungstenite::stream::MaybeTlsStream;
 
-fn dial(port: u16, token: Option<&str>) -> Result<Socket, DialError> {
+pub(crate) type Socket = tungstenite::WebSocket<MaybeTlsStream<TcpStream>>;
+
+pub(crate) fn tcp(socket: &Socket) -> &TcpStream {
+    match socket.get_ref() {
+        MaybeTlsStream::Plain(stream) => stream,
+        MaybeTlsStream::Rustls(stream) => &stream.sock,
+        _ => unreachable!("Zeron only dials plain IPC and rustls"),
+    }
+}
+
+pub(crate) fn dial(port: u16, token: Option<&str>) -> Result<Socket, DialError> {
     dial_within(port, token, DIAL_TIMEOUT)
 }
 
@@ -127,7 +137,7 @@ fn dial_within(port: u16, token: Option<&str>, within: Duration) -> Result<Socke
     let config = tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(LIMIT))
         .max_frame_size(Some(LIMIT));
-    match tungstenite::client::client_with_config(request, stream, Some(config)) {
+    match tungstenite::client::client_with_config(request, MaybeTlsStream::Plain(stream), Some(config)) {
         Ok((socket, _)) => Ok(socket),
         Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response)))
             if response.status().as_u16() == 401 =>
@@ -151,7 +161,7 @@ pub fn call_blocking(
         DialError::Unauthorized => "unauthorized".to_string(),
         DialError::Other(error) => error,
     })?;
-    let _ = socket.get_mut().set_read_timeout(Some(timeout));
+    let _ = tcp(&socket).set_read_timeout(Some(timeout));
     let frame = serde_json::json!({ "id": 1, "method": method, "params": params });
     socket
         .send(tungstenite::Message::text(frame.to_string()))
@@ -236,9 +246,9 @@ const QUIET_MS: libc::c_int = 2000;
 
 fn serve(mut socket: Socket, rx: mpsc::Receiver<String>, frames: Frames, #[cfg(unix)] heard: OwnedFd) {
     #[cfg(unix)]
-    let _ = socket.get_ref().set_nonblocking(true);
+    let _ = tcp(&socket).set_nonblocking(true);
     #[cfg(not(unix))]
-    let _ = socket.get_ref().set_read_timeout(Some(Duration::from_millis(15)));
+    let _ = tcp(&socket).set_read_timeout(Some(Duration::from_millis(15)));
     let fail = |error: tungstenite::Error| frames.push(None, Some(error.to_string()));
     #[cfg(unix)]
     let mut read_some = false;
@@ -288,7 +298,8 @@ fn serve(mut socket: Socket, rx: mpsc::Receiver<String>, frames: Frames, #[cfg(u
         #[cfg(unix)]
         {
             let out = if unsent { libc::POLLOUT } else { 0 };
-            let mut fds = [poll_fd(socket.get_ref(), libc::POLLIN | out), poll_fd(&heard, libc::POLLIN)];
+            let mut fds = [poll_fd(tcp(&socket), libc::POLLIN | out), poll_fd(&heard, libc::POLLIN)];
+            // SAFETY: `fds` is a valid slice of pollfds for its whole length.
             let woken = unsafe {
                 libc::poll(
                     fds.as_mut_ptr(),
@@ -310,6 +321,12 @@ fn serve(mut socket: Socket, rx: mpsc::Receiver<String>, frames: Frames, #[cfg(u
 }
 
 pub fn connect(port: u16, token: Option<String>) -> impl Future<Output = Result<Rpc, DialError>> {
+    connect_with(move || dial(port, token.as_deref()))
+}
+
+pub(crate) fn connect_with(
+    dial: impl FnOnce() -> Result<Socket, DialError> + Send + 'static,
+) -> impl Future<Output = Result<Rpc, DialError>> {
     let frames = Frames(Arc::default());
     let (tx, rx) = mpsc::channel::<String>();
     let opened = Arc::new(Mutex::new((None::<Result<(), DialError>>, None::<Waker>)));
@@ -338,7 +355,7 @@ pub fn connect(port: u16, token: Option<String>) -> impl Future<Output = Result<
     let ready = true;
     let spawned = ready.then(|| {
         std::thread::Builder::new().name("zeron-ipc".into()).spawn(move || {
-            let socket = match dial(port, token.as_deref()) {
+            let socket = match dial() {
                 Ok(socket) => socket,
                 Err(error) => {
                     open(Err(error));

@@ -11,8 +11,8 @@ type Outcome = &'static str;
 const ENGINE_METHODS: &[&str] = &[
     "GetCommitCredit",
     "SetCommitCredit",
-    "GetWorktreeSettings",
-    "SetWorktreeSettings",
+    "GetWorktreeLocationSettings",
+    "SetWorktreeLocationSettings",
     "GetTitleSettings",
     "SetTitleSettings",
     "GetNativeSubagents",
@@ -182,6 +182,7 @@ pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
             ("desktop", flag(BANNERS)),
             ("background_only", flag(BACKGROUND_ONLY)),
             ("agent_updates", flag(AGENT_UPDATES)),
+            ("quiet", crate::plugins::json_value(&prefs[QUIET_CHATS])),
         ]))
     });
     host.async_action("notifications.set", |args| {
@@ -190,6 +191,9 @@ pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
             if let Some(Value::Bool(on)) = args.field(field) {
                 changes.insert(key.into(), Json::Bool(*on));
             }
+        }
+        if let Some(quiet) = args.field("quiet").map(crate::plugins::value_json).filter(Json::is_object) {
+            changes.insert(QUIET_CHATS.into(), quiet);
         }
         async move { write_ui_settings(changes).map(|()| Value::Nil).map_err(|()| "failed".to_string()) }
     });
@@ -357,6 +361,7 @@ async fn off_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static
 const BANNERS: &str = "notificationsEnabled";
 const BACKGROUND_ONLY: &str = "notificationsBackgroundOnly";
 const AGENT_UPDATES: &str = "agentUpdateNotifications";
+const QUIET_CHATS: &str = "notificationsQuietChats";
 
 static SOUND_DONE: &[u8] = include_bytes!("../sounds/done.wav");
 static SOUND_REQUEST: &[u8] = include_bytes!("../sounds/request.wav");

@@ -836,6 +836,7 @@ mod tests {
             subagent_ref: None,
             subagent_status: None,
             subagent_tail: None,
+            subagent_run: None,
             exit_code: None,
             output_truncated: false,
             output_lines: None,

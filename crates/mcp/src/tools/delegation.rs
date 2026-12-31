@@ -7,6 +7,7 @@ use super::{Delivered, ToolDef, Tools};
 use crate::zeron::{Delegation, short};
 
 pub(super) const TASK_STATUS: &str = "task_status";
+pub(super) const RETRY_DELIVERY: &str = "retry_task_delivery";
 pub(super) const CANCEL_TASK: &str = "cancel_task";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -39,7 +40,7 @@ pub(super) struct TaskStatusArgs {
 }
 
 #[derive(Deserialize)]
-pub(super) struct CancelTaskArgs {
+pub(super) struct TaskIdArgs {
     task: String,
 }
 
@@ -72,8 +73,8 @@ pub(super) fn inherited_access(ceiling: AccessMode, modes: &[AccessMode]) -> Acc
         .unwrap_or(ceiling)
 }
 
-const CREATE_CHAT: &str = "Delegate work to a child of your chat (kind subagent, the default): any connected provider (see list_harnesses), whichever you run on, on this device or another of the person's. Put the whole task in `prompt`. It runs in the background: this returns a taskId at once, you carry on or end your turn, your chat then reads as waiting, and Zeron wakes you with the result. Don't wait or poll. `mode: \"wait\"` blocks instead: only for something short you can't go on without. For several at once use create_chats. Delegation is one level deep: a chat that has a parent cannot create chats. kind side is a side conversation for the person; kind chat is a standalone session with no parent, on any device: only when the person asks for one, or the work has to live outside this chat. With cloud, the chat runs on a Cloud machine of its own (any built-in agent), from a Cloud chat or a project with a GitHub repository. Without a project, device or cwd it works in your own folder; name a project and/or device to put it elsewhere (catalogs are validated on that host).";
-const CREATE_CHATS: &str = "Delegate to several children at once (create_chat's arguments per request, each with its prompt). All run together in the background and wake you as they settle (`wake: \"all\"` on each: once, when every one has). End your turn when you have nothing else to do. Results preserve request order and include per-request errors; successful requests are not rolled back.";
+const CREATE_CHAT: &str = "Delegate work to a child of your chat (kind subagent, the default): any connected provider (see list_harnesses), whichever you run on, on this device or another of the person's. Put the whole task in `prompt`. It runs in the background: this returns a taskId at once, you carry on or end your turn, your chat then reads as waiting, and Zeron wakes you with the result. Don't wait or poll. `mode: \"wait\"` blocks instead: only for something short you can't go on without. For several at once use create_chats. Delegation stops at one level by default. Only when requested, pass team on each lead to allow one more level on this device. kind side is a side conversation for the person; kind chat is a standalone session with no parent, on any device: only when the person asks for one, or the work has to live outside this chat. With cloud, the chat runs on a Cloud machine of its own (any built-in agent), from a Cloud chat or a project with a GitHub repository. Without a project, device or cwd it works in your own folder; name a project and/or device to put it elsewhere (catalogs are validated on that host).";
+const CREATE_CHATS: &str = "Delegate to several children at once (create_chat's arguments per request, each with its prompt). All run together in the background and wake you as they settle (`wake: \"all\"` on each: once, when every one has). End your turn when you have nothing else to do. Results preserve request order and include per-request errors; successful requests are not rolled back. To retry just failed starts, correct the errors and pass retry.create_chats to create_chats and retry.send_messages to send_messages (existing children only), when present. Never replay the full batch.";
 const SEND_MESSAGE: &str = "Send one of your child chats more work or a correction. Messages are attributed to your chat. A child that's idle starts a turn, one that's working reads it at its next step, and either way its result wakes you (mode async, the default: returns at once). mode 'wait' blocks for the reply instead; 'queue' holds it until the child's turn ends. Any other chat needs peer: true.";
 const SEND_MESSAGES: &str = "Send messages to several of your child chats at once (send_message's arguments per request). Results preserve request order and include per-request errors; successful sends are not rolled back. Do not include dependent messages to the same chat.";
 const WAIT_FOR_TURN: &str = "Block until a chat's turn settles: completed, awaitingInput, interrupted, errored, or timedOut. Your children's results come to you without it: end your turn and you're woken. Use it only when the person asked you to wait, or for a chat that isn't your child. Native pendingInput can be answered with respond_to_input; terminalActivity input must be handled in its terminal. Stale/offline activity is not completion.";
@@ -84,7 +85,7 @@ pub(super) fn adapt(tools: &mut Vec<ToolDef>, delegation: Delegation) {
     if delegation == Delegation::Off {
         return;
     }
-    let parent = delegation == Delegation::Parent;
+    let parent = delegation.can_delegate();
     let wake = json!({ "type": "string", "enum": ["each", "all"], "default": "each", "description": "When the result wakes you: each as it settles (with whatever else settled by then), or once all the tasks this turn started have." });
     let peer = json!({ "type": "boolean", "default": false, "description": "For a chat that isn't your child: set only when the person asked for this, when you're answering a message that chat sent you, or when there is no other way." });
     for tool in tools.iter_mut() {
@@ -99,7 +100,29 @@ pub(super) fn adapt(tools: &mut Vec<ToolDef>, delegation: Delegation) {
                 if let Some(properties) = properties.as_object_mut() {
                     properties.remove("wait");
                 }
-                tool.description = if tool.name == "create_chat" { CREATE_CHAT } else { CREATE_CHATS };
+                if delegation == Delegation::Parent {
+                    properties["team"] = json!({
+                        "type": "object",
+                        "description": "Opt in to a second level. Use the same budget for every lead. Counts all leads and reviewers together, with one wall-clock deadline from the first launch. Requires a subagent with prompt in this folder.",
+                        "properties": {
+                            "max_agents": { "type": "integer", "minimum": 2, "maximum": 16 },
+                            "runtime_secs": { "type": "integer", "minimum": 1, "maximum": 3600 }
+                        },
+                        "required": ["max_agents", "runtime_secs"], "additionalProperties": false
+                    });
+                    tool.description = if tool.name == "create_chat" {
+                        CREATE_CHAT
+                    } else {
+                        CREATE_CHATS
+                    };
+                } else {
+                    tool.description = "Delegate to reviewers in this folder. Supply a prompt for each. The team's agent limit and deadline apply. Results wake you automatically.";
+                    if let Some(properties) = properties.as_object_mut() {
+                        for key in ["project", "device", "parent", "kind", "cloud", "cwd", "branch"] {
+                            properties.remove(key);
+                        }
+                    }
+                }
             }
             "send_message" | "send_messages" => {
                 properties["peer"] = peer.clone();
@@ -121,14 +144,21 @@ pub(super) fn adapt(tools: &mut Vec<ToolDef>, delegation: Delegation) {
     if parent {
         tools.push(ToolDef {
             name: TASK_STATUS,
-            description: "The work you delegated: each task's child chat, device, agent and status (queued, running, awaitingInput, completed, failed, cancelled), and whether its device can be reached now. You don't need it to get results: they wake you.",
+            description: "List delegated tasks including each lead's reviewers (parentChatId). Each task names its child chat, device, agent and status (queued, running, awaitingInput, completed, failed, cancelled), and whether its device can be reached now. You don't need it to get results: they wake you.",
             input_schema: json!({ "type": "object", "properties": {
                 "task": { "type": "string", "description": "One task's id. Omit for all, newest first." }
             } }),
         });
         tools.push(ToolDef {
+            name: RETRY_DELIVERY,
+            description: "Retry delivery of a finished task's pending result when your chat is idle. Does not rerun the child. See task_status for task ids and delivery state.",
+            input_schema: json!({ "type": "object", "properties": {
+                "task": { "type": "string", "description": "The finished task's id." }
+            }, "required": ["task"] }),
+        });
+        tools.push(ToolDef {
             name: CANCEL_TASK,
-            description: "Take back a task you delegated: stops its child chat's turn, and its result no longer wakes you.",
+            description: "Cancel a task you delegated directly. Stops its child and any reviewers under it, without waking you with their results.",
             input_schema: json!({ "type": "object", "properties": {
                 "task": { "type": "string", "description": "The task's id." }
             }, "required": ["task"] }),
@@ -142,7 +172,7 @@ impl Tools {
     }
 
     pub(super) fn is_delegate(&self, chat: &Chat) -> bool {
-        self.delegation() == Delegation::Parent
+        self.delegation().can_delegate()
             && chat.parent_chat_id.is_some()
             && chat.parent_chat_id.as_deref() == self.origin_chat()
             && chat.child_kind == Some(ChildKind::Subagent)
@@ -158,7 +188,7 @@ impl Tools {
         if chat.id == origin || chat.parent_chat_id.as_deref() == Some(origin) {
             return Ok(());
         }
-        if self.delegation() == Delegation::Child
+        if matches!(self.delegation(), Delegation::Child | Delegation::Lead)
             && self
                 .zeron
                 .resolve_chat(origin)
@@ -184,6 +214,7 @@ impl Tools {
         wait: bool,
         wake: Wake,
         title: Option<&str>,
+        defer_supersede: bool,
     ) -> anyhow::Result<Option<Started>> {
         if !self.is_delegate(chat) {
             return Ok(None);
@@ -195,6 +226,7 @@ impl Tools {
                     json!({
                         "chatId": self.origin_chat(),
                         "childChatId": chat.id,
+                        "deferSupersede": defer_supersede,
                         "messageId": message_id,
                         "mode": if wait { DelegationMode::Wait } else { DelegationMode::Async },
                         "completionWake": wake.wire(),
@@ -206,14 +238,17 @@ impl Tools {
         Ok(Some(Started { task_id: task.task_id }))
     }
 
-    pub(super) async fn note_handed(&self, index: usize, chat: &str, title: Option<&str>, message: bool) {
+    pub(super) async fn note_handed(
+        &self, index: usize, chat: &str, title: Option<&str>, message: bool,
+        failure: Option<zeron_proto::delegation::StartFailure>,
+    ) {
         let Some(origin) = self.origin_chat() else { return };
         if let Err(error) = self
             .zeron
             .call(
                 methods::NOTE_HANDED,
                 json!({
-                    "chatId": origin, "index": index, "handedChatId": chat,
+                    "chatId": origin, "index": index, "handedChatId": chat, "failure": failure,
                     "title": title.map(str::trim).filter(|t| !t.is_empty()), "message": message,
                 }),
             )
@@ -245,6 +280,12 @@ impl Tools {
             tracing::warn!(%error, "a task whose message wasn't sent couldn't be discarded");
         }
         sent
+    }
+
+    pub(super) async fn confirm_correction(&self, task: &Started) {
+        if let Err(error) = self.update_task(&task.task_id, "confirm", None).await {
+            tracing::warn!(%error, "a sent correction could not be confirmed");
+        }
     }
 
     pub(super) async fn after_wait(&self, task: &Started, turn: Option<&Value>, result: &mut Value) {
@@ -295,6 +336,7 @@ impl Tools {
             "tasks": tasks.iter().map(|t| json!({
                 "taskId": t.task.task_id,
                 "chatId": t.task.child_chat_id,
+                "parentChatId": t.task.parent_chat_id,
                 "deviceId": t.task.target_device_id,
                 "title": t.task.title,
                 "harness": t.task.harness,
@@ -310,7 +352,16 @@ impl Tools {
         }))
     }
 
-    pub(super) async fn cancel_task(&self, args: CancelTaskArgs) -> anyhow::Result<Value> {
+    pub(super) async fn retry_delivery(&self, args: TaskIdArgs) -> anyhow::Result<Value> {
+        anyhow::ensure!(
+            self.update_task(&args.task, "retry", None).await?,
+            "no pending result for task {:?} of this chat",
+            args.task
+        );
+        Ok(json!({ "taskId": args.task, "retryRequested": true }))
+    }
+
+    pub(super) async fn cancel_task(&self, args: TaskIdArgs) -> anyhow::Result<Value> {
         anyhow::ensure!(
             self.update_task(&args.task, "cancel", None).await?,
             "no task {:?} of this chat",

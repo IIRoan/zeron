@@ -25,7 +25,8 @@ impl Geometry {
             out.push(format!("{what}: its inset isn't even (left {l}, top {t}, right {r}, bottom {b})"));
         }
         for (corner, concentric) in &self.rows {
-            if (corner - concentric).abs() > 0.5 {
+            // (Corners come from the scale 4, 6, 10: a 6 row in a 10 panel is a pixel off exact.)
+            if (corner - concentric).abs() > 1. {
                 out.push(format!(
                     "{what}: a row's corner is {corner}, not {concentric} (the panel's {} less its edge {} and inset)",
                     self.radius, self.border
@@ -209,7 +210,7 @@ fn every_menu_is_concentric_and_evenly_inset() {
     app.click("role:treeitem \"long.txt\"");
     wait(&mut app, "role:button \"More\"");
     app.frames(30);
-    check(&mut app, "the file's \"…\" menu", |app| app.click("role:button \"More\""), "role:menuitem \"Copy Path\"", &mut faults);
+    check(&mut app, "the file's \"…\" menu", |app| app.click("role:button \"More\""), "role:menuitem \"Go to line…\"", &mut faults);
     check(
         &mut app,
         "the file tree's row menu",
@@ -238,22 +239,11 @@ fn every_menu_is_concentric_and_evenly_inset() {
     check(&mut app, "the composer's model picker", |app| app.click("role:button \"Model\""), "role:option", &mut faults);
 
     let mut app = composer_place();
-    check(
-        &mut app,
-        "the composer's Checkout submenu",
-        |app| {
-            app.click("role:button \"Branch\"");
-            app.frames(20);
-            app.click("role:menuitem \"Checkout\"");
-        },
-        "role:listbox \"Checkout\" >> role:option",
-        &mut faults,
-    );
-    app.key(zgx::input::Key::Escape);
-    app.frames(20);
     for (what, open_sub, item) in [
         ("the composer's Work in picker", None, "role:menuitem \"Device\""),
         ("the composer's Device submenu", Some("role:menuitem \"Device\""), "\"Search devices…\""),
+        ("the composer's Project submenu", Some("role:menuitem \"Project\""), "role:menu \"Project\" >> role:option"),
+        ("the composer's From submenu", Some("role:menuitem \"From\""), "role:menu \"From\" >> role:option"),
     ] {
         app.click("role:button \"Branch\"");
         app.frames(20);
@@ -263,7 +253,7 @@ fn every_menu_is_concentric_and_evenly_inset() {
         }
         let g = measure(&mut app, item);
         for (corner, concentric) in &g.rows {
-            if (corner - concentric).abs() > 0.5 {
+            if (corner - concentric).abs() > 1. {
                 faults.push(format!("{what}: a row's corner is {corner}, not {concentric}"));
             }
         }

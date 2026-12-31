@@ -1,6 +1,8 @@
 local motion = require("@self/motion")
 local Icon = require("@self/icon")
 local prefers = require("@self/prefers")
+local StatusGlyph = require("@self/status_glyph")
+local Tooltip = require("@self/tooltip")
 local locale = require("@self/locale")
 
 local M = {}
@@ -39,16 +41,31 @@ local KINDS: { [Kind]: KindInfo } = {
 	waiting = kind("waiting", "status-working", true),
 	input = kind("input", "status-input"),
 	approval = kind("approval", "status-approval"),
-	plan = kind("plan"),
-	done = kind("done", "status-done"),
-	failed = kind("failed", "status-failed"),
-	limited = kind("limited", "status-failed"),
-	woke = kind("woke", "status-woke"),
+	plan = kind("plan", "status-input"),
+	done = kind("done", "check"),
+	failed = kind("failed", "close"),
+	limited = kind("limited", "close"),
+	woke = kind("woke", "check"),
 }
 M.KINDS = KINDS
 
+-- Ten kinds, four looks: at work (a pulsing dot), needs you (an amber dot),
+-- done (a check) and failed (a cross).
+type Look = "working" | "approval" | "done" | "failed"
+local LOOK: { [Kind]: Look } = {
+	working = "working",
+	connecting = "working",
+	waiting = "working",
+	input = "approval",
+	approval = "approval",
+	plan = "approval",
+	done = "done",
+	woke = "done",
+	failed = "failed",
+	limited = "failed",
+}
 local function hue(kind: Kind): string
-	return if kind == "waiting" then "working" else kind
+	return LOOK[kind] or kind
 end
 
 local elapsed = locale.elapsed
@@ -181,12 +198,9 @@ function M.Spinner(props: { size: number?, ink: string? }): Node
 	return ring(props.ink or "$zeron.status.working", props.size or 14)
 end
 
-local function glyph(kind: Kind, size: number): Node?
-	local k = KINDS[kind]
-	if kind == "working" or kind == "connecting" or kind == "waiting" then
-		return ring(`$zeron.status.{hue(kind)}`, size)
-	end
-	return if k.glyph then Icon { name = k.glyph, size = size } else nil
+local DRAWN: { [Look]: StatusGlyph.Kind } = { working = "working", approval = "waiting", done = "done", failed = "failed" }
+local function glyph(kind: Kind, size: number): Node
+	return StatusGlyph { kind = DRAWN[LOOK[kind]], size = size }
 end
 
 function M.StatusIcon(props: { kind: Kind | () -> Kind, size: number? }): Node
@@ -197,27 +211,14 @@ function M.StatusIcon(props: { kind: Kind | () -> Kind, size: number? }): Node
 		return ui.div { shrink = 0, color = `$zeron.status.{hue(kind)}`, glyph(kind, size) }
 	end
 	local kind = given :: () -> Kind
-	local function drawn(): string
-		local k = hue(kind())
-		return if k == "working" or k == "connecting" then k else "glyph"
-	end
 	return ui.div {
 		shrink = 0,
 		color = function(): string
 			return `$zeron.status.{hue(kind())}`
 		end,
-		ui.switch(drawn, {
-			working = ring("$zeron.status.working", size),
-			connecting = ring("$zeron.status.connecting", size),
-			glyph = ui.show(function(): boolean
-				return KINDS[kind()].glyph ~= nil
-			end, Icon {
-				name = function(): Icon.Name
-					return KINDS[kind()].glyph or "status-done"
-				end,
-				size = size,
-			}),
-		}),
+		StatusGlyph { kind = function(): StatusGlyph.Kind
+			return DRAWN[LOOK[kind()]]
+		end, size = size },
 	}
 end
 
@@ -256,7 +257,7 @@ function M.StatusDot(props: { kind: Kind, size: number? }): Node
 		shrink = 0,
 		rounded = "$radius.full",
 		bg = `$zeron.status.dot.{hue(props.kind)}`,
-		tooltip = k.long,
+		tooltip = Tooltip.of(k.long),
 		label = k.long,
 	}
 	if not k.pulse then

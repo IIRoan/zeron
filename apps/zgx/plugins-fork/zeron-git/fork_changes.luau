@@ -2,7 +2,7 @@
 local Button=require("@ds/button")
 local Dropdown=require("@ds/dropdown")
 local TextArea=require("@ds/text_area")
-local ContextMenu=require("./ui/context_menu")
+local ContextMenu=require("@ds/context_menu")
 local Dialog=require("@ds/dialog").Dialog
 local Changes=require("./ui/git_changes")
 local FadeText=require("@ds/fade_text")
@@ -14,6 +14,8 @@ local IconButton=require("@ds/icon_button").IconButton
 local Selection=require("./selection")
 local fm=require("./fork_motion")
 local seam=require("@ds/seam")
+local Inline=require("@ds/inline_block")
+local ROW=28
 local conflict=Selection.conflict
 -- Past this many rows the list is virtual (`ui.list`: rows built as they
 -- show) and its rows don't slide. ponytail: one cap; a virtual list that
@@ -25,8 +27,9 @@ local function status(row: any,repository: any): (string,string)
     local letters={added="A",modified="M",deleted="D",renamed="R",copied="C",untracked="U",typeChanged="T"}
     local letter=letters[value] or "!"
     for _,path in (repository and repository.submodules) or {} do if path==row.file.path then letter="S" end end
-    local color=if value=="added" or value=="untracked" then "$success" elseif value=="deleted" then "$danger"
-        elseif value=="renamed" or value=="copied" then "$accent" else "$warning"
+    local ink=if value=="added" or value=="untracked" or value=="deleted" or value=="renamed" then value
+        elseif value=="copied" then "renamed" else "modified"
+    local color=`$zeron.git.{ink}`
     return letter,color
 end
 local MAX_LINES = 10000
@@ -49,7 +52,7 @@ return function(zeron: any,Repo: any)
         local folded=ui.persist("git.fork.group_folded",{} :: any)
         local selected,chosen,anchor=w.selected,w.chosen,w.anchor
         local diff=ui.use_state(nil :: any)
-        local discard=ui.use_state(false);local preview: any=nil;local discard_pin: any=nil
+        local discard=ui.use_state(false);local discard_request: any=nil
         local list_offset=ui.use_state(0);local diff_offset=ui.use_state(0)
         local box=ui.ref();local list_box=ui.ref()
         -- The list's size beside the diff (its height stacked, its width
@@ -63,7 +66,37 @@ return function(zeron: any,Repo: any)
         local function list_size(): number return math.clamp(split.size:get(),split.least,list_most())+seam_drag.nudge:get() end
         local focus_inside=false;local hover_inside=false
         ui.on_cleanup(function() selected:set({});chosen:set(nil);anchor:set(nil) end)
-        local commenting=ui.use_state(false);local note=ui.use_state("");local comment: any=nil
+        -- A comment being written: under the line it is on, in the diff.
+        local writing=ui.use_state(nil :: any);local note=ui.use_state("")
+        local function lines_of(rows: {any}): (number?,number?,boolean)
+            local old=true;for _,item in rows do if item.kind~="-" then old=false end end
+            local first,last=nil,nil
+            for _,item in rows do local number=if old then item.old else item.new;if number then first=first or number;last=number end end
+            return first,last,old
+        end
+        local function send_comment(text: string)
+            local c=writing:peek();if not c or not string.find(text,"%S") then return end
+            local first,last,old=lines_of(c.rows);local keys,snippet={},{}
+            for _,item in c.rows do table.insert(keys,git.line_key(item));table.insert(snippet,item.text) end
+            zeron.compose_comment({file=(if c.repository~="" then c.repository .. "/" else "") .. c.path,
+                line=first or c.rows[1].old or c.rows[1].new or 1,to=if last~=first then last else nil,side=if old then "L" else "R",
+                snippet=table.concat(snippet,"\n"),note=text,key=ui.json.encode({p=c.path,k=keys}),session=m.id})
+            writing:set(nil);note:set("")
+        end
+        local function current_comment(): any
+            local c,row=writing:get(),chosen:get()
+            return if c and row and c.row==row.key and c.repository==w.repository:get() then c else nil
+        end
+        local function writer(path: string,key: string): {any}?
+            local c=current_comment();if not c or c.path~=path or c.key~=key then return nil end
+            local first,last,old=lines_of(c.rows)
+            local at=if last and last~=first then `{path}:{first}–{last}` else `{path}:{first or 1}`
+            return {{kind="composer",build=function(ctx: any): Node
+                return ui.div {class="git-comment-writer",w_full=true,Inline.Composer {inset=ctx.inset,joined=ctx.joined,reveal=ctx.reveal,
+                    location=if old then zeron.s("comment.where_old",{where=at}) else at,value=note,placeholder=zeron.s("comment.placeholder"),
+                    submit=zeron.s("comment.add"),on_submit=send_comment,on_cancel=function() writing:set(nil) end}}
+            end}}
+        end
         local commit_menu: any=nil;local commit_anchor: any=nil
         local branch_info=ui.use_state(nil :: any)
         ui.effect(function()
@@ -71,7 +104,15 @@ return function(zeron: any,Repo: any)
             branch_info:set(if s then {session=m.id,device=device,cwd=cwd,branch=s.branch,upstream=s.upstream,
                 remote=s.remote,remote_url=s.remote_url,pushed=s.pushed,ahead=s.ahead,behind=s.behind,base=s.base,base_ahead=s.base_ahead,head=s.oid} else nil)
         end)
-        local diff_cache: any=nil;local diff_version=ui.use_state(0);local last="";local diff_row=""
+        local diff_cache: any=nil;local diff_version=ui.use_state(0);local retry=ui.use_state(0)
+        local active_read: any=nil
+        ui.on_cleanup(function() active_read=nil end)
+        -- The heading can change before the effect below runs. Never lend
+        -- the previous row's lines or actions to the new selection.
+        local function current_diff(): any
+            local row,d=chosen:get(),diff:get()
+            return if row and d and d.row==row.key and d.repo==w.repository:get() and d.revision==w.revision:get() then d else nil
+        end
         ui.after(0,function() w.refresh();w.load_details() end)
         local previous_repository=w.repository:peek()
         ui.effect(function()
@@ -144,10 +185,13 @@ return function(zeron: any,Repo: any)
         local function row_paths(row: any): {string}
             return if selected:get()[row.key] then selected_paths:get()[row.group] else {row.file.path}
         end
-        local function ask(paths: {string},include_staged: boolean,pin: any?)
+        local function ask(paths: {string},include_staged: boolean,pin: any?,from_row: boolean?)
             if #paths==0 then return end
             local captured=pin or w.capture()
-            w.discard(paths,include_staged,captured,function(value: any) preview=value;discard_pin=captured;discard:set(true) end)
+            w.discard(paths,include_staged,captured,function(value: any)
+                discard_request={preview=value,pin=captured,unstage=if from_row and include_staged then paths else nil}
+                discard:set(true)
+            end)
         end
         local function stage_paths(targets: {string},on: boolean)
             -- Keep keyboard focus on the stable list. The clicked file
@@ -187,19 +231,19 @@ return function(zeron: any,Repo: any)
             end
         end
         ui.effect(function()
-            local row=chosen:get();w.revision:get();local repo=w.repository:get()
-            if not row then last="";diff:set(nil);diff_cache=nil;return end
-            if w.staging_pending(row.file.path)~=nil then last="";diff:set(nil);diff_cache=nil;diff_version:add(1);return end
-            local key=`{repo}:{row.key}:{w.revision:peek()}`;last=key
-            -- (Another file's long diff let go of as this one is asked for:
-            -- held while the reply came, the two ran the plugin out of memory.)
-            if diff_cache and #diff_cache>2000 and diff_row~=row.key then diff_cache=nil;diff_version:add(1) end
+            local row,revision,repo=chosen:get(),w.revision:get(),w.repository:get()
+            retry:get()
+            active_read=nil;diff_cache=nil;diff:set(nil)
+            if not row or w.staging_pending(row.file.path)~=nil then return end
+            -- A retry or a return to the same row can overlap its earlier read.
+            local read: any={row=row.key,repo=repo,revision=revision}
+            active_read=read
             w.call("GetCheckoutChangeDiff",{path=row.file.path,staged=row.group=="staged"}):after(function(result: any)
-                if last~=key then return end
-                diff_row=row.key
+                if active_read~=read then return end
                 local cut
                 diff_cache, cut = git.parse(result.patch or "", MAX_LINES)
-                diff:set({truncated = result.truncated or cut, checksum = result.checksum})
+                read.truncated=result.truncated or cut
+                diff:set(read)
                 diff_version:add(1)
                 -- (A conflict has no index side to read: Git refuses it.)
                 if conflict(row.file) then return end
@@ -208,15 +252,19 @@ return function(zeron: any,Repo: any)
                 -- back to independent old/new line lexers.
                 local context=w.context();local cwd=context.scope.cwd .. (if repo~="" then "/" .. repo else "")
                 zeron.service(context.scope.device):call("selection_diff",{cwd=cwd,path=row.file.path,old=row.file.oldPath,staged=row.group=="staged"}):after(function(source: any)
-                    if last ~= key or not source.oldText or not source.newText then return end
+                    if active_read~=read or not source.oldText or not source.newText then return end
                     local parsed = git.parse(source.text or "", MAX_LINES)
                     if not same_lines(parsed, diff_cache) then return end
                     local request = git.paint_request(row.file.path, source, parsed)
                     zeron.workbench("HighlightGitDiff", context, request):after(function(paint: any)
-                        if last==key then git.paint(diff_cache,paint);diff_version:add(1) end
+                        if active_read==read then git.paint(diff_cache,paint);diff_version:add(1) end
                     end,function(e: any) print(`git highlighting: {e}`) end)
                 end,function(e: any) print(`git diff sources: {e}`) end)
-            end,function(e: any) if last==key then w.fail_quietly(tostring(e)) end end)
+            end,function(e: any)
+                if active_read~=read then return end
+                read.error=Repo.problem(e).words
+                diff:set(read)
+            end)
         end)
         -- A conflict resolved with one side, asked first (the old app's
         -- words): rebasing, Git's current is the upstream rebased onto and
@@ -255,7 +303,7 @@ return function(zeron: any,Repo: any)
                 {label="Open changes",disabled=w.staging_pending(row.file.path)~=nil,on_select=function() chosen:set(row) end},
                 {separator=true},
                 {label=if row.group=="staged" then "Unstage selected" else "Stage selected",disabled=not w.can_stage(targets),on_select=function() stage_paths(targets,row.group~="staged") end},
-                {label="Discard selected…",disabled=row.group=="conflicts" or w.busy:peek(),on_select=function() ask(targets,row.group=="staged",pin) end},
+                {label="Discard selected…",disabled=row.group=="conflicts" or w.busy:peek(),on_select=function() ask(targets,row.group=="staged",pin,true) end},
                 {label=(resolve_words(false)),disabled=row.group~="conflicts",on_select=function() ask_resolve(row.file.path,false,pin) end},
                 {label=(resolve_words(true)),disabled=row.group~="conflicts",on_select=function() ask_resolve(row.file.path,true,pin) end},
                 {separator=true},
@@ -313,9 +361,9 @@ return function(zeron: any,Repo: any)
             -- (One line: the message growing, Commit and its menu at its right.)
             ui.row {id="git-commit-box",w_full=true,gap="$space.1",items="start",
                 ui.div {grow=1,min_w=0,
-                    TextArea {value=m.message,name="Commit message",placeholder="Message (Ctrl+Enter to commit)",w_full=true,rows=1,max_rows=6,
+                    TextArea {value=m.message,size="sm",name="Commit message",placeholder="Message (Ctrl+Enter to commit)",w_full=true,rows=1,max_rows=6,
                         on_submit=function() if w.commit_reason()==nil then w.commit(w.amend:peek()) end end}},
-                ui.row {shrink=0,gap=ui.raw(2,"Commit and its menu, one control"),items="center",
+                ui.row {shrink=0,gap="$space.1",items="center",
                     Button {function() return if w.busy:get() then "Working…" elseif w.amend:get() then "Amend" else "Commit" end,
                         disabled=function() return w.commit_reason()~=nil end,tooltip=ui.text {function() return w.commit_reason() or "Commit the staged changes" end},
                         on_click=function() w.commit(w.amend:peek()) end},
@@ -330,12 +378,12 @@ return function(zeron: any,Repo: any)
                             {label="Undo last local commit",disabled=w.busy:peek(),on_select=run("undoCommit")},
                         }
                     end,
-                        IconButton {icon="alt-arrow-down",label="More ways to commit",size="sm",tone="normal",on_mount=function(el: any) commit_anchor=el end,
+                        IconButton {icon="alt-arrow-down",label="More ways to commit",size="lg",tone="normal",border=1,border_color="$border.strong",bg="$surface.raised",on_mount=function(el: any) commit_anchor=el end,
                             on_click=function() if commit_menu and commit_anchor then commit_menu(commit_anchor.x,commit_anchor.y+commit_anchor.height) end end}},
                 },
             },
             ui.row {class="git-branch-actions",w_full=true,provide={git_branch=branch_info},
-                zeron.slot("branch",{direction="row",gap="$space.1",items="center"})},
+                zeron.slot("branch",{direction="column",gap="$space.1",w_full=true,grow=1})},
             -- A clean tree says so, rather than an empty list and diff (the
             -- one fading into the other).
             ui.presence(function(): string?
@@ -352,19 +400,19 @@ return function(zeron: any,Repo: any)
                         action={label=zeron.t("try_again"),on_click=function() w.error:set("");m.refresh(true) end}},
                 } end
                 local function file_row(row: any): Node
-                        if not row.file then return ui.row {w_full=true,h=32,items="center",
-                            ui.button {label=row.title,grow=1,h_full=true,justify="start",on_click=function()
+                        if not row.file then return ui.row {w_full=true,h=ROW,items="center",
+                            ui.button {label=row.title,grow=1,h_full=true,justify="start",px="$space.1",gap="$space.1",bg="#00000000",color="$text.secondary",text_size="$font.size.sm",on_click=function()
                                 local key=`{w.repository:peek()}:{row.group}`;local next=table.clone(folded:peek());next[key]=not next[key];folded:set(next)
                             end,
                                 Icon {name=function() return if folded:get()[`{w.repository:get()}:{row.group}`] then "alt-arrow-right" else "alt-arrow-down" end,size=12},
-                                ui.text {row.title,weight="$font.weight.semibold"}},
+                                ui.text {row.title,weight="$font.weight.medium"}},
                             IconButton {icon=if row.group=="staged" then "minus" else "plus",label=if row.group=="staged" then "Unstage group" else "Stage group",size="sm",
                                 disabled=function() return not w.can_stage(paths(row.group,true)) end,on_click=function() stage_paths(paths(row.group,true),row.group~="staged") end},
                         } end
                         local letter,color=status(row,w.repo())
                         return ContextMenu {items=function() return menu(row) end,
-                            ui.row {class="git-file-row",w_full=true,h=32,gap="$space.1",items="center",rounded="$radius.sm",
-                                bg=function() return if selected:get()[row.key] then "$zeron.secondary.bg" else "#00000000" end,
+                            ui.row {class="git-file-row",w_full=true,h=ROW,gap="$space.1",items="center",rounded="$radius.md",pr="$space.1",
+                                bg=function() local shown=chosen:get();return if selected:get()[row.key] or (shown and shown.key==row.key) then "$zeron.selected.flat.bg" else "#00000000" end,
                                 hover={bg="$hover"},
                                 ui.button {label=`{row.group} {row.file.path}`,grow=1,min_w=0,h_full=true,gap="$space.2",items="center",justify="start",
                                     bg="#00000000",on_key=list_key,on_click=function(e: any) select(row,e) end,
@@ -379,7 +427,7 @@ return function(zeron: any,Repo: any)
                                         return `{if row.group=="staged" then "Unstage" else "Stage"} {if n>1 then `selected changes ({n} files)` else row.file.path}` end,
                                     disabled=function() return not w.can_stage(row_paths(row)) end,
                                     on_click=function() stage_paths(Selection.paths(w.repo(),selected:peek(),row.group,false,row),row.group~="staged") end},
-                                ui.text {letter,w=16,align="center",color=color,font="$font.mono",text_size="$font.size.sm"},
+                                ui.text {letter,w=16,shrink=0,align="center",color=color,font="$font.mono",text_size="$font.size.sm"},
                             },
                         }
                 end
@@ -387,7 +435,7 @@ return function(zeron: any,Repo: any)
                 local list: Node
                 if kind=="many" then
                     frame.offset=list_offset
-                    frame.heights=function() local heights={};for _ in row_list:get() do table.insert(heights,32) end;return heights end
+                    frame.heights=function() local heights={};for _ in row_list:get() do table.insert(heights,ROW) end;return heights end
                     frame.key=function(i: number) local r=row_list:get()[i];return if r then `{i}:{r.key}:{r.title or ""}:{w.revision:get()}` else tostring(i) end
                     frame.row=function(key: string): Node
                         local row=row_list:peek()[tonumber(string.match(key,"^(%d+):")) or 0]
@@ -425,22 +473,27 @@ return function(zeron: any,Repo: any)
                         rounded="$radius.full",bg="$text.tertiary",pointer_events="none",
                         opacity=seam.lit(function() return seam_over:get() or seam_held:get() end,seam_drag)}},
                 ui.column {grow=1,min_w=0,min_h=0,gap="$space.1",
-                    ui.text {function() local row=chosen:get();return if row then row.file.path else "" end,color="$text.secondary",font="$font.mono",text_size="$font.size.sm"},
+                    ui.text {function() local row=chosen:get();return if row then row.file.path else "" end,px="$space.2",truncate=true,color="$text.secondary",font="$font.mono",text_size="$font.size.sm"},
+                    ui.show(function() local row=chosen:get();return row~=nil and w.staging_pending(row.file.path)==nil and not current_diff() end,
+                        ui.text {zeron.t("diff.loading"),px="$space.2",color="$text.secondary"}),
+                    ui.show(function() local d=current_diff();return d~=nil and d.error~=nil end,function()
+                        return ui.row {w_full=true,items="center",gap="$space.2",px="$space.2",
+                            ui.text {function() local d=current_diff();return if d then d.error or "" else "" end,grow=1,min_w=0,wrap=true,color="$text.secondary"},
+                            Button {zeron.t("try_again"),tone="secondary",on_click=function() retry:add(1) end}}
+                    end),
                     Changes.list {id="git-fork-diff",bare=true,columns=2,offset=diff_offset,
                         -- (Its rev, the diff's own: each diff that comes is
                         -- drawn anew, never another file's rows kept by key.)
-                        files=function() local row=chosen:get();if not row then return {} end
+                        files=function() local row,d=chosen:get(),current_diff();if not row or not d or d.error then return {} end
                             local f=Changes.file(row.file.path,"modified",0,0);f.rev=tostring(diff_version:get());return {f} end,
                         ranges=true,on_comment=function(path: string,key: string,line: any,range: any?)
-                            local rows=range or {line};local old=true;local keys,snippet={},{}
-                            for _,item in rows do if item.kind~="-" then old=false end;table.insert(keys,git.line_key(item));table.insert(snippet,item.text) end
-                            local first,last=nil,nil
-                            for _,item in rows do local number=if old then item.old else item.new;if number then first=first or number;last=number end end
-                            comment={file=(if w.repository:peek()~="" then w.repository:peek() .. "/" else "") .. path,
-                                line=first or line.old or line.new or 1,to=last,side=if old then "L" else "R",snippet=table.concat(snippet,"\n"),key=ui.json.encode({p=path,k=keys}),session=m.id}
-                            note:set("");commenting:set(true)
+                            local d=current_diff();if not d or d.error then return end
+                            note:set("");writing:set({path=path,key=key,rows=range or {line},repository=d.repo,row=d.row})
                         end,
+                        after=writer,
                         marks=function(path: string,key: string): string?
+                            local c=current_comment()
+                            if c and c.path==path then for _,item in c.rows do if git.line_key(item)==key then return "lit" end end end
                             for encoded,mark in zeron.composed() do
                                 local ok,value=pcall(ui.json.decode,encoded)
                                 if ok and value.p==path and (not mark.session or mark.session==m.id) then
@@ -449,13 +502,30 @@ return function(zeron: any,Repo: any)
                             end;return nil
                         end,
                         lines=function(_f: any) diff_version:get();return diff_cache or {} end},
-                    fm.show(function() local d=diff:get();return d~=nil and d.truncated end,ui.text {"Partial diff: the file exceeds the display limit.",color="$text.secondary"}),
+                    ui.show(function() local d=current_diff();return d~=nil and d.truncated==true end,ui.text {"Partial diff: the file exceeds the display limit.",color="$text.secondary"}),
                 },
             }
             end,fm.swap {w_full=true,grow=1,min_h=0}),
-            Dialog {open=discard,title="Discard these changes?",tone="danger",body=function() local n=if preview then preview.fileCount else 0
-                return `Discard {n} {if n==1 then "file" else "files"}? A recovery copy will be kept for Undo discard.` end,
-                confirm={label="Discard",on_click=function() if preview then w.confirm_discard(preview,discard_pin) end end}},
+            ui.presence(function() return if discard:get() then "discard" else nil end,function(): Node
+                local request=discard_request
+                local preview,pin=request.preview,request.pin
+                local n=preview.fileCount
+                local sides=if preview.includeStaged then "staged and unstaged" else "unstaged"
+                local alternative=if request.unstage then " Unstage keeps the current file contents." else ""
+                return Dialog {open=discard,title="Discard these changes?",tone="danger",size="md",
+                    body=`Discard {sides} changes in {n} {if n==1 then "file" else "files"}? A recovery copy will be kept for Undo discard.{alternative}`,
+                    aside=if request.unstage then {label="Unstage",on_click=function()
+                        local now=w.capture()
+                        if pin.context.scope.cwd~=now.context.scope.cwd or pin.context.scope.device~=now.context.scope.device
+                            or pin.params.repository~=now.params.repository or pin.params.expectedHead~=now.params.expectedHead
+                            or pin.params.expectedBranch~=now.params.expectedBranch then
+                            w.refuse("The repository or branch changed. Check the selection before unstaging.");return
+                        end
+                        -- The preview can also contain the old side of a rename. Git needs the original selection.
+                        w.stage(request.unstage,false)
+                    end} else nil,
+                    confirm={label="Discard",on_click=function() w.confirm_discard(preview,pin) end}}
+            end),
             Dialog {open=w.conflict_open,title="Stage files with conflict markers?",tone="danger",
                 body=function() local n=w.conflict_count or 0
                     return `Conflict markers remain in {n} selected {if n==1 then "file" else "files"}. Resolve them first, or stage the current contents anyway.` end,
@@ -465,9 +535,6 @@ return function(zeron: any,Repo: any)
                 confirm={label="Replace file contents",on_click=function()
                     local r=resolving:peek();if r then w.action({kind="resolveConflict",path=r.path,incoming=r.incoming},r.pin) end
                 end}},
-            Dialog {open=commenting,title="Comment on selected code",size="md",confirm={label="Add to chat",on_click=function()
-                if comment and note:peek()~="" then comment.note=note:peek();zeron.compose_comment(comment) end
-            end},TextArea {value=note,label="Review comment",rows=3,max_rows=8}},
         }
     end)
 end

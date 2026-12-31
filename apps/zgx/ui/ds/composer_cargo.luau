@@ -1,3 +1,4 @@
+local Tooltip = require("@self/tooltip")
 local Icon = require("@self/icon")
 local HoverCard = require("@self/hover_card")
 local Mark = require("@self/mark")
@@ -123,7 +124,7 @@ local function cross(item: Item, lit: () -> boolean, on_remove: (id: string) -> 
 		active = { bg = "$zeron.composer.chip.cross", color = "$text.primary" },
 		focus = control.ring,
 		label = named,
-		tooltip = named(),
+		tooltip = Tooltip.of(named()),
 		opacity = ui.tween(ui.computed(function(): number
 			return if lit() then 1 else 0
 		end), SWAP),
@@ -194,7 +195,7 @@ local function image_chip(item: Item, row: State<Item>, props: Props): Node
 		on_mount = if lifted then lifted.on_mount else nil,
 		on_visible = if lifted then lifted.on_visible else nil,
 		opacity = if lifted then lifted.opacity else nil,
-		tooltip = if item.meta then `{item.name} · {item.meta}` else item.name,
+		tooltip = Tooltip.of(if item.meta then `{item.name} · {item.meta}` else item.name),
 		cursor = if props.on_open then "pointer" else nil,
 		on_click = if props.on_open
 			then function()
@@ -479,12 +480,14 @@ local function row_chip(item: Item, row: State<Item>, props: Props): Node
 			h = h,
 			min_w = 0,
 			max_w = n("zeron.composer.chip.max", 214),
-			pl = "$zeron.space.snug",
-			pr = "$space.2",
+			pl = ui.raw(3, "four from the outer edge, its hairline counted"),
+			pr = "$space.3",
 			gap = "$space.2",
 			items = "center",
 			rounded = "$zeron.composer.chip.radius",
-			bg = "$zeron.composer.chip.bg",
+			border = 1,
+			border_color = "$zeron.composer.chip.edge",
+			bg = "$surface.raised",
 			tooltip = card,
 			tooltip_placement = if card then { side = "top", align = "start", offset = 8 } else nil,
 			cursor = if opens then "pointer" else nil,
@@ -501,7 +504,7 @@ local function row_chip(item: Item, row: State<Item>, props: Props): Node
 			drag_preview = props.drag_preview,
 			drag_preview_anchor = if props.drag_preview then { 0.5, 0.5 } else nil,
 			drag_preview_offset = if props.drag_preview then { 0, -4 } else nil,
-			slot,
+			ui.div { w = 32, h = 32, shrink = 0, items = "center", justify = "center", rounded = "$radius.md", bg = "$surface.sunken", slot },
 			ui.column {
 				min_w = 0,
 				grow = 1,

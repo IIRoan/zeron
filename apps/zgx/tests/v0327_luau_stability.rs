@@ -127,7 +127,7 @@ fn composer_transcript_and_markdown_do_not_oscillate_across_resizes() {
         app.frames(12);
         assert_eq!(app.error(), None, "Composer layout oscillated at width {w}");
         if w <= 260. {
-            if app.bounds(r#"#sec-composer >> role:button "Access""#).width <= 36.0 {
+            if app.bounds(r#"#sec-composer >> role:button "Access""#).width <= 48.0 {
                 saw_access_folded = true;
             }
         }

@@ -20,6 +20,7 @@ pub const BLOCKED: &[&str] = &[
     "plugins.remove",
     "plugins.setting_set",
     "plugins.set_off",
+    "plugins.retry",
     "templates.use",
     "templates.create",
     "templates.duplicate",
@@ -54,6 +55,8 @@ pub const BLOCKED: &[&str] = &[
     "home.run_action",
     "home.save_action",
     "sessions.delete",
+    "sessions.move",
+    "worktrees.call",
     "sessions.remove_device",
     "projects.clone",
     "projects.delete",
@@ -1487,7 +1490,7 @@ return ui.column { P {} }"#;
         set(None);
         assert!(refuse("terminal.start").is_ok(), "nothing in preview: all allowed");
         set(Some(Preview { id: "agent".into(), name: "Agent's".into() }));
-        for action in ["terminal.start", "terminal.write", "account.sign_out", "account.delete", "plugins.install", "templates.use", "files.write", "chat.send", "chat.respond", "chat.retry", "chat.queue_edit", "chat.queue_finish", "chat.configure", "files.open_external", "github.forget", "github.disconnect"] {
+        for action in ["terminal.start", "terminal.write", "account.sign_out", "account.delete", "plugins.install", "plugins.retry", "templates.use", "files.write", "chat.send", "chat.respond", "chat.retry", "chat.queue_edit", "chat.queue_finish", "chat.configure", "files.open_external", "github.forget", "github.disconnect"] {
             assert!(refuse(action).is_err(), "{action}");
         }
         for action in ["files.read", "files.list", "chat.open", "appearance", "templates.review", "sessions.seen"] {

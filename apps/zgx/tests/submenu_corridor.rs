@@ -85,19 +85,20 @@ fn diagonal_pointer_path_keeps_open_submenu_alive_and_keeps_gap() {
     let mut app = open_work_in();
     let device = bounds_of(&mut app, "role:menuitem \"Device\"");
     let project = bounds_of(&mut app, "role:menuitem \"Project\"");
-    let checkout = bounds_of(&mut app, "role:menuitem \"Checkout\"");
-    let search_branches = bounds_of(&mut app, "\"Search branches…\"");
+    // (The checkout's choices are in the menu itself, under their heading.)
+    let main = bounds_of(&mut app, "role:menuitemradio \"Main checkout\"");
+    let worktree = bounds_of(&mut app, "role:menuitemradio \"New worktree\"");
     let parent_panel = bounds_of(&mut app, ".dropdown-panel[1]");
 
     let device_project_gap = project.y - (device.y + device.height);
-    let project_checkout_gap = checkout.y - (project.y + project.height);
+    let main_worktree_gap = worktree.y - (main.y + main.height);
     assert!(
         (1.5..=3.0).contains(&device_project_gap),
         "expected ~2px gap between Device ({device:?}) and Project ({project:?}), got {device_project_gap}"
     );
     assert!(
-        (1.5..=3.0).contains(&project_checkout_gap),
-        "expected ~2px gap between Project ({project:?}) and Checkout ({checkout:?}), got {project_checkout_gap}"
+        (1.5..=3.0).contains(&main_worktree_gap),
+        "expected ~2px gap between Main checkout ({main:?}) and New worktree ({worktree:?}), got {main_worktree_gap}"
     );
 
     let ox = device.x + device.width * 0.4;
@@ -121,11 +122,11 @@ fn diagonal_pointer_path_keeps_open_submenu_alive_and_keeps_gap() {
         ),
         (
             ox + (target_x - ox) * 0.36,
-            checkout.y + checkout.height * 0.5,
+            main.y + main.height * 0.5,
         ),
         (
             ox + (target_x - ox) * 0.58,
-            search_branches.y + search_branches.height * 0.5,
+            worktree.y + worktree.height * 0.5,
         ),
         (parent_panel.x + parent_panel.width - 4., target_y - 12.),
         (parent_panel.x + parent_panel.width + 1., target_y - 6.),

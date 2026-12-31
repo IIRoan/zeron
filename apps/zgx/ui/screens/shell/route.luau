@@ -405,16 +405,17 @@ function M.take_project(): { project: string? }?
 	end
 	return pick
 end
-local keys_kept = false
+-- (Shared: a plugin's page that takes the keys as it opens asks it too.)
+local keys_kept = ui.shared("shell.keys_kept", false)
 function M.keep_keys()
-	keys_kept = true
+	keys_kept:set(true)
 	ui.after(0, function()
-		keys_kept = false
+		keys_kept:set(false)
 	end)
 end
 function M.take_keys_kept(): boolean
-	local kept = keys_kept
-	keys_kept = false
+	local kept = keys_kept:peek()
+	keys_kept:set(false)
 	return kept
 end
 function M.take_device(): string?

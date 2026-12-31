@@ -5,7 +5,6 @@ local IconButton = require("@self/icon_button").IconButton
 local Icon = require("@self/icon")
 local TextField = require("@self/text_field")
 local glass = require("@self/glass")
-local material = require("@self/material")
 
 local M = {}
 
@@ -29,6 +28,7 @@ export type DialogProps = {
 
 local IN = { duration = 200, ease = "out(3)" }
 local RING = 3
+local HEAD, FOOT = 48, 52
 local MARGIN, MIN_ROOM = 24, 96
 
 local function window_height(): number
@@ -41,7 +41,7 @@ local function window_height(): number
 end
 local OUT = { duration = 130, ease = "in(2)" }
 
-local function stage(props: { open: State<boolean>, label: Label, dismissable: boolean, hold: (() -> boolean)?, w: any, h: any, placement: any, ref: any?, panel: (phase: State<number>) -> Node }): Node
+local function stage(props: { open: State<boolean>, label: Label, dismissable: boolean, hold: (() -> boolean)?, w: any, h: any, placement: any, ref: any?, on_key: ((e: any) -> boolean?)?, panel: (phase: State<number>) -> Node }): Node
 	local open = props.open
 	local phase = ui.use_state(if open:peek() then 1 else 0)
 	local shown = ui.use_state(open:peek())
@@ -79,6 +79,7 @@ local function stage(props: { open: State<boolean>, label: Label, dismissable: b
 			open:set(false)
 		end,
 		label = props.label,
+		on_key = props.on_key,
 		w = props.w,
 		h = props.h,
 		placement = props.placement,
@@ -102,15 +103,12 @@ end
 
 local function panel(props: ContainerProps): ContainerProps
 	glass.style(props, "menu")
-	props.bg = function()
-		return if material.menus_see_through() then "$zeron.dialog.tint" else "$zeron.dialog.solid"
-	end
 	props.rounded = "$zeron.dialog.radius"
 	props.shadow = "$zeron.dialog.shadow"
 	return props
 end
 
-local DialogBody = ui.component(function(args: { props: DialogProps, close: () -> (), phase: State<number> }): Node
+local DialogBody = ui.component(function(args: { props: DialogProps, close: () -> (), phase: State<number>, keys: { heard: ((e: any) -> boolean)? } }): Node
 	local props, close, phase = args.props, args.close, args.phase
 	local danger = props.tone == "danger"
 	local typed = ui.use_state("")
@@ -136,6 +134,43 @@ local DialogBody = ui.component(function(args: { props: DialogProps, close: () -
 			confirm.on_click()
 		end
 	end
+	-- What has focus as it opens: the way on, or the safe choice where that
+	-- can't be undone (a key only reaches the dialog from inside it). A dialog
+	-- keeps its content while closed, so each opening lands again.
+	local landing: Element? = nil
+	-- With content, that is its first field, else the way on; only while nothing
+	-- has the focus (a field takes it itself), or no key would do a thing.
+	local content: Element? = nil
+	local way_on: Element? = nil
+	local function land()
+		-- (After the frame it shows in, which takes the focus itself.)
+		ui.after(48, function()
+			if not props.open:peek() then
+				return
+			elseif landing then
+				landing:focus()
+			elseif not ui.focus_snapshot() and not (content and content:focus()) and way_on then
+				way_on:focus()
+			end
+		end)
+	end
+	local function lands(el: Element)
+		landing = el
+		land()
+	end
+	ui.effect(function()
+		if props.open:get() then
+			land()
+		end
+	end)
+	args.keys.heard = function(e: any): boolean
+		-- A stray Enter never confirms what can't be undone.
+		if e.key == "Enter" and props.confirm and (not danger or e.cmd or e.ctrl) then
+			go()
+			return true
+		end
+		return false
+	end
 	local children: { any } = {}
 	for _, c in ipairs(props :: any) do
 		table.insert(children, c)
@@ -144,8 +179,10 @@ local DialogBody = ui.component(function(args: { props: DialogProps, close: () -
 		table.insert(children, props.build())
 	end
 	local has_field = #children > 0 or props.confirm_text ~= nil
-	local head_h = ui.use_state(64)
-	local foot_h = ui.use_state(36)
+	local has_body = has_field or props.body ~= nil
+	local has_foot = props.aside ~= nil or props.cancel ~= false or props.confirm ~= nil
+	local closes = props.dismissable ~= false and props.hold == nil
+	local head_h = ui.use_state(HEAD)
 	local content_h = ui.use_state(0)
 	local function measured(state: State<number>): (size: { w: number, h: number }) -> ()
 		return function(size: { w: number, h: number })
@@ -155,8 +192,8 @@ local DialogBody = ui.component(function(args: { props: DialogProps, close: () -
 		end
 	end
 	local function room(): number
-		local pad = (ui.theme.get("space.5") :: number?) or 20
-		return math.max(MIN_ROOM, window_height() - 2 * MARGIN - 4 * pad - head_h:get() - foot_h:get())
+		local pad = (ui.theme.get("space.4") :: number?) or 16
+		return math.max(MIN_ROOM, window_height() - 2 * MARGIN - 2 * pad - head_h:get() - FOOT)
 	end
 	local function content_height(): number?
 		local h = content_h:get()
@@ -165,8 +202,9 @@ local DialogBody = ui.component(function(args: { props: DialogProps, close: () -
 	return ui.column(panel {
 		w_full = true,
 		min_h = 0,
-		p = "$space.5",
-		gap = "$space.5",
+		p = 0,
+		gap = 0,
+		relative = true,
 		opacity = function()
 			return phase:get()
 		end,
@@ -176,47 +214,65 @@ local DialogBody = ui.component(function(args: { props: DialogProps, close: () -
 		y = function()
 			return 4 * (1 - phase:get())
 		end,
-		on_key = function(e)
-			if e.key == "Enter" and not danger and props.confirm then
-				go()
-				return true
-			end
-			return false
-		end,
 		ui.column {
 			on_resize = measured(head_h),
-			gap = "$zeron.space.tight",
 			shrink = 0,
-			if props.icon
-				then ui.div { pb = "$zeron.space.tight", color = "$text.secondary", Icon { name = props.icon, size = 20 } }
-				else nil,
-			ui.text { props.title, literal = true, heading = 2, text_size = "$font.size.lg", line_height = "$font.line.lg", weight = "$font.weight.semibold", color = "$text.primary", wrap = true },
+			ui.row {
+				min_h = ui.raw(HEAD, "a dialog's head"),
+				py = "$space.3",
+				pl = "$space.4",
+				pr = if closes then ui.raw(48, "the × at the end") else "$space.4",
+				gap = "$space.2",
+				items = "center",
+				border_sides = if has_body then { 0, 0, 1, 0 } else nil,
+				border_color = "$border",
+				if props.icon
+					then ui.div { shrink = 0, color = if danger then "$danger" else "$text.secondary", Icon { name = props.icon, size = 16 } }
+					else nil,
+				ui.text { props.title, literal = true, heading = 2, min_w = 0, text_size = "$font.size.lg", line_height = "$font.line.lg", weight = "$font.weight.semibold", color = "$text.primary", wrap = true },
+			},
 			if props.body
-				then ui.text { props.body, literal = true, text_size = "$font.size.md", line_height = 20, color = "$text.secondary", wrap = true }
+				then ui.div {
+					px = "$space.4",
+					pt = "$space.4",
+					pb = if has_field then "$space.1" else "$space.4",
+					ui.text { props.body, literal = true, text_size = "$font.size.md", line_height = "$font.line.md", color = "$text.secondary", wrap = true },
+				}
 				else nil,
 		},
 		if #children > 0
-			then ui.scroll {
+			then ui.div {
 				w_full = true,
-				h = content_height,
-				m = ui.raw(-RING, "a focus ring's reach, given back"),
-				fade = { 12, 12 },
-				fade_overflow = true,
-				ui.column {
+				px = ui.raw(16 - RING, "a focus ring's reach, given back"),
+				py = ui.raw(16 - RING, "a focus ring's reach, given back"),
+				ui.scroll {
 					w_full = true,
-					p = ui.raw(RING, "a focus ring's reach"),
-					gap = "$space.3",
-					on_resize = measured(content_h),
-					table.unpack(children),
+					h = content_height,
+					fade = { 12, 12 },
+					fade_overflow = true,
+					ui.column {
+						w_full = true,
+						p = ui.raw(RING, "a focus ring's reach"),
+						gap = "$space.3",
+						on_resize = measured(content_h),
+						on_mount = function(el: Element)
+							content = el
+							land()
+						end,
+						table.unpack(children),
+					},
 				},
 			}
 			else nil,
 		if props.confirm_text
 			then ui.column {
+				px = "$space.4",
+				pt = "$space.2",
+				pb = "$space.4",
 				gap = "$space.2",
 				ui.rich {
 					text_size = "$font.size.md",
-					line_height = 20,
+					line_height = "$font.line.md",
 					color = "$text.secondary",
 					ui.span { locale.t("ds.dialog.type_confirm.before") },
 					ui.span { props.confirm_text, literal = true, font = "$font.mono", color = "$text.primary" },
@@ -225,6 +281,7 @@ local DialogBody = ui.component(function(args: { props: DialogProps, close: () -
 				TextField {
 					value = typed,
 					name = locale.t("ds.dialog.type_confirm.name", { word = props.confirm_text }),
+					size = "lg",
 					w_full = true,
 					autofocus = true,
 					on_key = function(e: any): boolean?
@@ -237,58 +294,72 @@ local DialogBody = ui.component(function(args: { props: DialogProps, close: () -
 				},
 			}
 			else nil,
-		ui.row {
-			on_resize = measured(foot_h),
-			gap = "$space.2",
-			justify = "end",
-			items = "center",
-			shrink = 0,
-			if props.aside
-				then ui.div {
-					grow = 1,
-					min_w = 0,
-					Button {
-						props.aside.label,
+		if has_foot
+			then ui.row {
+				h = ui.raw(FOOT, "a dialog's foot"),
+				px = "$space.3",
+				gap = "$space.2",
+				justify = "end",
+				items = "center",
+				shrink = 0,
+				border_sides = { 1, 0, 0, 0 },
+				border_color = "$border",
+				if props.aside
+					then ui.div {
+						grow = 1,
+						min_w = 0,
+						items = "start",
+						Button {
+							props.aside.label,
+							tone = "ghost",
+							on_click = function()
+								close()
+								local run = (props.aside :: Action).on_click
+								if run then
+									run()
+								end
+							end,
+						},
+					}
+					else nil,
+				if props.cancel ~= false
+					then Button {
+						(props.cancel or locale.t("common.cancel")) :: any,
 						tone = "ghost",
-						on_click = function()
-							close()
-							local run = (props.aside :: Action).on_click
-							if run then
-								run()
-							end
+						keys = "escape",
+						disabled = function(): boolean
+							return props.hold ~= nil and props.hold()
 						end,
-					},
-				}
-				else nil,
-			if props.cancel ~= false
-				then Button {
-					(props.cancel or locale.t("common.cancel")) :: any,
-					tone = "secondary",
-					disabled = function(): boolean
-						return props.hold ~= nil and props.hold()
-					end,
-					on_click = close,
-				}
-				else nil,
-			if props.confirm
-				then Button {
-					props.confirm.label,
-					tone = if danger then "danger" else "primary",
-					busy = props.confirm.busy,
-					disabled = function()
-						return not ready()
-					end,
-					on_mount = if has_field or danger
-						then nil
-						else function(el: Element)
-							ui.after(0, function()
-								el:focus()
-							end)
+						on_mount = if danger and not props.confirm_text then lands else nil,
+						on_click = close,
+					}
+					else nil,
+				if props.confirm
+					then Button {
+						props.confirm.label,
+						tone = if danger then "danger" else "primary",
+						keys = if danger then "cmd+enter" else "enter",
+						busy = props.confirm.busy,
+						disabled = function()
+							return not ready()
 						end,
-					on_click = go,
-				}
-				else nil,
-		},
+						on_mount = if danger then nil elseif has_field then function(el: Element)
+							way_on = el
+						end else lands,
+						on_click = go,
+					}
+					else nil,
+			}
+			else nil,
+		-- Last, so the first field or the safe choice is what focus lands on.
+		if closes
+			then ui.div {
+				absolute = true,
+				top = 12,
+				right = 12,
+				IconButton { icon = "close", label = locale.t("ds.dialog.close"), tooltip = false, tone = "quiet", on_click = close },
+			}
+			else nil,
 	})
 end)
 
@@ -297,14 +368,19 @@ M.Dialog = ui.component(function(props: DialogProps): Node
 	local function close()
 		open:set(false)
 	end
+	-- On the frame, which has the focus where nothing inside it does.
+	local keys: { heard: ((e: any) -> boolean)? } = {}
 	return stage {
 		open = open,
 		label = props.title,
+		on_key = function(e: any): boolean?
+			return keys.heard ~= nil and keys.heard(e)
+		end,
 		dismissable = props.dismissable ~= false,
 		hold = props.hold,
 		w = `$zeron.dialog.{props.size or "sm"}`,
 		panel = function(phase: State<number>): Node
-			return DialogBody { props = props, close = close, phase = phase }
+			return DialogBody { props = props, close = close, phase = phase, keys = keys }
 		end,
 	}
 end)
@@ -383,25 +459,26 @@ M.Sheet = ui.component(function(props: SheetProps): Node
 				gap = 0,
 				overflow = "hidden",
 				ui.row {
-					px = "$space.5",
-					pt = "$space.5",
-					pb = "$space.4",
+					px = "$space.4",
+					py = "$space.3",
+					min_h = ui.raw(HEAD, "a dialog's head"),
 					gap = "$space.3",
-					items = "start",
+					items = "center",
 					shrink = 0,
+					border_sides = { 0, 0, 1, 0 },
+					border_color = "$border",
 					ui.column {
 						grow = 1,
 						min_w = 0,
 						gap = "$zeron.space.tight",
 						ui.text { props.title, literal = true, heading = 2, text_size = "$font.size.lg", line_height = "$font.line.lg", weight = "$font.weight.semibold", color = "$text.primary" },
 						if props.description
-							then ui.text { props.description, literal = true, text_size = "$font.size.md", line_height = 20, color = "$text.secondary", wrap = true }
+							then ui.text { props.description, literal = true, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary", wrap = true }
 							else nil,
 					},
 					if props.foot
 						then nil
 						else ui.div {
-							mt = ui.raw(-2, "centres the × on the title's line"),
 							mr = ui.raw(-4, "the ×'s glyph on the sheet's padding edge"),
 							IconButton {
 								icon = "close",
@@ -419,18 +496,18 @@ M.Sheet = ui.component(function(props: SheetProps): Node
 					w_full = true,
 					fade = { 12, 12 },
 					fade_overflow = true,
-					ui.column { w_full = true, px = "$space.5", pb = "$space.5", gap = "$space.4", table.unpack(children) },
+					ui.column { w_full = true, p = "$space.4", gap = "$space.4", table.unpack(children) },
 				},
 				if props.foot
 					then ui.row {
 						shrink = 0,
-						px = "$space.5",
-						py = "$space.4",
+						h = ui.raw(FOOT, "a dialog's foot"),
+						px = "$space.3",
 						gap = "$space.2",
 						justify = "end",
 						items = "center",
 						border_sides = { 1, 0, 0, 0 },
-						border_color = "$border.subtle",
+						border_color = "$border",
 						props.foot,
 					}
 					else nil,

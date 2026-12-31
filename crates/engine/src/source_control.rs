@@ -2120,6 +2120,51 @@ trait ProcessRunner: Send + Sync {
 
 struct SystemProcessRunner;
 
+/// Opens a pull request against the same target the person confirmed.
+/// The repository is always named: `gh` prefers a fork's parent.
+pub(crate) async fn create_pull_request(
+    checkout: &Path,
+    target: &zeron_proto::WorktreePullRequestTarget,
+    title: &str,
+    body: &str,
+    draft: bool,
+) -> Result<String, crate::EngineError> {
+    let fail = |message: String| crate::EngineError::Other(message);
+    let repository = format!("github.com/{}", target.repository);
+    let mut args: Vec<String> = [
+        "pr", "create", "--repo", &repository, "--base", &target.base, "--head", &target.branch,
+    ]
+    .map(String::from)
+    .into();
+    args.extend([format!("--title={title}"), "--body-file=-".into()]);
+    if draft {
+        args.push("--draft".into());
+    }
+    let output = SystemProcessRunner
+        .run(ProcessRequest {
+            args,
+            stdin: Some(body.as_bytes().to_vec()),
+            cwd: Some(checkout.to_path_buf()),
+            env: vec![("GH_PROMPT_DISABLED".into(), "1".into())],
+            ..github_request()
+        })
+        .await
+        .map_err(|error| {
+            fail(match error {
+                ProcessRunError::Spawn(_) => "The branch was pushed, but the GitHub CLI (gh) isn't available to open the pull request.".into(),
+                _ => "The branch was pushed, but GitHub didn't answer in time.".to_string(),
+            })
+        })?;
+    if !output.success {
+        return Err(fail(String::from_utf8_lossy(&output.stderr).trim().to_owned()));
+    }
+    let said = String::from_utf8_lossy(&output.stdout);
+    said.split_whitespace()
+        .rfind(|word| word.starts_with("https://"))
+        .map(str::to_owned)
+        .ok_or_else(|| fail("The pull request was opened, but its address wasn't returned.".into()))
+}
+
 pub(crate) fn spawn_source_control_command(
     mut command: tokio::process::Command,
 ) -> io::Result<(tokio::process::Child, Option<GhProcessGroup>)> {

@@ -305,7 +305,28 @@ impl Own<'_> {
 
 const PRELOAD_WAIT: std::time::Duration = std::time::Duration::from_millis(150);
 
+// Only the interface ships with a direct viewer. Keep the workbench's
+// original module list and permissions, resolved against this installation.
+// The gateway never supplies executable scripts or local paths.
+fn direct_workbench(builtin: &Path) -> Option<Json> {
+    let dir = builtin.join("linux-workbench");
+    if !entry_is_file(&dir.join("init.luau")) {
+        return None;
+    }
+    let mut item: Json = serde_json::from_str(include_str!("../../plugins-fork/linux-workbench/zeron-plugin.json"))
+        .expect("bundled workbench manifest");
+    item["snapshot"] = json!(dir);
+    item["status"] = json!("on");
+    item["builtin"] = json!(true);
+    Some(item)
+}
+
 fn preload(b: &Rc<Bridge>) {
+    if crate::direct_instance::ENABLED {
+        let local: Vec<_> = direct_workbench(&builtin_dir()).into_iter().collect();
+        b.heard(&json!({ "plugins": local }));
+        return;
+    }
     let Some((port, data_dir)) = engine::get().ipc_endpoint() else { return };
     if engine::get().started_engine() || !zeron_launch::data_dir_held(&data_dir) {
         return;
@@ -364,6 +385,11 @@ fn start_plugins_watch(b: &Rc<Bridge>, rpc: &Rpc, mark_builtin_registered: bool)
 }
 
 fn connect(b: &Rc<Bridge>, rpc: &Rpc) {
+    if crate::direct_instance::ENABLED {
+        // The engine's plugin paths live on Linux. The viewer must neither
+        // load those paths nor register its own Windows paths on the host.
+        return;
+    }
     let next_gen = b.connection_gen.get().wrapping_add(1);
     b.connection_gen.set(next_gen);
     *b.rpc.borrow_mut() = Some(rpc.clone());
@@ -718,6 +744,12 @@ fn partition_ready_plugins(
     let mut want = Vec::new();
     let mut missing = Vec::new();
     for item in items {
+        // An explicit disable ends this attempt. Turning it on again
+        // through Settings must be able to load the same version.
+        if item.status() == "off" {
+            failed_plugins.forget(item.id());
+            continue;
+        }
         if failed_plugins.holds(item.id(), item.hash()) {
             continue;
         }
@@ -2842,7 +2874,7 @@ impl Bridge {
                 .iter()
                 .map(|i| {
                     let mut i = i.clone();
-                    if let Some(why) = self.failed_plugins.borrow().why(i.id()) {
+                    if i.status() == "on" && let Some(why) = self.failed_plugins.borrow().why(i.id()) {
                         i.json["failed"] = Json::String(why.to_string());
                     }
                     if let Some(lost) = SHORTCUTS_TAKEN.with(|t| t.borrow().get(i.id()).cloned())
@@ -3051,13 +3083,13 @@ impl Bridge {
         if id.is_empty() {
             return;
         }
+        if let Some(tool @ ("@status" | "@snapshot")) = call["tool"].as_str() {
+            self.status_call(&plugin, id, tool == "@snapshot");
+            return;
+        }
         if let Some(why) = self.failed_plugins.borrow().why(&plugin) {
             let name = self.item(&plugin).map(|i| i.name().to_string()).unwrap_or(plugin.clone());
             answer_tool(id, false, Json::Null, format!("{name} stopped working: {why}"));
-            return;
-        }
-        if let Some(tool @ ("@status" | "@snapshot")) = call["tool"].as_str() {
-            self.status_call(&plugin, id, tool == "@snapshot");
             return;
         }
         let loaded = self.loaded.borrow().iter().any(|p| p.name == plugin && plugin != "templates");
@@ -3407,36 +3439,58 @@ impl Bridge {
                     // (The session list: projects and chats, as the records are
                     // made from it; `Sources::sessions` is no longer filled.)
                     let records = value_json(&bridge.sources(false).1);
-                    let request = workbench::prepare(&item, &records, &value_json(&asked))?;
-                    let screenshot = request.kind == workbench::Kind::WindowsVm && request.params["action"] == "screenshot";
+                    let mut request = workbench::prepare(&item, &records, &value_json(&asked))?;
+                    let watch = request.params.as_object_mut().and_then(|p| p.remove("watch")).is_some_and(|w| w == true);
+                    let vm = request.kind == workbench::Kind::WindowsVm;
+                    let action = request.params["action"].as_str().unwrap_or_default().to_owned();
+                    // (Its whole screen, into the message box of this chat.)
+                    let attach = request.params.as_object_mut().and_then(|p| p.remove("attach")).filter(|_| vm && action == "screenshot");
                     let space = request.params["spaceId"].as_str().unwrap_or_default().to_owned();
+                    let step = request.params["command"].as_str().filter(|_| action == "step").map(str::to_owned);
                     let mut reply = if request.method == "HighlightGitDiff" {
                         off_thread(move || highlight::diff(&request.params)).await.ok_or("The highlighter stopped")??
                     } else { call(&request.method, request.params.clone()).await? };
                     // The VM's screen: decoded here and lent as a `host:` image
                     // (a plugin reads no file outside its folder), replaced in
-                    // place by the next one, so what shows it follows.
-                    if screenshot {
-                        let data = reply["result"]["data"].as_str().ok_or("The VM sent no picture")?.to_owned();
-                        let image = off_thread(move || {
-                            use base64::Engine as _;
-                            let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
-                            zgx_gpu::assets::decode_image(&bytes).map_err(|e| e.to_string())
-                        }).await.ok_or("The picture's decoder stopped")??;
-                        let name = workbench::screen_name(&plugin, &request.device, &space);
-                        let size = (image.width(), image.height());
-                        bridge.host.image(&name, Some(image));
-                        reply["result"] = json!({"src": format!("host:{name}"), "width": size.0, "height": size.1});
+                    // place by the next one, so what shows it follows. A step's
+                    // picture has a name of its own; a screen that didn't change
+                    // comes without one.
+                    if vm && let Some(data) = reply["result"]["data"].as_str().map(str::to_owned) {
+                        use base64::Engine as _;
+                        let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
+                        if let Some(chat) = attach.as_ref().and_then(Json::as_str) {
+                            workbench::row(&records, "chats", chat)?;
+                            let path = off_thread(move || crate::pasted::write(&bytes)).await.ok_or("The picture couldn't be kept")??;
+                            bridge.request("attach_picture", &plugin, json_value(&json!({"path": path, "session": chat})));
+                            reply["result"] = json!({"attached": true});
+                        } else {
+                            let image = off_thread(move || zgx_gpu::assets::decode_image_kept(bytes.into()).map_err(|e| e.to_string()))
+                                .await.ok_or("The picture's decoder stopped")??;
+                            let mut name = workbench::screen_name(&plugin, &request.device, &space);
+                            if let Some(step) = step { name = format!("{name}/{step}"); }
+                            let size = (image.width(), image.height());
+                            bridge.host.image(&name, Some(image));
+                            let result = reply["result"].as_object_mut().expect("it had data");
+                            result.remove("data");
+                            result.extend([("src".into(), json!(format!("host:{name}"))), ("width".into(), json!(size.0)), ("height".into(), json!(size.1))]);
+                        }
                     }
                     // Revoking/removing the plugin while an action runs must
                     // not lend its reply to a replacement of the same id.
                     if !bridge.item(&plugin).is_some_and(|now| now.status()=="on" && now.hash()==item.hash()) {
                         return Err("This plugin changed while the request was running".into());
                     }
+                    if request.kind == workbench::Kind::ServiceUsage {
+                        // (Another device's processes aren't here to measure.)
+                        if crate::files::route_to(Some(request.device)).await.is_some() {
+                            return Ok(Value::Nil);
+                        }
+                        return crate::chat_usage::services(reply).await;
+                    }
                     if request.kind == workbench::Kind::ServiceTerminal {
                         let terminal = workbench::terminal(&reply, request.service.as_deref().unwrap_or_default())?;
                         let device = crate::files::route_to(Some(request.device)).await;
-                        let command = crate::terminal::command(json_value(&json!({"id":terminal})), device)?;
+                        let command = crate::terminal::command(json_value(&json!({"id":terminal,"watch":watch})), device)?;
                         Ok(Value::record([("id", Value::from(terminal.as_str())), ("command", command)]))
                     } else { Ok(json_value(&reply)) }
                 }
@@ -3938,6 +3992,10 @@ impl Bridge {
                 out[key] = row[key].clone();
             }
         }
+        // The Settings page can lag behind a failure during startup.
+        if let Some(why) = self.failed_plugins.borrow().why(plugin) {
+            out["failed"] = json!(why);
+        }
         if let Some(pages) = self.pages.borrow().get(plugin) {
             out["pages"] = json!(pages);
         }
@@ -3959,18 +4017,40 @@ impl Bridge {
     }
 
     fn status_call(&self, plugin: &str, id: String, snapshot: bool) {
-        if !self.loaded.borrow().iter().any(|p| p.name == plugin) {
-            answer_tool(id, true, self.host_status(plugin), String::new());
+        let out = self.host_status(plugin);
+        let calls = self.calls.borrow().get(plugin).and_then(|c| c.shared.clone());
+        if let Some(reply) = immediate_status(&out, calls.as_ref(), snapshot) {
+            answer_tool(id, true, reply, String::new());
             return;
         }
-        self.push_call(plugin, id, "where", vec![("snapshot", Value::from(snapshot))]);
+        self.push_call(plugin, id.clone(), "where", vec![("snapshot", Value::from(snapshot))]);
+
+        // A listener can also stall. Retire the call before the engine's
+        // window deadline. A normal answer takes it first, exactly once.
+        let me = Rc::downgrade(&self.me());
+        let plugin = plugin.to_owned();
+        self.tasks.spawn(async move {
+            zgx::timer::sleep(Duration::from_secs(1)).await;
+            if let Some(b) = me.upgrade()
+                && b.take_call(&plugin, &id).is_some()
+            {
+                let mut out = b.host_status(&plugin);
+                placement_error(&mut out, snapshot, "The plugin didn't report its placements in time.");
+                answer_tool(id, true, out, String::new());
+            }
+        });
     }
 
     fn status_answer(&self, plugin: &str, id: String, call: &Value, answer: &Value) {
         let mut out = self.host_status(plugin);
         let placements = answer.field("value").map(value_json).unwrap_or(Json::Null);
-        out["placements"] = placements["placements"].clone();
         let snapshot = call.field("snapshot").is_some_and(Value::truthy);
+        if !answer.field("ok").is_some_and(Value::truthy) || placements["placements"].is_null() {
+            placement_error(&mut out, snapshot, "The plugin couldn't report its placements.");
+            answer_tool(id, true, out, String::new());
+            return;
+        }
+        out["placements"] = placements["placements"].clone();
         if !snapshot {
             answer_tool(id, true, out, String::new());
             return;
@@ -4078,6 +4158,28 @@ impl Bridge {
             }
         });
         set_off_action(host, me.clone());
+        host.async_action("plugins.retry", {
+            let me = me.clone();
+            move |arg| {
+                let me = me.clone();
+                let allowed = preview::refuse("plugins.retry");
+                async move {
+                    allowed?;
+                    let b = me.upgrade().ok_or("The window closed.")?;
+                    let (id, device) = remote::id_and_device(&arg);
+                    if device.is_some() || b.remote.target().is_some() {
+                        return Err("Retry the plugin on its own device.".into());
+                    }
+                    let hash = arg.field("hash").map(text).unwrap_or_default();
+                    let item = b.item(&id).ok_or("The plugin is no longer installed.")?;
+                    b.failed_plugins.borrow_mut().retry_plugin(&item, &hash)?;
+                    // Keep the normal snapshot, grant and error checks. If
+                    // loading fails again, blame() withdraws it as usual.
+                    b.apply();
+                    Ok(Value::Nil)
+                }
+            }
+        });
         host.async_action("plugins.remove", {
             let me = me.clone();
             move |arg| {
@@ -4478,6 +4580,28 @@ const MAX_PAGES: usize = 8;
 const MAX_WATCHED: usize = 200;
 const MAX_KEPT_PRS: usize = 512;
 const SNAPSHOT_WIDTH: u32 = 2400;
+
+fn placement_error(out: &mut Json, snapshot: bool, why: &str) {
+    out["placements_error"] = json!(why);
+    if snapshot {
+        out["snapshot_error"] = json!(why);
+    }
+}
+
+// Screen overrides such as Linux Workbench need no SDK. Only queue a
+// "where" request when someone actually observes the plugin's calls.
+fn immediate_status(out: &Json, calls: Option<&Shared>, snapshot: bool) -> Option<Json> {
+    let why = if out["on_in_window"] != true {
+        "The plugin isn't running in this window."
+    } else if calls.is_some_and(|c| c.is_observed()) {
+        return None;
+    } else {
+        "This plugin doesn't support placement reports or snapshots."
+    };
+    let mut reply = out.clone();
+    placement_error(&mut reply, snapshot, why);
+    Some(reply)
+}
 
 fn answer_tool(id: String, ok: bool, value: Json, error: String) {
     engine::get().spawn(async move {

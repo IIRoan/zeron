@@ -190,6 +190,7 @@ fn messages_the_agent_sent_show_as_one_line_naming_the_recipient() {
         subagent_ref: None,
         subagent_status: None,
         subagent_tail: None,
+        subagent_run: None,
         preview_paths: Vec::new(),
         exit_code: None,
         output_truncated: false,
@@ -318,6 +319,7 @@ fn transcript_one(text: &str) -> TranscriptInput {
 fn question_chip_reads_what_was_answered() {
     let question = |id: &str, header: &str| zeron_proto::UserInputQuestion {
         note: None,
+        about: None,
         id: id.into(),
         header: header.into(),
         question: format!("{header}?"),
@@ -766,6 +768,7 @@ fn running_subagent_shows_a_spinner_after_its_spawn_resolves() {
         subagent_ref: Some("sub-1".into()),
         subagent_status: Some(status),
         subagent_tail: None,
+        subagent_run: None,
         preview_paths: Vec::new(),
         exit_code: None,
         output_truncated: false,
@@ -1473,6 +1476,7 @@ fn truncated_tool_diff_shows_truncation_notice() {
         subagent_ref: None,
         subagent_status: None,
         subagent_tail: None,
+        subagent_run: None,
         preview_paths: Vec::new(),
         exit_code: None,
         output_truncated: false,

@@ -68,6 +68,25 @@ fn message(id: &str, role: MessageRole, text: &str, status: MessageStatus) -> Se
 }
 
 #[tokio::test]
+async fn a_fork_can_end_at_an_earlier_reply() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = EngineCore::assemble(dir.path(), Arc::new(HarnessRegistry::new()), HarnessId::Mock, None).unwrap();
+    core.workspace.create_chat("main", None, Some(&core.device_id), None, Some("/tmp".into())).unwrap();
+    let source = core.doc_host.open("main").unwrap();
+    for (id, role) in [("u1", MessageRole::User), ("a1", MessageRole::Assistant), ("u2", MessageRole::User), ("a2", MessageRole::Assistant)] {
+        source.doc().push_message(&message(id, role, id, MessageStatus::Complete)).unwrap();
+    }
+    let client = zeron_rpc::memory_client(core.rpc_service());
+    let fork = |id: &str, through: &str| {
+        serde_json::json!({ "chatId": id, "sourceChatId": "main", "targetDeviceId": core.device_id, "throughMessageId": through })
+    };
+    client.call(methods::FORK_SIDE_CHAT, fork("early", "a1")).await.unwrap();
+    let copied: Vec<String> = core.doc_host.open("early").unwrap().doc().read_entries().unwrap().into_iter().map(|e| e.id).collect();
+    assert_eq!(copied, ["u1", "a1", "fork:early"]);
+    assert!(client.call(methods::FORK_SIDE_CHAT, fork("none", "u1")).await.is_err(), "a prompt isn't a place to fork from");
+}
+
+#[tokio::test]
 async fn fork_is_frozen_durable_idempotent_and_has_an_independent_provider_session() {
     let dir = tempfile::tempdir().unwrap();
     let requests = Arc::new(Mutex::new(Vec::new()));
@@ -420,6 +439,7 @@ async fn a_fork_settles_the_running_subagent_chips_it_copies() {
         subagent_ref: Some(format!("main--sub--{id}")),
         subagent_status: Some(status),
         subagent_tail: None,
+        subagent_run: None,
         preview_paths: Vec::new(),
         exit_code: None,
         output_truncated: false,
@@ -448,6 +468,7 @@ async fn a_fork_settles_the_running_subagent_chips_it_copies() {
                     request_id: "q-1".into(),
                     questions: vec![zeron_proto::UserInputQuestion {
                         note: None,
+                        about: None,
                         id: "q1".into(),
                         header: "Pick".into(),
                         question: "Which one?".into(),

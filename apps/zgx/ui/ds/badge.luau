@@ -32,13 +32,13 @@ export type Props = {
 M.INK = "$zeron.badge.ink"
 
 local SIZE = {
-	sm = { h = 16, px = "$space.1", gap = ui.raw(3, "the sidebar badge's glyph gap"), text = "$font.size.xs", icon = 11, radius = "$radius.sm" },
+	sm = { h = 16, px = "$space.1", gap = ui.raw(3, "the sidebar badge's glyph gap"), text = "$zeron.kbd.sm", icon = 12, radius = "$radius.sm" },
 	md = { h = 20, px = "$zeron.space.tight", gap = "$space.1", text = "$font.size.sm", icon = 12, radius = "$radius.md" },
 }
 
 local SOLID = {
 	neutral = "$text.tertiary",
-	accent = "$accent",
+	accent = "$zeron.accent.fill",
 	info = "$palette.blue.600",
 	success = "$palette.emerald.600",
 	warning = "$palette.amber.600",
@@ -355,7 +355,7 @@ function M.FileStatus(props: { status: FileState, look: ("letter" | "badge")? })
 		text_size = "$font.size.sm",
 		weight = "$font.weight.medium",
 		color = `$zeron.git.{props.status}`,
-		tooltip = locale.s(s.label),
+		tooltip = Tooltip.of(locale.s(s.label)),
 	}
 end
 

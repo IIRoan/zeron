@@ -18,6 +18,9 @@ export type Row = {
 	detail: string?,
 	wordless: boolean?,
 	chat: string?,
+	-- Running since then (seconds), or how long it took.
+	since: number?,
+	took: number?,
 }
 export type Props = {
 	key: string,
@@ -31,7 +34,6 @@ export type Props = {
 
 local T = tree_line.TREE
 local ROW, HEADER, GLYPH = T.row, T.header, T.glyph
-local PRESS = T.tip
 local FOLDED = ui.state("delegation_folded", {} :: { [string]: boolean })
 local FOLD = 200
 local ENTER: any = { opacity = { 0, 1 }, y = { -6, 0 }, duration = 360, ease = "outExpo" }
@@ -52,7 +54,24 @@ local function marked(r: Row): string
 	elseif s == "stopped" then
 		return "stopped"
 	end
-	return `by:{r.agent or ""}`
+	return if r.agent or s ~= "done" then `by:{r.agent or ""}` else "done"
+end
+
+-- What a subagent does now, in the words of the steps themselves: the host says it in English.
+local DOING: { [string]: string } = {
+	Running = "ds.activity.going.exec",
+	Using = "ds.activity.going.used",
+	Reading = "ds.activity.going.read",
+	Editing = "ds.activity.going.edit",
+	Writing = "ds.activity.going.write",
+	Searching = "ds.activity.going.search",
+	Listing = "ds.activity.going.glob",
+	Fetching = "ds.activity.going.web",
+}
+function M.doing(said: string?): string?
+	local verb, rest = string.match(said or "", "^(%a+) (.+)$")
+	local key = if verb then DOING[verb] else nil
+	return if key then `{locale.s(key)} {rest}` else said
 end
 
 local function mark(now: () -> Row): Node
@@ -84,16 +103,14 @@ local function mark(now: () -> Row): Node
 	}
 end
 
-local function row(now: () -> Row, below: () -> boolean, on_open: ((chat: string, title: string) -> ())?): Node
+local function row(now: () -> Row, on_open: ((chat: string, title: string) -> ())?, seconds: () -> number): Node
 	local r = now()
 	local opens = r.chat ~= nil and on_open ~= nil
 	local inside: { [any]: any } = {
-		ml = ui.raw(PRESS, "past the tree's branch"),
-		grow = 1,
+		w_full = true,
 		min_w = 0,
 		h = ROW,
-		pl = ui.raw(T.glyph_left - PRESS, "its mark where a tool's glyph is"),
-		pr = "$space.2",
+		px = "$space.2",
 		gap = "$space.2",
 		items = "center",
 		rounded = "$radius.md",
@@ -108,7 +125,7 @@ local function row(now: () -> Row, below: () -> boolean, on_open: ((chat: string
 			literal = true,
 			shrink = 1,
 			min_w = 48,
-			text_size = "$font.size.sm",
+			text_size = "$font.size.md",
 			color = function(): string
 				local s = now().state
 				return if s == "stopped" or s == "gone" then "$text.secondary" else "$text.primary"
@@ -143,6 +160,25 @@ local function row(now: () -> Row, below: () -> boolean, on_open: ((chat: string
 				grow = 1,
 				basis = 0,
 				min_w = ui.raw(64, "a word or two of it, beside the longest name"),
+				font = "$font.mono",
+				text_size = "$font.size.sm",
+				color = "$text.tertiary",
+			},
+			ui.div { grow = 1 }
+		),
+		ui.show(
+			function(): boolean
+				return now().since ~= nil or now().took ~= nil
+			end,
+			ui.text {
+				function(): string
+					local r = now()
+					return if r.since then locale.timer(seconds() - r.since) else locale.elapsed(r.took or 0)
+				end,
+				class = "delegated-time",
+				shrink = 0,
+				tabular = true,
+				font = "$font.mono",
 				text_size = "$font.size.sm",
 				color = "$text.tertiary",
 			}
@@ -163,32 +199,12 @@ local function row(now: () -> Row, below: () -> boolean, on_open: ((chat: string
 			end
 		end
 	end
-	return ui.row {
-		w_full = true,
-		relative = true,
-		h = ROW,
-		items = "center",
-		ui.canvas {
-			absolute = true,
-			left = 0,
-			top = 0,
-			bottom = 0,
-			w = T.tip + 1,
-			pointer_events = "none",
-			draw = function(c, _, h)
-				c:fill(tree_line.branch { x = T.trunk, mid = ROW / 2, tip = T.tip, h = h, bend = T.bend, on = below() }, "$zeron.tree")
-			end,
-		},
-		if opens then ui.button(inside) else ui.row(inside),
-	}
+	return if opens then ui.button(inside) else ui.row(inside)
 end
 
 M.Delegation = ui.component(function(props: Props): Node
 	local key = props.key
 	local rows = ui.computed(props.rows)
-	local count = ui.computed(function(): number
-		return #rows:get()
-	end)
 	local open = ui.computed(function(): boolean
 		return FOLDED:get()[key] ~= true
 	end)
@@ -209,6 +225,22 @@ M.Delegation = ui.component(function(props: Props): Node
 			end)
 		end
 	end)
+	-- One clock for the rows still going, stopped while none is or they are out of sight.
+	local seconds = ui.use_state(ui.now() / 1000)
+	local seen = ui.use_state(true)
+	ui.effect(function()
+		local going = false
+		for _, r in rows:get() do
+			going = going or r.since ~= nil
+		end
+		if not going or not seen:get() or not open:get() then
+			return nil
+		end
+		seconds:set(ui.now() / 1000)
+		return ui.every(1000, function()
+			seconds:set(ui.now() / 1000)
+		end)
+	end)
 	local function line(): string
 		local note = if props.note then props.note() else nil
 		return if note then `{props.said()} · {note}` else props.said()
@@ -216,20 +248,30 @@ M.Delegation = ui.component(function(props: Props): Node
 	return ui.column {
 		hook = props.hook,
 		class = props.class,
+		on_visible = function(visible: boolean)
+			seen:set(visible)
+		end,
 		w_full = true,
+		p = ui.raw(3, "four from the outer edge, its hairline counted"),
+		rounded = "$radius.xl",
+		border = 1,
+		border_color = "$border",
+		bg = "$surface.raised",
 		ui.button {
 			label = line,
 			expanded = open,
 			selectable = false,
 			h = HEADER,
-			p = 0,
+			px = "$space.2",
+			gap = "$space.2",
 			w_full = true,
 			items = "center",
+			rounded = "$radius.md",
 			bg = "#00000000",
-			color = "$text.secondary",
-			hover = { color = "$text.primary", bg = "#00000000" },
-			active = { bg = "#00000000" },
-			focus = { border = 0 },
+			color = "$text.primary",
+			hover = { bg = "$hover" },
+			active = { bg = "$pressed" },
+			focus = control.ring,
 			cursor = "pointer",
 			on_click = function()
 				local all = table.clone(FOLDED:peek())
@@ -238,7 +280,11 @@ M.Delegation = ui.component(function(props: Props): Node
 			end,
 			on_press = function() end,
 			on_release = function() end,
-			FadeText { line, roll = true, glide = false, grow = 1, text_size = "$font.size.sm" },
+			Icon { name = "side-chat", size = GLYPH, color = "$text.tertiary" },
+			FadeText { line, roll = true, glide = false, grow = 1, text_size = "$font.size.md" },
+			ui.div { shrink = 0, color = "$text.tertiary", Icon { name = function(): Icon.Name
+				return if open:get() then "alt-arrow-down" else "alt-arrow-right"
+			end, size = 14 } },
 		},
 		ui.column {
 			w_full = true,
@@ -258,9 +304,9 @@ M.Delegation = ui.component(function(props: Props): Node
 						local function now(): Row
 							return rows:get()[i] or r
 						end
-						return row(now, function(): boolean
-							return i < count:get()
-						end, props.on_open)
+						return row(now, props.on_open, function(): number
+							return seconds:get()
+						end)
 					end, {
 						key = function(r: Row): string
 							return `{r.id}:{r.chat or ""}`

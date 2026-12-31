@@ -6,9 +6,9 @@ start it, run commands in it, and see and drive its screen, and the project's
 dev servers are reachable from Windows on the same `localhost` ports.
 
 ```sh
-zeron vm enable ~/Documents/muute-monorepo --viewer --start-with desktop
+zeron vm enable ~/Documents/my-app --viewer --start-with desktop
 zeron vm status
-zeron vm disable ~/Documents/muute-monorepo
+zeron vm disable ~/Documents/my-app
 ```
 
 - **Ports are automatic.** Every port a server of the project listens on is
@@ -32,13 +32,15 @@ zeron vm disable ~/Documents/muute-monorepo
   Starting that service in Zeron also starts the VM and connects the ports,
   in the background: the service does not wait for Windows. Starting all of
   the project's services counts. Stopping a service leaves the VM running.
+  Project settings show the names as one switch, **Start Windows with …**, that
+  turns this off; only `zeron vm enable` names services.
 - Connecting starts nothing and builds nothing. The VM starts with a
   `--start-with` service, from Project settings, with `winvm up`, or when an
   agent calls `vm_start`.
 - `enable` replaces the project's whole connection: name every port and
   option each time.
-- One VM serves every connected project. Starting it for a project connects
-  that project's ports, replacing another project's.
+- One VM serves every connected project, with all their ports. A second Zeron
+  on this machine keeps its own ports beside them (`winvm`'s `--owner`).
 
 ## A sandboxed project, start to finish
 
@@ -51,7 +53,7 @@ Windows.
    Windows app" (its servers' ports need no listing):
 
    ```sh
-   zeron vm enable ~/Documents/muute-monorepo --viewer --start-with "Desktop (Windows)"
+   zeron vm enable ~/Documents/my-app --viewer --start-with "Desktop (Windows)"
    ```
 
 3. Start that service in Zeron. The VM starts with it and its viewer opens.
@@ -64,10 +66,13 @@ Windows.
 ## In the app
 
 Project settings → Environment (project defaults) has a **Windows VM** group
-with the same settings: automatic ports, more ports into the VM, ports from
-the VM, the services the VM starts with, and whether the viewer opens. Its
-first row shows the ports connected now. **Connect** / **Apply** saves them; **Start VM**, **Stop VM** and
-**Open viewer** act on the VM; **Reconnect ports** gives a running VM this
+with the same settings: which of the project's services start with Windows,
+automatic ports, more ports into the VM, ports from the VM, and whether the
+viewer opens. Where `--start-with` named services, a switch turns that off.
+Its first line names the services Windows reaches now.
+**Connect** / **Apply** saves them; **Start VM**, **Stop VM…** and
+**Open viewer** act on the VM (stopping says who works there and what is open,
+and asks first); **Reconnect services** gives a running VM this
 project's ports (after a change, or after another project used it);
 **Disconnect** removes the project's connection and leaves the VM as it is. Agents never reach these settings
 (`GetProjectWindowsVm`, `SetProjectWindowsVm` and `ControlProjectWindowsVm` are
@@ -82,34 +87,67 @@ saves separately from **Apply**, and is also available as `winvm clipboard
 off` / `winvm clipboard on`. The preference persists in the VM's
 `config.json`; existing installations default to sharing enabled.
 
-The workbench's left rail has an **Environment** entry (also under All
-views and the tab strip's +). It opens a panel beside the chat with the
-project's Windows VM and sandbox as cards, read again every five seconds
-while it shows.
+**Windows VM** in a chat's panel is one page about that machine, up to date
+while it is in sight. From the top:
 
-- **Windows VM**: its screen, as a picture taken again every five seconds
-  (a click opens the live viewer); its state; Windows' edition, uptime and
-  who is signed in; how much of the processor, memory and disk C: is taken;
-  the ports connected now. **Open viewer**, **Reconnect ports** and **Shut
-  down** sit under it; when Windows is off, **Start VM** stands where the
-  screen would be.
-- **Run in Windows**: a command line. **Run in PowerShell** (or Enter) waits
-  up to two minutes and shows the exit code and what was printed; **Start on
-  the desktop** starts a program whose windows show on the screen.
-- **Health**: the display mode and, each folded with its count, the biggest
-  processes, listening ports, stopped automatic services and the last hour's
-  errors. It is read when the panel opens; the button beside the heading
-  reads it again.
-- **Sandbox**: the container's name and state, its config and ports, **Open
-  terminal**, **Rebuild** (the image and container again with the settings
-  they have; it asks once more first, because it stops what runs in the
-  container) and **Show log** (the last build's log).
+- a title row with the state (running, starting, shutting down, off, not up
+  yet, not answering), the chat that uses it, and the buttons for that state: **Shut
+  down…**; **Start** and **Start and open desktop** when it is off; **Force
+  stop…** and **Keep waiting** when it is stuck. The **···** menu has Restart
+  Windows, Get files, Share clipboard, Reconnect services, Attach ISO, Snapshots
+  (only while Windows is off) and Settings; while Windows starts or shuts
+  down, Force stop takes the place of Restart;
+- its screen as it is, also while Windows starts or hangs (**Open desktop**
+  opens the viewer), beside four facts: **Apps** that are open, the project's
+  **Services** that run, by name, **Load** and **Disk**. While it is off or on its way
+  up or down, a few sentences stand there instead;
+- **Start app…**, **Send files…** (onto the desktop in Windows) and **Picture
+  to chat** (the whole screen, into the message box);
+- each thing that is wrong, with what helps where something does: an action
+  that failed, a service that stopped with an error, services that are not
+  connected, a disk that is nearly full. Services that are merely off are a
+  quiet line with **Start services**;
+- a **Timeline** of what the person and the agents did there, **All** or only
+  the **Problems**, an agent's steps in a row as one line. A line opens to
+  what a command printed, or to the picture the agent looked at. A command of
+  the person's that failed has **Run again**;
+- a command field. A command runs in PowerShell for at most two minutes; when
+  Windows is off it starts first.
 
-The gear opens Project settings → Environment, where both are set up. The
-VM's actions here are the person's (`ControlProjectWindowsVm` is app-only);
-agents have the tools below.
+Files from Windows (**Get files…**) arrive in Downloads, beside what is there.
+When Windows takes much longer to come up than it usually does (three times as
+long, and at least a minute), or stops answering for 30 seconds, the page says
+at what it is stuck and offers to force it off, keep waiting, open its screen
+or ask the chat's agent. A forced stop is like pulling the plug: unsaved work
+is lost, but Windows starts normally after it.
 
-The settings group and the VM's part of the panel are the **Windows VM**
+While the panel or the settings ask, the engine keeps `winvm watch` running
+and answers from its latest line; the watch ends 30 seconds after the last
+question. The panel's picture comes straight from QEMU, and is sent only when
+the screen changed.
+
+The project's services start together with Windows, whoever starts it: all but
+the databases (those come first when a service needs them), or the ones chosen
+in the settings. They start in the folder of the chat that asks, else in the
+main one. A service that runs already, in any worktree, stays as it is, and so
+does everything else when a start would stop another worktree's services.
+
+**One chat uses Windows at a time.** An agent takes it by itself with its first
+`vm_` tool call other than `vm_status`, when no chat has it or the one that has
+it is idle. While another chat works there, the call fails and names that chat,
+also for a screenshot. A chat's helper
+chats use Windows with it. It is free again when Windows goes off. **Use it in
+this chat** (or **Keep for this chat**) in the panel gives it to a chat until
+the person gives it to another or presses **Release**; that is kept over a
+restart of Zeron. What the person does in the panel never needs it.
+
+The timeline is kept in the data folder (`windows-vm-history.jsonl`, and the
+long outputs and pictures in `windows-vm-history/`): the last 400 steps, the
+pictures of the last 80. It never leaves this machine but to the project's own
+app. The VM's actions here are the person's (`ControlProjectWindowsVm` is
+app-only); agents have the tools below.
+
+The settings group and the panel are the **Windows VM**
 plugin (Settings → Plugins), on by default. Turning it off hides both;
 connected projects stay connected, and their agents keep their tools, until
 they are disconnected.
@@ -130,11 +168,11 @@ from inside a project sandbox:
 | `vm_screenshot` | The screen as a PNG image, taken from the display itself, so it shows whatever desktop Windows is showing. |
 | `vm_input` | Click, double-click, right-click or move at screenshot pixels; type text; press key combinations. |
 
-Reading (`vm_status`, `vm_diagnostics`, `vm_screenshot`) is open to every
-chat of the project.
-Everything else needs a chat with full access outside read-only and plan
-mode. A chat in a project that is not connected gets an error that says how
-the person connects it.
+`vm_status` is open to every chat of the project, and says which chat has
+Windows. The others are for the chat that uses Windows (above). `vm_diagnostics` and
+`vm_screenshot` work with read-only access and in plan mode too; the rest needs
+full access. A chat in a project that is not connected gets an error that says
+how the person connects it.
 
 ## What crosses, and what does not
 
@@ -165,10 +203,11 @@ with its snapshots, the SSH key and password of its `dev` administrator, and
 defaults are 8 virtual CPUs (fewer on small machines), no pinning and 8 GB.
 
 The VM and viewer run in a separate user `winvm-desktop.scope` under
-`session.slice`, with CPU weight 500 and swapping disabled for newly
-charged memory. This keeps them separate from Zeron's agents and builds.
+`session.slice`, with CPU weight 500, swapping disabled for newly charged
+memory, and at most the VM's own memory and 3 GB. This keeps them separate from Zeron's agents and builds.
 `winvm protect` moves an already running VM and its helpers into that group
-without restarting Windows. Existing memory charges and swapped pages do
+without restarting Windows. QEMU's helpers (`passt`, `swtpm`) are in the
+group too, so restarting Zeron does not cut Windows' network. Existing memory charges and swapped pages do
 not move with the processes; full memory isolation takes effect on the
 next normal VM start. If the user service manager is unavailable, startup
 continues and reports that resource grouping could not be applied.
@@ -176,6 +215,7 @@ continues and reports that resource grouping could not be applied.
 ```sh
 winvm up --to-vm 3000,3001 --view   # start, wait for Windows, connect ports, open the viewer
 winvm status
+winvm watch                         # state, health and open apps, a JSON line per change
 winvm ports --to-vm 3000,5173       # change the connected ports of a running VM (open connections on kept ports stay)
 winvm diag                          # the guest's health as JSON
 winvm exec -- 'Get-ComputerInfo | Select-Object OsName'
@@ -188,15 +228,26 @@ winvm input type 'hello'
 winvm input key ctrl+s
 winvm view                          # the viewer window
 winvm snapshot save before-driver   # disk snapshots, with the VM stopped
+winvm restart
 winvm down
+winvm kill                          # off at once, for a Windows, a start or a shutdown that hangs
 ```
 
-Zeron looks for `winvm` in `ZERON_WINVM`, then `~/.local/bin/winvm`, then on
+A start and a shutdown never run at the same time: `winvm up` during a shutdown
+waits for it and then starts Windows, `winvm down` during a start waits until
+there is a machine to shut down. `winvm kill` waits for neither.
+
+Zeron looks for `winvm` in `ZERON_WINVM`, then beside its own engine (an
+installed Zeron has one), then in `~/.local/bin/winvm`, then on
 `PATH`. Link the copy in this checkout:
 
 ```sh
 ln -s ~/Documents/zeron/scripts/winvm/winvm ~/.local/bin/winvm
 ```
+
+Commands and copies go over one SSH connection that `winvm` keeps open. When
+Windows' SSH server stops picking up connections, `winvm` starts it again
+through QEMU's guest agent.
 
 It needs `qemu-system-x86_64` with KVM, `passt`, `swtpm`, `ssh`, and Python 3
 with PyGObject and GTK 4 for the viewer; `winvm create` also needs `7z`. When
@@ -274,15 +325,21 @@ driver key) are `VSyncRate` (60; 0 turns the emulation off) and
 - **Some ports are not connected** (`tunnelError` names them): a port
   is already in use inside Windows (3389 and 5040 usually are), or a
   `--from-vm` port is in use on this machine. The other ports are connected.
-  Fix the list, then use **Reconnect ports** (or `vm_start`, or `winvm ports`):
+  Fix the list, then use **Reconnect services** (or `vm_start`, or `winvm ports`):
   Windows keeps running.
 - **Windows shows a page on `192.168.122.1`**: nothing answers there. Use
   `localhost` with a `--to-vm` port.
 - **The VM's network did not start**: another program has the VM's SSH port
   (2222). Set `"ssh_port"` in `config.json`.
-- **The VM did not start with its service**: the name under **Start with
-  services** must be the service's name as the Services list shows it. The
+- **The VM did not start with its service**: the name given to `--start-with`
+  (in the settings, **Start Windows with …**) must be the service's name as the
+  Services list shows it. The
   engine's log has the reason for a start that failed.
+- **Windows waits at its sign-in screen**: Windows lets a local password expire
+  after 42 days. `winvm` turns that off and signs in again the first time the
+  VM runs with it (once per disk, with two more things: the SSH server's
+  penalties for connections that ended early, and the repair screen Windows
+  stops at after two hard power-offs).
 - **A start takes minutes**: the first start after `winvm snapshot save`
   is slow; later ones take about 20 seconds.
 - **A screenshot is black, or shows only the clock**: the guest's display

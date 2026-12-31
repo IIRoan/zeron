@@ -1,10 +1,13 @@
 local ds = require("@ds")
 ds.setup()
 local palettes = require("@ds/palettes")
+local look = require("@ds/look")
 
 local slots = ui.shared("theme_check.slots", nil :: any)
 local kind = ui.shared("theme_check.kind", "dark")
 local keys = ui.shared("theme_check.keys", {} :: { string })
+-- An accent preset, worn as the window wears it.
+local accent = ui.shared("theme_check.accent", "default")
 local report = ui.shared("theme_check.report", nil :: any)
 local names = ui.state("theme_check_names", { dark = palettes.scheme.dark, light = palettes.scheme.light })
 
@@ -39,8 +42,9 @@ ui.command {
 			fixes = moved
 		end
 		local asked: { [string]: any } = {}
+		local preset = look.theme(accent:peek()) or {}
 		for _, k in keys:peek() do
-			asked[k] = ui.theme.get(k)
+			asked[k] = preset[k] or ui.theme.get(k)
 		end
 		report:set({
 			current = ui.theme.current:peek(),

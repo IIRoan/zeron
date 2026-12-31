@@ -294,7 +294,9 @@ struct DocHostInner {
     handles: Mutex<HashMap<String, Arc<ChatDocHandle>>>,
     document_loads: AtomicU64,
     focus_clock: AtomicU64,
-    opening: Mutex<()>,
+    /// Held while a chat is read from disk or saved on its way out of memory.
+    /// Split by chat, so a large one doesn't hold up the others.
+    opening: [Mutex<()>; 32],
     seeding: Mutex<HashSet<String>>,
     seed_waiting: Mutex<HashSet<String>>,
     drain_waiting: Mutex<HashSet<String>>,
@@ -306,6 +308,8 @@ struct DocHostInner {
     transfers: watch::Sender<Vec<zeron_proto::TransferProgress>>,
     connectivity_grace: Mutex<DegradeGrace>,
     executing: Mutex<HashSet<String>>,
+    /// Chats' worktrees on their way, for a Stop to end.
+    worktree_sends: Mutex<HashMap<String, worktrees::WorktreeSend>>,
     links: OnceLock<Arc<zeron_rpc::LinkCache>>,
     http: reqwest::Client,
     held_active: Mutex<HashSet<String>>,
@@ -734,7 +738,7 @@ pub(crate) fn latest_switch(
     for entry in entries.iter().rev().map(std::borrow::Borrow::borrow) {
         for part in &entry.parts {
             match part {
-                MessagePart::Switch { to_harness, .. } => {
+                MessagePart::Switch { to_harness, .. } if part.is_provider_switch() => {
                     return Some(to_harness.as_deref().and_then(HarnessId::from_slug));
                 }
                 MessagePart::Fork { .. } => return None,
@@ -1517,14 +1521,52 @@ impl ChatDocHandle {
         created_at: i64,
         before_message_id: Option<&str>,
     ) -> Result<bool, DocError> {
-        let ((from_id, from), (to_id, to)) = (from, to);
         let entries = self.doc.read_entries_shared()?;
         if entries.is_empty() {
             return Ok(false);
         }
-        if latest_switch(&entries) == Some(Some(to_id)) {
+        if latest_switch(&entries) == Some(Some(to.0)) {
             return Ok(false);
         }
+        self.insert_switch(&entries, from, to, created_at, before_message_id)?;
+        self.doc.mark_provider_switched()?;
+        Ok(true)
+    }
+
+    /// Notes what this turn runs on, and says it in the chat when the reply before it had another model
+    /// of the same agent. `known`: the chat's model, for a chat from before turns were noted.
+    pub fn write_model_switch(
+        &self,
+        harness: HarnessId,
+        model: &str,
+        known: Option<(HarnessId, String)>,
+        created_at: i64,
+        before_message_id: Option<&str>,
+    ) -> Result<(), DocError> {
+        let before = self
+            .doc
+            .ran_model()
+            .or_else(|| known.map(|(harness, model)| (harness.as_str().to_owned(), model)));
+        self.doc.set_ran_model(harness.as_str(), model)?;
+        let Some((_, before)) = before.filter(|(h, m)| h == harness.as_str() && m != model) else {
+            return Ok(());
+        };
+        let entries = self.doc.read_entries_shared()?;
+        if entries.iter().any(|entry| entry.role == MessageRole::Assistant) {
+            self.insert_switch(&entries, (harness, &before), (harness, model), created_at, before_message_id)?;
+        }
+        Ok(())
+    }
+
+    fn insert_switch(
+        &self,
+        entries: &[impl std::borrow::Borrow<SessionMessageEntry>],
+        (from_id, from): (HarnessId, &str),
+        (to_id, to): (HarnessId, &str),
+        created_at: i64,
+        before_message_id: Option<&str>,
+    ) -> Result<(), DocError> {
+        let entries: Vec<&SessionMessageEntry> = entries.iter().map(std::borrow::Borrow::borrow).collect();
         let id = format!("switch:{created_at}");
         let before = match before_message_id {
             Some(msg_id) => entries
@@ -1552,9 +1594,7 @@ impl ChatDocHandle {
             status: Some(MessageStatus::Complete),
             continuation_of: None,
             duration_ms: None,
-        })?;
-        self.doc.mark_provider_switched()?;
-        Ok(true)
+        })
     }
 
     pub fn mark_abandoned_streams(&self, note: &str) -> Result<Vec<(String, i64)>, DocError> {
@@ -1709,7 +1749,7 @@ impl DocHost {
                 handles: Mutex::new(HashMap::new()),
                 document_loads: AtomicU64::new(0),
                 focus_clock: AtomicU64::new(0),
-                opening: Mutex::new(()),
+                opening: Default::default(),
                 seeding: Mutex::new(HashSet::new()),
                 seed_waiting: Mutex::new(HashSet::new()),
                 drain_waiting: Mutex::new(HashSet::new()),
@@ -1726,6 +1766,7 @@ impl DocHost {
                 store_looks: Mutex::new(HashMap::new()),
                 connectivity_grace: Mutex::new(DegradeGrace::default()),
                 executing: Mutex::new(HashSet::new()),
+                worktree_sends: Mutex::new(HashMap::new()),
                 links: OnceLock::new(),
                 http: reqwest::Client::builder()
                     .pool_max_idle_per_host(2)
@@ -2278,7 +2319,7 @@ impl DocHost {
                 }
             }
         }
-        let opening = lock(&self.inner.opening);
+        let opening = self.opening(chat_id);
         if let Some(handle) = lock(&self.inner.handles).get(chat_id) {
             handle.touch();
             return Ok(handle.clone());
@@ -4128,8 +4169,14 @@ impl DocHost {
         });
     }
 
+    fn opening(&self, chat_id: &str) -> MutexGuard<'_, ()> {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut hasher = std::hash::DefaultHasher::new();
+        chat_id.hash(&mut hasher);
+        lock(&self.inner.opening[hasher.finish() as usize % self.inner.opening.len()])
+    }
+
     fn evict_over_budget(&self) -> bool {
-        let _opening = lock(&self.inner.opening);
         let mut by_age: Vec<(i64, String)> = {
             let handles = lock(&self.inner.handles);
             handles
@@ -4152,6 +4199,7 @@ impl DocHost {
             if count <= WARM_DOC_CAP && estimate <= zeron_doc::DOC_LRU_BYTE_BUDGET {
                 return false;
             }
+            let _opening = self.opening(&chat_id);
             let evicted = {
                 let mut handles = lock(&self.inner.handles);
                 match handles.get(&chat_id) {
@@ -5257,7 +5305,8 @@ impl DocHost {
         }
         let handle = self.open(chat_id)?;
         let _drain = handle.drain_lock.lock().await;
-        if sessions.turn_in_flight(chat_id) {
+        // Stop may have disposed the whole branch while this wake waited for the drain lock.
+        if sessions.turn_in_flight(chat_id) || !sessions.delegations().wake_pending(chat_id, message_id) {
             return Ok(false);
         }
         let item = QueuedMessage::new(message_id, text, self.inner.config.device_id.clone());
@@ -5336,7 +5385,7 @@ impl DocHost {
         let _drain = handle.drain_lock.lock().await;
         let delegated = sessions.stop_delegated(&handle.chat_id);
         for child in &delegated {
-            crate::delegation::interrupt(self, child);
+            crate::delegation::interrupt(self, sessions, child);
         }
         if !sessions.turn_in_flight(&handle.chat_id)
             && !sessions.holds_background_work(&handle.chat_id)
@@ -6636,7 +6685,7 @@ impl DocHost {
     /// Recheck a suspected crash against the live doc while excluding new
     /// claims. A drain's old Pending snapshot can outlive another drain's
     /// successful outcome and its removal from `executing`.
-    fn reject_dead_command(&self, handle: &ChatDocHandle, command_id: &str) -> bool {
+    fn reject_dead_command(&self, handle: &Arc<ChatDocHandle>, command_id: &str) -> bool {
         let executing = lock(&self.inner.executing);
         if executing.contains(command_id) {
             return false;
@@ -6648,6 +6697,18 @@ impl DocHost {
             command.id == command_id && command.status == SessionCommandStatus::Pending
         }) || !self.inner.store.is_processed(command_id).unwrap_or(false) {
             return false;
+        }
+        if let Some(entry) = commands.iter().find(|c| c.id == command_id)
+            && let Some(resumed) = self.resume_worktree_send(handle, entry, &commands)
+        {
+            use worktrees::ResumedSend;
+            let (status, why) = match resumed {
+                ResumedSend::NotYet => return false,
+                ResumedSend::HandedBack => (SessionCommandStatus::Applied, "its worktree wasn't made; handed back"),
+                ResumedSend::SentAgain => (SessionCommandStatus::Superseded, "interrupted in its setup; sent again"),
+            };
+            self.resolve_command(handle, command_id, status, Some(why));
+            return true;
         }
         tracing::warn!(chat = %handle.chat_id, command = %command_id,
             "command consumed but never resolved (crash mid-execute?); rejecting");
@@ -6707,36 +6768,16 @@ impl DocHost {
         entry: &SessionCommandEntry,
     ) -> Result<(SessionCommandStatus, Option<String>), EngineError> {
         let chat_id = &handle.chat_id;
-        if let Some(message_id) = self.cancelled_by_stop(handle, entry) {
-            let (prompt, attachments) = match &entry.payload {
-                SessionCommandPayload::Run { request, .. } => {
-                    (request.prompt.clone(), request.attachments.clone())
-                }
-                SessionCommandPayload::Steer { prompt, .. } => (prompt.clone(), Vec::new()),
-                _ => (String::new(), Vec::new()),
-            };
-            let row = QueuedMessage {
-                id: message_id,
-                text: prompt,
-                attachments,
-                hold_for_turn_end: false,
-                issued_by: entry.issued_by.clone(),
-                issued_at: entry.issued_at.min(now_ms()),
-                edited_at: None,
-                delivery_gate: None,
-                config: None,
-            };
-            let queued = handle.doc.read_queue().is_ok_and(|q| q.iter().any(|r| r.id == row.id));
-            if !queued && let Err(err) = handle.doc.insert_queued(0, &row) {
-                tracing::warn!(chat = %chat_id, error = %err, "message cancelled by a Stop not kept in the queue");
-            }
-            handle.queue_paused.store(true, Ordering::Release);
-            handle.publish_queue();
+        if self.cancelled_by_stop(handle, entry).is_some() {
+            self.hand_back(handle, entry);
             tracing::info!(chat = %chat_id, "prompt sent before a Stop that has acted: held in the queue");
             return Ok((
                 SessionCommandStatus::Applied,
                 Some("cancelled by the Stop sent after it".into()),
             ));
+        }
+        if let Some(handed_back) = self.not_placed(handle, entry) {
+            return Ok(handed_back);
         }
         match &entry.payload {
             SessionCommandPayload::Run {
@@ -6752,7 +6793,9 @@ impl DocHost {
                 request.code_mode = false;
                 request.zeron_mcp_only = false;
                 self.resolve_request_attachments(&mut request);
-                let worktree_spec = request.worktree.take();
+                let worktree_spec = self.awaited_worktree(chat_id, &request);
+                request.worktree = None;
+                let stop = worktree_spec.as_ref().map(|_| self.begin_worktree_send(chat_id));
                 let fresh_worktree = match &worktree_spec {
                     Some(spec) => {
                         let (cwd, fresh) = match self.materialize_worktree(chat_id, spec).await {
@@ -6770,13 +6813,18 @@ impl DocHost {
                                         },
                                     );
                                 }
-                                return Err(error);
+                                self.end_worktree_send(chat_id);
+                                self.unplace(handle, entry, spec, &error.to_string());
+                                return Ok((SessionCommandStatus::Applied, Some(error.to_string())));
                             }
                         };
                         request.cwd = cwd;
                         fresh
                     }
-                    None => None,
+                    None => {
+                        self.own_folder(chat_id, &mut request.cwd);
+                        None
+                    }
                 };
                 if let Some(ws) = self.workspace() {
                     ws.claim_chat(chat_id, Some(&request.cwd))?;
@@ -6797,6 +6845,19 @@ impl DocHost {
                         }
                     }
                 }
+                // After the chat names its folder, so its setup can be
+                // followed (and skipped) from the chat while it runs.
+                if let (Some(wt), Some(repos)) =
+                    (&fresh_worktree, self.inner.repos.get())
+                {
+                    let stop = stop.clone().unwrap_or_default();
+                    if !self.set_up_worktree(chat_id, message_id, repos, wt, &stop).await {
+                        self.end_worktree_send(chat_id);
+                        self.hand_back(handle, entry);
+                        return Ok((SessionCommandStatus::Applied, Some("cancelled with its worktree's setup".into())));
+                    }
+                }
+                self.end_worktree_send(chat_id);
                 if let Some(spec) = worktree_spec.as_ref()
                     && spec.space_id.is_some()
                 {
@@ -6853,7 +6914,7 @@ impl DocHost {
                         Some("held until the turn ends".into()),
                     ));
                 }
-                sessions.note_provider_switch(chat_id, harness, handle, Some(message_id));
+                sessions.note_provider_switch(chat_id, harness, request.model.as_deref(), handle, Some(message_id));
                 if let Err(err) = handle.write_user_message(
                     message_id,
                     &request.prompt,
@@ -6861,12 +6922,13 @@ impl DocHost {
                 ) {
                     tracing::warn!(chat = %chat_id, error = %err, "canonical user-message write failed");
                 }
-                self.dispatch_with_source_context(
+                self.dispatch_from(
                     sessions,
                     chat_id,
                     harness,
                     request,
                     Some(message_id.clone()),
+                    fresh_worktree.is_some(),
                 )
                 .await?;
                 handle.queue_paused.store(false, Ordering::Release);
@@ -6883,6 +6945,7 @@ impl DocHost {
                 .await
             }
             SessionCommandPayload::Interrupt {} => {
+                self.stop_worktree_send(chat_id);
                 self.await_earlier_prompts(sessions, handle, &entry.id)
                     .await;
                 *lock(&handle.stopped_by) = Some(entry.id.clone());
@@ -7139,10 +7202,26 @@ impl DocHost {
         request: zeron_proto::RunRequest,
         message_id: Option<String>,
     ) -> Result<String, EngineError> {
-        // A failed setup leaves the checkout usable and shows in the
-        // Environment panel; it never keeps the agent from starting (it used
-        // to reject the run, and the chat sat on "Sending…").
-        if let Some(repos) = self.inner.repos.get()
+        self.dispatch_from(sessions, chat_id, harness, request, message_id, false)
+            .await
+    }
+
+    /// `prepared`: the worktree's setup just ran for this message. A failed
+    /// one isn't run a second time before the agent starts.
+    async fn dispatch_from(
+        &self,
+        sessions: &SessionsEngine,
+        chat_id: &str,
+        harness: HarnessId,
+        request: zeron_proto::RunRequest,
+        message_id: Option<String>,
+        prepared: bool,
+    ) -> Result<String, EngineError> {
+        self.placed(chat_id)?;
+        // Initial sends that need a setup decision wait before writing the
+        // user message. Other dispatch paths must honor the same policy.
+        if !prepared
+            && let Some(repos) = self.inner.repos.get()
             && let Some(root) =
                 crate::workspace_host::linked_worktree_root(std::path::Path::new(&request.cwd))
         {
@@ -7164,6 +7243,9 @@ impl DocHost {
                     }
                 });
             } else if let Err(error) = environments.prepare_managed(Path::new(&root), Path::new(&request.cwd)).await {
+                if environments.requires_successful_setup(Path::new(&root)) {
+                    return Err(error);
+                }
                 tracing::warn!(%error, %chat_id, cwd = %request.cwd,
                     "worktree environment needs attention; starting the agent anyway");
             }
@@ -7194,15 +7276,14 @@ impl DocHost {
         chat_id: &str,
         spec: &zeron_proto::WorktreeSpec,
     ) -> Result<(String, Option<zeron_proto::Worktree>), EngineError> {
-        if let Some(ws) = self.workspace()
-            && let Ok(Some(chat)) = ws.chat(chat_id)
-            && let Some(cwd) = chat.cwd
-            && crate::workspace_host::linked_worktree_root(std::path::Path::new(&cwd)).is_some_and(
-                |root| same_file::is_same_file(&root, &spec.repo_path).unwrap_or(false),
-            )
-        {
+        if let Some((cwd, again)) = self.worktree_so_far(chat_id, spec) {
             tracing::info!(chat = %chat_id, cwd = %cwd, "worktree spec: reusing the chat's existing worktree");
-            return Ok((cwd, None));
+            return Ok((cwd, again));
+        }
+        // Without a folder until the worktree is there: whatever stops this,
+        // the chat isn't left in the project's own.
+        if let Some(ws) = self.workspace() {
+            ws.set_chat_unplaced(chat_id, "")?;
         }
         let repos = self
             .inner
@@ -7210,7 +7291,12 @@ impl DocHost {
             .get()
             .ok_or_else(|| EngineError::Other("repos engine not wired".into()))?;
         let worktree = repos
-            .create_worktree(std::path::Path::new(&spec.repo_path), &spec.base)
+            .create_worktree_as(
+                std::path::Path::new(&spec.repo_path),
+                &spec.base,
+                spec.name.as_deref(),
+                spec.branch.as_deref(),
+            )
             .await?;
         tracing::info!(
             chat = %chat_id,
@@ -9445,6 +9531,9 @@ mod sync_lifecycle_tests;
 
 #[path = "doc_host_delivery.rs"]
 mod remote_delivery;
+
+#[path = "doc_host_worktrees.rs"]
+mod worktrees;
 
 #[path = "doc_host_attachments.rs"]
 mod attachment_store;

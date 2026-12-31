@@ -40,7 +40,9 @@ local Inline = require("@ds/inline_block")
 local comment = require("@ds/comment")
 local Settings = require("@ds/settings")
 local Notice = require("./fork_notice")
+local FadeText = require("@ds/fade_text")
 local TextArea = require("@ds/text_area")
+local Tooltip = require("@ds/tooltip")
 local RadioGroup = require("@ds/radio")
 local Switch = require("@ds/switch")
 local ProgressRing = require("@ds/progress").ProgressRing
@@ -50,6 +52,8 @@ local people = require("@ds/people")
 local progress = require("@ds/progress")
 local EmptyState = require("@ds/empty_state")
 local Icon = require("@ds/icon")
+local StatusGlyph = require("@ds/status_glyph")
+local control = require("@ds/control")
 local Checkbox = require("@ds/checkbox")
 local Kbd = require("@ds/kbd")
 local material = require("@ds/material")
@@ -1371,7 +1375,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 		local logs_open = ui.use_state({} :: { [string]: boolean })
 		local log_waiters: { [string]: { (lines: { string }?) -> () } } = {}
 		local stack = ui.use_state({} :: { any })
-		local looked = false
+		local comparison: { from: string, head: string }? = nil
 		-- The merge section's: how it goes in, whether its branch goes after,
 		-- what's on its way to GitHub (merging, closing, a verdict…) and what
 		-- GitHub said no to.
@@ -1574,22 +1578,35 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 		-- for half a day), and the stack it stands in.
 		ui.effect(function()
 			local d = detail:get()
-			if looked or loading:get() or not d or type(d.headRefOid) ~= "string" then
+			if loading:get() or not d or type(d.headRefOid) ~= "string" then
 				return
 			end
-			looked = true
+			local head = d.headRefOid
+			local previous = comparison
+			if previous and previous.head == head then
+				return
+			end
+			-- Keep the baseline from opening this tab, even as the saved
+			-- head advances. On a first visit compare later pushes to it.
 			local heads = seen_heads:peek() or {}
 			local was = heads[url]
-			local from: string? = nil
-			if type(was) == "table" and type(was.head) == "string" then
-				if was.head ~= d.headRefOid then
+			local from = if previous then previous.from else head
+			if not previous and type(was) == "table" and type(was.head) == "string" then
+				if was.head ~= head then
 					from = was.head
 				elseif type(was.prev) == "string" and os.time() - (tonumber(was.at) or 0) < 12 * 3600 then
 					from = was.prev
 				end
 			end
-			if from then
-				pulls.compare(url, from, d.headRefOid):after(function(paths: { string })
+			local request = { from = from, head = head }
+			comparison = request
+			-- No filter until this head's own comparison is available.
+			since:set(nil)
+			if from ~= head then
+				pulls.compare(url, from, head):after(function(paths: { string })
+					if comparison ~= request then
+						return
+					end
 					local set: { [string]: boolean } = {}
 					for _, p in paths do
 						set[p] = true
@@ -1612,8 +1629,11 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 				for i = 1, math.min(#order, 150) do
 					keep[order[i].k] = heads[order[i].k]
 				end
-				keep[url] = { head = d.headRefOid, prev = if type(was) == "table" then was.head else nil, at = os.time() }
+				keep[url] = { head = head, prev = if from ~= head then from else nil, at = os.time() }
 				seen_heads:set(keep)
+			end
+			if previous then
+				return
 			end
 			pulls.stack(url, d):after(function(list: { any })
 				if #list > 1 then
@@ -2578,6 +2598,11 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 		-- shown whole once it's laid out. (Before the diff is here, once it
 		-- is.)
 		local function reveal(t: Thread)
+			-- (Its file left out by "Since last look": all of them show again.)
+			local only = since:peek()
+			if since_only:peek() and not (only and only[t.path]) then
+				since_only:set(false)
+			end
 			show_file(t.path)
 			want_thread = t.id
 			if diffs:peek() == nil then
@@ -2618,6 +2643,137 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			ui.after(0, function()
 				reveal(list[i])
 			end)
+		end
+
+		-- (PR Review) Under the files at the window's width: the threads on
+		-- them and what the chat's own review found, in the files' order, each
+		-- shown in the diff by a press.
+		type Listed = { id: string, path: string, line: number?, by: string, state: string, severity: string?, at: Thread }
+		local listed_threads = ui.computed(function(): { rows: { Listed }, n: number, open: number }
+			local d = detail:get()
+			local order: { [string]: number } = {}
+			for i, f in (d and d.files) or {} do
+				order[f.path] = i
+			end
+			local out = { rows = {} :: { Listed }, n = 0, open = 0 }
+			for _, t in (d and d.reviewThreads) or {} do
+				local first = t.comments and t.comments[1]
+				out.n += 1
+				out.open += if t.isResolved then 0 else 1
+				table.insert(out.rows, {
+					id = t.id,
+					path = t.path,
+					line = t.line or t.originalLine,
+					by = (first and first.author and first.author.login) or T.s("people.someone"),
+					state = if t.isResolved then "resolved" elseif t.isOutdated then "outdated" else "open",
+					at = t,
+				})
+			end
+			for _, notes in (review and review.notes and review.notes:get().lines) or {} do
+				for _, f in notes do
+					table.insert(out.rows, {
+						id = f.uid,
+						path = f.path,
+						line = f.line,
+						by = T.s("review.agent"),
+						state = "finding",
+						severity = f.severity,
+						at = { id = f.uid, path = f.path, line = f.line, diffSide = if string.sub(f.key, 1, 1) == "o" then "LEFT" else "RIGHT", comments = {} },
+					})
+				end
+			end
+			table.sort(out.rows, function(a: Listed, b: Listed): boolean
+				local x, y = order[a.path] or math.huge, order[b.path] or math.huge
+				if x ~= y then
+					return x < y
+				elseif a.line ~= b.line then
+					return (a.line or 0) < (b.line or 0)
+				end
+				return a.id < b.id
+			end)
+			return out
+		end)
+		local function thread_list(): Node
+			return ui.show(function(): boolean
+				return #listed_threads:get().rows > 0
+			end, ui.column {
+				id = "pr-review-threads",
+				role = "group",
+				label = T.s("review.threads"),
+				w_full = true,
+				shrink = 0,
+				rounded = git.RADIUS,
+				bg = "$zeron.settings.card",
+				border = git.EDGE,
+				border_color = "$zeron.settings.edge",
+				overflow = "hidden",
+				ui.row {
+					w_full = true,
+					h = "$zeron.size.bar",
+					shrink = 0,
+					px = "$space.3",
+					gap = "$space.2",
+					items = "center",
+					ui.text { T.t("review.threads"), text_size = "$font.size.sm", weight = "$font.weight.medium", color = "$text.secondary" },
+					ui.text {
+						function(): string
+							local now = listed_threads:get()
+							return if now.n > 0 then T.s("review.threads_of", { open = now.open, n = now.n }) else ""
+						end,
+						literal = true,
+						tabular = true,
+						text_size = "$font.size.sm",
+						color = "$text.tertiary",
+					},
+				},
+				ui.scroll {
+					w_full = true,
+					h = function(): number
+						return ui.raw(math.min(#listed_threads:get().rows, 8) * (ui.theme.get("zeron.size.row") :: number) + 8, "its rows, eight at most, and the list's padding")
+					end,
+					ui.each(ui.computed(function()
+						return listed_threads:get().rows
+					end), function(r: Listed): Node
+						local finding = r.state == "finding"
+						local place = `{string.match(r.path, "[^/]+$") or r.path}:{r.line or "?"} · {r.by}`
+						local state = if finding then T.s(`review.severity.{r.severity}`) else T.s(`review.thread_state.{r.state}`)
+						return ui.button {
+							class = "pr-review-thread-row",
+							label = `{r.path}:{r.line or "?"} · {r.by} · {state}`,
+							w_full = true,
+							h = "$zeron.size.row",
+							px = "$space.2",
+							gap = "$space.2",
+							items = "center",
+							justify = "start",
+							rounded = "$radius.md",
+							border = 0,
+							bg = "#00000000",
+							hover = { bg = "$hover" },
+							active = { bg = "$pressed" },
+							focus = control.ring,
+							on_click = function()
+								thread_at:set(0)
+								for i, t in open_threads(detail:peek()) do
+									if t.id == r.id then
+										thread_at:set(i)
+									end
+								end
+								reveal(r.at)
+							end,
+							ui.div { shrink = 0, color = if finding then "$accent" else "$text.tertiary", Icon { name = if finding then "magic-stick" else "chat-round-line", size = 14 } },
+							ui.text { place, literal = true, grow = 1, min_w = 0, truncate = true, align = "left", text_size = "$font.size.sm", color = if r.state == "open" or finding then "$text.primary" else "$text.tertiary" },
+							ui.text { state, literal = true, shrink = 0, text_size = "$font.size.sm", color = if finding and r.severity ~= "nit" then "$warning" elseif r.state == "open" then "$text.secondary" else "$text.tertiary" },
+						}
+					end, {
+						key = function(r: Listed): string
+							return `{r.id}|{r.state}|{r.line or ""}`
+						end,
+						w_full = true,
+						p = "$space.1",
+					}),
+				},
+			})
 		end
 
 		-- (PR Review) The next or previous file shown, from the one chosen.
@@ -2873,16 +3029,16 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			end, ui.row {
 				id = "pr-review-pending",
 				w_full = true,
+				min_h = "$zeron.size.two",
 				shrink = 0,
 				gap = "$space.2",
 				items = "center",
 				flex_wrap = narrow,
 				px = "$space.4",
-				py = "$space.2",
-				rounded = git.RADIUS,
-				bg = "$zeron.settings.card",
-				border = git.EDGE,
-				border_color = "$zeron.settings.edge",
+				py = "$space.1",
+				border_sides = { 1, 0, 0, 0 },
+				border_color = "$border",
+				StatusGlyph { kind = "waiting" },
 				ui.text {
 					function(): string
 						return T.s("review.pending_n", { n = #drafts() })
@@ -3043,7 +3199,6 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 						end,
 						row_class = "github-file",
 					},
-					if review then review_bar(d, true) else nil,
 				}
 			end
 			-- PR Review: the files' list (its filter, how many are viewed,
@@ -3067,6 +3222,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 						w = ui.raw(330, "the file list beside the diff, its head and count on one line"),
 						shrink = 0,
 						min_h = 0,
+						gap = "$space.3",
 						Changes.panel {
 							files = if review then listed else files,
 							filter = filter,
@@ -3078,6 +3234,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 							offset = list_offset,
 							row_class = "github-file",
 						},
+						if review then thread_list() else nil,
 					},
 					ui.column {
 						grow = 1,
@@ -3120,7 +3277,6 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 						},
 					},
 				},
-				if review then review_bar(d, false) else nil,
 				if review then keys_line() else nil,
 			}
 		end
@@ -3846,7 +4002,7 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			end
 			local ci = (d.ci and d.ci.state) or ""
 			if #parts > 0 then
-				icon, tone = "danger-triangle", "danger"
+				icon, tone = if #failing > 0 then "close-circle" else "danger-triangle", if #failing > 0 then "danger" else "warning"
 				title = table.concat(parts, " · ")
 				body = T.s(if d.isDraft then "next.then_ready" else "next.then_review")
 			elseif d.isDraft then
@@ -3906,9 +4062,11 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 				px = "$space.4",
 				py = "$space.3",
 				rounded = git.RADIUS,
-				bg = material.pick("$zeron.settings.tint", "$zeron.settings.card"),
+				-- (Tinted by where it stands: failing, asked of you, ready; plain
+				-- while there's only waiting.)
+				bg = if tone then `$zeron.tone.{tone}.wash` else material.pick("$zeron.settings.tint", "$zeron.settings.card"),
 				border = git.EDGE,
-				border_color = "$zeron.settings.edge",
+				border_color = if tone then `$zeron.tone.{tone}.edge` else "$zeron.settings.edge",
 				if narrow
 					then ui.column { w_full = true, gap = "$space.3", ui.row { w_full = true, gap = "$space.3", items = "center", git.glyph(icon, tone), words }, actions }
 					else ui.row { w_full = true, gap = "$space.3", items = "center", git.glyph(icon, tone), words, actions },
@@ -4243,21 +4401,43 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			}
 		end
 
+		-- Wide, the page's own bars: one of the pull request, one of its tabs.
+		local function bar(p: { [any]: any }): Node
+			p.w_full, p.h, p.shrink = true, "$zeron.size.bar", 0
+			p.pr, p.gap, p.items = "$space.2", "$space.2", "center"
+			p.border_sides, p.border_color = { 0, 0, 1, 0 }, "$border"
+			return ui.row(p :: any)
+		end
+		local function back_button(): Node
+			return IconButton { icon = "arrow-left", label = T.s("review.back"), size = "sm", tone = "quiet", on_click = props.back }
+		end
+
+		-- Summary and Activity come and go under the tabs.
+		local function tab_content(d: Detail, narrow: boolean): Node
+			return ui.presence(function(): string
+				return tab:get()
+			end, function(t: string): Node
+				return if t == "activity" then activity(d) else summary(d, narrow)
+			end, { w_full = true, enter = { opacity = { 0, 1 }, duration = 120 }, exit = { opacity = 0, duration = 60 }, mode = "wait" })
+		end
+
 		-- The page for its width (`narrow`, `split`) and its tab: the header,
 		-- the tabs and what the tab shows. Code keeps to the panel's height
 		-- and scrolls in its parts; the others scroll as one.
 		local function page(d: Detail, narrow: boolean, split: boolean, fixed: boolean): Node
 			local list = checks_of(zeron, d)
-			local passed, failing, running = 0, false, false
+			local passed, n_failed, running = 0, 0, false
 			for _, c in list do
 				passed += if c.state == "passing" then 1 else 0
-				failing = failing or c.state == "failing"
+				n_failed += if c.state == "failing" then 1 else 0
 				running = running or c.state == "running"
 			end
 			local events = events_of(d)
 			local badges: { Node } = {}
-			if #list > 0 then
-				table.insert(badges, Badge.Checks { state = (if failing then "failing" elseif running then "running" else "passing") :: any, passed = passed, total = #list, size = "md" })
+			if n_failed > 0 then
+				table.insert(badges, Badge.Badge { T.s("home.checks.n_failed", { n = n_failed }), color = "$zeron.checks.failing", icon = "close-circle", size = "md", tooltip = T.s("home.checks.tip", { state = T.s("home.checks.failed"), passed = passed, total = #list }) })
+			elseif #list > 0 then
+				table.insert(badges, Badge.Checks { state = (if running then "running" else "passing") :: any, passed = passed, total = #list, size = "md" })
 			end
 			-- (Where its review stands, while there's one to give: merged or
 			-- closed, a decision still to come means nothing. A draft says so
@@ -4324,7 +4504,38 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 			-- badges' words.
 			local space1 = (ui.theme.get("space.1") :: number?) or 4
 			local badge_pad = (ui.theme.get("zeron.space.tight") :: number?) or 6
-			head = ui.div { id = "github-pr-head", w_full = true, px = Settings.inset(), head }
+			if narrow then
+				head = ui.div { id = "github-pr-head", w_full = true, px = Settings.inset(), head }
+			else
+				-- (Cut to one line: their tooltips say them whole.)
+				local branches = `{d.headRefName or ""} → {d.baseRefName or ""}`
+				head = bar({
+					id = "github-pr-head",
+					pl = if props.back then "$space.2" else "$space.4",
+					if props.back then back_button() else nil,
+					FadeText { d.title or "", literal = true, tooltip = Tooltip.of(d.title or ""), min_w = 80, shrink = 1, text_size = "$font.size.lg", weight = "$font.weight.semibold", color = "$text.primary" },
+					ui.text { `#{d.number}`, literal = true, shrink = 0, font = "$font.mono", text_size = "$font.size.sm", color = "$text.tertiary" },
+					Badge.PullRequest { state = state_of(d) :: any, size = "md" },
+					ui.row {
+						shrink = 3,
+						-- (Under a long title some of the branch stays, and its
+						-- base isn't drawn over what follows.)
+						min_w = 120,
+						gap = "$space.1",
+						items = "center",
+						font = "$font.mono",
+						text_size = "$font.size.sm",
+						color = "$text.secondary",
+						ui.div { shrink = 0, color = "$text.tertiary", Icon { name = "git-branch", size = 14 } },
+						FadeText { d.headRefName or "", literal = true, shrink = 1, tooltip = Tooltip.of(branches) },
+						ui.text { `→ {d.baseRefName or ""}`, literal = true, shrink = 0, tooltip = Tooltip.of(branches) },
+					},
+					Badge.DiffStat { added = d.additions or 0, removed = d.deletions or 0 },
+					ui.div { grow = 1 },
+					ui.text { `{who(d.author).name} · {if created then ago(created) else ""}`, literal = true, truncate = true, min_w = 0, shrink = 4, text_size = "$font.size.sm", color = "$text.tertiary" },
+					actions(d),
+				})
+			end
 			local tabs = ui.div {
 				id = "github-pr-tabs",
 				w_full = true,
@@ -4341,27 +4552,51 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 					badges = badges,
 				},
 			}
-			-- The gallery's gutters: a side pane's tighter than the window's.
-			local px = if narrow then "$space.4" else "$space.6"
+			-- The gallery's gutters: a side pane's (4) tighter than the window's (6).
+			if not narrow then
+				local top = ui.column { w_full = true, shrink = 0, head, ui.div { w_full = true, px = "$space.2", tabs } }
+				if fixed then
+					return ui.column {
+						w_full = true,
+						h_full = true,
+						top,
+						ui.column { w_full = true, grow = 1, min_h = 0, px = "$space.4", pt = "$space.2", pb = "$space.2", gap = "$space.2", code(d, split) },
+						if review then review_bar(d, false) else nil,
+					}
+				end
+				return ui.column {
+					w_full = true,
+					h_full = true,
+					top,
+					ui.scroll {
+						ref = page_ref,
+						w_full = true,
+						grow = 1,
+						min_h = 0,
+						offset = scroll,
+						ui.column { w_full = true, items = "center", px = "$space.6", pt = "$space.4", pb = "$space.6", ui.column { w_full = true, max_w = 1040, tab_content(d, false) } },
+					},
+				}
+			end
 			if fixed then
 				return ui.column {
 					w_full = true,
 					h_full = true,
-					px = px,
-					pt = "$space.4",
-					pb = "$space.4",
-					gap = "$space.5",
-					head,
-					tabs,
-					code(d, split),
+					ui.column {
+						w_full = true,
+						grow = 1,
+						min_h = 0,
+						px = "$space.4",
+						pt = "$space.4",
+						pb = "$space.4",
+						gap = "$space.5",
+						head,
+						tabs,
+						code(d, split),
+					},
+					if review then review_bar(d, true) else nil,
 				}
 			end
-			-- Summary and Activity come and go under the tabs.
-			local content = ui.presence(function(): string
-				return tab:get()
-			end, function(t: string): Node
-				return if t == "activity" then activity(d) else summary(d, narrow)
-			end, { w_full = true, enter = { opacity = { 0, 1 }, duration = 120 }, exit = { opacity = 0, duration = 60 }, mode = "wait" })
 			return ui.scroll {
 				ref = page_ref,
 				w_full = true,
@@ -4374,13 +4609,13 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 				-- the tabs change.)
 				ui.column {
 					w_full = true,
-					px = px,
+					px = "$space.4",
 					pt = "$space.4",
 					pb = "$space.6",
 					gap = "$space.5",
 					head,
 					tabs,
-					content,
+					tab_content(d, true),
 				},
 			}
 		end
@@ -4524,6 +4759,14 @@ return function(zeron: any, pulls: any): (props: { tab: any }) -> Node
 					end
 				end)
 			end,
+			-- (Nothing to head yet: still a way back.)
+			if props.back
+				then ui.show(function(): boolean
+					return detail:get() == nil or (width:get() > 0 and width:get() < NARROW)
+				end, function(): Node
+					return bar({ pl = "$space.2", back_button(), ui.text { T.t("review.back"), text_size = "$font.size.md", color = "$text.secondary" } })
+				end)
+				else nil,
 			ui.presence(function(): string
 				if detail:get() then
 					return "ready"

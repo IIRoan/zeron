@@ -18,6 +18,7 @@ use crate::engine::{
 type Outcome = &'static str;
 
 const STALE_SECONDS: i64 = 45;
+const LIMITED_SECONDS: i64 = 24 * 60 * 60;
 const CHUNK: usize = 680_000;
 
 thread_local! {
@@ -59,6 +60,11 @@ struct Chats {
     asks: RefCell<HashMap<String, &'static str>>,
     asks_shared: RefCell<Vec<Shared>>,
     ask_parts: RefCell<HashMap<String, Json>>,
+    // The transcript can be released while the user is still answering its questions.
+    question_pages: RefCell<HashMap<String, QuestionPages>>,
+    // The composer can park edits across chat switches, even after the
+    // transcript cache evicts the corresponding Open. Keep renewing each one.
+    queue_edits: RefCell<HashMap<String, Rc<Lease>>>,
     ask_tries: RefCell<HashMap<String, u32>>,
     answered: RefCell<std::collections::HashSet<String>>,
     ask_parts_shared: RefCell<Vec<Shared>>,
@@ -82,6 +88,7 @@ struct Entry {
     json: Option<Json>,
     sum: u64,
     patched: Option<std::collections::HashSet<String>>,
+    head: Option<LiveHead>,
     kept_sum: std::cell::Cell<Option<u64>>,
     kept_bytes: std::cell::Cell<Option<usize>>,
 }
@@ -93,6 +100,7 @@ impl Entry {
             json: Some(json),
             sum: 0,
             patched: None,
+            head: None,
             kept_sum: std::cell::Cell::new(None),
             kept_bytes: std::cell::Cell::new(None),
         }
@@ -284,6 +292,7 @@ fn starts_run(id: &str) -> bool {
     id.bytes().fold(0u64, |h, b| (h * 31 + u64::from(b)) % 1_000_003) % RUN == 0
 }
 
+/// How tall a block stands, as `guess_block` in ui/ds/transcript.luau has it.
 fn guess_block(block: &Value) -> f64 {
     let s = |key: &str| match block.field(key) {
         Some(Value::Str(s)) => Some(s.clone()),
@@ -294,7 +303,7 @@ fn guess_block(block: &Value) -> f64 {
             let (mut h, mut chars, mut code, mut fenced) = (0f64, 0usize, 0usize, false);
             let paragraph = |h: &mut f64, chars: &mut usize| {
                 if *chars > 0 {
-                    *h += (*chars as f64 / 85.).ceil() * 24. + 16.;
+                    *h += (*chars as f64 / 95.).ceil() * 20. + 12.;
                     *chars = 0;
                 }
             };
@@ -302,7 +311,7 @@ fn guess_block(block: &Value) -> f64 {
             for line in text.split('\n') {
                 if line.trim_start().starts_with("```") {
                     if fenced {
-                        h += code as f64 * 19. + 56. + 16.;
+                        h += code as f64 * 20. + 54. + 12.;
                         code = 0;
                     } else {
                         paragraph(&mut h, &mut chars);
@@ -317,14 +326,14 @@ fn guess_block(block: &Value) -> f64 {
                 }
             }
             paragraph(&mut h, &mut chars);
-            (h - 16.).max(24.)
+            (h - 12.).max(20.)
         }
         Some("tools" | "work") => {
             let live = matches!(block.field("live"), Some(Value::Bool(true)));
             let tools = block.field("tools").map_or(0, |t| t.list().len());
-            if live { 26. * tools.max(1) as f64 } else { 26. }
+            if live { 28. * tools.max(1) as f64 } else { 28. }
         }
-        Some("delegated") => 26. + 28. * block.field("tasks").map_or(0, |t| t.list().len()) as f64,
+        Some("delegated") => 36. + 28. * block.field("tasks").map_or(0, |t| t.list().len()) as f64,
         _ => 240.,
     }
 }
@@ -378,7 +387,7 @@ fn set_aside(row: Value) -> (Value, Option<Rc<Aside>>) {
     for (from, to) in cuts {
         let slice: List = blocks[from..to].iter().cloned().collect();
         let key = id_of(&slice[0]);
-        let guess = slice.iter().map(|b| guess_block(b) + 12.).sum::<f64>() - 12.;
+        let guess = slice.iter().map(|b| guess_block(b) + 8.).sum::<f64>() - 8.;
         let sum = slice.iter().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(block_sum(b)));
         listed.push(Value::record([
             ("key", Value::Str(key.clone())),
@@ -689,6 +698,8 @@ struct View {
     session: Shared,
     messages: Shared,
     subagents: Shared,
+    /// Where the chat changed agents, so no row is opened to look for it.
+    switches: Shared,
     draft: Shared,
     rpc: RefCell<Option<Rpc>>,
     open: RefCell<Option<Open>>,
@@ -807,17 +818,26 @@ impl Chats {
         &self,
         chat_id: &str,
         before_message_id: &str,
-        from_harness: &str,
-        to_harness: &str,
+        (from_harness, from_model): (&str, Option<&str>),
+        (to_harness, to_model): (&str, Option<&str>),
     ) {
-        if from_harness.is_empty() || to_harness.is_empty() || from_harness == to_harness {
+        if from_harness.is_empty() || to_harness.is_empty() {
             return;
         }
+        // Another model of the same agent: each side is a model's id, which the divider names.
+        let (from, to) = if from_harness == to_harness {
+            match (from_model, to_model) {
+                (Some(from), Some(to)) if from != to => (from.to_owned(), to.to_owned()),
+                _ => return,
+            }
+        } else {
+            (self.harness_display_name(from_harness), self.harness_display_name(to_harness))
+        };
         let sw = PendingSwitch {
             before_message_id: before_message_id.to_owned(),
             id: format!("switch:{before_message_id}"),
-            from: single_line(&self.harness_display_name(from_harness)),
-            to: single_line(&self.harness_display_name(to_harness)),
+            from: single_line(&from),
+            to: single_line(&to),
             from_mark: switch_mark(from_harness),
             to_mark: switch_mark(to_harness),
             to_harness: to_harness.to_owned(),
@@ -917,19 +937,52 @@ fn one_row_per_id(list: &mut Vec<Value>) {
     });
 }
 
-#[derive(Clone)]
 struct Lease {
     item: String,
     lease: String,
     hash: Json,
 }
 
-impl Open {
-    fn back_a_page(&mut self, id: &str, request: &str) -> Option<Vec<String>> {
-        if self.id != id || self.answering.as_deref() != Some(request) {
-            return None;
+fn cancel_edit(id: &str, lease: &Lease) {
+    let mut params = json!({ "chatId": id, "id": lease.item, "leaseId": lease.lease, "action": "cancel" });
+    if let Some(target) = CHATS.with(|c| c.chat(id).and_then(|chat| c.target(&chat))) {
+        params["targetDeviceId"] = json!(target);
+    }
+    engine::get().spawn(async move {
+        let _ = engine::get().call("FinishQueuedMessageEdit", params).await;
+    });
+}
+
+#[derive(Default)]
+struct QuestionPages {
+    request: String,
+    answers: Vec<(String, Vec<String>)>,
+}
+
+impl Chats {
+    fn back_a_page(&self, id: &str, request: &str) -> Option<Vec<String>> {
+        let mut pages = self.question_pages.borrow_mut();
+        let progress = pages.get_mut(id).filter(|p| p.request == request)?;
+        progress.answers.pop().map(|(_, labels)| labels)
+    }
+
+    fn answer_page(&self, id: &str, request: &str, questions: &[Json], labels: Vec<String>) -> Result<Option<Vec<Json>>, Outcome> {
+        let mut pages = self.question_pages.borrow_mut();
+        let progress = pages.entry(id.into()).or_default();
+        if progress.request != request {
+            *progress = QuestionPages { request: request.into(), answers: Vec::new() };
         }
-        self.answers.pop().map(|(_, labels)| labels)
+        let page = progress.answers.len();
+        let qid = questions.get(page).and_then(|q| q["id"].as_str()).ok_or("missing")?;
+        if page + 1 < questions.len() {
+            progress.answers.push((qid.to_owned(), labels));
+            return Ok(None);
+        }
+        // Keep only completed pages until delivery succeeds, so a failed submission
+        // can retry the last question without appending an extra answer.
+        let mut answers: Vec<_> = progress.answers.iter().map(|(q, labels)| json!({ "questionId": q, "labels": labels })).collect();
+        answers.push(json!({ "questionId": qid, "labels": labels }));
+        Ok(Some(answers))
     }
 }
 
@@ -944,9 +997,6 @@ struct Open {
     queue: Vec<Json>,
     waiting: Vec<Json>,
     session_seen: Json,
-    answers: Vec<(String, Vec<String>)>,
-    answering: Option<String>,
-    editing: Option<Lease>,
     watches: Vec<Watch>,
     built: HashMap<Rc<str>, Built>,
     built_model: Option<Option<String>>,
@@ -954,6 +1004,7 @@ struct Open {
     model_moved: bool,
     rebuild: bool,
     has_whole: bool,
+    history_pending: bool,
     stepping: bool,
     folding: Option<Folding>,
     builds_started: bool,
@@ -969,6 +1020,7 @@ pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
         session: host.shared("chat.session", Value::Nil),
         messages: host.shared("chat.messages", Value::List(zgx_script::List::from([]))),
         subagents: host.shared("chat.subagents", Value::List(zgx_script::List::from([]))),
+        switches: host.shared("chat.switches", Value::List(zgx_script::List::from([]))),
         draft: host.shared("chat.draft", draft_value("", "")),
         rpc: RefCell::default(),
         open: RefCell::default(),
@@ -1001,6 +1053,7 @@ pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
     });
 
     reply_functions(host);
+    host.function("chat.attachment_missing", |arg| Value::Bool(attachment_missing(&text(&arg))));
     host.function("chat.image_previewable", |arg| {
         let path = text(&arg);
         Value::Bool(path.is_empty() || previewable_local_image(&path))
@@ -1127,7 +1180,7 @@ pub fn install(_cx: &mut WindowContext, host: &ScriptHost) {
                     }
                 }
             }
-            sent.map(|_| Value::Nil).map_err(String::from)
+            sent.map_err(String::from)
         } }
     });
     host.async_action("chat.interrupt", move |id| async move {
@@ -1209,6 +1262,7 @@ fn lane_view(host: &ScriptHost, slot: &str) -> Rc<View> {
         session: host.shared(&format!("chat.lane.{slot}.session"), Value::Nil),
         messages: host.shared(&format!("chat.lane.{slot}.messages"), Value::List(zgx_script::List::from([]))),
         subagents: host.shared(&format!("chat.lane.{slot}.subagents"), Value::List(zgx_script::List::from([]))),
+        switches: host.shared(&format!("chat.lane.{slot}.switches"), Value::List(zgx_script::List::from([]))),
         draft: host.shared(&format!("chat.lane.{slot}.draft"), draft_value("", "")),
         rpc: RefCell::default(),
         open: RefCell::default(),
@@ -1346,25 +1400,21 @@ impl Chats {
     }
 
     fn follow_asks(self: &Rc<Self>) {
-        let waiting: Vec<String> = {
-            let sessions = self.sessions.borrow();
-            sessions
-                .iter()
-                .filter(|(_, s)| s["status"].as_str() == Some("awaitingInput") && !stale(&s["updatedAt"]))
-                .map(|(id, _)| id.clone())
-                .collect()
-        };
+        // What waits on an answer, and what a run lately ended in failure.
+        let waiting: HashMap<String, bool> =
+            self.sessions.borrow().iter().filter_map(|(id, s)| Some((id.clone(), wants_look(s)?))).collect();
         let mut changed = false;
-        self.asks.borrow_mut().retain(|id, _| {
-            let keep = waiting.contains(id);
+        self.asks.borrow_mut().retain(|id, kind| {
+            let keep = waiting.get(id) == Some(&matches!(*kind, "limited" | "failed"));
             changed |= !keep;
             keep
         });
-        self.ask_looks.borrow_mut().retain(|id, _| waiting.contains(id));
-        self.ask_parts.borrow_mut().retain(|id, _| waiting.contains(id));
-        self.ask_tries.borrow_mut().retain(|id, _| waiting.contains(id));
+        self.ask_looks.borrow_mut().retain(|id, _| waiting.contains_key(id));
+        self.ask_parts.borrow_mut().retain(|id, _| waiting.get(id) == Some(&false));
+        self.ask_tries.borrow_mut().retain(|id, _| waiting.get(id) == Some(&false));
+        self.question_pages.borrow_mut().retain(|id, _| waiting.get(id) == Some(&false));
         let rpc = self.rpc.borrow().clone().filter(|r| !r.is_closed());
-        for id in waiting {
+        for (id, failed) in waiting {
             if self.asks.borrow().contains_key(&id) || self.ask_looks.borrow().contains_key(&id) {
                 continue;
             }
@@ -1372,11 +1422,15 @@ impl Chats {
                 let open = v.open.borrow();
                 open.as_ref().filter(|o| o.id == id && o.heard).map(|o| {
                     let newest = || o.entries.iter().rev().filter_map(|e| e.json.as_ref());
-                    (ask_kind(newest()), asked(newest()).cloned())
+                    if failed { (failure_kind(newest()), None) } else { (ask_kind(newest()), asked(newest()).cloned()) }
                 })
             });
             if let Some((kind, part)) = open {
-                self.note_ask(&id, kind, part);
+                if failed {
+                    self.asks.borrow_mut().insert(id, kind);
+                } else {
+                    self.note_ask(&id, kind, part);
+                }
                 changed = true;
                 continue;
             }
@@ -1389,8 +1443,19 @@ impl Chats {
                 move |item| {
                     let Some(me) = weak.upgrade() else { return };
                     let Some(entries) = item["reset"].as_array() else { return };
-                    let part = asked(entries.iter().rev()).cloned();
-                    me.note_ask(&chat, ask_kind(entries.iter().rev()), part);
+                    // (Moved on since it was asked: looked at anew for what it is now.)
+                    if me.sessions.borrow().get(&chat).and_then(wants_look) != Some(failed) {
+                        let done = me.ask_looks.borrow_mut().remove(&chat);
+                        me.follow_asks();
+                        drop(done);
+                        return;
+                    }
+                    if failed {
+                        me.asks.borrow_mut().insert(chat.clone(), failure_kind(entries.iter().rev()));
+                    } else {
+                        let part = asked(entries.iter().rev()).cloned();
+                        me.note_ask(&chat, ask_kind(entries.iter().rev()), part);
+                    }
                     let done = me.ask_looks.borrow_mut().remove(&chat);
                     me.publish_asks();
                     drop(done);
@@ -1514,7 +1579,7 @@ impl Chats {
             kept.retain(|held| held.id != old.id);
             return;
         }
-        if !old.heard || old.stepping {
+        if !old.heard || old.stepping || old.history_pending {
             return;
         }
         let Open { id, entries, older_todo, built, built_model, context, context_usage, .. } = old;
@@ -3109,7 +3174,7 @@ fn merge_remote_harnesses_preserving_inconclusive(
 pub(crate) fn made(params: &Json) {
     let Some(id) = params["chatId"].as_str() else { return };
     let mut row = json!({ "id": id });
-    for wire in ["deviceId", "spaceId", "config", "cwd", "branch", "parentChatId"] {
+    for wire in ["deviceId", "spaceId", "config", "cwd", "branch", "parentChatId", "unplaced"] {
         if !params[wire].is_null() {
             row[wire] = params[wire].clone();
         }
@@ -3317,6 +3382,7 @@ impl View {
         } else {
             self.messages.set(Value::List(zgx_script::List::from([])));
             self.subagents.set(Value::List(zgx_script::List::from([])));
+            self.switches.set(Value::List(zgx_script::List::from([])));
         }
         self.draft.set(draft_value("", ""));
         self.subscribe();
@@ -3337,9 +3403,10 @@ impl View {
         }
         self.generation.set(self.generation.get() + 1);
         self.snapshot.set(true);
-        *self.open.borrow_mut() = Some(Open { id: id.clone(), ..Open::default() });
+        self.open.replace(Some(Open { id: id.clone(), ..Open::default() }));
         self.messages.set(Value::List(zgx_script::List::from([])));
         self.subagents.set(Value::List(zgx_script::List::from([])));
+        self.switches.set(Value::List(zgx_script::List::from([])));
         self.draft.set(draft_value("", ""));
         self.publish_session();
         let generation = self.generation.get();
@@ -3401,6 +3468,7 @@ impl View {
                 if let Some(open) = view.open.borrow_mut().as_mut() {
                     open.queue = item["items"].as_array().cloned().unwrap_or_default();
                 }
+                view.drop_queued_prompts();
                 view.publish_session();
             }
         });
@@ -3442,6 +3510,7 @@ impl View {
     }
 
     fn heard_frame(self: &Rc<Self>, mut frame: Json) {
+        let history_changed;
         let applied = 'applied: {
             let mut slot = self.open.borrow_mut();
             let Some(open) = slot.as_mut() else { return };
@@ -3450,6 +3519,9 @@ impl View {
                 open.context = tokens.zip(window).filter(|(_, w)| *w > 0.).map(|(t, w)| (t / w).min(1.));
                 open.context_usage = (tokens, window);
             }
+            let pending = frame["historyPending"].as_bool() == Some(true);
+            history_changed = pending != open.history_pending;
+            open.history_pending = pending;
             let mut waiting = false;
             if open.has_whole && frame["since"].as_bool() == Some(true) {
                 open.has_whole = false;
@@ -3460,7 +3532,7 @@ impl View {
             if open.has_whole {
                 if frame.get("reset").is_none() {
                     waiting = true;
-                } else if frame["historyPending"].as_bool() == Some(true) {
+                } else if pending {
                     let tail = match frame.get_mut("reset").map(Json::take) {
                         Some(Json::Array(list)) => list,
                         _ => Vec::new(),
@@ -3529,8 +3601,14 @@ impl View {
             result
         };
         match applied {
-            Ok(Change::Quiet) => {}
-            Ok(Change::Words) => self.publish_draft(),
+            Ok(change @ (Change::Quiet | Change::Words)) => {
+                if matches!(change, Change::Words) {
+                    self.publish_draft();
+                }
+                if history_changed {
+                    self.publish_session();
+                }
+            }
             Ok(Change::Rows) => {
                 if self.long_to_build(&frame) {
                     self.build_in_steps();
@@ -3551,6 +3629,28 @@ impl View {
             if prompts.is_empty() {
                 pending.remove(&open.id);
             }
+        }
+    }
+
+    /// A prompt on its way that is in the queue now isn't on its way: the
+    /// chat had no folder to run it in, or a Stop came first.
+    fn drop_queued_prompts(&self) {
+        let dropped = {
+            let open = self.open.borrow();
+            let Some(open) = open.as_ref().filter(|open| !open.queue.is_empty()) else { return };
+            let queued = |id: &str| open.queue.iter().any(|q| q["id"].as_str() == Some(id));
+            let mut pending = self.pending.borrow_mut();
+            let Some(prompts) = pending.get_mut(&open.id) else { return };
+            let before = prompts.len();
+            prompts.retain(|p| p.held || !queued(&p.id));
+            let dropped = prompts.len() != before;
+            if prompts.is_empty() {
+                pending.remove(&open.id);
+            }
+            dropped
+        };
+        if dropped {
+            self.publish_messages();
         }
     }
 
@@ -3653,7 +3753,7 @@ impl View {
                 .enumerate()
                 .take(whole_from)
                 .rev()
-                .filter(|(_, e)| !e.id.is_empty() && !built.contains_key(&e.id))
+                .filter(|(_, e)| !e.id.is_empty() && !built.contains_key(&e.id) && !e.json.as_ref().is_some_and(in_system))
                 .filter_map(|(at, e)| Some((at, e.id.to_string(), e.json.take()?)))
                 .collect();
             if !off.is_empty() {
@@ -3699,6 +3799,7 @@ impl View {
     fn publish_messages(&self) {
         let chats = CHATS.with(Rc::clone);
         let subagents;
+        let mut switches: Vec<Value> = Vec::new();
         let list = {
             let mut slot = self.open.borrow_mut();
             let Some(open) = slot.as_mut() else { return };
@@ -3717,6 +3818,11 @@ impl View {
                     continue;
                 }
                 if let Some(json) = &e.json
+                    && in_system(json)
+                {
+                    switches.extend(message(json, None).filter(|row| row.field("role") == Some(&Value::from("switch"))));
+                }
+                if let Some(json) = &e.json
                     && json["role"].as_str() == Some("user")
                 {
                     prompt = Some((e.id.to_string(), json["createdAt"].as_f64().unwrap_or(0.) / 1000.));
@@ -3725,7 +3831,7 @@ impl View {
                     (Some(row), _) => row.clone(),
                     (None, Some(json)) => {
                         let patched = e.patched.take();
-                        let row = trusting(patched.as_ref(), || built_for(json, &context, at < whole_from));
+                        let row = trusting(patched.as_ref(), &mut e.head, || built_for(json, &context, at < whole_from));
                         built.insert(e.id.clone(), row.clone());
                         e.patched = Some(std::collections::HashSet::new());
                         row
@@ -3773,9 +3879,13 @@ impl View {
             }
             one_row_per_id(&mut list);
             chats.apply_pending_switches(&open.id, &mut list);
+            if let Some(pending) = chats.pending_switches.borrow().get(&open.id) {
+                switches.extend(pending.iter().map(PendingSwitch::value));
+            }
             list
         };
         self.subagents.set(Value::List(subagents.into()));
+        self.switches.set(Value::List(switches.into()));
         self.messages.set(Value::List(list.into()));
         self.publish_draft();
         self.after_model_moved();
@@ -3810,7 +3920,7 @@ impl View {
         self.session.set(value);
     }
 
-    async fn send(self: &Rc<Self>, req: Value) -> Result<(), Outcome> {
+    async fn send(self: &Rc<Self>, req: Value) -> Result<Value, Outcome> {
         let chats = CHATS.with(Rc::clone);
         let id = req.field("session").map(text).filter(|s| !s.is_empty()).ok_or("missing")?;
         let fresh = req.field("fresh").is_some_and(Value::truthy);
@@ -3877,14 +3987,17 @@ impl View {
                             .map(str::to_owned)
                     });
                 if let Some(from_h) = from_h {
-                    chats.record_pending_switch(&id, &message_id, &from_h, &to_h);
+                    let shown = chats.shown_config(&id, &chat);
+                    let to_model = req.field("model").map(text).filter(|m| !m.is_empty());
+                    let to_model = to_model.as_deref().map(|m| m.split_once('/').map_or(m, |(_, model)| model));
+                    chats.record_pending_switch(&id, &message_id, (&from_h, shown["model"].as_str()), (&to_h, to_model));
                 }
             }
         }
         self.publish_messages();
         if !fresh && chats.creating.borrow().contains_key(&id) {
             chats.after_create.borrow_mut().entry(id).or_default().push(req);
-            return Ok(());
+            return Ok(Value::Nil);
         }
         let field = |key: &str| req.field(key).map(text).filter(|s| !s.is_empty());
         let cwd = field("cwd")
@@ -3988,7 +4101,8 @@ impl View {
             return engine::get()
                 .call("QueueMessage", params)
                 .await
-                .map(|_| ())
+                // A reply to an approval may steer this row as soon as the queue shows it.
+                .map(|queued| queued["id"].as_str().map_or(Value::Nil, Value::from))
                 .map_err(|e| engine::outcome(&e));
         }
         if fresh && config["harness"].is_null() {
@@ -4003,11 +4117,14 @@ impl View {
         if !paths.is_empty() {
             request["attachments"] = json!(paths);
         }
-        if fresh && req.field("worktree").is_some_and(Value::truthy) {
+        if req.field("worktree").is_some_and(Value::truthy) {
             request["worktree"] = json!({
                 "repoPath": cwd,
                 "base": field("branch").unwrap_or_else(|| "HEAD".into()),
                 "spaceId": field("project"),
+                // As the Work in menu showed them (`WorktreeSpec`).
+                "name": field("worktree_name"),
+                "branch": field("worktree_branch"),
             });
         }
         let run = json!({ "kind": "run", "messageId": message_id, "request": request });
@@ -4048,7 +4165,7 @@ impl View {
             }
         }
         self.publish_messages();
-        sent
+        sent.map(|_| Value::Nil)
     }
 
     fn follow_held(&self, held: &[Json]) {
@@ -4187,12 +4304,25 @@ impl View {
         let questions = {
             let open = self.open.borrow();
             let open = open.as_ref().filter(|o| o.id == id).ok_or("missing")?;
-            asked(open.entries.iter().rev().filter_map(|e| e.json.as_ref()))
-                .filter(|p| p["requestId"].as_str() == Some(&request))
+            open_asks(open.entries.iter().rev().filter_map(|e| e.json.as_ref()))
+                .find(|p| p["requestId"].as_str() == Some(&request))
                 .map(|p| p["questions"].as_array().cloned().unwrap_or_default())
                 .ok_or("missing")?
         };
+        let chats = CHATS.with(Rc::clone);
         let answers: Vec<Json> = match decision.as_str() {
+            // The chat's access mode, which the card shows, is what the plan is then carried out in.
+            "once" if asks_for_plan(&questions) => {
+                let config = chats.chat(&id).map(|chat| chats.shown_config(&id, &chat)).unwrap_or(Json::Null);
+                let mut answers = single(&questions, "Yes");
+                // (Not known yet, it isn't said: the run keeps the one it has.)
+                if let Some(access) = config["access"].as_str()
+                    && let Some(labels) = answers.first_mut().and_then(|a| a["labels"].as_array_mut())
+                {
+                    labels.push(json!(access));
+                }
+                answers
+            }
             "once" | "always" => single(&questions, "Yes"),
             "deny" if is_approval(&questions) => single(&questions, "No"),
             "deny" => Vec::new(),
@@ -4208,31 +4338,11 @@ impl View {
                 if labels.is_empty() && !typed.trim().is_empty() {
                     labels.push(typed.trim().to_owned());
                 }
-                let done = {
-                    let mut slot = self.open.borrow_mut();
-                    let open = slot.as_mut().ok_or("missing")?;
-                    if open.answering.as_deref() != Some(&request) {
-                        open.answering = Some(request.clone());
-                        open.answers.clear();
-                    }
-                    let page = open.answers.len();
-                    let qid = questions.get(page).and_then(|q| q["id"].as_str()).unwrap_or_default();
-                    open.answers.push((qid.to_owned(), labels));
-                    open.answers.len() >= questions.len()
-                };
-                if !done {
-                    self.publish_session();
+                let Some(answers) = chats.answer_page(&id, &request, &questions, labels)? else {
+                    chats.publish_views();
                     return Ok(());
-                }
-                let open = self.open.borrow();
-                open.as_ref()
-                    .map(|o| {
-                        o.answers
-                            .iter()
-                            .map(|(q, labels)| json!({ "questionId": q, "labels": labels }))
-                            .collect()
-                    })
-                    .unwrap_or_default()
+                };
+                answers
             }
         };
         let result = command(
@@ -4240,22 +4350,21 @@ impl View {
             json!({ "kind": "respondInput", "requestId": request, "answers": answers }),
         )
         .await;
-        if let Some(open) = self.open.borrow_mut().as_mut() {
-            open.answers.clear();
-            open.answering = None;
+        if result.is_ok() {
+            chats.question_pages.borrow_mut().retain(|chat, p| chat != &id || p.request != request);
         }
-        self.publish_session();
+        chats.publish_views();
         result
     }
 
     fn question_back(&self, args: &Value) -> Value {
         let id = args.field("id").map(text).unwrap_or_default();
         let request = args.field("request").map(text).unwrap_or_default();
-        let popped = self.open.borrow_mut().as_mut().and_then(|o| o.back_a_page(&id, &request));
-        let Some(labels) = popped else {
+        let chats = CHATS.with(Rc::clone);
+        let Some(labels) = chats.back_a_page(&id, &request) else {
             return Value::Nil;
         };
-        self.publish_session();
+        chats.publish_views();
         Value::List(labels.iter().map(|l| Value::from(l.as_str())).collect::<Vec<_>>().into())
     }
 
@@ -4281,6 +4390,9 @@ impl View {
         let id = args.field("id").map(text).unwrap_or_default();
         let item = args.field("item").map(text).unwrap_or_default();
         let chat = chats.chat(&id).ok_or("missing")?;
+        if chats.queue_edits.borrow().contains_key(&id) {
+            return Err("locked");
+        }
         let mut params = json!({
             "chatId": id,
             "id": item,
@@ -4301,16 +4413,22 @@ impl View {
             }
             _ => return Err("missing"),
         }
-        let lease = Lease {
+        let lease = Rc::new(Lease {
             item: item.clone(),
             lease: answer["leaseId"].as_str().unwrap_or_default().to_owned(),
             hash: answer["baseTextHash"].clone(),
-        };
-        if let Some(open) = self.open.borrow_mut().as_mut().filter(|o| o.id == id) {
-            open.editing = Some(lease.clone());
+        });
+        {
+            let mut edits = chats.queue_edits.borrow_mut();
+            if self.open_id().as_deref() != Some(&id) || edits.contains_key(&id) {
+                // Acquisition completed after this view moved to another chat.
+                cancel_edit(&id, &lease);
+                return Err("missing");
+            };
+            edits.insert(id.clone(), lease.clone());
         }
         self.publish_session();
-        self.keep_lease(id, lease, answer["expiresAtMs"].as_f64());
+        Self::keep_lease(id, chats.target(&chat), Rc::downgrade(&lease), answer["expiresAtMs"].as_f64());
         let attachments: Vec<Value> = answer["attachments"]
             .as_array()
             .into_iter()
@@ -4324,29 +4442,22 @@ impl View {
         ]))
     }
 
-    fn keep_lease(self: &Rc<Self>, chat: String, lease: Lease, expires: Option<f64>) {
-        let weak = Rc::downgrade(self);
+    // The editor owns the lease until Save hands it to finish_edit. Keep it
+    // renewed through uploads even if the user opens a different chat.
+    fn keep_lease(chat: String, target: Option<String>, held: Weak<Lease>, expires: Option<f64>) {
         engine::get().spawn(async move {
             let mut expires = expires;
             loop {
                 let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0., |d| d.as_millis() as f64);
                 let wait = expires.map_or(10_000., |at| ((at - now) / 2.).clamp(1_000., 30_000.));
                 zgx::timer::sleep(std::time::Duration::from_millis(wait as u64)).await;
-                let Some(me) = weak.upgrade() else { return };
-                let held = me
-                    .open
-                    .borrow()
-                    .as_ref()
-                    .and_then(|o| o.editing.as_ref())
-                    .is_some_and(|e| e.lease == lease.lease);
-                if !held {
-                    return;
+                let Some(lease) = held.upgrade() else { return };
+                let mut params = json!({ "chatId": chat, "id": lease.item, "leaseId": lease.lease });
+                if let Some(t) = &target {
+                    params["targetDeviceId"] = json!(t);
                 }
                 let answer = engine::get()
-                    .call(
-                        "RenewQueuedMessageEdit",
-                        json!({ "chatId": chat, "id": lease.item, "leaseId": lease.lease }),
-                    )
+                    .call("RenewQueuedMessageEdit", params)
                     .await;
                 match answer {
                     Ok(a) if a["outcome"].as_str() == Some("renewed") => expires = a["expiresAtMs"].as_f64(),
@@ -4362,15 +4473,13 @@ impl View {
         let chats = CHATS.with(Rc::clone);
         let id = args.field("id").map(text).unwrap_or_default();
         let action = args.field("action").map(text).unwrap_or_else(|| "cancel".into());
-        let lease = self
-            .open
-            .borrow_mut()
-            .as_mut()
-            .filter(|o| o.id == id)
-            .and_then(|o| o.editing.take())
-            .ok_or("missing")?;
-        self.publish_session();
-        let chat = chats.chat(&id).ok_or("missing")?;
+        let item = args.field("item").map(text).ok_or("missing")?;
+        let lease = chats.queue_edits.borrow().get(&id).filter(|e| e.item == item).cloned().ok_or("missing")?;
+        let Some(chat) = chats.chat(&id) else {
+            chats.queue_edits.borrow_mut().remove(&id);
+            cancel_edit(&id, &lease);
+            return Err("missing");
+        };
         let mut params = json!({
             "chatId": id,
             "id": lease.item,
@@ -4398,11 +4507,19 @@ impl View {
                         continue;
                     }
                     let name = a.field("name").map(text).unwrap_or_else(|| path.clone());
-                    paths.push(upload(&path, &name, target.as_deref()).await?);
+                    match upload(&path, &name, target.as_deref()).await {
+                        Ok(path) => paths.push(path),
+                        Err(why) => {
+                            // Leave the lease with the chat for retry, even if it is now hidden.
+                            return Err(if why == "too_large" { "edit_upload_too_large" } else { "edit_upload_failed" });
+                        }
+                    }
                 }
                 params["attachments"] = json!(paths);
             }
         }
+        chats.queue_edits.borrow_mut().remove(&id);
+        self.publish_session();
         if let Some(t) = &target {
             params["targetDeviceId"] = json!(t);
         }
@@ -4699,6 +4816,11 @@ async fn command_with(chat: &str, command: Json, transfers: &[Json]) -> Result<(
 const MAX_ATTACHMENT_BYTES: u64 = 24 * 1024 * 1024;
 const MAX_IMAGE_PREVIEW_BYTES: u64 = MAX_ATTACHMENT_BYTES;
 const UPLOAD_RAW_CHUNK: usize = (CHUNK / 4) * 3;
+
+fn attachment_missing(path: &str) -> bool {
+    // Metadata only. A transient access error is not proof the file is gone.
+    matches!(std::path::Path::new(path).try_exists(), Ok(false))
+}
 
 fn previewable_local_image(path: &str) -> bool {
     match std::fs::metadata(path) {
@@ -5024,15 +5146,20 @@ fn with_attachments(words: &str, paths: &[String], images: usize) -> String {
 
 fn split_attachments(prompt: &str) -> (String, Vec<String>) {
     const TRAILER: &str = "\n\nAttached images (local files — open them to view):";
-    let Some(at) = prompt.find(TRAILER) else {
+    let Some((body, tail)) = prompt.rsplit_once(TRAILER) else {
         return (prompt.to_owned(), Vec::new());
     };
-    let paths = prompt[at + TRAILER.len()..]
-        .lines()
-        .filter_map(|l| l.strip_prefix("- "))
-        .map(|l| l.trim().to_owned())
-        .collect();
-    let body = &prompt[..at];
+    // A pasted message can include this header in the middle of prose.
+    let mut paths = Vec::new();
+    for line in tail.strip_prefix('\n').unwrap_or_default().lines() {
+        let Some(path) = line.strip_prefix("- ").filter(|path| !path.trim().is_empty()) else {
+            return (prompt.to_owned(), Vec::new());
+        };
+        paths.push(path.to_owned());
+    }
+    if paths.is_empty() {
+        return (prompt.to_owned(), paths);
+    }
     let body = match body {
         "See the attached image(s)." | "See the attached file(s)." => "",
         other => other,
@@ -5111,7 +5238,7 @@ fn split_block_raw(words: &str, header: &str) -> (String, Vec<String>) {
     } else {
         return (words.to_owned(), Vec::new());
     };
-    if block.is_empty() || !block.lines().all(|l| l.starts_with("- ") || l.starts_with("  ")) {
+    if !block.starts_with("- ") || !block.lines().all(|l| l.starts_with("- ") || l.starts_with("  ")) {
         return (words.to_owned(), Vec::new());
     }
     let mut out: Vec<String> = Vec::new();
@@ -5188,7 +5315,7 @@ fn split_annotations(words: &str) -> (String, Vec<Pick>) {
             break;
         };
         let hex = &rest[hex_start..hex_start + close];
-        let pick = (hex.len() % 2 == 0)
+        let pick = (hex.is_ascii() && hex.len() % 2 == 0)
             .then(|| {
                 (0..hex.len())
                     .step_by(2)
@@ -5381,6 +5508,16 @@ pub(crate) fn built_entry(
     model: Option<&str>,
 ) -> Option<Value> {
     let settled = entry["status"].as_str() != Some("streaming");
+    ROW_DOC.with_borrow_mut(|row| {
+        if row != doc {
+            doc.clone_into(row);
+        }
+    });
+    ROW_DEVICE.with_borrow_mut(|row| {
+        if row.as_deref() != device {
+            *row = device.map(str::to_owned);
+        }
+    });
     if settled {
         ROW_BUILD.set(Some(RowBuild::default()));
     } else {
@@ -5390,10 +5527,7 @@ pub(crate) fn built_entry(
             return Some(row);
         }
     }
-    let mut row = match with_host(entry, doc, device) {
-        Some(entry) => message(&entry, model),
-        None => message(entry, model),
-    };
+    let mut row = message(entry, model);
     if !settled && let Some(row) = &row {
         live_row_keep(entry, row, model);
     }
@@ -5406,8 +5540,20 @@ pub(crate) fn built_entry(
     row
 }
 
+thread_local! {
+    /// The document whose rows are being built.
+    static ROW_DOC: RefCell<String> = const { RefCell::new(String::new()) };
+    /// And the device it is on, if not this one.
+    static ROW_DEVICE: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// The document whose rows are being built, for a step whose output or change is asked for by it.
+pub(crate) fn row_doc() -> Value {
+    ROW_DOC.with_borrow(|doc| Value::from(doc.as_str()))
+}
+
 struct LiveRow {
-    ids: Vec<Rc<str>>,
+    /// The last group's parts, by id.
     at: rustc_hash::FxHashMap<Rc<str>, usize>,
     tail: usize,
     tallies: Vec<Tally>,
@@ -5436,12 +5582,13 @@ pub(crate) fn built_whole<T>(build: impl FnOnce() -> T) -> T {
 pub(crate) fn live_row_hits() -> u64 {
     LIVE_ROW_HITS.get()
 }
+
 const LIVE_ROWS_MOST: usize = 16;
 
 fn plain_part(p: &Json) -> bool {
     match p["kind"].as_str() {
         Some("tool") => {
-            !display_tool(p) && !is_agent(p) && delegating_part(p).is_none() && p["outputTruncated"].as_bool() != Some(true)
+            !display_tool(p) && !is_agent(p) && delegating_part(p).is_none()
         }
         Some("reasoning") => !p["text"].as_str().unwrap_or_default().trim().is_empty(),
         _ => false,
@@ -5535,17 +5682,9 @@ fn live_row_keep(entry: &Json, row: &Value, model: Option<&str>) {
     if made.as_ref() != blocks.last() {
         return;
     }
-    let ids: Vec<Rc<str>> = parts
-        .iter()
-        .map(|p| Rc::from(p["id"].as_str().unwrap_or_default()))
-        .collect();
-    let at = ids
-        .iter()
-        .enumerate()
-        .map(|(i, id)| (id.clone(), i))
-        .collect();
+    // (The last group's alone: what comes before it is never patched here.)
+    let at = (tail..parts.len()).map(|i| (Rc::from(parts[i]["id"].as_str().unwrap_or_default()), i)).collect();
     let kept = LiveRow {
-        ids,
         at,
         tail,
         tallies,
@@ -5586,7 +5725,7 @@ fn live_row_patched(entry: &Json, model: Option<&str>) -> Option<Value> {
         PATCHED.with_borrow(|p| p.as_ref().map(|p| p.iter().cloned().collect()))?;
     LIVE_ROWS.with_borrow_mut(|rows| {
         let row = rows.get_mut(id)?;
-        let was = row.ids.len();
+        let was = row.tail + row.tallies.len();
         if parts.len() < was {
             return None;
         }
@@ -5623,8 +5762,7 @@ fn live_row_patched(entry: &Json, model: Option<&str>) -> Option<Value> {
                 row.tools[first_tool + j] = value;
             } else {
                 let pid: Rc<str> = Rc::from(parts[at]["id"].as_str().unwrap_or_default());
-                row.at.insert(pid.clone(), at);
-                row.ids.push(pid);
+                row.at.insert(pid, at);
                 row.tallies.push(tally.clone());
                 row.tools.push(value);
             }
@@ -5672,8 +5810,13 @@ fn settle_off(open: &mut Open, folded: FoldedOff, context: &Rc<RowContext>) {
     built.insert(entry.id.clone(), Built { row, subagents, folded, aside: None });
 }
 
+/// The chat's own entries (a switch of agents, a fork): a few words each, never folded away.
+fn in_system(entry: &Json) -> bool {
+    entry["role"].as_str() == Some("system")
+}
+
 fn settle(entry: &mut Entry, at: usize, older_todo: &mut Option<(usize, Json)>) {
-    if entry.json.is_none() {
+    if entry.json.as_ref().is_none_or(in_system) {
         return;
     }
     entry.sum = entry.sum();
@@ -5703,9 +5846,11 @@ thread_local! {
     static COMPACT_ANYWAY: Cell<bool> = const { Cell::new(false) };
 }
 
-pub(crate) fn trusting<T>(patched: Option<&std::collections::HashSet<String>>, build: impl FnOnce() -> T) -> T {
+pub(crate) fn trusting<T>(patched: Option<&std::collections::HashSet<String>>, head: &mut Option<LiveHead>, build: impl FnOnce() -> T) -> T {
     PATCHED.set(patched.map(|patched| patched.iter().cloned().collect()));
+    LIVE_HEAD.set(head.take());
     let made = build();
+    *head = LIVE_HEAD.take();
     PATCHED.set(None);
     made
 }
@@ -5866,7 +6011,9 @@ fn apply_counted(entries: &mut Vec<Entry>, frame: &mut Json, counted: bool) -> R
             .iter_mut()
             .find(|e| add["entry"].as_str() == Some(&*e.id))
             .ok_or(())?;
-        entry.patched = None;
+        if let Some(patched) = &mut entry.patched {
+            patched.insert(add["part"].as_str().ok_or(())?.to_owned());
+        }
         let entry = entry.json_mut().ok_or(())?;
         let streaming = entry["status"].as_str() == Some("streaming");
         let part = entry["parts"]
@@ -5933,27 +6080,6 @@ fn apply_counted(entries: &mut Vec<Entry>, frame: &mut Json, counted: bool) -> R
     })
 }
 
-fn with_host(entry: &Json, doc: &str, device: Option<&str>) -> Option<Json> {
-    let parts = entry["parts"].as_array()?;
-    let visual = |p: &Json| device.is_some() && p["kind"].as_str() == Some("visual");
-    let cut = |p: &Json| p["kind"].as_str() == Some("tool") && p["outputTruncated"].as_bool() == Some(true);
-    if !parts.iter().any(|p| visual(p) || cut(p)) {
-        return None;
-    }
-    let mut entry = entry.clone();
-    for part in entry["parts"].as_array_mut().into_iter().flatten() {
-        if visual(part)
-            && let Some(device) = device
-        {
-            part["device"] = Json::String(device.to_owned());
-        }
-        if cut(part) {
-            part["chat"] = Json::String(doc.to_owned());
-        }
-    }
-    Some(entry)
-}
-
 pub(crate) fn host_of(doc: &str) -> Option<String> {
     let chats = CHATS.with(Rc::clone);
     let source = doc.split_once("--sub--").map_or(doc, |(chat, _)| chat);
@@ -5962,7 +6088,12 @@ pub(crate) fn host_of(doc: &str) -> Option<String> {
 
 fn entry_text(entry: &Json) -> String {
     let mut out = String::new();
-    for p in entry["parts"].as_array().into_iter().flatten() {
+    add_text(&mut out, entry["parts"].as_array().into_iter().flatten());
+    out
+}
+
+fn add_text<'a>(out: &mut String, parts: impl Iterator<Item = &'a Json>) {
+    for p in parts {
         let words = match p["kind"].as_str() {
             Some("text") => p["text"].as_str().unwrap_or_default().to_owned(),
             Some("error") => format!("> {}", p["message"].as_str().unwrap_or_default()),
@@ -5976,7 +6107,6 @@ fn entry_text(entry: &Json) -> String {
         }
         out.push_str(&words);
     }
-    out
 }
 
 fn image_note_only(entry: &Json) -> bool {
@@ -6032,6 +6162,8 @@ fn subagents_in(message: &Value) -> Option<Rc<[Value]>> {
     let Some(Value::List(tools)) = message.field("tools") else { return None };
     let found: Vec<Value> = tools
         .iter()
+        // (Of a turn's thousands of steps, the few that started one.)
+        .filter(|tool| tool.field("subagent").is_some() || tool.field("workflow").is_some())
         .flat_map(|tool| {
             let phases = tool.field("workflow").map_or(Vec::new(), |run| list_of(run, "phases"));
             let agents = phases.iter().flat_map(|phase| list_of(phase, "agents"));
@@ -6116,29 +6248,24 @@ pub(crate) fn message(entry: &Json, model: Option<&str>) -> Option<Value> {
                 ("attachments", crate::appshots::tag_attachments(carried_value(&paths, &quotes, &picks, &comments, &chats), &shots)),
                 ("at", stamp(created as i64).map_or(Value::Nil, |at| Value::from(at.as_str()))),
                 ("copy", copy_value(&words)),
+                // Its words with what it carried, to send it again.
+                ("sent", if words == body { Value::Nil } else { Value::from(body) }),
                 ("sender", sender),
             ]))
         }
         "assistant" => {
             let streaming = entry["status"].as_str() == Some("streaming");
             let created = entry["createdAt"].as_f64().unwrap_or(0.) / 1000.;
-            let tools: Vec<Value> = entry["parts"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|p| !display_tool(p) && delegating_part(p).is_none())
-                .filter_map(tool)
-                .collect();
-            let shown = blocks(entry);
-            if !streaming && matches!(&shown, Value::List(list) if list.is_empty()) {
+            let Shown { text, tools, blocks } = shown_of(entry, streaming);
+            if !streaming && blocks.is_empty() {
                 return None;
             }
             let mut fields = vec![
                 ("id", Value::from(id)),
                 ("role", Value::from("assistant")),
-                ("text", Value::from(entry_text(entry).as_str())),
+                ("text", Value::from(text.as_str())),
                 ("tools", Value::List(tools.into())),
-                ("blocks", shown),
+                ("blocks", Value::List(blocks.into())),
                 ("streaming", Value::Bool(streaming)),
                 ("started", Value::Num(created)),
             ];
@@ -6154,6 +6281,12 @@ pub(crate) fn message(entry: &Json, model: Option<&str>) -> Option<Value> {
             if let Some(ms) = entry["durationMs"].as_f64() {
                 fields.push(("worked", Value::Num((ms / 1000.).round().max(1.))));
             }
+            if entry["status"].as_str() == Some("aborted") {
+                fields.push(("stopped", Value::Bool(true)));
+            }
+            if !streaming && let Some(changed) = changed_value(entry) {
+                fields.push(("changed", changed));
+            }
             if (COMPACT_SHOWN.get() || (COMPACT_ANYWAY.get() && !streaming))
                 && let Some(compact) = compact_blocks(entry)
             {
@@ -6162,10 +6295,18 @@ pub(crate) fn message(entry: &Json, model: Option<&str>) -> Option<Value> {
             Some(Value::record(fields))
         }
         "system" => {
-            let part = entry["parts"]
-                .as_array()
-                .into_iter()
-                .flatten()
+            let parts = || entry["parts"].as_array().into_iter().flatten();
+            if let Some(fork) = parts().find(|p| p["kind"].as_str() == Some("fork")) {
+                let made = entry["createdAt"].as_f64().unwrap_or(0.) / 1000.;
+                return Some(Value::record([
+                    ("id", Value::from(id)),
+                    ("role", Value::from("fork")),
+                    ("text", Value::from("")),
+                    ("title", Value::from(single_line(fork["sourceTitle"].as_str().unwrap_or_default()).as_str())),
+                    ("at", stamp(made as i64).map_or(Value::Nil, |at| Value::from(at.as_str()))),
+                ]));
+            }
+            let part = parts()
                 .find(|p| p["kind"].as_str() == Some("switch"))?;
             let side = |name: &str, harness: &str| {
                 let mark = part[harness].as_str().and_then(switch_mark);
@@ -6188,6 +6329,36 @@ pub(crate) fn message(entry: &Json, model: Option<&str>) -> Option<Value> {
         }
         _ => None,
     }
+}
+
+/// The files a reply's steps edited, each once, and their lines.
+fn changed_value(entry: &Json) -> Option<Value> {
+    let mut files: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let (mut added, mut removed, mut counted) = (0., 0., true);
+    let parts = entry["parts"].as_array().into_iter().flatten();
+    for part in parts.filter(|p| p["isError"].as_bool() != Some(true) && p["resolved"].as_bool() != Some(false)) {
+        let stats = part["diffStats"].as_array().map(Vec::as_slice).unwrap_or_default();
+        for s in stats {
+            files.extend(s["path"].as_str());
+            added += s["additions"].as_f64().unwrap_or(0.);
+            removed += s["deletions"].as_f64().unwrap_or(0.);
+        }
+        let call = &part["call"];
+        if stats.is_empty() && matches!(call["kind"].as_str(), Some("writeFile" | "editFile" | "applyPatch")) {
+            files.extend(call["path"].as_str());
+            counted = false;
+        }
+    }
+    if files.is_empty() {
+        return None;
+    }
+    let mut fields = vec![("files", Value::Num(files.len() as f64))];
+    // Not every agent says how many lines an edit changed: all of them, or none said here.
+    if counted {
+        fields.push(("added", Value::Num(added)));
+        fields.push(("removed", Value::Num(removed)));
+    }
+    Some(Value::record(fields))
 }
 
 fn switch_mark(harness: &str) -> Option<String> {
@@ -6217,6 +6388,84 @@ fn reply_copy_text(entry: &Json) -> String {
         .join("\n\n")
 }
 
+/// What a reply shows of its parts, or of a run of them.
+#[derive(Clone, Default)]
+struct Shown {
+    text: String,
+    tools: Vec<Value>,
+    blocks: Vec<Value>,
+}
+
+impl Shown {
+    fn add(&mut self, parts: &[&Json], run: std::ops::Range<usize>, asked: &[Asked], streaming: bool) {
+        let of_run = || parts[run.clone()].iter().copied();
+        add_text(&mut self.text, of_run());
+        self.tools.extend(of_run().filter(|p| !display_tool(p) && delegating_part(p).is_none()).filter_map(tool));
+        self.blocks.extend(blocks_between(parts, run.clone(), asked, streaming));
+    }
+}
+
+/// A running reply up to its newest words, kept with its entry. Words end every group, so nothing
+/// that comes after them changes what stands before: only an ask or a picture shown can, and then
+/// it is made again. A turn runs to thousands of steps, and each of them once built them all again.
+#[derive(Default)]
+pub(crate) struct LiveHead {
+    parts: usize,
+    shown: Shown,
+}
+
+thread_local! {
+    /// The one of the entry being built (`trusting`).
+    static LIVE_HEAD: RefCell<Option<LiveHead>> = const { RefCell::new(None) };
+}
+
+fn has_words(part: &Json) -> bool {
+    part["kind"].as_str() == Some("text") && !part["text"].as_str().unwrap_or_default().trim().is_empty()
+}
+
+impl LiveHead {
+    /// Whether it is still how `parts` begin: nothing but what comes after it was patched since.
+    fn stands(&self, parts: &[&Json]) -> bool {
+        let Some(after) = parts.get(self.parts..) else { return false };
+        let ids: rustc_hash::FxHashSet<&str> = after.iter().filter_map(|p| p["id"].as_str()).collect();
+        after.first().is_some_and(|p| has_words(p))
+            && !after.iter().any(|p| p["kind"].as_str() == Some("input") || display_tool(p))
+            && PATCHED.with_borrow(|patched| patched.as_ref().is_some_and(|patched| patched.iter().all(|id| ids.contains(id.as_str()))))
+    }
+
+    /// Whether every ask before `to` is answered, and about a step before it.
+    fn asks_settled(parts: &[&Json], to: usize) -> bool {
+        parts[..to].iter().filter(|p| p["kind"].as_str() == Some("input")).all(|ask| {
+            ask["resolved"].as_bool() == Some(true)
+                && ask["questions"][0]["about"]["tool"].as_str().is_none_or(|step| parts[..to].iter().any(|p| p["id"].as_str() == Some(step)))
+        })
+    }
+}
+
+fn shown_of(entry: &Json, streaming: bool) -> Shown {
+    let parts: Vec<&Json> = entry["parts"].as_array().into_iter().flatten().collect();
+    let keeps = streaming && !LIVE_ROWS_OFF.get();
+    let mut head = if keeps { LIVE_HEAD.take().filter(|head| head.stands(&parts)).unwrap_or_default() } else { LiveHead::default() };
+    if head.parts > 0 {
+        LIVE_ROW_HITS.set(LIVE_ROW_HITS.get() + 1);
+    }
+    let asked = if head.parts == 0 { answered_asks(&parts) } else { Vec::new() };
+    let newest = parts[head.parts..].iter().rposition(|p| has_words(p)).map(|at| head.parts + at);
+    let newest = newest.filter(|&at| keeps && at > 0 && (head.parts > 0 || LiveHead::asks_settled(&parts, at)));
+    let Some(at) = newest else {
+        let mut shown = Shown::default();
+        shown.add(&parts, 0..parts.len(), &asked, streaming);
+        return shown;
+    };
+    head.shown.add(&parts, head.parts..at, &asked, streaming);
+    head.parts = at;
+    let mut shown = head.shown.clone();
+    shown.add(&parts, at..parts.len(), &asked, streaming);
+    LIVE_HEAD.set(Some(head));
+    shown
+}
+
+#[cfg(test)]
 fn blocks(entry: &Json) -> Value {
     let parts: Vec<&Json> = entry["parts"].as_array().into_iter().flatten().collect();
     blocks_of(&parts, entry["status"].as_str() == Some("streaming"))
@@ -6248,8 +6497,10 @@ fn delegated_block(parts: &mut Vec<&Json>) -> Option<Value> {
             let chat = chat.or(one.chat);
             let named = part["chats"].as_array().is_some_and(|chats| !chats.is_empty());
             let failed = resolved
-                && (part["isError"].as_bool() == Some(true)
+                && (one.failure.is_some()
+                    || part["isError"].as_bool() == Some(true)
                     || named && part["chats"][i].as_str().is_none_or(str::is_empty));
+            let failure = serde_json::json!(one.failure);
             let opt = |v: Option<&str>| v.map_or(Value::Nil, Value::from);
             tasks.push(Value::record([
                 ("title", opt(one.title.as_deref())),
@@ -6257,6 +6508,7 @@ fn delegated_block(parts: &mut Vec<&Json>) -> Option<Value> {
                 ("agent", one.harness.as_deref().and_then(crate::agents::glyph).map_or(Value::Nil, |g| Value::from(g.as_str()))),
                 ("pending", Value::Bool(!resolved)),
                 ("failed", Value::Bool(failed)),
+                ("failure", opt(failure.as_str())),
             ]));
         }
     }
@@ -6276,7 +6528,167 @@ fn delegated_block(parts: &mut Vec<&Json>) -> Option<Value> {
     ]))
 }
 
+/// The agent's own subagents, started one after another: the same card as chats handed out through
+/// Zeron, but where each stands is in its own part.
+fn subagents_block(spawns: &[&Json], parts: &[&Json], streaming: bool) -> Value {
+    let asks = |id: &str| {
+        let ask = parts.iter().find(|p| {
+            p["kind"].as_str() == Some("input")
+                && p["resolved"].as_bool() != Some(true)
+                && p["questions"][0]["about"]["subagent"].as_str() == Some(id)
+        })?;
+        Some(if is_approval(ask["questions"].as_array()?) { "approval" } else { "input" })
+    };
+    let tasks: Vec<Value> = spawns
+        .iter()
+        .map(|part| {
+            let id = part["id"].as_str().unwrap_or_default();
+            let run = &part["subagentRun"];
+            let status = part["subagentStatus"].as_str();
+            let state = match status {
+                _ if part["isError"].as_bool() == Some(true) => "failed",
+                Some("done" | "failed") if run["stopped"].as_bool() == Some(true) => "stopped",
+                Some("failed") => "failed",
+                Some("done") => "done",
+                None if part["resolved"].as_bool() == Some(true) => "done",
+                // (The reply ended before it had begun.)
+                None if !streaming => "stopped",
+                _ => asks(id).unwrap_or("working"),
+            };
+            let going = matches!(state, "working" | "approval" | "input");
+            let title = subagent_title(&part["call"]);
+            let named = part["call"]["input"]["subagent_type"].as_str().filter(|kind| !kind.is_empty() && *kind != "general-purpose");
+            let mut task = vec![
+                ("id", Value::from(id)),
+                ("title", Value::from(named.map_or(title.clone(), |kind| format!("{kind} · {title}")).as_str())),
+                ("state", Value::from(state)),
+            ];
+            if going && let Some(doing) = part["subagentTail"].as_str().filter(|t| !t.trim().is_empty()) {
+                task.push(("detail", Value::from(doing)));
+            }
+            if let Some(began) = run["startedAt"].as_f64() {
+                match run["endedAt"].as_f64() {
+                    Some(ended) => task.push(("took", Value::Num(((ended - began) / 1000.).max(0.).round()))),
+                    None if going => task.push(("since", Value::Num(began / 1000.))),
+                    None => {}
+                }
+            }
+            if let Some(doc) = part["subagentRef"].as_str().filter(|r| !r.is_empty()) {
+                task.push(("chat", Value::from(doc)));
+                task.push((
+                    "subagent",
+                    Value::record([("ref", Value::from(doc)), ("status", status.map_or(Value::Nil, Value::from)), ("title", Value::from(title.as_str()))]),
+                ));
+            }
+            Value::record(task)
+        })
+        .collect();
+    Value::record([
+        ("id", Value::from(format!("g:{}", spawns[0]["id"].as_str().unwrap_or_default()).as_str())),
+        ("kind", Value::from("delegated")),
+        ("what", Value::from("subagents")),
+        ("live", Value::Bool(false)),
+        ("tasks", Value::List(tasks.into())),
+    ])
+}
+
+fn error_block(part: &Json) -> Value {
+    Value::record([
+        ("id", Value::from(part["id"].as_str().unwrap_or_default())),
+        ("kind", Value::from("error")),
+        ("text", Value::from(part["message"].as_str().unwrap_or_default().trim())),
+    ])
+}
+
+/// The step an ask is about. The two reach the document by different ways, so it stands on either
+/// side of its ask: the nearest one of the kind asked about, never one another ask is about.
+fn asking_step<'a>(parts: &[&'a Json], at: usize, taken: &[&str]) -> Option<&'a Json> {
+    let ask = parts[at];
+    let about = &ask["questions"][0]["about"];
+    if let Some(step) = about["tool"].as_str().and_then(|id| parts.iter().rev().find(|p| p["id"].as_str() == Some(id))) {
+        return Some(step);
+    }
+    // A subagent's step is in its own transcript, not one of these.
+    if about["subagent"].is_string() {
+        return None;
+    }
+    let open = ask["resolved"].as_bool() != Some(true);
+    let questions = ask["questions"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let words = questions.first().and_then(|q| q["question"].as_str()).unwrap_or_default();
+    let header = questions.first().and_then(|q| q["header"].as_str()).unwrap_or_default();
+    let command = is_approval(questions).then(|| approval_parts(words, questions[0]["note"].as_str()).0).flatten();
+    let wanted = |p: &Json| {
+        let call = &p["call"];
+        if !is_approval(questions) {
+            return call["name"].as_str() == Some("AskUserQuestion");
+        }
+        match (command, header) {
+            (Some(command), _) => call["command"].as_str().is_some_and(|whole| whole.trim() == command),
+            (None, "Approve plan") => call["name"].as_str() == Some("ExitPlanMode"),
+            (None, "Approve file change") => {
+                matches!(call["kind"].as_str(), Some("writeFile" | "editFile" | "applyPatch"))
+                    && call["path"].as_str().is_none_or(|path| words.contains(path))
+            }
+            _ => false,
+        }
+    };
+    let steps = |side: &mut dyn Iterator<Item = &&'a Json>| -> Vec<&'a Json> {
+        side.take_while(|p| p["kind"].as_str() != Some("text"))
+            .filter(|p| p["kind"].as_str() == Some("tool") && !p["id"].as_str().is_some_and(|id| taken.contains(&id)))
+            .copied()
+            .collect()
+    };
+    let before = steps(&mut parts[..at].iter().rev());
+    let after = steps(&mut parts[at + 1..].iter());
+    let near = || before.iter().chain(&after).copied();
+    near()
+        .find(|p| wanted(p) && (!open || p["resolved"].as_bool() != Some(true)))
+        .or_else(|| near().find(|p| wanted(p)))
+        .or_else(|| near().find(|p| open && p["resolved"].as_bool() != Some(true)))
+        // (Still open, its step may be yet to come: a finished one isn't it, and has its own diff.)
+        .or_else(|| before.first().copied().filter(|_| !open))
+}
+
+type Asked<'a> = (&'a str, &'static str, String);
+
+/// What came of each ask, by the step it was about: a tag, and the words of
+/// an answer.
+fn answered_asks<'a>(parts: &[&'a Json]) -> Vec<Asked<'a>> {
+    let mut taken: Vec<&'a str> = Vec::new();
+    parts
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p["kind"].as_str() == Some("input") && p["resolved"].as_bool() == Some(true))
+        .filter_map(|(at, ask)| {
+            let step = asking_step(parts, at, &taken)?["id"].as_str()?;
+            taken.push(step);
+            let labels: Vec<&str> =
+                ask["answers"].as_array().into_iter().flatten().flat_map(|a| a["labels"].as_array().into_iter().flatten()).filter_map(Json::as_str).collect();
+            let questions = ask["questions"].as_array().map(Vec::as_slice).unwrap_or_default();
+            if !is_approval(questions) {
+                return Some((step, if labels.is_empty() { "skipped" } else { "answered" }, labels.join(" · ")));
+            }
+            let yes = labels.iter().any(|l| l.eq_ignore_ascii_case("yes"));
+            let tag = match (yes, asks_for_plan(questions)) {
+                (true, true) => "approved",
+                (true, false) => "allowed",
+                (false, _) => "denied",
+            };
+            Some((step, tag, String::new()))
+        })
+        .collect()
+}
+
+fn asks_for_plan(questions: &[Json]) -> bool {
+    questions.first().is_some_and(|q| q["header"].as_str() == Some("Approve plan"))
+}
+
 fn blocks_of(parts: &[&Json], streaming: bool) -> Value {
+    Value::List(blocks_between(parts, 0..parts.len(), &answered_asks(parts), streaming).into())
+}
+
+/// The blocks of a run of `parts`: all of them, or one that begins or ends at words (`LiveHead`).
+fn blocks_between(parts: &[&Json], run: std::ops::Range<usize>, asked: &[Asked], streaming: bool) -> Vec<Value> {
     let last_ix = parts.len().saturating_sub(1);
     let mut out: Vec<Value> = Vec::new();
     let mut group: Vec<&Json> = Vec::new();
@@ -6285,12 +6697,24 @@ fn blocks_of(parts: &[&Json], streaming: bool) -> Value {
         if group.is_empty() {
             return;
         }
+        if is_agent(group[0]) {
+            out.push(subagents_block(group, parts, streaming));
+            group.clear();
+            return;
+        }
         let first = group[0]["id"].as_str().unwrap_or_default();
         let live = streaming && group_last == last_ix;
         let tools: Vec<Value> = group
             .iter()
             .enumerate()
-            .filter_map(|(i, p)| tool_live(p, live && i + 1 == group.len()))
+            .filter_map(|(i, p)| {
+                let row = tool_live(p, live && i + 1 == group.len())?;
+                let id = p["id"].as_str().unwrap_or_default();
+                Some(match asked.iter().find(|(tool, ..)| *tool == id) {
+                    Some((_, tag, said)) => with_fields(row, [("asked", Value::from(*tag)), ("said", Value::from(said.as_str()))]),
+                    None => row,
+                })
+            })
             .collect();
         out.push(Value::record([
             ("id", Value::from(format!("g:{first}").as_str())),
@@ -6303,7 +6727,8 @@ fn blocks_of(parts: &[&Json], streaming: bool) -> Value {
     };
     let mut pictures: Vec<&Json> = Vec::new();
     let mut handed: Vec<&Json> = Vec::new();
-    for (ix, &part) in parts.iter().enumerate() {
+    for ix in run {
+        let part = parts[ix];
         let kind = part["kind"].as_str();
         let handing = delegating_part(part).map(|(way, _)| way);
         let blank = kind == Some("reasoning") && part["text"].as_str().unwrap_or_default().trim().is_empty();
@@ -6355,9 +6780,12 @@ fn blocks_of(parts: &[&Json], streaming: bool) -> Value {
                     out.push(visual_block(part));
                     continue;
                 }
+                if kind == Some("error") {
+                    out.push(error_block(part));
+                    continue;
+                }
                 let words = match kind {
                     Some("text") => part["text"].as_str().unwrap_or_default().to_owned(),
-                    Some("error") => format!("> {}", part["message"].as_str().unwrap_or_default()),
                     _ => continue,
                 };
                 if words.trim().is_empty() {
@@ -6374,7 +6802,7 @@ fn blocks_of(parts: &[&Json], streaming: bool) -> Value {
     out.extend(delegated_block(&mut handed));
     flush(&mut out, &mut group, group_last);
     out.extend(images_block(&mut pictures));
-    Value::List(out.into())
+    out
 }
 
 fn compact_blocks(entry: &Json) -> Option<Value> {
@@ -6406,7 +6834,7 @@ fn compact_blocks(entry: &Json) -> Option<Value> {
         return None;
     }
     let work_parts: Vec<&Json> =
-        parts.iter().enumerate().filter(|(ix, p)| is_work(*ix, p)).map(|(_, p)| p).collect();
+        parts.iter().enumerate().filter(|(ix, p)| is_work(*ix, p) || p["kind"].as_str() == Some("input")).map(|(_, p)| p).collect();
     let worked = (!streaming)
         .then(|| entry["durationMs"].as_f64())
         .flatten()
@@ -6445,7 +6873,10 @@ fn compact_blocks(entry: &Json) -> Option<Value> {
         }
         let words = match part["kind"].as_str() {
             Some("text") => part["text"].as_str().unwrap_or_default().to_owned(),
-            Some("error") => format!("> {}", part["message"].as_str().unwrap_or_default()),
+            Some("error") => {
+                out.push(error_block(part));
+                continue;
+            }
             Some("visual") => {
                 out.push(visual_block(part));
                 continue;
@@ -6539,7 +6970,7 @@ fn visual_block(part: &Json) -> Value {
         ("kind", Value::from("visual")),
         ("path", field("path")),
         ("title", field("title")),
-        ("device", field("device")),
+        ("device", ROW_DEVICE.with_borrow(|on| on.as_deref().map_or(Value::Nil, Value::from))),
     ])
 }
 
@@ -6964,6 +7395,12 @@ fn tool_row(part: &Json, live: bool) -> Option<Value> {
     if part["isError"].as_bool() == Some(true) {
         fields.push(("failed", Value::Bool(true)));
     }
+    // (A subagent can outlive the call that started it.)
+    let open = match part["subagentStatus"].as_str() {
+        Some(status) => status == "running",
+        None => part["resolved"].as_bool() == Some(false),
+    };
+    fields.push(("open", Value::Bool(open)));
     if let Some(status) = part["review"]["status"]
         .as_str()
         .filter(|s| matches!(*s, "reviewing" | "approved" | "denied" | "timed-out"))
@@ -7003,6 +7440,10 @@ fn tool_row(part: &Json, live: bool) -> Option<Value> {
     }
     let stats = part["diffStats"].as_array();
     if let Some(stats) = stats.filter(|s| !s.is_empty()) {
+        // (Opened, it asks its device for the change by these.)
+        if matches!(kind, "edit" | "write") && !fields.iter().any(|(k, _)| *k == "chat") {
+            fields.push(("chat", row_doc()));
+        }
         let sum = |k: &str| stats.iter().filter_map(|s| s[k].as_f64()).sum::<f64>();
         fields.push(("added", Value::Num(sum("additions"))));
         fields.push(("removed", Value::Num(sum("deletions"))));
@@ -7148,17 +7589,44 @@ fn base(path: &str) -> String {
         .to_owned()
 }
 
-fn asked<'a>(mut newest_first: impl Iterator<Item = &'a Json>) -> Option<&'a Json> {
-    let last = newest_first.find(|e| e["role"].as_str() == Some("assistant"))?;
-    last["parts"]
-        .as_array()?
-        .iter()
-        .rev()
-        .find(|p| p["kind"].as_str() == Some("input") && p["resolved"].as_bool() != Some(true))
+/// What the reply still asks, the oldest first: one that comes while another is read waits its turn.
+fn open_asks<'a>(mut newest_first: impl Iterator<Item = &'a Json>) -> impl Iterator<Item = &'a Json> {
+    let last = newest_first.find(|e| e["role"].as_str() == Some("assistant"));
+    last.and_then(|e| e["parts"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|p| p["kind"].as_str() == Some("input") && p["resolved"].as_bool() != Some(true))
+}
+
+fn asked<'a>(newest_first: impl Iterator<Item = &'a Json>) -> Option<&'a Json> {
+    open_asks(newest_first).next()
+}
+
+/// Whether a session's chat is looked into for what its row says: `false`
+/// for what it asks, `true` for why it failed (a day on, a limit has passed).
+fn wants_look(session: &Json) -> Option<bool> {
+    let updated = &session["updatedAt"];
+    match session["status"].as_str()? {
+        "awaitingInput" if !stale(updated) => Some(false),
+        "errored" if seconds(updated).is_some_and(|at| now_seconds() - at < LIMITED_SECONDS) => Some(true),
+        _ => None,
+    }
+}
+
+fn failure_kind<'a>(mut newest_first: impl Iterator<Item = &'a Json>) -> &'static str {
+    let why = newest_first
+        .find(|e| e["role"].as_str() == Some("assistant"))
+        .and_then(|last| last["parts"].as_array()?.iter().rev().find(|p| p["kind"].as_str() == Some("error")))
+        .and_then(|p| p["message"].as_str());
+    match why.and_then(zeron_proto::run_errors::provider_problem) {
+        Some(zeron_proto::run_errors::ProviderProblem::LimitReached) => "limited",
+        _ => "failed",
+    }
 }
 
 fn ask_kind<'a>(newest_first: impl Iterator<Item = &'a Json>) -> &'static str {
     match asked(newest_first).and_then(|p| p["questions"].as_array()) {
+        Some(questions) if asks_for_plan(questions) => "plan",
         Some(questions) if is_approval(questions) => "approval",
         _ => "question",
     }
@@ -7193,9 +7661,22 @@ fn single(questions: &[Json], label: &str) -> Vec<Json> {
 
 const REVIEW_NOTE: &str = " Auto review flagged this: ";
 
+/// The command an approval is about, whole: it may have backticks of its own. None when the words
+/// aren't those of `zeron_harness::approval`, and then all of them are shown.
+fn asked_command(asked: &str) -> Option<&str> {
+    let (_, asks) = asked.split_once(" wants to ")?;
+    let said = asks.strip_prefix("run `")?;
+    let said = said.strip_suffix(" Allow it?").unwrap_or(said);
+    let command = match said.strip_suffix("`.") {
+        Some(whole) => whole,
+        None => said.strip_suffix("`).")?.rsplit_once("` (step ")?.0,
+    };
+    Some(command).filter(|c| !c.is_empty())
+}
+
 fn approval_parts<'a>(words: &'a str, note: Option<&str>) -> (Option<&'a str>, Option<String>) {
     let Some(note) = note.filter(|n| !n.is_empty()) else {
-        let command = words.split('`').nth(1).filter(|c| !c.is_empty());
+        let command = asked_command(words);
         return (command, command.is_none().then(|| words.to_owned()));
     };
     let suffix = format!("{REVIEW_NOTE}{note}. Allow it?");
@@ -7203,7 +7684,7 @@ fn approval_parts<'a>(words: &'a str, note: Option<&str>) -> (Option<&'a str>, O
         Some(asked) => (asked, true),
         None => (words, false),
     };
-    let command = asked.split('`').nth(1).filter(|c| !c.is_empty());
+    let command = asked_command(asked);
     let flagged = format!("Auto review flagged this: {note}");
     let detail = if command.is_some() {
         flagged
@@ -7215,9 +7696,10 @@ fn approval_parts<'a>(words: &'a str, note: Option<&str>) -> (Option<&'a str>, O
     (command, Some(detail))
 }
 
-fn ask_value(part: &Json, answered: usize) -> Option<Value> {
+fn ask_value(part: &Json, answered: usize, step: Option<&Json>) -> Option<Value> {
     let request = part["requestId"].as_str()?;
     let questions = part["questions"].as_array()?;
+    let tool = step.and_then(|p| p["id"].as_str()).map_or(Value::Nil, Value::from);
     if is_approval(questions) {
         let q = &questions[0];
         let words = q["question"].as_str().unwrap_or_default();
@@ -7234,8 +7716,14 @@ fn ask_value(part: &Json, answered: usize) -> Option<Value> {
         if let Some(d) = detail {
             fields.push(("detail", Value::from(d.as_str())));
         }
+        if asks_for_plan(questions)
+            && let Some(plan) = step.and_then(|p| p["call"]["input"]["plan"].as_str())
+        {
+            fields.push(("plan", Value::from(plan)));
+        }
         return Some(Value::record([
             ("request", Value::from(request)),
+            ("tool", tool),
             ("kind", Value::from("approval")),
             ("approval", Value::record(fields)),
         ]));
@@ -7261,9 +7749,22 @@ fn ask_value(part: &Json, answered: usize) -> Option<Value> {
     }
     Some(Value::record([
         ("request", Value::from(request)),
+        ("tool", tool),
         ("kind", Value::from("question")),
         ("question", Value::record(question)),
     ]))
+}
+
+/// The edit an ask would allow, by its call and that call's key.
+fn change_asked<'a>(ask: &'a Json, step: Option<&'a Json>) -> Option<(&'a str, Option<&'a str>)> {
+    let question = &ask["questions"][0];
+    if question["header"].as_str() != Some("Approve file change") {
+        return None;
+    }
+    let edit = |p: &&Json| matches!(p["call"]["kind"].as_str(), Some("writeFile" | "editFile" | "applyPatch"));
+    let step = step.filter(edit);
+    let tool = question["about"]["tool"].as_str().or_else(|| step?["id"].as_str())?;
+    Some((tool, step.and_then(|p| p["executionKey"].as_str())))
 }
 
 fn chat_offline(no_connection: bool, unreachable: bool) -> bool {
@@ -7301,8 +7802,29 @@ fn session_value(chats: &Chats, open: &Open, offline: bool) -> Value {
     };
     let fast = fast_in(&config["modelOptions"]);
     let options = options_value(&config["modelOptions"]);
-    let answered = if open.answering.is_some() { open.answers.len() } else { 0 };
-    let ask = asked(open.entries.iter().rev().filter_map(|e| e.json.as_ref())).and_then(|p| ask_value(p, answered)).unwrap_or(Value::Nil);
+    let newest = || open.entries.iter().rev().filter_map(|e| e.json.as_ref());
+    let ask = asked(newest())
+        .and_then(|ask| {
+            let reply = newest().find(|e| e["role"].as_str() == Some("assistant"))?;
+            let parts: Vec<&Json> = reply["parts"].as_array()?.iter().collect();
+            let step = parts.iter().position(|p| std::ptr::eq(*p, ask)).and_then(|at| {
+                let settled = answered_asks(&parts);
+                asking_step(&parts, at, &settled.iter().map(|(id, ..)| *id).collect::<Vec<_>>())
+            });
+            let request = ask["requestId"].as_str()?;
+            let answered = chats.question_pages.borrow().get(&open.id)
+                .filter(|p| p.request == request)
+                .map_or(0, |p| p.answers.len());
+            let shown = ask_value(ask, answered, step)?;
+            Some(match change_asked(ask, step) {
+                Some((tool, key)) => {
+                    let change = [("chat", Value::from(open.id.as_str())), ("id", Value::from(tool)), ("execution_key", key.map_or(Value::Nil, Value::from))];
+                    with_fields(shown, [("change", Value::record(change))])
+                }
+                None => shown,
+            })
+        })
+        .unwrap_or(Value::Nil);
     let session = chats.sessions.borrow().get(&open.id).cloned().unwrap_or(Json::Null);
     let live = chats.running(&open.id);
     let tasks = background_tasks(&session);
@@ -7314,7 +7836,7 @@ fn session_value(chats: &Chats, open: &Open, offline: bool) -> Value {
             if let Some(ms) = q["issuedAt"].as_f64() {
                 fields.push(("at", Value::Num(ms / 1000.)));
             }
-            let mine = open.editing.as_ref().is_some_and(|e| q["id"].as_str() == Some(&e.item));
+            let mine = chats.queue_edits.borrow().get(&open.id).is_some_and(|e| q["id"].as_str() == Some(&e.item));
             if mine {
                 fields.push(("editing", Value::Bool(true)));
             }
@@ -7334,6 +7856,7 @@ fn session_value(chats: &Chats, open: &Open, offline: bool) -> Value {
     let mut fields = vec![
         ("id", Value::from(open.id.as_str())),
         ("state", Value::from(state)),
+        ("history_pending", Value::Bool(open.history_pending || open.stepping)),
         ("title", s(&chat["title"])),
         ("project", s(&chat["spaceId"])),
         ("device", s(&chat["deviceId"])),
@@ -7464,7 +7987,7 @@ pub(crate) fn draft_of(e: &Json) -> Value {
             LIVE_ROWS.with_borrow(|rows| {
                 let row = rows.get(id)?;
                 let last = parts.last()?["id"].as_str()?;
-                (row.ids.len() == parts.len() && row.ids.last().is_some_and(|l| **l == *last))
+                (row.tail + row.tallies.len() == parts.len() && row.at.get(last) == Some(&(parts.len() - 1)))
                     .then_some(row.last_text)
             })
         });
@@ -8057,6 +8580,100 @@ mod tests {
         assert_eq!(page_of("http://localhost:3000/"), "localhost:3000");
         let bare = Pick { index: 1, element: "div.card".into(), url: String::new(), words: String::new() };
         assert!(matches!(annotation_chip(&bare).field("name"), Some(Value::Str(s)) if s.as_ref() == "Annotation 1"));
+    }
+
+    #[test]
+    fn delegated_batch_keeps_failed_steps_even_for_allocated_children() {
+        let part = json!({
+            "kind": "tool", "id": "batch", "resolved": true, "chats": ["ok", "", "existing"],
+            "call": { "kind": "mcp", "server": "zeron", "tool": "create_chats", "input": {
+                "requests": [{"title":"A"}, {"title":"B","startFailure":"model"}, {"title":"C","startFailure":"delivery"}]
+            }}
+        });
+        let block = super::delegated_block(&mut vec![&part]).unwrap();
+        let tasks = block.field("tasks").unwrap().list();
+        assert_eq!(tasks.len(), 3);
+        assert_eq!(tasks[0].field("failed"), Some(&Value::Bool(false)));
+        assert_eq!(tasks[1].field("failure").map(text).as_deref(), Some("model"));
+        assert_eq!(tasks[2].field("failed"), Some(&Value::Bool(true)));
+        assert_eq!(tasks[2].field("failure").map(text).as_deref(), Some("delivery"));
+        assert_eq!(tasks[2].field("chat").map(text).as_deref(), Some("existing"));
+    }
+
+    #[test]
+    fn an_agent_s_own_subagents_are_one_card_each_where_it_stands() {
+        let spawn = |id: &str, more: Json| {
+            let mut part = json!({ "id": id, "kind": "tool", "resolved": true, "isError": false, "subagentRef": format!("c--sub--{id}"),
+                "call": { "kind": "unknown", "name": format!("Agent: {id}"), "input": { "subagent_type": "Explore" } } });
+            for (key, value) in more.as_object().unwrap() {
+                part[key] = value.clone();
+            }
+            part
+        };
+        let parts = [
+            json!({ "id": "r", "kind": "tool", "resolved": true, "call": { "kind": "readFile", "path": "a.rs" } }),
+            spawn("going", json!({ "subagentStatus": "running", "subagentTail": "Editing a.rs", "subagentRun": { "startedAt": 5000 } })),
+            spawn("asks", json!({ "subagentStatus": "running", "subagentTail": "Running make", "subagentRun": { "startedAt": 5000 } })),
+            spawn("ended", json!({ "subagentStatus": "done", "subagentTail": "Reading a.rs", "subagentRun": { "startedAt": 5000, "endedAt": 53000 } })),
+            spawn("failed", json!({ "subagentStatus": "failed", "subagentRun": { "startedAt": 5000, "endedAt": 6000 } })),
+            spawn("stopped", json!({ "subagentStatus": "failed", "subagentRun": { "startedAt": 5000, "endedAt": 6000, "stopped": true } })),
+            spawn("refused", json!({ "subagentStatus": "running", "isError": true })),
+            // From an engine that notes no times.
+            spawn("older", json!({ "subagentStatus": "done" })),
+            json!({ "id": "in", "kind": "input", "requestId": "q", "resolved": false, "questions": [{ "id": "q", "header": "Approve command",
+                "question": "Claude wants to run `make`. Allow it?", "options": ["Yes", "No"], "about": { "tool": "x", "subagent": "asks" } }] }),
+        ];
+        let refs: Vec<&Json> = parts.iter().collect();
+        let blocks = super::blocks_of(&refs, true);
+        let kinds: Vec<_> = blocks.list().iter().filter_map(|b| b.field("kind").map(text)).collect();
+        assert_eq!(kinds, ["tools", "delegated"]);
+        let tasks = blocks.list()[1].field("tasks").unwrap().list().to_vec();
+        let states: Vec<_> = tasks.iter().filter_map(|t| t.field("state").map(text)).collect();
+        assert_eq!(states, ["working", "approval", "done", "failed", "stopped", "failed", "done"]);
+        assert_eq!(tasks[0].field("title").map(text).as_deref(), Some("Explore · going"));
+        assert_eq!(tasks[0].field("detail").map(text).as_deref(), Some("Editing a.rs"));
+        assert_eq!(tasks[0].field("since").and_then(Value::as_f64), Some(5.));
+        assert_eq!((tasks[2].field("took").and_then(Value::as_f64), tasks[2].field("detail").is_none()), (Some(48.), true));
+        assert!(tasks[6].field("took").is_none() && tasks[6].field("since").is_none());
+        let begun = |streaming: bool| {
+            let spawns = [spawn("early", json!({ "resolved": false }))];
+            let blocks = super::blocks_of(&spawns.iter().collect::<Vec<_>>(), streaming);
+            blocks.list()[0].field("tasks").unwrap().list()[0].field("state").map(text)
+        };
+        assert_eq!(begun(true).as_deref(), Some("working"));
+        assert_eq!(begun(false).as_deref(), Some("stopped"), "it hadn't begun when the reply was stopped");
+        // Its step is in its own transcript: no step of this reply answers for it.
+        assert!(super::asking_step(&refs, 8, &[]).is_none());
+    }
+
+    #[test]
+    fn an_edit_asked_about_is_named_for_its_lines() {
+        let edit = json!({ "id": "e", "kind": "tool", "resolved": false, "executionKey": "k", "call": { "kind": "editFile", "path": "/w/a.rs" } });
+        let read = json!({ "id": "r", "kind": "tool", "resolved": false, "call": { "kind": "readFile", "path": "/w/a.rs" } });
+        let ask = |header: &str, about: Json| json!({ "kind": "input", "requestId": "q", "resolved": false,
+            "questions": [{ "id": "q", "header": header, "question": "Claude wants to modify /w/a.rs. Allow it?", "options": ["Yes", "No"], "about": about }] });
+        let named = ask("Approve file change", json!({ "tool": "e" }));
+        assert_eq!(super::asking_step(&[&edit, &read, &named], 2, &[]).and_then(|p| p["id"].as_str()), Some("e"));
+        assert_eq!(super::change_asked(&named, Some(&edit)), Some(("e", Some("k"))));
+        // A subagent's edit has no row here; an older engine names no step.
+        assert_eq!(super::change_asked(&named, None), Some(("e", None)));
+        assert_eq!(super::change_asked(&ask("Approve file change", Json::Null), Some(&edit)), Some(("e", Some("k"))));
+        assert_eq!(super::change_asked(&ask("Approve file change", Json::Null), Some(&read)), None);
+        assert_eq!(super::change_asked(&ask("Approve command", json!({ "tool": "e" })), Some(&edit)), None);
+    }
+
+    #[test]
+    fn an_edit_s_row_says_whose_it_is_and_brings_no_lines() {
+        let entry = json!({ "id": "m", "role": "assistant", "status": "complete", "createdAt": 1, "parts": [
+            { "id": "e", "kind": "tool", "resolved": true, "isError": false, "executionKey": "k", "call": { "kind": "editFile", "path": "/w/a.rs" },
+              "diffStats": [{ "path": "/w/a.rs", "additions": 1, "deletions": 1 }] },
+            { "id": "r", "kind": "tool", "resolved": true, "isError": false, "call": { "kind": "readFile", "path": "/w/a.rs" } },
+        ] });
+        let row = built_entry(&entry, "chat-7", None, None).unwrap();
+        let tools = row.field("tools").unwrap().list().to_vec();
+        assert_eq!(tools[0].field("chat").map(text).as_deref(), Some("chat-7"));
+        assert_eq!(tools[0].field("execution_key").map(text).as_deref(), Some("k"));
+        assert!(tools[0].field("diff").is_none() && tools[1].field("chat").is_none());
     }
 
     #[test]
@@ -9146,16 +9763,43 @@ mod tests {
 
     #[test]
     fn back_takes_a_questions_last_page_off_and_gives_its_pick() {
-        let mut open = Open { id: "c".into(), ..Open::default() };
-        assert_eq!(open.back_a_page("c", "q"), None, "nothing answered yet");
-        open.answering = Some("q".into());
-        open.answers = vec![("branch".into(), vec!["fix".into()]), ("who".into(), vec!["ada".into()])];
-        assert_eq!(open.back_a_page("other", "q"), None);
-        assert_eq!(open.back_a_page("c", "r"), None);
-        assert_eq!(open.back_a_page("c", "q"), Some(vec!["ada".to_owned()]));
-        assert_eq!(open.answers.len(), 1, "the page before stays answered");
-        assert_eq!(open.back_a_page("c", "q"), Some(vec!["fix".to_owned()]));
-        assert_eq!(open.back_a_page("c", "q"), None, "on the first page");
+        let chats = Chats::default();
+        let questions = json!([{ "id": "branch" }, { "id": "who" }, { "id": "when" }]);
+        let questions = questions.as_array().unwrap();
+        assert_eq!(chats.back_a_page("c", "q"), None, "nothing answered yet");
+        assert_eq!(chats.answer_page("c", "q", questions, vec!["fix".into()]), Ok(None));
+        assert_eq!(chats.answer_page("c", "q", questions, vec!["ada".into()]), Ok(None));
+        assert_eq!(chats.back_a_page("other", "q"), None);
+        assert_eq!(chats.back_a_page("c", "r"), None);
+        assert_eq!(chats.back_a_page("c", "q"), Some(vec!["ada".to_owned()]));
+        assert_eq!(chats.back_a_page("c", "q"), Some(vec!["fix".to_owned()]));
+        assert_eq!(chats.back_a_page("c", "q"), None, "on the first page");
+    }
+
+    #[test]
+    fn question_progress_survives_reopening_a_chat_and_is_specific_to_its_request() {
+        let chats = Chats::default();
+        let questions = json!([{ "id": "branch", "question": "Where?" }, { "id": "who", "question": "Who?" }]);
+        let page = |id: &str, request: &str| {
+            let open = Open {
+                id: id.into(),
+                entries: vec![super::Entry::new(json!({ "role": "assistant", "parts": [
+                    { "kind": "input", "requestId": request, "questions": questions }
+                ] }))],
+                ..Open::default()
+            };
+            let session = session_value(&chats, &open, false);
+            session.field("ask").unwrap().field("question").unwrap().field("page").cloned()
+        };
+        assert_eq!(page("c", "q"), Some(Value::Num(1.0)));
+        assert_eq!(chats.answer_page("c", "q", questions.as_array().unwrap(), vec!["fix".into()]), Ok(None));
+        assert_eq!(page("other", "q"), Some(Value::Num(1.0)));
+        assert_eq!(page("c", "q"), Some(Value::Num(2.0)));
+        assert_eq!(page("c", "next"), Some(Value::Num(1.0)));
+        for who in ["ada", "alan"] {
+            let answers = chats.answer_page("c", "q", questions.as_array().unwrap(), vec![who.into()]).unwrap().unwrap();
+            assert_eq!(json!(answers), json!([{ "questionId": "branch", "labels": ["fix"] }, { "questionId": "who", "labels": [who] }]));
+        }
     }
 
     #[test]
@@ -9179,7 +9823,7 @@ mod tests {
         app
     }
 
-    const TOGGLE: &str = "role:button \"Read 1 file · ran 1 command\"";
+    const TOGGLE: &str = "role:button ~\"read 1 file · ran 1 command\"";
 
     #[test]
     fn a_press_on_a_groups_toggle_selects_no_text() {
@@ -9221,7 +9865,7 @@ mod tests {
         app.host.run_command("add_tool");
         app.host.run_command("add_tool");
         app.frames(30);
-        let toggle = "role:button \"Ran 2 commands\"";
+        let toggle = "role:button ~\"ran 2 commands\"";
         for _ in 0..3 {
             app.click(toggle);
             app.frames(30);
@@ -9580,6 +10224,111 @@ mod tests {
     }
 
     #[test]
+    fn a_row_says_a_plan_is_ready_and_a_limit_is_reached() {
+        let said = |part: Json| [json!({ "role": "user", "parts": [] }), json!({ "role": "assistant", "parts": [part] })];
+        let ask = |header: &str| said(json!({ "id": "r", "kind": "input", "questions": [{ "header": header, "question": "?", "options": ["Yes", "No"] }] }));
+        assert_eq!(ask_kind(ask("Approve plan").iter().rev()), "plan");
+        assert_eq!(ask_kind(ask("Approve command").iter().rev()), "approval");
+        let failed = |why: &str| said(json!({ "id": "e", "kind": "error", "message": why }));
+        assert_eq!(failure_kind(failed("You've hit your limit · resets 3pm").iter().rev()), "limited");
+        assert_eq!(failure_kind(failed("the process ended").iter().rev()), "failed");
+        assert_eq!(failure_kind([].iter()), "failed");
+
+        let session = |status: &str, ago: i64| json!({ "status": status, "updatedAt": (now_seconds() - ago) * 1000 });
+        assert_eq!(wants_look(&session("awaitingInput", 0)), Some(false));
+        assert_eq!(wants_look(&session("errored", 60 * 60)), Some(true));
+        assert_eq!(wants_look(&session("errored", LIMITED_SECONDS + 60)), None);
+        assert_eq!(wants_look(&session("working", 0)), None);
+    }
+
+    #[test]
+    fn an_ask_is_told_by_its_step_then_leaves_a_tag_on_it() {
+        let step = |id: &str, call: Json| json!({ "id": id, "kind": "tool", "call": call, "resolved": true, "isError": false });
+        let bash = |id: &str, command: &str| step(id, json!({ "kind": "exec", "command": command }));
+        let ask = |header: &str, question: &str, options: Json, answers: Json| {
+            json!({ "id": "r", "kind": "input", "resolved": !answers.is_null(), "answers": answers,
+                "questions": [{ "id": "q", "header": header, "question": question, "options": options, "multiSelect": false }] })
+        };
+        let say = |labels: Json| json!([{ "questionId": "q", "labels": labels }]);
+        let yes_no = || json!(["Yes", "No"]);
+        let run = |answers| ask("Approve command", "Claude wants to run `bun add x`. Allow it?", yes_no(), answers);
+        let tag = |parts: Vec<Json>, id: &str| {
+            let parts: Vec<&Json> = parts.iter().collect();
+            let rows: Vec<Value> = blocks_of(&parts, false).list().iter().flat_map(|b| b.field("tools").map(Value::list).unwrap_or_default().to_vec()).collect();
+            let row = rows.into_iter().find(|t| t.field("id").map(text).as_deref() == Some(id)).expect("the step shows");
+            (row.field("asked").map(text), row.field("said").map(text))
+        };
+        let two = || vec![bash("a", "bun add x"), bash("b", "ls")];
+        let with = |last: Json| two().into_iter().chain([last]).collect::<Vec<_>>();
+        assert_eq!(tag(with(run(say(json!(["Yes"])))), "a").0.as_deref(), Some("allowed"), "the one whose command it quotes");
+        assert_eq!(tag(with(run(say(json!(["Yes"])))), "b").0, None);
+        assert_eq!(tag(with(run(say(json!(["No"])))), "a").0.as_deref(), Some("denied"));
+        assert_eq!(tag(with(run(Json::Null)), "a").0, None, "nothing yet while it's open");
+        let question = |answers| ask("Table", "Which?", json!(["Office", "Almanac"]), answers);
+        assert_eq!(tag(with(question(say(json!(["Office"])))), "b"), (Some("answered".into()), Some("Office".into())));
+        assert_eq!(tag(with(question(json!([]))), "b").0.as_deref(), Some("skipped"));
+
+        // An ask can reach the document before its own step does.
+        let change = |answers| ask("Approve file change", "Claude wants to modify /w/a.rs. Allow it?", yes_no(), answers);
+        let (read, edit) = (
+            |id: &str| step(id, json!({ "kind": "readFile", "path": "/w/a.rs" })),
+            |id: &str| step(id, json!({ "kind": "editFile", "path": "/w/a.rs" })),
+        );
+        let early = || vec![read("r1"), change(say(json!(["No"]))), edit("e1")];
+        assert_eq!(tag(early(), "e1").0.as_deref(), Some("denied"));
+        assert_eq!(tag(early(), "r1").0, None, "a read of the same file ran; the edit was refused");
+        let twice = || vec![edit("e1"), change(say(json!(["Yes"]))), change(say(json!(["No"]))), edit("e2")];
+        assert_eq!(tag(twice(), "e1").0.as_deref(), Some("allowed"));
+        assert_eq!(tag(twice(), "e2").0.as_deref(), Some("denied"), "a step answers for one ask");
+        let mut waiting = edit("e3");
+        waiting["resolved"] = json!(false);
+        let still = [read("r1"), change(Json::Null), waiting];
+        let still: Vec<&Json> = still.iter().collect();
+        assert_eq!(asking_step(&still, 1, &[]).and_then(|p| p["id"].as_str()), Some("e3"));
+        let done = edit("e0");
+        let first = [done, ask("Approve", "Claude wants to use search. Allow it?", yes_no(), Json::Null)];
+        let first: Vec<&Json> = first.iter().collect();
+        assert!(asking_step(&first, 1, &[]).is_none(), "its step isn't here yet: not the one before, whose diff would show");
+
+        let plan = step("p", json!({ "kind": "unknown", "name": "ExitPlanMode", "input": { "plan": "1. Look" } }));
+        let approve = ask("Approve plan", "Claude wants to start. Allow it?", yes_no(), Json::Null);
+        let shown = ask_value(&{ let mut a = approve.clone(); a["requestId"] = json!("r"); a }, 0, Some(&plan)).expect("an ask");
+        assert_eq!(shown.field("tool").map(text).as_deref(), Some("p"));
+        assert_eq!(shown.field("approval").and_then(|a| a.field("plan")).map(text).as_deref(), Some("1. Look"));
+        assert_eq!(tag(vec![plan, ask("Approve plan", "…", yes_no(), say(json!(["Yes"])))], "p").0.as_deref(), Some("approved"));
+    }
+
+    #[test]
+    fn a_finished_reply_says_what_it_changed_and_an_error_is_a_block_of_its_own() {
+        let edit = |id: &str, path: &str, add: u64, del: u64, failed: bool| {
+            json!({ "id": id, "kind": "tool", "call": { "kind": "editFile", "path": path }, "resolved": true, "isError": failed,
+                "diffStats": [{ "path": path, "additions": add, "deletions": del }] })
+        };
+        let mut entry = json!({ "id": "m", "role": "assistant", "status": "complete", "createdAt": 1, "parts": [
+            edit("a", "/w/a.rs", 3, 1, false), edit("b", "/w/a.rs", 2, 0, false), edit("c", "/w/c.rs", 1, 4, false), edit("d", "/w/d.rs", 9, 9, true),
+            { "id": "e", "kind": "error", "message": "overloaded" },
+        ] });
+        let row = message(&entry, None).expect("a reply");
+        let changed = row.field("changed").expect("its changes");
+        let n = |key: &str| changed.field(key).and_then(Value::as_f64);
+        assert_eq!((n("files"), n("added"), n("removed")), (Some(2.), Some(6.), Some(5.)));
+        let mut uncounted = entry.clone();
+        uncounted["parts"][0].as_object_mut().unwrap().remove("diffStats");
+        uncounted["parts"][0]["call"]["path"] = json!("/w/z.rs");
+        let row = message(&uncounted, None).expect("a reply");
+        let changed = row.field("changed").expect("its changes");
+        assert_eq!(changed.field("files").and_then(Value::as_f64), Some(3.), "an edit with no counts is a file changed all the same");
+        assert!(changed.field("added").is_none_or(|v| matches!(v, Value::Nil)), "lines are said only when every edit's are known");
+        let row = message(&entry, None).expect("a reply");
+        let last = row.field("blocks").unwrap().list().last().cloned().unwrap();
+        assert_eq!((last.field("kind").map(text).as_deref(), last.field("text").map(text).as_deref()), (Some("error"), Some("overloaded")));
+        entry["status"] = json!("streaming");
+        assert!(message(&entry, None).unwrap().field("changed").is_none(), "not until it's done");
+        entry["status"] = json!("aborted");
+        assert!(message(&entry, None).unwrap().field("stopped").is_some_and(Value::truthy));
+    }
+
+    #[test]
     fn a_run_with_another_agent_model_or_effort_changes_the_chat_and_nothing_else_does() {
         let chat = json!({ "harness": "claude-code", "model": "sonnet", "reasoning": "medium", "modelOptions": {}, "sandbox": "workspace-write" });
         let same = merged_config(&chat, &Value::record([("text", Value::from("hi"))]));
@@ -9762,6 +10511,19 @@ mod tests {
         let (words, paths) = split_attachments(&prompt);
         assert_eq!(words, "");
         assert_eq!(paths, ["/tmp/a.png"]);
+    }
+
+    #[test]
+    fn quoted_attachment_headers_and_ordinary_text_survive_the_transcript() {
+        let example = with_attachments("Example", &["/tmp/old.png".into()], 1);
+        let words = format!("{example}\n\nWhat does that mean?");
+        assert_eq!(split_attachments(&words), (words.clone(), vec![]));
+        let files = vec!["/tmp/new.png".to_owned()];
+        assert_eq!(split_attachments(&with_attachments(&words, &files, 1)), (words, files));
+        let quote = "Selected from this conversation:\n  unfinished";
+        assert_eq!(split_quotes(quote), (quote.into(), vec![]));
+        let annotation = "[label](zeron-annotation:🌐)";
+        assert_eq!(split_annotations(annotation).0, annotation);
     }
 
     #[test]
@@ -9961,10 +10723,10 @@ mod tests {
         assert_eq!(list[1].field("kind"), Some(&Value::from("visual")));
         assert_eq!(list[1].field("id"), Some(&Value::from("v:1")));
         assert!(list[1].field("device").is_none_or(|d| *d == Value::Nil), "this device's: no device");
-        assert!(with_host(&entry, "c1", None).is_none());
-        let remote = with_host(&entry, "c1", Some("dev-2")).expect("it has a visual");
-        let shown = blocks(&remote);
-        assert_eq!(shown.list()[1].field("device"), Some(&Value::from("dev-2")));
+        let remote = built_entry(&entry, "c1", Some("dev-2"), None).expect("a reply");
+        assert_eq!(remote.field("blocks").unwrap().list()[1].field("device"), Some(&Value::from("dev-2")));
+        let here = built_entry(&entry, "c1", None, None).expect("a reply");
+        assert!(here.field("blocks").unwrap().list()[1].field("device").is_none_or(|d| *d == Value::Nil));
     }
 
     #[test]
@@ -9980,15 +10742,15 @@ mod tests {
         };
         let entry = json!({ "id": "a1", "role": "assistant", "status": "complete",
                             "parts": [exec("t1", true), exec("t2", false)] });
-        let stamped = with_host(&entry, "c1--sub--x", None).expect("a cut output");
-        let row = tool(&stamped["parts"][0]).unwrap();
+        let built = built_entry(&entry, "c1--sub--x", None, None).expect("a reply");
+        let rows = built.field("tools").unwrap().list();
+        let row = &rows[0];
         assert_eq!(row.field("chat"), Some(&Value::from("c1--sub--x")));
         assert_eq!(row.field("output_truncated"), Some(&Value::Bool(true)));
         assert!(matches!(row.field("output_lines"), Some(Value::Num(n)) if *n == 300.0));
         assert!(matches!(row.field("exit_code"), Some(Value::Num(n)) if *n == 2.0));
-        let whole = tool(&stamped["parts"][1]).unwrap();
+        let whole = &rows[1];
         assert!(whole.field("chat").is_none() && whole.field("output_truncated").is_none());
-        assert!(with_host(&json!({ "parts": [exec("t2", false)] }), "c1", None).is_none());
     }
 
     #[test]
@@ -10194,6 +10956,7 @@ mod tests {
                 session: app.host.shared("t.session", Value::Nil),
                 messages: app.host.shared("t.messages", Value::List(zgx_script::List::from([]))),
                 subagents: app.host.shared("t.subagents", Value::List(zgx_script::List::from([]))),
+                switches: app.host.shared("t.switches", Value::List(zgx_script::List::from([]))),
                 draft: app.host.shared("t.draft", draft_value("", "")),
                 rpc: RefCell::default(),
                 open: RefCell::new(Some(open)),
@@ -10240,6 +11003,7 @@ mod tests {
             session: app.host.shared("t.session", Value::Nil),
             messages: app.host.shared("t.messages", Value::List(zgx_script::List::from([]))),
             subagents: app.host.shared("t.subagents", Value::List(zgx_script::List::from([]))),
+            switches: app.host.shared("t.switches", Value::List(zgx_script::List::from([]))),
             draft: app.host.shared("t.draft", draft_value("", "")),
             rpc: RefCell::default(),
             open: RefCell::new(Some(Open { id: "c".into(), ..Open::default() })),
@@ -10278,6 +11042,7 @@ mod tests {
             session: app.host.shared("t.session", Value::Nil),
             messages: app.host.shared("t.messages", Value::List(zgx_script::List::from([]))),
             subagents: app.host.shared("t.subagents", Value::List(zgx_script::List::from([]))),
+            switches: app.host.shared("t.switches", Value::List(zgx_script::List::from([]))),
             draft: app.host.shared("t.draft", draft_value("", "")),
             rpc: RefCell::default(),
             open: RefCell::new(Some(Open { id: "c".into(), entries: held, heard: true, has_whole: true, ..Open::default() })),
@@ -10357,6 +11122,7 @@ mod tests {
             session: app.host.shared("t.session", Value::Nil),
             messages: app.host.shared("t.messages", Value::List(zgx_script::List::from([]))),
             subagents: app.host.shared("t.subagents", Value::List(zgx_script::List::from([]))),
+            switches: app.host.shared("t.switches", Value::List(zgx_script::List::from([]))),
             draft: app.host.shared("t.draft", draft_value("", "")),
             rpc: RefCell::default(),
             open: RefCell::new(Some(Open { id: "c".into(), entries: held, heard: true, has_whole: true, ..Open::default() })),
@@ -10397,6 +11163,7 @@ mod tests {
             session: app.host.shared("t.session", Value::Nil),
             messages: app.host.shared("t.messages", Value::List(zgx_script::List::from([]))),
             subagents: app.host.shared("t.subagents", Value::List(zgx_script::List::from([]))),
+            switches: app.host.shared("t.switches", Value::List(zgx_script::List::from([]))),
             draft: app.host.shared("t.draft", draft_value("", "")),
             rpc: RefCell::default(),
             open: RefCell::new(Some(Open { id: "c".into(), entries: held, heard: true, has_whole: true, ..Open::default() })),
@@ -10411,6 +11178,7 @@ mod tests {
             .map(|i| reply(&format!("a{i}"), if i == 8 { "changed" } else if i >= 10 { "new" } else { "done" }))
             .collect();
         view.heard_frame(json!({ "reset": [engine[7].clone(), engine[9].clone(), engine[10].clone()], "historyPending": true }));
+        assert!(view.open.borrow().as_ref().unwrap().history_pending);
         assert!(view.open.borrow().as_ref().unwrap().has_whole, "still waiting for what changed since");
         assert_eq!(ids(), ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11"]);
         assert!(rows().contains("changed") && rows().contains("new"), "{}", rows());
@@ -10422,6 +11190,7 @@ mod tests {
             "count": engine.len(),
             "orderSum": super::order_sum(order.iter().copied()),
         }));
+        assert!(!view.open.borrow().as_ref().unwrap().history_pending);
         assert_eq!(view.generation.get(), 0, "nothing asked for whole");
         assert!(!view.open.borrow().as_ref().unwrap().has_whole);
         assert_eq!(ids(), order);
@@ -10445,6 +11214,7 @@ mod tests {
             session: app.host.shared("t.session", Value::Nil),
             messages: app.host.shared("t.messages", Value::List(zgx_script::List::from([]))),
             subagents: app.host.shared("t.subagents", Value::List(zgx_script::List::from([]))),
+            switches: app.host.shared("t.switches", Value::List(zgx_script::List::from([]))),
             draft: app.host.shared("t.draft", draft_value("", "")),
             rpc: RefCell::default(),
             open: RefCell::new(Some(Open { id: "c".into(), entries: held, heard: true, has_whole: true, ..Open::default() })),
@@ -10477,6 +11247,17 @@ mod tests {
         view.heard_frame(json!({ "reset": [reply("a0"), prompt("u1")], "historyPending": true, "count": 2 }));
         assert_eq!(ids(), ["u0", "a0", "u1"], "once, the engine's copy");
         assert!(view.pending.borrow().get("c").is_none(), "the copy pending here is let go");
+    }
+
+    #[test]
+    fn switches_of_agent_are_listed_and_never_folded_away() {
+        let entry = json!({ "id": "sw", "role": "system", "createdAt": 1, "parts": [{ "id": "p", "kind": "switch", "from": "A", "to": "B", "fromHarness": "codex", "toHarness": "claude-code" }] });
+        let mut kept = super::Entry::new(entry);
+        super::settle(&mut kept, 0, &mut None);
+        assert!(kept.json.as_ref().is_some_and(super::in_system), "still there to be listed");
+        let mut reply = super::Entry::new(json!({ "id": "a", "role": "assistant", "parts": [] }));
+        super::settle(&mut reply, 1, &mut None);
+        assert!(reply.json.is_none(), "a reply is let go");
     }
 
     #[test]
@@ -10709,6 +11490,36 @@ mod approval_parts_tests {
             detail.as_deref(),
             Some("Grok wants to use Read .env. Auto review flagged this: reads `~/.ssh/id_rsa`")
         );
+    }
+
+    #[test]
+    fn a_command_with_backticks_of_its_own_is_shown_whole() {
+        let command = "echo `date` && rm -rf ~/work && echo `whoami`";
+        assert_eq!(approval_parts(&format!("Claude wants to run `{command}`. Allow it?"), None), (Some(command), None));
+        let flagged = format!("Grok wants to run `{command}`. Auto review flagged this: deletes `~`. Allow it?");
+        let (shown, detail) = approval_parts(&flagged, Some("deletes `~`"));
+        assert_eq!((shown, detail.as_deref()), (Some(command), Some("Auto review flagged this: deletes `~`")));
+        let step = format!("Muse wants to run `{command}` (step 1 of 2 in `{command}; ls`). Allow it?");
+        assert_eq!(approval_parts(&step, None), (Some(command), None));
+    }
+
+    #[test]
+    fn a_backtick_in_a_path_or_a_tools_words_is_not_taken_for_a_command() {
+        for words in ["Claude wants to modify /w/`a`.rs. Allow it?", "Claude wants to use Delete (all of `ls`). Allow it?"] {
+            assert_eq!(approval_parts(words, None), (None, Some(words.to_owned())));
+        }
+    }
+
+    #[test]
+    fn a_second_ask_waits_behind_the_one_being_read() {
+        let ask = |id: &str, resolved: bool| json!({ "id": id, "requestId": id, "kind": "input", "resolved": resolved, "questions": [{ "header": "Approve command", "question": "?", "options": ["Yes", "No"] }] });
+        let said = |parts: Vec<Json>| [json!({ "role": "user", "parts": [] }), json!({ "role": "assistant", "parts": parts })];
+        let shown = |entries: &[Json]| super::asked(entries.iter().rev()).and_then(|p| p["requestId"].as_str().map(str::to_owned));
+        assert_eq!(shown(&said(vec![ask("r1", false), ask("r2", false)])).as_deref(), Some("r1"));
+        assert_eq!(shown(&said(vec![ask("r1", true), ask("r2", false)])).as_deref(), Some("r2"));
+        assert_eq!(shown(&said(vec![ask("r1", true)])), None);
+        let both = said(vec![ask("r1", false), ask("r2", false)]);
+        assert_eq!(super::open_asks(both.iter().rev()).count(), 2, "and either can be answered by its id");
     }
 
     #[test]

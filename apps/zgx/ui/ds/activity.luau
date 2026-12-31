@@ -11,6 +11,8 @@ local FoldButton = require("@self/fold_button")
 local Tooltip = require("@self/tooltip")
 local motion = require("@self/motion")
 local WorkflowRun = require("@self/workflow_run")
+local StatusGlyph = require("@self/status_glyph")
+local Ask = require("@self/composer_ask")
 
 export type Kind = "exec" | "read" | "edit" | "write" | "search" | "glob" | "web" | "todo" | "agent" | "workflow" | "thought" | "cloud" | "git"
 export type Tool = {
@@ -37,6 +39,13 @@ export type Tool = {
 	stats: { ToolDetail.Stat }?,
 	diff: ToolDetail.Diff?,
 	pictures: { { path: string, name: string? } }?,
+	-- How an ask about it was answered, and the words of the answer.
+	-- Still under way; nil from a host that doesn't say.
+	open: boolean?,
+	asked: ("allowed" | "denied" | "approved" | "answered" | "skipped")?,
+	said: string?,
+	-- Reads in a row, shown as one.
+	merged: { Tool }?,
 }
 
 export type Writing = { words: (id: string) -> string?, seeded: () -> boolean }
@@ -50,8 +59,12 @@ export type Props = {
 	body: (() -> Node)?,
 	open_subagent: ((sub: any) -> ())?,
 	pictures: ReplyPicture.Pictures?,
+	-- The turn still goes: a step that says it is `open` is one of those under way.
+	going: (() -> boolean)?,
 	thought: Writing?,
 	window: Window?,
+	-- What the agent asks, if one of these steps is what it asks about.
+	ask: Ask.View?,
 }
 
 export type Window = { key: string, view: Ref, offset: State<number>, at_end: State<boolean>?, row: Ref? }
@@ -74,8 +87,8 @@ local GLYPH: { [Kind]: Icon.Name } = {
 
 local TREE = tree_line.TREE
 local LOADER = TREE.loader
-local TRUNK, BEND, BRANCH_END = TREE.trunk, TREE.bend, TREE.tip
-local GLYPH_LEFT, GLYPH_SIZE = TREE.glyph_left, TREE.glyph
+local TIP = TREE.tip
+local GLYPH_SIZE = TREE.glyph
 local GUTTER = TREE.gutter
 local ROW, HEADER = TREE.row, TREE.header
 local FOLD = 200
@@ -96,45 +109,179 @@ local function kept_set(t: { [string]: any }, k: string, value: any)
 	t[k] = value
 end
 
-local PHRASES: { { kind: Kind, key: string } } = {
-	{ kind = "thought", key = "ds.activity.phrase.thought" },
+local PHRASES: { { kind: string, key: string } } = {
+	{ kind = "read", key = "ds.activity.phrase.read" },
 	{ kind = "search", key = "ds.activity.phrase.search" },
 	{ kind = "glob", key = "ds.activity.phrase.glob" },
-	{ kind = "read", key = "ds.activity.phrase.read" },
+	{ kind = "web", key = "ds.activity.phrase.web" },
 	{ kind = "exec", key = "ds.activity.phrase.exec" },
 	{ kind = "edit", key = "ds.activity.phrase.edit" },
 	{ kind = "write", key = "ds.activity.phrase.write" },
-	{ kind = "web", key = "ds.activity.phrase.web" },
+	{ kind = "used", key = "ds.activity.phrase.used" },
 	{ kind = "todo", key = "ds.activity.phrase.todo" },
 	{ kind = "agent", key = "ds.activity.phrase.agent" },
 	{ kind = "workflow", key = "ds.activity.phrase.workflow" },
 }
+-- Counted by the file, not the call.
+local BY_FILE: { [string]: boolean } = { read = true, edit = true, write = true }
 
-local function summary(tools: { Tool }): string
+type Phrase = { kind: string, text: string }
+
+local function phrase_kind(t: Tool): string
+	return if t.kind == "exec" and t.verb == "Used" then "used" else t.kind
+end
+
+-- (`pending`: whether a step still runs or waits for an answer: it's no work done yet.)
+local function summary(tools: { Tool }, pending: (Tool) -> boolean): ({ Phrase }, number)
 	local counts: { [string]: number } = {}
+	local seen: { [string]: boolean } = {}
 	local failed = 0
 	for _, t in tools do
-		counts[t.kind] = (counts[t.kind] or 0) + 1
+		-- (Turned down, it did nothing: neither work done nor work that failed.)
+		if t.asked == "denied" or pending(t) then
+			continue
+		end
+		local kind = phrase_kind(t)
+		local file = if BY_FILE[kind] and t.target then `{kind}\0{t.call or (t.stats and t.stats[1] and t.stats[1].path) or t.target}` else nil
+		if not file or not seen[file] then
+			counts[kind] = (counts[kind] or 0) + 1
+			if file then
+				seen[file] = true
+			end
+		end
 		if t.failed then
 			failed += 1
 		end
 	end
-	local parts: { string } = {}
+	local parts: { Phrase } = {}
 	for _, p in PHRASES do
 		local n = counts[p.kind]
 		if n then
-			table.insert(parts, locale.s(p.key, { n = n }))
+			table.insert(parts, { kind = p.kind, text = locale.s(p.key, { n = n }) })
 		end
 	end
-	if failed > 0 then
-		table.insert(parts, locale.s("ds.activity.failed", { n = tostring(failed) }))
-	end
-	local s = table.concat(parts, " · ")
-	return string.upper(string.sub(s, 1, 1)) .. string.sub(s, 2)
+	return parts, failed
 end
 
 local function line_of(t: Tool): string
 	return (string.gsub(t.target or "", "%s+", " "))
+end
+
+-- The folder a file is in, its last two steps: enough to tell two apart.
+local function folder_of(path: string?): string?
+	if type(path) ~= "string" then
+		return nil
+	end
+	local dir = string.match(path, "^(.*)[/\\][^/\\]+$")
+	if not dir or dir == "" then
+		return nil
+	end
+	return string.match(dir, "([^/\\]+[/\\][^/\\]+)$") or string.match(dir, "([^/\\]+)$")
+end
+
+-- The last thing a command said, from the end of its output only.
+local TAIL_BYTES = 400
+local function last_line(output: string?): string?
+	if type(output) ~= "string" or output == "" then
+		return nil
+	end
+	local lines = ToolDetail.clean(string.sub(output, -TAIL_BYTES)).lines
+	local line = lines[#lines]
+	return if line and line ~= "" then (string.gsub(line, "^%s+", "")) else nil
+end
+
+-- What stands after a step's target, quiet.
+local function detail_of(t: Tool): string
+	if t.merged then
+		local names: { string } = {}
+		for i, m in t.merged do
+			if i > 6 then
+				table.insert(names, "…")
+				break
+			end
+			table.insert(names, m.target or "")
+		end
+		return table.concat(names, " · ")
+	elseif t.asked == "denied" or (t.review and t.review.status == "denied") then
+		return if t.review and t.review.reason then t.review.reason else locale.s("ds.activity.not_run")
+	elseif t.said and t.said ~= "" then
+		return t.said
+	elseif t.kind == "read" then
+		return folder_of(t.call) or ""
+	elseif t.kind == "edit" or t.kind == "write" then
+		local at = if t.stats and t.stats[1] then t.stats[1].path else (if t.diff then (t.diff :: any).path else nil)
+		return folder_of(at) or ""
+	elseif t.kind == "search" and t.call and t.target then
+		local place = string.match(t.call, " in ([^\n]+)$")
+		return if place then locale.s("ds.activity.in_place", { place = folder_of(place .. "/x") or place }) else ""
+	elseif t.kind == "exec" then
+		return last_line(t.output) or ""
+	end
+	return ""
+end
+
+-- A step still going, in the present.
+local GOING: { [string]: string } = {
+	Ran = "ds.activity.going.exec",
+	Used = "ds.activity.going.used",
+	Read = "ds.activity.going.read",
+	Edited = "ds.activity.going.edit",
+	Wrote = "ds.activity.going.write",
+	Searched = "ds.activity.going.search",
+	Listed = "ds.activity.going.glob",
+	Fetched = "ds.activity.going.web",
+	["Searched the web"] = "ds.activity.going.web_search",
+	["Updated the plan"] = "ds.activity.going.todo",
+	["Ran a subagent"] = "ds.activity.going.agent",
+}
+
+local TAGS: { [string]: { key: string, tone: string } } = {
+	allowed = { key = "ds.activity.asked.allowed", tone = "neutral" },
+	approved = { key = "ds.activity.asked.approved", tone = "success" },
+	denied = { key = "ds.activity.asked.denied", tone = "danger" },
+	answered = { key = "ds.activity.asked.answered", tone = "neutral" },
+	skipped = { key = "ds.activity.asked.skipped", tone = "neutral" },
+}
+local REVIEW_TAGS: { [string]: string } = { approved = "success", denied = "danger", ["timed-out"] = "warning", reviewing = "neutral" }
+local function tag_of(t: Tool): (string?, string?)
+	if t.review and REVIEW_TAGS[t.review.status] then
+		return locale.s(`ds.activity.review.{t.review.status}`), REVIEW_TAGS[t.review.status]
+	end
+	local tag = if t.asked then TAGS[t.asked] else nil
+	if tag then
+		return locale.s(tag.key), tag.tone
+	end
+	if t.kind == "exec" and t.verb == "Used" and t.target then
+		local server = string.match(t.target, "^([^%.]+)%.")
+		if server then
+			return `MCP · {server}`, "neutral"
+		end
+	end
+	return nil, nil
+end
+
+local function tag(now: () -> Tool): Node
+	return ui.presence(function(): string?
+		local words, tone = tag_of(now())
+		return if words then `{tone}\0{words}` else nil
+	end, function(key: string): Node
+		local tone, words = string.match(key, "^(%w+)%z(.*)$")
+		return ui.row {
+			h = 18,
+			px = "$zeron.space.tight",
+			shrink = 0,
+			items = "center",
+			rounded = "$radius.sm",
+			border = 1,
+			border_color = `$zeron.tone.{tone}.edge`,
+			ui.text {
+				words or "",
+				literal = true,
+				text_size = "$font.size.sm",
+				color = if tone == "neutral" then "$text.tertiary" else `$zeron.tone.{tone}.ink`,
+			},
+		}
+	end)
 end
 
 local function tool_pictures(now: () -> Tool, shown: ReplyPicture.Pictures): Node
@@ -192,14 +339,11 @@ local Opened = ui.component(function(props: { now: () -> Tool, pictures: ReplyPi
 	}
 end)
 
-local function single_line_command(t: Tool): string
-	local raw = if type(t.call_raw) == "string" and t.call_raw ~= ""
-		then t.call_raw
-		elseif type(t.call) == "string" and t.call ~= "" then t.call
-		else (t.target or "")
-	local nl = string.find(raw, "\n", 1, true)
-	local first = if nl then string.sub(raw, 1, nl - 1) else raw
-	return (string.gsub(first, "%s+$", ""))
+local function expanded_command(t: Tool): string
+	if type(t.call_raw) == "string" and t.call_raw ~= "" then
+		return t.call_raw
+	end
+	return if type(t.call) == "string" and t.call ~= "" then t.call else (t.target or "")
 end
 
 local function copy_command_text(t: Tool): string
@@ -209,39 +353,12 @@ local function copy_command_text(t: Tool): string
 	return ""
 end
 
-local function target_line(now: () -> Tool): Node
-	return ui.row {
-		shrink = 1,
-		min_w = 0,
-		overflow = "hidden",
-		items = "center",
-		fade_x = { 0, 24 },
-		fade_overflow = true,
-		ui.text {
-			function(): string
-				return line_of(now())
-			end,
-			shrink = 0,
-			literal = true,
-			font = "$font.mono",
-			text_size = "$font.size.sm",
-			color = "$text.primary",
-		},
-	}
-end
-
-local BRANCHES: { [string]: any } = {}
-local function branch_of(h: number, on: boolean): any
-	local k = `{h}:{on}`
-	local path = BRANCHES[k]
-	if path == nil then
-		path = tree_line.branch { x = TRUNK, mid = ROW / 2, tip = BRANCH_END, h = h, bend = BEND, on = on }
-		kept_set(BRANCHES, k, path)
-	end
-	return path
-end
-
 local CALLS_OPEN = ui.state("activity_calls_open", {} :: { [string]: boolean })
+-- A thought's words, shown or not; without a choice, while it is written.
+local THOUGHTS_SHOWN = ui.state("activity_thoughts_shown", {} :: { [string]: boolean })
+-- How long one took, known only for those seen from their start.
+local THOUGHT_SECS = ui.state("activity_thought_secs", {} :: { [string]: number })
+local JUST_BEGUN = 160
 local GROUPS_CHOSEN = ui.state("activity_groups_chosen", {} :: { [string]: boolean })
 local anon_gen = 0
 
@@ -259,6 +376,23 @@ local THOUGHT_GAP = 12
 
 local GAP = "\n%s*\n"
 local EDGE = 64
+local function chevron(open: () -> boolean): Node
+	return ui.div {
+		w = GLYPH_SIZE,
+		h = GLYPH_SIZE,
+		shrink = 0,
+		items = "center",
+		justify = "center",
+		color = "$text.tertiary",
+		Icon {
+			name = function(): Icon.Name
+				return if open() then "alt-arrow-down" else "alt-arrow-right"
+			end,
+			size = 14,
+		},
+	}
+end
+
 local function gap_counter(): (text: string) -> number
 	local seen, seen_len = "", 0
 	local settled, from = 0, 1
@@ -358,7 +492,8 @@ local function thought_row(
 	below: () -> boolean,
 	writing: Writing?,
 	group: string?,
-	resized: ((size: { w: number, h: number }) -> ())?
+	resized: ((size: { w: number, h: number }) -> ())?,
+	alone: boolean?
 ): Node
 	local id = key_of(now())
 	local line = ui.theme.get("zeron.prose.small.line") :: number
@@ -376,6 +511,28 @@ local function thought_row(
 	local function words(): string
 		local arriving = if writing then writing.words(id) else nil
 		return arriving or now().call or now().verb
+	end
+	if live() and THOUGHT_SECS:peek()[id] == nil and #words() < JUST_BEGUN then
+		local began = ui.now()
+		ui.effect(function()
+			if not live() and THOUGHT_SECS:peek()[id] == nil then
+				THOUGHT_SECS:set_key(id, math.max(1, math.floor((ui.now() - began) / 1000 + 0.5)))
+			end
+		end)
+	end
+	local function said(): string
+		if live() then
+			return locale.s("ds.activity.thinking")
+		end
+		local secs = THOUGHT_SECS:get()[id]
+		return if secs then locale.s("ds.activity.thought_for", { time = status.elapsed(secs) }) else locale.s("ds.activity.thought")
+	end
+	local function shown(): boolean
+		if alone then
+			return true
+		end
+		local chosen = THOUGHTS_SHOWN:get()[id]
+		return if chosen == nil then live() else chosen
 	end
 	local long = ui.computed(function(): boolean
 		return (body.height or 0) > folded_h + 0.5
@@ -411,24 +568,53 @@ local function thought_row(
 		relative = true,
 		class = "thought",
 		on_resize = resized,
-		ui.canvas {
-			absolute = true,
-			left = 0,
-			top = 0,
-			bottom = 0,
-			w = TRUNK + 1,
-			pointer_events = "none",
-			draw = function(c, _, h)
-				if below() then
-					c:rect(TRUNK - 0.5, 0, 1, h, "$zeron.tree")
-				end
-			end,
-		},
-		ui.div {
+		tree_line.line(below),
+		if alone
+			then nil
+			else ui.div {
+				w_full = true,
+				pl = ui.raw(TIP, "past the trunk"),
+				ui.button {
+					w_full = true,
+					h = ROW,
+					px = "$space.2",
+					gap = "$space.2",
+					items = "center",
+					rounded = "$radius.md",
+					bg = "#00000000",
+					hover = { bg = "$hover" },
+					active = { bg = "$pressed" },
+					focus = control.ring,
+					cursor = "pointer",
+					selectable = false,
+					label = said,
+					expanded = shown,
+					on_click = function()
+						THOUGHTS_SHOWN:set_key(id, not shown())
+					end,
+					ui.show(live, function(): Node
+						return status.StatusIcon { kind = "working", size = GLYPH_SIZE }
+					end, function(): Node
+						return ui.div { color = "$text.tertiary", Icon { name = GLYPH.thought, size = GLYPH_SIZE } }
+					end),
+					ui.text {
+						said,
+						grow = 1,
+						text_size = "$font.size.md",
+						color = function(): string
+							return if live() then "$text.secondary" else "$text.primary"
+						end,
+					},
+					chevron(shown),
+				},
+			},
+		ui.show(shown, function(): Node
+			return 		ui.div {
 			w_full = true,
 			min_w = 0,
 			pl = ui.raw(GUTTER, "where a tool's words start, past the tree's gutter"),
-			py = ui.raw((ROW - line) / 2, "the first line's middle on the branch, as a tool's line is"),
+			pb = ui.raw((ROW - line) / 2, "a row's own air under it"),
+			pt = if alone then ui.raw((ROW - line) / 2, "a row's own air over it") else 0,
 			ui.column {
 				relative = true,
 				w_full = true,
@@ -480,12 +666,12 @@ local function thought_row(
 					}
 				),
 			},
-		},
+		}
+		end),
 	}
 end
 
 local OPENS: { [string]: boolean } = { exec = true, read = true, edit = true, write = true, search = true, glob = true, web = true }
-local COUNTS: { [string]: boolean } = { edit = true, write = true }
 
 local REVIEW_TONE: { [string]: string } = {
 	reviewing = "$text.tertiary",
@@ -527,7 +713,28 @@ local function review_glyph(now: () -> Tool, size: number): Node
 	}
 end
 
-local function row(
+-- An agent's own tools that are a word to the person, not work.
+local NAMED: { [string]: string } = {
+	ExitPlanMode = "ds.activity.proposed_plan",
+	AskUserQuestion = "ds.activity.asked_you",
+}
+
+-- Whether a step, or one of the reads folded into it, is the one asked about. By its own id: the
+-- host's lists name their rows otherwise.
+local function asks_about(t: Tool, tool: string): boolean
+	if t.id == tool then
+		return true
+	end
+	for _, m in t.merged or {} do
+		if m.id == tool then
+			return true
+		end
+	end
+	return false
+end
+
+local row: any
+row = function(
 	now: () -> Tool,
 	below: () -> boolean,
 	running: () -> boolean,
@@ -536,14 +743,30 @@ local function row(
 	group: string?,
 	resized: ((size: { w: number, h: number }) -> ())?,
 	settled: boolean?,
-	pictures: ReplyPicture.Pictures?
+	pictures: ReplyPicture.Pictures?,
+	alone: boolean?,
+	ask: Ask.View?,
+	nested: boolean?
 ): Node
 	local t = now()
 	if t.kind == "thought" then
-		return thought_row(now, below, writing, group, resized)
+		return thought_row(now, below, writing, group, resized, alone)
+	end
+	local named = if t.verb == "Used" and t.target then NAMED[t.target] else nil
+	if named then
+		local given = now
+		now = function(): Tool
+			local n = table.clone(given())
+			n.verb, n.target = locale.s(named), nil
+			return n
+		end
+		t = now()
+	end
+	local function failed(): boolean
+		return now().failed == true and now().asked ~= "denied"
 	end
 	local function tint(): string
-		return if now().failed then "$danger" else "$text.secondary"
+		return if failed() then "$danger" else "$text.tertiary"
 	end
 	local id = key_of(t)
 	local function has_call(): boolean
@@ -557,7 +780,7 @@ local function row(
 		return pictures ~= nil and list ~= nil and #list > 0
 	end
 	local function has_expandable(): boolean
-		return now().workflow ~= nil or has_call() or has_detail() or has_pictures()
+		return now().workflow ~= nil or now().merged ~= nil or has_call() or has_detail() or has_pictures()
 	end
 	local function showing(): boolean
 		if not has_expandable() then
@@ -568,10 +791,16 @@ local function row(
 	local function lane(): any
 		return if open_subagent then (now() :: any).subagent else nil
 	end
-	local opens = t.kind == "workflow" or t.call ~= nil or lane() ~= nil or OPENS[t.kind] == true or has_pictures()
+	local opens = t.kind == "workflow" or t.merged ~= nil or t.call ~= nil or lane() ~= nil or OPENS[t.kind] == true or has_pictures()
 	local verb_text = t.verb or ""
 	local label: string | () -> string = if t.target then `{verb_text} {line_of(t)}` else verb_text
 	local verb: string | () -> string = verb_text
+	if t.merged then
+		verb = function(): string
+			return locale.s("ds.activity.read_files", { n = #(now().merged or {}) })
+		end
+		label = verb
+	end
 	if t.kind == "cloud" or t.kind == "git" then
 		verb = function(): string
 			return now().verb or ""
@@ -614,6 +843,13 @@ local function row(
 		end
 		return not settled and running()
 	end
+	local function said(): string
+		local going = if working() then GOING[now().verb] else nil
+		if going then
+			return locale.s(going)
+		end
+		return if type(verb) == "function" then verb() else verb
+	end
 	local function glyph_node(): Node
 		return ui.div {
 			w = GLYPH_SIZE,
@@ -630,7 +866,7 @@ local function row(
 					return ui.div {
 						color = tint,
 						if settled and t.kind ~= "workflow"
-							then Icon { name = GLYPH[t.kind], size = GLYPH_SIZE }
+							then Icon { name = if failed() then "close" else GLYPH[t.kind], size = GLYPH_SIZE }
 							else ui.show(
 								working,
 								function(): Node
@@ -638,7 +874,9 @@ local function row(
 								end,
 								function(): Node
 									return Icon {
-										name = GLYPH[t.kind],
+										name = function(): Icon.Name
+											return if failed() then "close" else GLYPH[t.kind]
+										end,
 										size = GLYPH_SIZE,
 									}
 								end
@@ -652,15 +890,13 @@ local function row(
 		return ui.button {
 			w_full = true,
 			min_w = 0,
-			h = ROW - 2,
-			pl = "$zeron.space.snug",
-			pr = "$space.2",
+			h = ROW,
+			px = "$space.2",
 			gap = "$space.2",
 			items = "center",
 			overflow = "hidden",
-			bg = function(): string
-				return if showing() then "$surface.base" else "#00000000"
-			end,
+			rounded = "$radius.md",
+			bg = "#00000000",
 			hover = if opens then { bg = "$hover" } else { bg = "#00000000" },
 			active = if opens then { bg = "$pressed" } else { bg = "#00000000" },
 			focusable = opens,
@@ -674,74 +910,94 @@ local function row(
 			ui.row {
 				grow = 1,
 				min_w = 0,
-				gap = "$space.1",
+				gap = "$space.2",
 				items = "center",
+				overflow = "hidden",
+				fade_x = { 0, 24 },
+				fade_overflow = true,
 				ui.text {
-					verb,
+					said,
 					literal = true,
 					shrink = 0,
-					text_size = "$font.size.sm",
-					color = "$text.secondary",
+					text_size = "$font.size.md",
+					color = function(): string
+						return if failed() then "$danger" elseif working() then "$text.secondary" else "$text.primary"
+					end,
 				},
-				if t.target
-					then target_line(now)
-					else ui.show(
+				ui.show(
 					function(): boolean
-						return now().target ~= nil
+						return now().target ~= nil and now().merged == nil
 					end,
 					function(): Node
-						return FadeText {
+						return ui.text {
 							function(): string
 								return line_of(now())
 							end,
 							literal = true,
-							shrink = 1,
+							shrink = 0,
 							font = "$font.mono",
 							text_size = "$font.size.sm",
 							color = "$text.primary",
 						}
 					end
 				),
-				if COUNTS[t.kind] or t.added ~= nil
-					then ui.show(
-					function(): boolean
-						return now().added ~= nil
+				ui.show(function(): boolean
+					local code = now().exit_code
+					return failed() and code ~= nil and code ~= 0
+				end, function(): Node
+					return ui.text {
+						function(): string
+							return locale.s("ds.activity.exit", { code = now().exit_code or 0 })
+						end,
+						shrink = 0,
+						font = "$font.mono",
+						text_size = "$font.size.sm",
+						color = "$danger",
+					}
+				end),
+				ui.text {
+					function(): string
+						local t = now()
+						return if showing() and (t.kind == "exec" or t.merged) then "" else detail_of(t)
 					end,
-					function(): Node
-						return ui.text {
+					literal = true,
+					shrink = 0,
+					font = if t.said or t.review then nil else "$font.mono",
+					text_size = "$font.size.sm",
+					color = "$text.tertiary",
+				},
+			},
+			ui.show(
+				function(): boolean
+					return now().added ~= nil
+				end,
+				function(): Node
+					return ui.row {
+						shrink = 0,
+						gap = "$zeron.space.tight",
+						font = "$font.mono",
+						text_size = "$font.size.sm",
+						ui.text {
 							function(): string
 								return `+{now().added or 0}`
 							end,
-							shrink = 0,
 							tabular = true,
-							font = "$font.mono",
-							text_size = "$font.size.xs",
 							color = "$success",
-						}
-					end
-				)
-					else nil,
-				if COUNTS[t.kind] or t.removed ~= nil
-					then ui.show(
-					function(): boolean
-						local r = now().removed
-						return r ~= nil and r > 0
-					end,
-					function(): Node
-						return ui.text {
+						},
+						ui.show(function(): boolean
+							local r = now().removed
+							return r ~= nil and r > 0
+						end, ui.text {
 							function(): string
 								return `−{now().removed or 0}`
 							end,
-							shrink = 0,
 							tabular = true,
-							font = "$font.mono",
-							text_size = "$font.size.xs",
 							color = "$danger",
-						}
-					end
-				)
-					else nil,
-			},
+						}),
+					}
+				end
+			),
+			tag(now),
 			if t.kind == "workflow"
 				then ui.text {
 					function(): string
@@ -760,22 +1016,7 @@ local function row(
 					return lane() == nil and has_expandable()
 				end,
 				function(): Node
-					return ui.div {
-						w = 14,
-						h = 14,
-						shrink = 0,
-						items = "center",
-						justify = "center",
-						color = function(): string
-							return if showing() then "$text.secondary" else "$text.tertiary"
-						end,
-						Icon {
-							name = function()
-								return if showing() then "alt-arrow-down" else "alt-arrow-right"
-							end,
-							size = 12,
-						},
-					}
+					return chevron(showing)
 				end
 			),
 			ui.show(
@@ -784,13 +1025,13 @@ local function row(
 				end,
 				function(): Node
 					return ui.div {
-						w = 14,
-						h = 14,
+						w = GLYPH_SIZE,
+						h = GLYPH_SIZE,
 						shrink = 0,
 						items = "center",
 						justify = "center",
 						color = "$text.tertiary",
-						Icon { name = "arrow-up-right", size = 12 },
+						Icon { name = "arrow-up-right", size = 14 },
 					}
 				end
 			),
@@ -800,17 +1041,17 @@ local function row(
 		return ui.row {
 			w_full = true,
 			min_w = 0,
-			h = ROW - 2,
-			pl = "$zeron.space.snug",
+			min_h = ROW,
+			py = ui.raw(2, "align the controls with the first line"),
+			pl = "$space.2",
 			pr = "$space.1",
 			gap = "$space.2",
-			items = "center",
-			bg = "$surface.base",
+			items = "start",
 			ui.row {
 				grow = 1,
 				min_w = 0,
 				gap = "$space.1",
-				items = "center",
+				items = "start",
 				ui.button {
 					h = 24,
 					p = 0,
@@ -819,9 +1060,9 @@ local function row(
 					items = "center",
 					rounded = "$radius.sm",
 					bg = "#00000000",
-					color = "$text.secondary",
-					hover = { bg = "#00000000", color = "$text.primary" },
-					active = { bg = "#00000000", color = "$text.primary" },
+					color = "$text.primary",
+					hover = { bg = "#00000000" },
+					active = { bg = "#00000000" },
 					focus = control.ring,
 					selectable = false,
 					label = label,
@@ -830,24 +1071,26 @@ local function row(
 					on_click = toggle,
 					glyph_node(),
 					ui.text {
-						verb,
+						said,
 						literal = true,
 						shrink = 0,
-						text_size = "$font.size.sm",
+						text_size = "$font.size.md",
+						color = function(): string
+							return if failed() then "$danger" else "$text.primary"
+						end,
 					},
 				},
-				ui.scroll_x {
-					grow = 1,
+				ui.row {
+					class = "tool-command",
 					min_w = 0,
-					fade_x = { 12, 24 },
-					fade_overflow = true,
-					class = "tool-command-scroll",
+					grow = 1,
+					basis = 0,
 					ui.presence(function(): string
-						return single_line_command(now())
+						return expanded_command(now())
 					end, function(cmd: string): Node
 						return ToolDetail.highlighted_node(cmd, "shell", {
-							shrink = 0,
-							pr = "$space.2",
+							wrap = true,
+							line_height = ui.raw(24, "match the adjacent toggle"),
 							color = "$text.primary",
 						})
 					end),
@@ -872,10 +1115,11 @@ local function row(
 						}
 					end
 				),
+				tag(now),
 				ui.button {
 					label = locale.t("common.close"),
-					w = 22,
-					h = 22,
+					w = 24,
+					h = 24,
 					p = 0,
 					shrink = 0,
 					items = "center",
@@ -889,61 +1133,157 @@ local function row(
 					cursor = "pointer",
 					selectable = false,
 					on_click = toggle,
-					Icon { name = "alt-arrow-down", size = 12 },
+					Icon { name = "alt-arrow-down", size = 14 },
 				},
 			},
+		}
+	end
+	-- The step that asked stands aside for its question until it's answered.
+	local function asking(): boolean
+		local a = if ask then ask.ask() else nil
+		return a ~= nil and a.tool ~= nil and asks_about(now(), a.tool)
+	end
+	local function step(): Node
+		return ui.column {
+			w_full = true,
+			min_w = 0,
+			overflow = "hidden",
+			my = function(): any
+				return if showing() then "$space.1" else 0
+			end,
+			p = function(): any
+				return if showing() then ui.raw(3, "four from the outer edge, its hairline counted") else 0
+			end,
+			rounded = function(): string
+				return if showing() then "$radius.xl" else "$radius.md"
+			end,
+			border = function(): number
+				return if showing() then 1 else 0
+			end,
+			border_color = "$border",
+			bg = function(): string
+				return if showing() then "$surface.raised" else "#00000000"
+			end,
+			if t.kind == "exec"
+				then ui.show(showing, expanded_exec_header, standard_header)
+				else standard_header(),
+			ui.show(showing, function(): Node
+				if now().merged then
+					return ui.column {
+						w_full = true,
+						ui.each(ui.computed(function(): { Tool }
+							return now().merged or {}
+						end), function(_m: Tool, _i: number, item: State<Tool>): Node
+							return row(function(): Tool
+								return item:get()
+							end, function(): boolean
+								return false
+							end, function(): boolean
+								return false
+							end, open_subagent, nil, nil, nil, true, pictures, nil, nil, true)
+						end, { key = key_of }),
+					}
+				end
+				return Opened { now = now, pictures = pictures, open_subagent = open_subagent }
+			end),
 		}
 	end
 	return ui.column {
 		w_full = true,
 		relative = true,
 		on_resize = resized,
-		ui.canvas {
-			absolute = true,
-			left = 0,
-			top = 0,
-			bottom = 0,
-			w = BRANCH_END + 1,
-			pointer_events = "none",
-			draw = function(c, _, h)
-				c:fill(branch_of(h, below()), "$zeron.tree")
-			end,
-		},
-		ui.column {
+		if nested then nil else tree_line.line(below),
+		ui.div {
 			w_full = true,
-			pl = ui.raw(BRANCH_END, "past the tree's branch"),
-			pb = function(): string | number
-				return if showing() then "$zeron.space.tight" else 0
-			end,
-			ui.column {
-				w_full = true,
-				min_w = 0,
-				rounded = "$radius.lg",
-				overflow = "hidden",
-				border = 1,
-				border_color = function(): string
-					return if showing() then "$zeron.prose.code.edge" else "#00000000"
-				end,
-				bg = function(): string
-					return if showing() then "$zeron.prose.code.bg" else "#00000000"
-				end,
-				if t.kind == "exec"
-					then ui.show(showing, expanded_exec_header, standard_header)
-					else standard_header(),
-				ui.show(showing, function(): Node
-					return Opened { now = now, pictures = pictures, open_subagent = open_subagent }
-				end),
-			},
+			pl = if nested then 0 else ui.raw(TIP, "past the trunk"),
+			if ask
+				then ui.show(asking, function(): Node
+					return ui.div { w_full = true, py = "$space.1", Ask.Card { view = ask, tool = now } }
+				end, step)
+				else step(),
 		},
 	}
 end
 
-
+-- Reads in a row are one step: the noisiest kind, and rarely what's looked for.
+local function merges(t: Tool): boolean
+	return t.kind == "read" and not t.failed and not t.asked and not t.review and (t.pictures == nil or #t.pictures == 0)
+end
+local function merger(): (list: { Tool }) -> { Tool }
+	local made: { [string]: Tool } = {}
+	return function(list: { Tool }): { Tool }
+		local any = false
+		for i = 2, #list do
+			if merges(list[i]) and merges(list[i - 1]) then
+				any = true
+				break
+			end
+		end
+		if not any then
+			return list
+		end
+		local out: { Tool } = {}
+		local i = 1
+		while i <= #list do
+			local last = i
+			while merges(list[i]) and list[last + 1] and merges(list[last + 1]) do
+				last += 1
+			end
+			if last == i then
+				table.insert(out, list[i])
+			else
+				local id = `reads:{key_of(list[i])}`
+				local was = made[id]
+				local same = was ~= nil and #(was.merged :: { Tool }) == last - i + 1
+				if same then
+					for k = i, last do
+						if (was.merged :: { Tool })[k - i + 1] ~= list[k] then
+							same = false
+							break
+						end
+					end
+				end
+				if not same then
+					was = { id = id, kind = "read", verb = "Read", merged = table.move(list, i, last, 1, {}) }
+					made[id] = was
+				end
+				table.insert(out, was)
+			end
+			i = last + 1
+		end
+		return out
+	end
+end
 
 return ui.component(function(props: Props): Node
-	local live = props.live or function()
+	local function open_step(): boolean
+		if props.going and props.going() then
+			for _, t in props.tools() do
+				if t.open then
+					return true
+				end
+			end
+		end
 		return false
 	end
+	local under_way = ui.computed(open_step)
+	local function live(): boolean
+		return (props.live ~= nil and props.live()) or under_way:get()
+	end
+	local ask = props.ask
+	local function asked_here(): boolean
+		local a = if ask then ask.ask() else nil
+		if not a or not a.tool then
+			return false
+		end
+		for _, t in props.tools() do
+			if t.id == a.tool then
+				return true
+			end
+		end
+		return false
+	end
+	local asking = ui.computed(asked_here)
 	local own = ui.use_state(nil :: boolean?)
 	local key = props.key
 	local function choice(): boolean?
@@ -958,10 +1298,10 @@ return ui.component(function(props: Props): Node
 	end
 	local function open(): boolean
 		local c = choice()
-		if c ~= nil then
+		if c ~= nil and not asking:get() then
 			return c
 		end
-		if live() then
+		if live() or asking:get() then
 			return true
 		end
 		-- A workflow outlives the turn that started it.
@@ -975,7 +1315,8 @@ return ui.component(function(props: Props): Node
 	local opened = ui.computed(open)
 	local group_key = key or tostring(own)
 	local prev_dirty: { DirtyEntry }? = nil
-	local tools = ui.computed(function(): { Tool }
+	local merge = merger()
+	local raw_tools = ui.computed(function(): { Tool }
 		local raw = props.tools()
 		if type(raw) ~= "table" then
 			prev_dirty = nil
@@ -1123,26 +1464,68 @@ return ui.component(function(props: Props): Node
 		end
 		return out
 	end)
+	local tools = ui.computed(function(): { Tool }
+		return merge(raw_tools:get())
+	end)
 	local count = ui.computed(function(): number
 		return #tools:get()
 	end)
-	local last_branch = ui.computed(function(): number
+	-- Only thoughts: the head is the thought, its words right under it.
+	local alone = ui.computed(function(): boolean
 		local list = tools:get()
-		for i = #list, 1, -1 do
-			if list[i].kind ~= "thought" then
-				return i
-			end
-		end
-		return 0
+		return #list == 1 and list[1].kind == "thought"
 	end)
-	local title = ui.computed(function(): string
-		local given = if props.summary then props.summary() else nil
-		local s = given or summary(tools:get())
-		local secs = if props.worked then props.worked() else nil
-		if secs and not live() then
-			return locale.s("ds.activity.worked_for", { secs = tostring(secs), summary = s })
+	local function setup(): boolean
+		local first = tools:get()[1]
+		return first ~= nil and (first.kind == "cloud" or first.kind == "git")
+	end
+	local counted = ui.computed(function(): { said: { Phrase }, failed: number }
+		local going = live()
+		local a = if ask then ask.ask() else nil
+		local said, failed = summary(raw_tools:get(), function(t: Tool): boolean
+			return (going and t.open == true) or (a ~= nil and a.tool ~= nil and t.id == a.tool)
+		end)
+		return { said = said, failed = failed }
+	end)
+	local function lead(): string
+		if asking:get() then
+			return locale.s("ds.composer_ask.needs_you")
 		end
-		return s
+		local given = if setup() and props.summary then props.summary() else nil
+		if given then
+			return given
+		end
+		if alone:get() then
+			local id = key_of(tools:get()[1])
+			local secs = THOUGHT_SECS:get()[id]
+			return if live()
+				then locale.s("ds.activity.thinking")
+				elseif secs then locale.s("ds.activity.thought_for", { time = status.elapsed(secs) })
+				else locale.s("ds.activity.thought")
+		end
+		if live() then
+			return locale.s("ds.activity.working")
+		end
+		local secs = if props.worked then props.worked() else nil
+		return if secs then locale.s("ds.activity.worked_for", { time = status.elapsed(secs) }) else locale.s("ds.activity.worked")
+	end
+	local function rest(): { Phrase }
+		return if setup() or alone:get() then {} else counted:get().said
+	end
+	local function failures(): string?
+		local n = counted:get().failed
+		return if n > 0 and not setup() then locale.s("ds.activity.failed", { n = tostring(n) }) else nil
+	end
+	local title = ui.computed(function(): string
+		local parts = { lead() }
+		local bad = failures()
+		for _, p in rest() do
+			table.insert(parts, p.text)
+		end
+		if bad then
+			table.insert(parts, bad)
+		end
+		return table.concat(parts, " · ")
 	end)
 	local mounted = ui.use_state(opened:peek())
 	local chevron_open = ui.use_state(opened:peek())
@@ -1175,7 +1558,7 @@ return ui.component(function(props: Props): Node
 		local arriving: { [string]: boolean } = {}
 		local was_mounted = false
 		local line = ui.theme.get("zeron.prose.small.line") :: number
-		local first_folded = THOUGHT_LINES * line + (ROW - line)
+		local first_folded = ROW + THOUGHT_LINES * line + (ROW - line) / 2
 		local function height_of(t: Tool): number
 			local h = MEASURED[`{own_key}:{key_of(t)}`]
 			local open = call_open(CALLS_OPEN:peek(), key_of(t), t)
@@ -1204,7 +1587,13 @@ return ui.component(function(props: Props): Node
 				end
 				return ROW + 84
 			end
-			if h and (open or h <= first_folded) then
+			local id = key_of(t)
+			local chosen = THOUGHTS_SHOWN:peek()[id]
+			local shown = alone:peek() or (if chosen == nil then t.live == true else chosen)
+			if not shown then
+				return ROW
+			end
+			if h and h > ROW and (open or h <= first_folded) then
 				return h
 			end
 			return first_folded
@@ -1261,10 +1650,15 @@ return ui.component(function(props: Props): Node
 					end
 					return last
 				end, function(): boolean
-					return place() < last_branch:get()
+					return place() < count:get()
 				end, function(): boolean
-					return live() and place() == count:get()
-				end, props.open_subagent, props.thought, props.key, resized, place() < count:peek(), props.pictures)
+					-- Each step says whether it's under way; from a host that doesn't, the last one is.
+					local open = item:get().open
+					if open == nil then
+						return live() and place() == count:get()
+					end
+					return open and live()
+				end, props.open_subagent, props.thought, props.key, resized, if t.open == nil then place() < count:peek() else not (t.open and live()), props.pictures, alone:peek(), ask)
 			end
 			if arriving[id] then
 				arriving[id] = nil
@@ -1304,7 +1698,10 @@ return ui.component(function(props: Props): Node
 					w_full = true,
 					virtualize = "ancestor",
 					data = tools,
-					key = key_of,
+					-- (A thought standing alone is built again as a row once steps follow it.)
+					key = function(t: Tool): string
+						return if alone:get() then `alone:{key_of(t)}` else key_of(t)
+					end,
 					heights = heights,
 					row = row_view,
 				}
@@ -1312,7 +1709,10 @@ return ui.component(function(props: Props): Node
 		}
 	end)
 
-	local working = live()
+	local function state(): StatusGlyph.Kind
+		return if asking:get() then "waiting" elseif live() and not alone:get() then "working" else "idle"
+	end
+	local begun = live()
 	return ui.column {
 		w_full = true,
 		ui.show(
@@ -1324,16 +1724,16 @@ return ui.component(function(props: Props): Node
 				expanded = opened,
 				selectable = false,
 				h = HEADER,
-				p = 0,
+				px = "$space.2",
 				bg = "#00000000",
-				active = { bg = "#00000000" },
+				hover = { bg = "$hover" },
+				active = { bg = "$pressed" },
+				rounded = "$radius.md",
 				w_full = true,
 				items = "center",
 				gap = "$space.2",
 				cursor = "pointer",
-				color = "$text.secondary",
-				hover = { color = "$text.primary", bg = "#00000000" },
-				focus = { border = 0 },
+				focus = control.ring,
 				on_click = function()
 					choose(not open())
 				end,
@@ -1345,31 +1745,76 @@ return ui.component(function(props: Props): Node
 					shrink = 0,
 					items = "center",
 					justify = "center",
-					if working
-						then ui.show(
-							live,
-							status.StatusIcon { kind = "working", size = LOADER },
-							ui.div {
-								w = 12,
-								h = 12,
-								items = "center",
-								justify = "center",
-								color = "$text.tertiary",
-								rotate = motion.spring(chevron_open, { from = 0, to = 90, stiffness = 380, damping = 30 }),
-								Icon { name = "alt-arrow-right", size = 12 },
-							}
-						)
-						else ui.div {
-							w = 12,
-							h = 12,
+					ui.show(function(): boolean
+						return state() ~= "idle"
+					end, function(): Node
+						return StatusGlyph { kind = state }
+					end, function(): Node
+						return ui.div {
+							w = 14,
+							h = 14,
 							items = "center",
 							justify = "center",
 							color = "$text.tertiary",
 							rotate = motion.spring(chevron_open, { from = 0, to = 90, stiffness = 380, damping = 30 }),
-							Icon { name = "alt-arrow-right", size = 12 },
-						},
+							Icon { name = "alt-arrow-right", size = 14 },
+						}
+					end),
 				},
-				FadeText { title, roll = working, glide = false, grow = 1, text_size = "$font.size.sm" },
+				ui.text {
+					lead,
+					shrink = 0,
+					text_size = "$font.size.md",
+					color = function(): string
+						return if asking:get() then "$zeron.status.approval" else "$text.secondary"
+					end,
+				},
+				ui.show(function(): boolean
+					return #rest() > 0
+				end, function(): Node
+					-- One line of whole phrases: one that doesn't fit wraps out of sight.
+					return ui.row {
+						flex_wrap = true,
+						items = "center",
+						h = "$font.line.sm",
+						overflow = "hidden",
+						shrink = 1,
+						min_w = 0,
+						ui.each(ui.computed(rest), function(_p: Phrase, _i: number, phrase: State<Phrase>): Node
+							return FadeText {
+								function(): string
+									local p = phrase:get()
+									local first = rest()[1]
+									return if first and first.kind == p.kind then p.text else ` · {p.text}`
+								end,
+								roll = begun,
+								glide = false,
+								shrink = 1,
+								min_w = 0,
+								max_w = "100%",
+								text_size = "$font.size.sm",
+								line_height = "$font.line.sm",
+								color = "$text.tertiary",
+							}
+						end, {
+							key = function(p: Phrase): string
+								return p.kind
+							end,
+						}),
+					}
+				end),
+				ui.show(function(): boolean
+					return failures() ~= nil
+				end, function(): Node
+					return ui.text {
+						function(): string
+							return `· {failures() or ""}`
+						end,
+						shrink = 0,
+						text_size = "$font.size.sm",
+						color = "$danger",
+					}
+				end),
 			}
 		),
 		ui.show(tree_made, Tree {}),

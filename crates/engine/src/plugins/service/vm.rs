@@ -102,8 +102,12 @@ struct Watching {
     quiet: Duration,
     pending: BTreeMap<usize, Option<std::collections::BTreeSet<String>>>,
     due: Option<Instant>,
+    /// When the first change not told yet was heard.
+    since: Option<Instant>,
 }
 
+/// A build that never stops writing is told of this often, not only once it ends.
+const MAX_WATCH_WAIT: Duration = Duration::from_secs(1);
 const MAX_WATCH_PATHS: usize = 256;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -260,7 +264,9 @@ impl State {
             (Some(_), _) => *entry = None,
             (None, _) => {}
         }
-        w.due = Some(Instant::now() + w.quiet);
+        let now = Instant::now();
+        let since = *w.since.get_or_insert(now);
+        w.due = Some((now + w.quiet).min(since + w.quiet.max(MAX_WATCH_WAIT)));
     }
 
     fn watch_due(&self) -> Option<Instant> {
@@ -273,6 +279,7 @@ impl State {
         for (id, w) in self.watches.borrow_mut().iter_mut() {
             if w.due.is_some_and(|at| at <= now) {
                 w.due = None;
+                w.since = None;
                 out.push((*id, std::mem::take(&mut w.pending)));
             }
         }
@@ -676,6 +683,7 @@ fn natives(
                     quiet,
                     pending: BTreeMap::new(),
                     due: None,
+                    since: None,
                 },
             );
             Ok(id)

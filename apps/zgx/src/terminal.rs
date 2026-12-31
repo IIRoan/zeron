@@ -1,18 +1,19 @@
 use std::{
     io::Write,
-    net::{SocketAddr, TcpStream},
     path::PathBuf,
     time::Duration,
 };
 #[cfg(not(unix))]
-use std::{io::Read, sync::mpsc};
+use std::io::Read;
+#[cfg(any(not(unix), test))]
+use std::sync::mpsc;
 
 use base64::Engine as _;
 use serde_json::{Map, Value as Json, json};
 use zgx_desktop::WindowContext;
 use zgx_script::{ScriptHost, Value};
 
-use crate::engine::{self, rpc};
+use crate::engine::{self, rpc::{self, Socket}};
 
 static ISSUED: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
 
@@ -32,12 +33,37 @@ pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
         let device = crate::files::route_to(opt_text(arg.field("device"))).await;
         command(arg, device)
     } });
-    host.async_action("terminal.status", |arg| async move {
-        let reply = call_for("TerminalStatus", &arg, Map::new()).await?;
-        Ok(Value::record([
-            ("busy", Value::Bool(reply["busy"].as_bool().unwrap_or(false))),
-            ("exited", Value::Bool(reply["exited"].as_bool().unwrap_or(false))),
-        ]))
+    host.async_action("terminal.status", |arg| {
+        let output = arg.field("output").is_some_and(Value::truthy) && crate::plugins::preview::current().is_none();
+        async move {
+            let mut params = Map::new();
+            if output {
+                params.insert("includeOutput".into(), Json::Bool(true));
+            }
+            let reply = call_for("TerminalStatus", &arg, params).await?;
+            Ok(Value::record([
+                ("busy", Value::Bool(reply["busy"].as_bool().unwrap_or(false))),
+                ("exited", Value::Bool(reply["exited"].as_bool().unwrap_or(false))),
+                ("command", reply["command"].as_str().map_or(Value::Nil, Value::from)),
+                ("output", reply["output"].as_str().map_or(Value::Nil, Value::from)),
+                ("code", reply["exitCode"].as_f64().map_or(Value::Nil, Value::Num)),
+            ]))
+        }
+    });
+    host.async_action("terminal.history", |arg| {
+        let allowed = crate::plugins::preview::refuse_plugin("terminal.history");
+        async move {
+            allowed?;
+            if crate::files::route_to(opt_text(arg.field("device"))).await.is_some() {
+                return Err("Only local terminals can keep history".into());
+            }
+            let params = json!({
+                "terminalId": current(text(arg.field("id"))),
+                "action": text(arg.field("action")),
+            });
+            let reply = engine::get().call("TerminalHistory", params).await.map_err(said)?;
+            Ok(crate::plugins::json_value(&reply))
+        }
     });
     host.async_action("terminal.close", |arg| async move {
         call_for("CloseTerminal", &arg, Map::new()).await?;
@@ -109,16 +135,13 @@ fn claims_dir() -> PathBuf {
 async fn start(arg: Value) -> Result<Value, String> {
     let target = arg.field("target").ok_or("no target")?;
     let params = open_params(target).await?;
-    let (port, data) = engine::get().ipc_endpoint().ok_or("Zeron isn't available here")?;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = claims_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let claim = dir.join(format!("{}-{}", std::process::id(), operation_nonce()));
     let open = base64::engine::general_purpose::STANDARD.encode(Json::Object(params).to_string());
     let line = runnable(format!(
-        "{} terminal-bridge --port {port} --data {} --open {} --claim {}",
-        quote(&exe.to_string_lossy()),
-        quote(&data.to_string_lossy()),
+        "{} --open {} --claim {}",
+        bridge_command()?,
         quote(&open),
         quote(&claim.to_string_lossy()),
     ));
@@ -206,28 +229,51 @@ fn quote_windows(word: &str) -> String {
 }
 
 /// The bridge's command line for terminal `arg.id` (on `device`, another
-/// device's, routed there).
+/// device's, routed there). With `arg.watch` it only shows it: nothing typed
+/// reaches it, so what runs there can't be ended from it (a service's log).
 pub(crate) fn command(arg: Value, device: Option<String>) -> Result<Value, String> {
-    let (port, data) = engine::get().ipc_endpoint().ok_or("Zeron isn't available here")?;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let id = text(arg.field("id"));
     if id.is_empty() {
         return Err("no terminal".into());
     }
-    let mut line = format!(
-        "{} terminal-bridge --port {port} --data {} --terminal {}",
-        quote(&exe.to_string_lossy()),
-        quote(&data.to_string_lossy()),
-        quote(&id),
-    );
-    if let Some(device) = device {
-        line.push_str(&format!(" --device {}", quote(&device)));
-    }
-    let line = runnable(line);
+    let line = runnable(attach_line(&bridge_command()?, id, device, arg.field("watch").is_some_and(Value::truthy)));
     note_issued(&line);
     Ok(Value::from(line.as_str()))
 }
 
+/// (Linux fork) `id` is the one the app was given; the bridge attaches to
+/// the shell running in its place now, if its own bridge opened another.
+fn attach_line(prefix: &str, id: String, device: Option<String>, watch: bool) -> String {
+    let mut line = format!(
+        "{} --terminal {}", prefix, quote(&current(id)),
+    );
+    if let Some(device) = device {
+        line.push_str(&format!(" --device {}", quote(&device)));
+    }
+    if watch {
+        line.push_str(" --watch on");
+    }
+    line
+}
+
+fn bridge_command() -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let prefix = format!("{} terminal-bridge", quote(&exe.to_string_lossy()));
+    if crate::direct_instance::ENABLED {
+        Ok(prefix)
+    } else {
+        let (port, data) = engine::get().ipc_endpoint().ok_or("Zeron isn't available here")?;
+        Ok(format!("{prefix} --port {port} --data {}", quote(&data.to_string_lossy())))
+    }
+}
+
+/// The line zgx's terminal runs for the bridge's `line`. The Windows beta is
+/// a GUI program (main.rs `windows_subsystem`), and Windows attaches none to
+/// the pseudoconsole it's started on: the bridge would have no console, its
+/// shell opened and nothing shown. So cmd.exe, a console program, is started
+/// on it, waits for the bridge, and the bridge attaches to its console
+/// (`attach_console`). Each word is in quotes with none inside (the open
+/// parameters are base64), so cmd takes nothing in them for its own syntax.
 #[cfg(all(windows, feature = "beta"))]
 fn runnable(line: String) -> String {
     let cmd = std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
@@ -250,21 +296,33 @@ fn attach_console() {
 }
 
 struct Args {
-    port: u16,
-    data: PathBuf,
+    endpoint: Endpoint,
+    /// The engine terminal to attach to; or, for a new one, what to open
+    /// (OpenTerminal's parameters, but its size) and where to leave its id.
     terminal: Option<String>,
     open: Option<Map<String, Json>>,
     claim: Option<PathBuf>,
     device: Option<String>,
+    watch: bool,
+}
+
+enum Endpoint {
+    Local { port: u16, data: PathBuf },
+    Direct,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
+    parse_for(args, crate::direct_instance::ENABLED)
+}
+
+fn parse_for(args: &[String], direct: bool) -> Result<Args, String> {
     let mut port = None;
     let mut data = None;
     let mut terminal = None;
     let mut open = None;
     let mut claim = None;
     let mut device = None;
+    let mut watch = false;
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
@@ -281,36 +339,44 @@ fn parse(args: &[String]) -> Result<Args, String> {
             }
             "--claim" => claim = Some(PathBuf::from(value)),
             "--device" => device = Some(value.clone()),
+            "--watch" => watch = value == "on",
             other => return Err(format!("unknown flag {other}")),
         }
     }
     if terminal.is_none() && (open.is_none() || claim.is_none()) {
         return Err("--terminal, or --open with --claim, is needed".into());
     }
+    let endpoint = if direct {
+        Endpoint::Direct
+    } else {
+        Endpoint::Local { port: port.ok_or("--port is needed")?, data: data.ok_or("--data is needed")? }
+    };
     Ok(Args {
-        port: port.ok_or("--port is needed")?,
-        data: data.ok_or("--data is needed")?,
+        endpoint,
         terminal,
         open,
         claim,
         device,
+        watch,
     })
 }
 
-type Socket = tungstenite::WebSocket<TcpStream>;
-
-fn dial(port: u16, token: Option<&str>) -> Result<Socket, String> {
-    use tungstenite::client::IntoClientRequest;
-    let address = SocketAddr::from(([127, 0, 0, 1], port));
-    let stream = TcpStream::connect_timeout(&address, Duration::from_secs(5)).map_err(|e| e.to_string())?;
-    let _ = stream.set_nodelay(true);
-    let mut request = format!("ws://127.0.0.1:{port}").into_client_request().map_err(|e| e.to_string())?;
-    if let Some(token) = token {
-        let value = tungstenite::http::HeaderValue::from_str(&format!("Bearer {token}")).map_err(|e| e.to_string())?;
-        request.headers_mut().insert(tungstenite::http::header::AUTHORIZATION, value);
+fn dial_error(error: rpc::DialError) -> String {
+    match error {
+        rpc::DialError::Refused => "The Zeron engine is offline.".to_owned(),
+        rpc::DialError::Unauthorized => "The Zeron engine rejected this connection.".to_owned(),
+        rpc::DialError::Other(error) => error,
     }
-    let (socket, _) = tungstenite::client::client(request, stream).map_err(|e| e.to_string())?;
-    let _ = socket.get_ref().set_read_timeout(Some(Duration::from_millis(15)));
+}
+
+fn dial(endpoint: &Endpoint) -> Result<Socket, rpc::DialError> {
+    let socket = match endpoint {
+        Endpoint::Local { port, data } => rpc::dial(*port, rpc::read_token(data).as_deref()),
+        Endpoint::Direct => crate::direct_instance::dial_paired(),
+    }?;
+    // (Opening a terminal waits on its answer with short reads; passing
+    // bytes, the socket doesn't block at all: see `bridge`.)
+    let _ = rpc::tcp(&socket).set_read_timeout(Some(Duration::from_millis(15)));
     Ok(socket)
 }
 
@@ -526,6 +592,61 @@ fn resizes() -> Option<std::os::fd::OwnedFd> {
     Some(heard)
 }
 
+/// What was typed, for the terminal: nothing of it while only watching.
+fn passed_on(watch: bool, typed: &mut Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+    let all = std::mem::take(typed);
+    if watch { Vec::new() } else { all }
+}
+
+// A quiet shell may send no bytes for hours. Probe the gateway so even a
+// silent Wi-Fi loss eventually reattaches, without timing out an idle shell.
+const PROBE: Duration = Duration::from_secs(5);
+
+// Drop keystrokes while offline. A closed tab disconnects stdin and
+// cancels the retry, including while the gateway is still unavailable.
+#[cfg(any(not(unix), test))]
+fn wait_for_retry(rx: &mpsc::Receiver<Vec<u8>>, delay: Duration) -> bool {
+    let until = std::time::Instant::now() + delay;
+    while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(_) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+            Err(mpsc::RecvTimeoutError::Timeout) => break,
+        }
+    }
+    true
+}
+
+fn retry_direct<T>(
+    mut wait: impl FnMut(Duration) -> bool,
+    mut connect: impl FnMut() -> Result<T, rpc::DialError>,
+) -> Result<Option<T>, rpc::DialError> {
+    let mut delay = Duration::from_millis(400);
+    while wait(delay) {
+        match connect() {
+            Ok(socket) => return Ok(Some(socket)),
+            Err(error @ rpc::DialError::Unauthorized) => return Err(error),
+            Err(_) => delay = (delay * 2).min(Duration::from_secs(5)),
+        }
+    }
+    Ok(None)
+}
+
+// A replay can overlap the last frame already on screen. Only advance
+// after successfully writing a whole frame to the existing pseudoconsole.
+fn output(stdout: &mut impl Write, seq: &mut Option<u64>, item: &Json) -> std::io::Result<()> {
+    let next = item["seq"].as_u64();
+    if matches!((*seq, next), (Some(last), Some(n)) if n <= last) {
+        return Ok(());
+    }
+    if let Some(bytes) = item["data"].as_str().and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok()) {
+        stdout.write_all(&bytes)?;
+        stdout.flush()?;
+        *seq = next.or(*seq);
+    }
+    Ok(())
+}
+
 pub fn bridge(args: &[String]) -> i32 {
     #[cfg(all(windows, feature = "beta"))]
     attach_console();
@@ -536,8 +657,7 @@ pub fn bridge(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let token = rpc::read_token(&args.data);
-    let mut socket = match dial(args.port, token.as_deref()) {
+    let mut socket = match dial(&args.endpoint).map_err(dial_error) {
         Ok(socket) => socket,
         Err(why) => {
             print!("\r\nZeron can't be reached right now ({why}).\r\n");
@@ -571,7 +691,7 @@ pub fn bridge(args: &[String]) -> i32 {
                 }
                 Err(why) => {
                     leave_claim(claim, &format!("error: {why}"));
-                    let shown = if why == "offline" { "Zeron can't reach this session's device right now.".to_owned() } else { why };
+                    let shown = if why == "offline" { "Zeron can't reach this chat's device right now.".to_owned() } else { why };
                     print!("\r\n{shown}\r\n");
                     let _ = std::io::stdout().flush();
                     return 1;
@@ -594,14 +714,13 @@ pub fn bridge(args: &[String]) -> i32 {
     let mut attached = std::time::Instant::now();
     let mut seq = None;
     let mut typed_at: Option<std::time::Instant> = None;
-    if failed(subscribe(&mut socket, stream, &terminal, None, &device)) {
-        return 1;
-    }
+    let direct = matches!(args.endpoint, Endpoint::Direct);
+    let mut lost = failed(subscribe(&mut socket, stream, &terminal, None, &device));
     let mut next_id = 2u64;
     #[cfg(unix)]
     let Some(resized) = resizes() else { return 1 };
     #[cfg(unix)]
-    let _ = socket.get_ref().set_nonblocking(true);
+    let _ = rpc::tcp(&socket).set_nonblocking(true);
     #[cfg(not(unix))]
     let rx = {
         let (tx, rx) = mpsc::channel::<Vec<u8>>();
@@ -625,7 +744,56 @@ pub fn bridge(args: &[String]) -> i32 {
     let b64 = base64::engine::general_purpose::STANDARD;
     let mut typed: Vec<Vec<u8>> = Vec::new();
     let mut look_at_size = true;
-    loop {
+    let mut heard = std::time::Instant::now();
+    let mut probed = false;
+    'bridge: loop {
+        if direct && !lost && heard.elapsed() >= PROBE {
+            if !probed {
+                probed = true;
+                lost = failed(socket.send(tungstenite::Message::Ping(Default::default())));
+            } else if heard.elapsed() >= PROBE * 3 {
+                lost = true;
+            }
+        }
+        if lost {
+            if !direct {
+                return 1;
+            }
+            // Change the tab title without inserting text into a partial
+            // output line. Never reopen the shell or replay uncertain input.
+            let _ = stdout.write_all(b"\x1b]0;Reconnecting...\x07");
+            let _ = stdout.flush();
+            typed.clear();
+            let _ = rpc::tcp(&socket).shutdown(std::net::Shutdown::Both);
+            #[cfg(not(unix))]
+            let wait = |delay| wait_for_retry(&rx, delay);
+            #[cfg(unix)]
+            let wait = |delay: Duration| pause(delay.as_millis() as u64);
+            let back = retry_direct(wait, || {
+                let mut back = dial(&args.endpoint)?;
+                if failed(subscribe(&mut back, stream, &terminal, seq, &device)) {
+                    return Err(rpc::DialError::Refused);
+                }
+                Ok(back)
+            });
+            let _ = stdout.write_all(b"\x1b]0;\x07");
+            let _ = stdout.flush();
+            socket = match back {
+                Ok(Some(back)) => back,
+                Ok(None) => return 0,
+                Err(_) => {
+                    print!("\r\nLinux rejected this pairing. Pair again in Zeron.\r\n");
+                    return 1;
+                }
+            };
+            #[cfg(not(unix))]
+            while rx.try_recv().is_ok() {}
+            lost = false;
+            heard = std::time::Instant::now();
+            probed = false;
+            size = None;
+            look_at_size = true;
+        }
         let now = if look_at_size { window_size() } else { size };
         look_at_size = cfg!(not(unix));
         if now.is_some() && now != size {
@@ -636,7 +804,8 @@ pub fn bridge(args: &[String]) -> i32 {
             p.insert("cols".into(), json!(cols));
             p.insert("rows".into(), json!(rows));
             if failed(send(&mut socket, next_id, "ResizeTerminal", p, &device)) {
-                return 1;
+                lost = true;
+                continue 'bridge;
             }
             next_id += 1;
         }
@@ -651,24 +820,33 @@ pub fn bridge(args: &[String]) -> i32 {
                 Err(mpsc::TryRecvError::Disconnected) => return 0,
             }
         }
-        for bytes in typed.drain(..) {
+        for bytes in passed_on(args.watch, &mut typed) {
             let mut p = Map::new();
             p.insert("terminalId".into(), terminal.clone());
             p.insert("data".into(), Json::String(b64.encode(bytes)));
             if failed(send(&mut socket, next_id, "WriteTerminal", p, &device)) {
-                return 1;
+                lost = true;
+                continue 'bridge;
             }
             next_id += 1;
         }
         let unsent = match socket.flush() {
             Ok(()) => false,
             Err(e) if rpc::would_block(&e) => true,
-            Err(_) => return 1,
+            Err(_) => {
+                lost = true;
+                continue;
+            }
         };
         // What the shell wrote, out: all there is.
         let mut ended = None;
         'read: loop {
-            match socket.read() {
+            let frame = socket.read();
+            if direct && frame.is_ok() {
+                heard = std::time::Instant::now();
+                probed = false;
+            }
+            match frame {
                 Ok(tungstenite::Message::Text(frame)) => {
                     for line in frame.as_str().lines().filter(|l| !l.trim().is_empty()) {
                         let Ok(frame) = serde_json::from_str::<Json>(line) else {
@@ -688,10 +866,8 @@ pub fn bridge(args: &[String]) -> i32 {
                         let item = &frame["item"];
                         match item["type"].as_str() {
                             Some("data") => {
-                                seq = item["seq"].as_u64().or(seq);
-                                if let Some(bytes) = item["data"].as_str().and_then(|d| b64.decode(d).ok()) {
-                                    let _ = stdout.write_all(&bytes);
-                                    let _ = stdout.flush();
+                                if output(&mut stdout, &mut seq, item).is_err() {
+                                    return 1;
                                 }
                             }
                             Some("exit") => {
@@ -717,6 +893,10 @@ pub fn bridge(args: &[String]) -> i32 {
         // (Linux fork) Its shell ended, or its engine went: another shell in
         // its place, if it opened this one itself; else it ends as it did.
         if let Some(end) = ended {
+            if direct && matches!(end, End::Lost) {
+                lost = true;
+                continue;
+            }
             let Some(shell) = &shell else { return end.leave() };
             let idle = typed_at.map(|at| at.elapsed());
             match next_shell(&mut socket, &args, shell, &end, attached.elapsed(), idle) {
@@ -745,7 +925,7 @@ pub fn bridge(args: &[String]) -> i32 {
                 return 1;
             }
             #[cfg(unix)]
-            let _ = socket.get_ref().set_nonblocking(true);
+            let _ = rpc::tcp(&socket).set_nonblocking(true);
             continue;
         }
         // Asleep until one of them has something.
@@ -754,7 +934,7 @@ pub fn bridge(args: &[String]) -> i32 {
             let out = if unsent { libc::POLLOUT } else { 0 };
             let stdin = std::io::stdin();
             let mut fds = [
-                rpc::poll_fd(socket.get_ref(), libc::POLLIN | out),
+                rpc::poll_fd(rpc::tcp(&socket), libc::POLLIN | out),
                 rpc::poll_fd(&stdin, libc::POLLIN),
                 rpc::poll_fd(&resized, libc::POLLIN),
             ];
@@ -783,6 +963,10 @@ pub fn bridge(args: &[String]) -> i32 {
 /// `after` (what it passed on before its connection went), else all the
 /// engine keeps.
 fn subscribe(socket: &mut Socket, id: u64, terminal: &Json, after: Option<u64>, device: &Option<String>) -> tungstenite::Result<()> {
+    send(socket, id, "SubscribeTerminal", subscription(terminal, after), device)
+}
+
+fn subscription(terminal: &Json, after: Option<u64>) -> Map<String, Json> {
     let mut params = Map::new();
     params.insert("terminalId".into(), terminal.clone());
     // (zgx's terminal answers queries itself: the host mustn't too.)
@@ -790,15 +974,15 @@ fn subscribe(socket: &mut Socket, id: u64, terminal: &Json, after: Option<u64>, 
     if let Some(after) = after {
         params.insert("afterSeq".into(), json!(after));
     }
-    send(socket, id, "SubscribeTerminal", params, device)
+    params
 }
 
 // ---------------------------------------------------------------------------
 // (Linux fork) A shell the bridge opened is opened again in its tab as it
 // ends, below what it showed (the desktop app's terminal/panel.rs
 // `restart_tab`): by itself when the sandbox container it ran in stopped
-// under it (a Rebuild, the container stopped or restarted, the engine
-// restarted), else when Enter is pressed. The app keeps the id it claimed;
+// under it (a Rebuild or a container stop), else when Enter is pressed.
+// An engine restart always waits for the person. The app keeps the id it claimed;
 // the bridge leaves the one running now beside the claims (`moved-<id>`),
 // and the app's calls about its id reach that one (`current`).
 
@@ -849,14 +1033,11 @@ enum Next {
 }
 
 /// Whether a shell opens again by itself: one the sandbox container's stop
-/// killed while no one was typing (`TerminalSession::reconnects`), or one
-/// its engine's restart ended.
+/// killed while no one was typing (`TerminalSession::reconnects`).
 fn by_itself(sandboxed: bool, end: &End, alive: Duration, idle: Option<Duration>) -> bool {
     match end {
         End::Exit(code) => zeron_proto::TerminalSession::reconnects(sandboxed, *code, alive, idle),
-        // (Killed, as it were: not the person's doing.)
-        End::Gone(_) => zeron_proto::TerminalSession::reconnects(sandboxed, 128 + 9, alive, None),
-        End::Lost | End::Closed => false,
+        End::Gone(_) | End::Lost | End::Closed => false,
     }
 }
 
@@ -885,7 +1066,7 @@ fn next_shell(socket: &mut Socket, args: &Args, shell: &Shell, end: &End, alive:
                 if !pause(1000) {
                     return Next::Done(0);
                 }
-                if let Ok(back) = dial(args.port, rpc::read_token(&args.data).as_deref()) {
+                if let Ok(back) = dial(&args.endpoint) {
                     *socket = back;
                     return Next::Same;
                 }
@@ -893,7 +1074,7 @@ fn next_shell(socket: &mut Socket, args: &Args, shell: &Shell, end: &End, alive:
         }
     }
     if by_itself(shell.sandboxed, end, alive, idle) {
-        say(if matches!(end, End::Exit(_)) { "the sandbox container stopped; opening a new shell in it" } else { "opening a new shell in the sandbox" });
+        say("the sandbox container stopped; opening a new shell in it");
         // (The container may still be coming back.)
         let mut why = String::new();
         for wait in [500, 1000, 2000, 4000] {
@@ -924,7 +1105,7 @@ fn next_shell(socket: &mut Socket, args: &Args, shell: &Shell, end: &End, alive:
 #[cfg(unix)]
 fn connection_ends(socket: &mut Socket) -> bool {
     // (Short reads: the read timeout `dial` set.)
-    let _ = socket.get_ref().set_nonblocking(false);
+    let _ = rpc::tcp(socket).set_nonblocking(false);
     let until = std::time::Instant::now() + Duration::from_secs(2);
     while std::time::Instant::now() < until {
         match socket.read() {
@@ -948,9 +1129,9 @@ fn next_shell(_: &mut Socket, _: &Args, _: &Shell, end: &End, _: Duration, _: Op
 fn open_again(socket: &mut Socket, args: &Args, open: &Map<String, Json>) -> Result<(String, (u16, u16)), String> {
     let size = window_size().unwrap_or((80, 24));
     // (`open_terminal` waits on short reads, not a socket that never blocks.)
-    let _ = socket.get_ref().set_nonblocking(false);
+    let _ = rpc::tcp(socket).set_nonblocking(false);
     let opened = open_terminal(socket, open, size).or_else(|_| {
-        let back = dial(args.port, rpc::read_token(&args.data).as_deref())?;
+        let back = dial(&args.endpoint).map_err(dial_error)?;
         *socket = back;
         open_terminal(socket, open, size)
     });
@@ -1038,9 +1219,37 @@ fn forget_moved(id: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, quote, quote_posix, quote_windows, said};
+    use super::{Endpoint, parse_for, quote, quote_posix, quote_windows, said};
     #[cfg(windows)]
     use std::path::PathBuf;
+
+    #[test]
+    fn reloading_during_a_project_action_never_launches_it_again() {
+        use zgx_script::{ScriptHost, testing::TestApp};
+        let mut app = TestApp::new(|runtime| {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/terminal_fixture.luau");
+            ScriptHost::new(runtime, path)
+        });
+        app.ui.scene.borrow_mut().resize(900., 640.);
+        app.frames(30);
+        let tabs = serde_json::json!({ "chat:chat-1": {
+            "active": "tab1", "visited": ["tab1"],
+            "tabs": [{ "id":"tab1", "kind":"terminal", "run":{"space":"p1","chat":"chat-1","action":"dev"} }]
+        }});
+        app.host.set_state("panel_sessions", crate::plugins::json_value(&tabs)).unwrap();
+        app.frames(30);
+        let runs = |app: &TestApp| app.host.states().into_iter()
+            .find(|(k, _)| k.ends_with("test_terminal_runs")).unwrap().1.as_f64();
+        assert_eq!(runs(&app), Some(1.), "{}", app.tree());
+        app.host.reload().unwrap();
+        app.frames(30);
+        assert_eq!(app.error(), None);
+        assert_eq!(runs(&app), Some(1.), "a reload ran the action again");
+        assert!(app.find("role:button \"Try again\"").is_some(), "{}", app.tree());
+        app.click("role:button \"Try again\"");
+        app.frames(20);
+        assert_eq!(runs(&app), Some(2.));
+    }
 
     #[test]
     fn a_claim_changes_hands_once_and_a_late_one_is_never_left_with_no_one() {
@@ -1091,7 +1300,7 @@ mod tests {
         // Ctrl-C, then `exit`, a moment ago.
         assert!(!by_itself(true, &End::Exit(130), minute, Some(Duration::from_millis(200))));
         // Its engine restarted under it.
-        assert!(by_itself(true, &End::Gone("Terminal not found".into()), minute, Some(Duration::ZERO)));
+        assert!(!by_itself(true, &End::Gone("Terminal not found".into()), minute, Some(Duration::ZERO)));
         assert!(!by_itself(false, &End::Gone("Terminal not found".into()), minute, None));
         // A container that dies as a shell opens isn't tried over and over.
         assert!(!by_itself(true, &End::Exit(137), Duration::from_secs(1), None));
@@ -1109,10 +1318,89 @@ mod tests {
         assert_eq!(current("../etc/passwd".into()), "../etc/passwd");
     }
 
+    /// (Linux fork) A kept tab knows the id it claimed; after a relaunch it
+    /// attaches to the shell opened in that one's place, not the ended one.
+    #[test]
+    fn a_kept_tab_attaches_to_the_shell_opened_in_its_place() {
+        use super::{attach_line, forget_moved, leave_moved};
+        let first = format!("test-{}-kept", std::process::id());
+        let line = |watch| attach_line("/zeron terminal-bridge --port 1 --data /d", first.clone(), Some("dev".into()), watch);
+        assert!(line(false).contains(&format!("--terminal {}", quote(&first))));
+        leave_moved(&first, "now-1");
+        let moved = line(false);
+        let watched = line(true);
+        forget_moved(&first);
+        assert!(moved.ends_with(&format!("--terminal {} --device {}", quote("now-1"), quote("dev"))), "{moved}");
+        assert_eq!(watched, format!("{moved} --watch on"));
+    }
+
     #[test]
     fn an_older_engine_says_to_update() {
         assert_eq!(said("unknown method: TerminalStatus".into()), "Update Zeron to use terminals here.");
         assert_eq!(said("no such terminal".into()), "no such terminal");
+    }
+
+    fn parse(args: &[String]) -> Result<super::Args, String> {
+        parse_for(args, false)
+    }
+
+    #[test]
+    fn direct_terminal_replays_each_available_line_once_across_an_outage() {
+        use super::{output, retry_direct, rpc::DialError, subscription};
+        use base64::Engine as _;
+        use serde_json::json;
+        let line = |n: u64| json!({
+            "seq": n, "data": base64::engine::general_purpose::STANDARD.encode(format!("{n}\n"))
+        });
+        let (mut out, mut seq) = (Vec::new(), None);
+        let id = json!("existing-shell");
+        assert!(!subscription(&id, seq).contains_key("afterSeq"));
+        for n in 1..=3 {
+            output(&mut out, &mut seq, &line(n)).unwrap();
+        }
+        output(&mut out, &mut seq, &json!({"seq": 4, "data": "!"})).unwrap();
+        let mut delays = Vec::new();
+        let mut attempts = 0;
+        let params = retry_direct(
+            |delay| { delays.push(delay.as_millis()); true },
+            || {
+                attempts += 1;
+                if attempts < 7 { return Err(DialError::Refused); }
+                Ok(subscription(&id, seq))
+            },
+        ).unwrap().unwrap();
+        assert_eq!(delays, [400, 800, 1600, 3200, 5000, 5000, 5000]);
+        assert_eq!(json!(params), json!({"terminalId": id, "afterSeq": 3, "hostReplies": false}));
+        for n in [2, 3, 4, 4, 5, 7] {
+            output(&mut out, &mut seq, &line(n)).unwrap();
+        }
+        assert_eq!(out, b"1\n2\n3\n4\n5\n7\n");
+        assert_eq!(seq, Some(7));
+    }
+
+    #[test]
+    fn direct_terminal_stops_retrying_on_rejection_or_closed_input() {
+        use super::{retry_direct, rpc::DialError, wait_for_retry};
+        let rejected = retry_direct::<()>(|_| true, || Err(DialError::Unauthorized));
+        assert!(matches!(rejected, Err(DialError::Unauthorized)));
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(b"discarded\r".to_vec()).unwrap();
+        drop(tx);
+        let stopped = retry_direct::<()>(|delay| wait_for_retry(&rx, delay), || panic!("tab closed"));
+        assert!(stopped.unwrap().is_none());
+    }
+
+    #[test]
+    fn direct_terminals_use_the_saved_pairing_without_local_ipc_arguments() {
+        let args = ["--terminal".to_string(), "t1".to_string()];
+        assert!(parse_for(&args, false).is_err());
+        let attached = parse_for(&args, true).unwrap();
+        assert!(matches!(attached.endpoint, Endpoint::Direct));
+        assert_eq!(attached.terminal.as_deref(), Some("t1"));
+        let args = ["--open", r#"{"chatId":"c1"}"#, "--claim", "test-claim"].map(String::from);
+        let opened = parse_for(&args, true).unwrap();
+        assert!(matches!(opened.endpoint, Endpoint::Direct));
+        assert_eq!(opened.open.unwrap()["chatId"], "c1");
     }
 
     #[test]
@@ -1129,9 +1417,10 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         let parsed = parse(&args).unwrap();
-        assert_eq!(parsed.port, 27897);
+        assert!(matches!(parsed.endpoint, Endpoint::Local { port: 27897, .. }));
         assert_eq!(parsed.terminal.as_deref(), Some("t1"));
         assert_eq!(parsed.device.as_deref(), Some("dev"));
+        assert!(!parsed.watch);
         assert!(parse(&["--port".to_string()]).is_err());
         let args: Vec<String> = ["--port", "1", "--data", "/d", "--open", r#"{"chatId":"c1"}"#, "--claim", "/tmp/x"]
             .iter()
@@ -1142,6 +1431,18 @@ mod tests {
         assert_eq!(parsed.open.unwrap()["chatId"], "c1");
         let args: Vec<String> = ["--port", "1", "--data", "/d", "--open", "{}"].iter().map(|s| s.to_string()).collect();
         assert!(parse(&args).is_err(), "a new one needs somewhere to leave its id");
+    }
+
+    /// A service's log can't end the service: Ctrl-C typed in it goes nowhere.
+    #[test]
+    fn a_watching_bridge_passes_nothing_typed_on() {
+        let args: Vec<String> = ["--port", "1", "--data", "/d", "--terminal", "t1", "--watch", "on"].iter().map(|s| s.to_string()).collect();
+        let watch = parse(&args).unwrap().watch;
+        assert!(watch);
+        let mut typed = vec![vec![3u8], b"exit\n".to_vec()];
+        assert!(super::passed_on(watch, &mut typed).is_empty() && typed.is_empty());
+        let mut typed = vec![vec![3u8]];
+        assert_eq!(super::passed_on(false, &mut typed), vec![vec![3u8]]);
     }
 
     #[cfg(windows)]
@@ -1177,7 +1478,7 @@ mod tests {
         let words = split(&line);
         assert_eq!(words, [exe, "terminal-bridge", "--port", "27654", "--data", data, "--open", open, "--claim", claim]);
         let parsed = parse(&words[2..]).unwrap();
-        assert_eq!(parsed.data, PathBuf::from(data));
+        assert!(matches!(parsed.endpoint, Endpoint::Local { data: path, port: 27654 } if path == PathBuf::from(data)));
         assert_eq!(parsed.open.unwrap()["root"], r#"C:\work\a "b""#);
     }
 }

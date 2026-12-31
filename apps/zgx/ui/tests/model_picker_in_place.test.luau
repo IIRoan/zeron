@@ -33,19 +33,19 @@ test("moving between models keeps the reasoning slider", function()
 	settle(app)
 	app:click('role:button "Model"')
 	settle(app)
-	local groove = node(app, nil, "REASONING")
-	local title = node(app, "text", "REASONING")
+	local groove = node(app, nil, "Reasoning")
+	local title = node(app, "text", "Reasoning")
 	expect(groove).never.to_be_nil()
 
 	app:set_state("test_picker_model", "opus")
 	settle(app)
-	expect(`groove @{node(app, nil, "REASONING")}`).to_be(`groove @{groove}`)
-	expect(`title @{node(app, "text", "REASONING")}`).to_be(`title @{title}`)
+	expect(`groove @{node(app, nil, "Reasoning")}`).to_be(`groove @{groove}`)
+	expect(`title @{node(app, "text", "Reasoning")}`).to_be(`title @{title}`)
 	app:set_state("test_picker_model", "gpt")
 	settle(app)
-	expect(`groove @{node(app, nil, "REASONING")}`).to_be(`groove @{groove}`)
+	expect(`groove @{node(app, nil, "Reasoning")}`).to_be(`groove @{groove}`)
 	expect(app:state("test_picker_effort")).to_be("medium")
-	app:click('"REASONING"[2]')
+	app:click('"Reasoning"[2]')
 	app:key("End")
 	settle(app)
 	expect(app:state("test_picker_effort")).to_be("xhigh")
@@ -53,10 +53,10 @@ test("moving between models keeps the reasoning slider", function()
 
 	app:set_state("test_picker_model", "mini")
 	settle(app)
-	expect(node(app, nil, "REASONING")).to_be_nil()
+	expect(node(app, nil, "Reasoning")).to_be_nil()
 	app:set_state("test_picker_model", "sonnet")
 	settle(app)
-	expect(node(app, nil, "REASONING")).never.to_be_nil()
+	expect(node(app, nil, "Reasoning")).never.to_be_nil()
 end)
 
 test("a model's options sit under it, above its reasoning, and are picked beside it", function()
@@ -68,7 +68,7 @@ test("a model's options sit under it, above its reasoning, and are picked beside
 	settle(app)
 	local lead = line_of(app, 'button "Lead"')
 	local sidekick = line_of(app, 'button "Sidekick"')
-	local reasoning = line_of(app, '"REASONING"')
+	local reasoning = line_of(app, '"Reasoning"')
 	expect(lead).never.to_be_nil()
 	expect(sidekick).never.to_be_nil()
 	expect(reasoning).never.to_be_nil()
@@ -89,7 +89,7 @@ test("a model's options sit under it, above its reasoning, and are picked beside
 	app:set_state("test_picker_model", "sonnet")
 	settle(app)
 	expect(line_of(app, 'button "Lead"')).to_be_nil()
-	expect(node(app, nil, "REASONING")).never.to_be_nil()
+	expect(node(app, nil, "Reasoning")).never.to_be_nil()
 	expect(app:error()).to_be(nil)
 end)
 
@@ -126,8 +126,6 @@ test("Fusion is picked like any model, its options then under it", function()
 	app:resize(700, 700)
 	app:click('role:button "Model"')
 	settle(app)
-	app:click(".folded")
-	settle(app)
 	app:click('role:tab "Devin"')
 	settle(app)
 	app:hover('role:option ~"Fusion"')
@@ -154,8 +152,6 @@ test("moving between tabs keeps the panel's size, its list changing in place", f
 	settle(app)
 	app:click('role:button "Model"')
 	settle(app)
-	app:click(".folded")
-	settle(app)
 	local function panel(): (string?, string?)
 		for line in app:tree():gmatch("[^\n]+") do
 			local id, size = line:match("@(%d+) dialog %S+ (%d+x%d+)")
@@ -167,14 +163,14 @@ test("moving between tabs keeps the panel's size, its list changing in place", f
 	end
 	local id, size = panel()
 	expect(id).never.to_be_nil()
-	local reasoning = app:count('"REASONING"')
+	local reasoning = app:count('"Reasoning"')
 	for _, tab in { "Codex", "Starred", "Devin", "Claude" } do
 		app:click(`role:tab "{tab}"`)
 		for _ = 1, 20 do
 			app:frames(1)
 			local now_id, now_size = panel()
 			expect(`{tab}: @{now_id} {now_size}`).to_be(`{tab}: @{id} {size}`)
-			expect(app:count('"REASONING"')).to_be(reasoning)
+			expect(app:count('"Reasoning"')).to_be(reasoning)
 		end
 	end
 	expect(app:has('role:option ~"Sonnet"')).to_be(true)
@@ -215,10 +211,10 @@ test("while its catalog is on its way, the model holds its shape rather than say
 	local catalog = app:state("chat.catalog")
 	app:set_state("chat.catalog", { state = "looking", complete = false, harnesses = {}, models = {} })
 	app:frames(5)
-	expect(app:has('#composer-toolbar >> "Choose…"')).to_be(false)
+	expect(app:has('#chat-composer >> "Choose…"')).to_be(false)
 	app:set_state("chat.catalog", { state = "ready", complete = true, harnesses = {}, models = {} })
 	app:frames(5)
-	expect(app:has('#composer-toolbar >> "Choose…"')).to_be(true)
+	expect(app:has('#chat-composer >> "Choose…"')).to_be(true)
 	app:set_state("chat.catalog", catalog)
 end)
 
@@ -232,4 +228,26 @@ test("a model its catalog doesn't list keeps its agent's mark and tab", function
 	expect(app:tree():find("Search Devin models", 1, true) ~= nil).to_be(true)
 	expect(app:tree():find("Search Claude models", 1, true) ~= nil).to_be(false)
 	expect(app:error()).to_be_nil()
+end)
+
+test("the model menu opens on its search field, and gives the keys back as it closes", function()
+	local function focused(app: any): string
+		for line in app:tree():gmatch("[^\n]+") do
+			if line:find(" focused", 1, true) then
+				return line
+			end
+		end
+		return "nothing"
+	end
+	local app = mount("chat_fixture.luau")
+	app:resize(1200, 800)
+	app:frames(20)
+	app:command("go_s2")
+	app:frames(30)
+	app:click('#chat-composer >> role:button ~"Model"')
+	app:frames(30)
+	expect(focused(app)).to_contain('textbox "Search"')
+	app:key("Escape")
+	app:frames(30)
+	expect(focused(app)).to_contain('button "Model"')
 end)

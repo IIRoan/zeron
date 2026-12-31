@@ -239,7 +239,7 @@ local function device_row(_d: sessions.Device, _i: number, d: State<sessions.Dev
 		open = menu_open,
 		anchor = more,
 		placement = { side = "bottom", align = "end", offset = 4 },
-		w = 232,
+		w = "$zeron.menu.width",
 		Menu.Group {
 			Menu.Row {
 				icon = "pen",

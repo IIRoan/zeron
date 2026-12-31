@@ -283,7 +283,6 @@ return ui.component(function(props: Props): Node
 		favorites:set(now)
 	end
 	local tab = ui.use_state(nil :: string?)
-	local expanded = ui.use_state(false)
 	local function viewed(): string
 		local t = tab:get()
 		if t then
@@ -410,43 +409,27 @@ return ui.component(function(props: Props): Node
 				return if starred(item.value) then "star-bold" else "star"
 			end,
 		}
-		return ui.show(function(): boolean
-			return lit() or starred(item.value)
-		end, IconButton(button))
-	end
-
-	local fast = props.fast
-	local function bolt(): Node?
-		if not fast then
-			return nil
-		end
-		local on = fast
-		local g = icon_button.glyph_size("lg")
-		return IconButton {
-			label = locale.t("ds.model_picker.fast_mode"),
-			tooltip = locale.s("ds.model_picker.fast_mode"),
-			role = "switch",
-			checked = on,
-			size = "lg",
-			tone = "quiet",
-			color = function()
-				return if on:get() then "$accent" else "$text.tertiary"
-			end,
-			on_click = function()
-				on:toggle()
-			end,
-			ui.overlay {
-				w = g,
-				h = g,
-				Icon { name = "fast-tier", size = g },
-				ui.div {
-					opacity = ui.tween(on, { duration = 160 }),
-					Icon { name = "fast-tier-bold", size = g },
-				},
+		return ui.row {
+			gap = "$space.1",
+			items = "center",
+			ui.show(function(): boolean
+				return lit() or starred(item.value)
+			end, IconButton(button)),
+			ui.div {
+				w = 16,
+				h = 16,
+				shrink = 0,
+				items = "center",
+				justify = "center",
+				color = "$accent",
+				ui.show(function(): boolean
+					return shown_id() == item.value
+				end, Icon { name = "check", size = 14 }),
 			},
 		}
 	end
 
+	local fast = props.fast
 	local function option_row(opt: Option, before: (() -> ())?): Node
 		local value = ui.use_state(chosen(opt).id :: string?)
 		ui.effect(function()
@@ -681,6 +664,7 @@ return ui.component(function(props: Props): Node
 				fraction = function(): number
 					return used(in_use())
 				end,
+				size = 16, -- as the context's beside it
 			},
 		})
 	end
@@ -697,7 +681,9 @@ return ui.component(function(props: Props): Node
 				end
 				on:toggle()
 			end,
-			ui.text { locale.t("ds.model_picker.fast_mode"), text_size = "$font.size.md", color = "$text.primary", grow = 1 },
+			ui.div { color = "$text.tertiary", shrink = 0, Icon { name = "fast-tier", size = 16 } },
+			ui.text { locale.t("ds.model_picker.fast_mode"), shrink = 0, text_size = "$font.size.md", color = "$text.primary" },
+			ui.text { locale.t("ds.model_picker.fast_hint"), grow = 1, min_w = 0, truncate = true, text_size = "$font.size.sm", color = "$text.tertiary" },
 			Switch {
 				value = on,
 				label = locale.t("ds.model_picker.fast_mode") :: any,
@@ -716,7 +702,6 @@ return ui.component(function(props: Props): Node
 		local m = current()
 		return m ~= nil and m.fast == true
 	end
-	local accessory = bolt()
 	type Owned = { model: Model, option: Option }
 	local owned = ui.computed(function(): { Owned }
 		local m = current()
@@ -759,7 +744,6 @@ return ui.component(function(props: Props): Node
 					end,
 					levels = levels,
 					title = locale.t("ds.model_picker.reasoning"),
-					accessory = if accessory then ui.show(has_fast, accessory) else nil,
 				},
 			}
 		),
@@ -769,8 +753,7 @@ return ui.component(function(props: Props): Node
 		table.insert(
 			foot,
 			ui.show(function(): boolean
-				local m = current()
-				return m ~= nil and m.fast == true and (m.efforts == nil or #m.efforts == 0)
+				return has_fast()
 			end, switch_row)
 		)
 	end
@@ -837,32 +820,17 @@ return ui.component(function(props: Props): Node
 		end,
 		on_open = function()
 			tab:set(nil)
-			expanded:set(false)
 			if props.on_accounts_open then
 				props.on_accounts_open()
 			end
 		end,
+		-- (Always opened out; so its list keeps one height from tab to tab.)
 		expanded = function(): boolean
-			return expanded:get() or current() == nil
-		end,
-		on_expand = function()
-			expanded:set(true)
+			return true
 		end,
 		keep_open = true,
 		on_choose = function(v: string)
 			props.model:set(v)
-			expanded:set(false)
-			tab:set(nil)
-		end,
-		on_escape = function(): boolean
-			if expanded:peek() then
-				ui.batch(function()
-					expanded:set(false)
-					tab:set(nil)
-				end)
-				return true
-			end
-			return false
 		end,
 		width = 300,
 		open_with = props.open_with,

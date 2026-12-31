@@ -142,7 +142,46 @@ const EDITABLE_WORKTREE_FIELDS: &[&str] = &[
     "serviceMode",
 ];
 
+/// What the app's settings page may change: an agent's fields, and the ones
+/// about the person's own chats.
+pub(super) fn app_editable(key: &str) -> bool {
+    EDITABLE_WORKTREE_FIELDS.contains(&key)
+        || matches!(key, "renameFromTitle" | "onLastArchive" | "newChatsIn" | "requireSuccessfulSetup")
+}
+
+/// `current` with only the named fields changed.
+pub(super) fn with_changes(
+    current: zeron_proto::WorktreeSettings,
+    changes: serde_json::Map<String, Value>,
+) -> Result<zeron_proto::WorktreeSettings, crate::EngineError> {
+    let mut value =
+        serde_json::to_value(current).map_err(|e| crate::EngineError::Other(e.to_string()))?;
+    for (key, change) in changes {
+        value[key.as_str()] = change;
+    }
+    serde_json::from_value(value)
+        .map_err(|e| crate::EngineError::Other(format!("Invalid worktree settings: {e}")))
+}
+
 impl EngineRpc {
+    /// Each run's web servers, by the terminal their process belongs to.
+    pub(super) fn fill_ports<'a>(
+        &self,
+        runs: impl Iterator<Item = &'a mut zeron_proto::ProjectTerminalRun>,
+    ) {
+        let Some(previews) = &self.previews else { return };
+        let found = previews.catalog().snapshot().services;
+        for run in runs {
+            let Some(terminal) = &run.terminal else { continue };
+            run.ports = found
+                .iter()
+                .filter(|service| service.terminal_id.as_ref() == Some(&terminal.id))
+                .map(|service| service.port)
+                .collect();
+            run.ports.sort_unstable();
+        }
+    }
+
     pub(super) fn chat_services_params(
         &self,
         method: &str,
@@ -644,14 +683,7 @@ impl EngineRpc {
                         if reset {
                             return Ok(None);
                         }
-                        let mut value = serde_json::to_value(current)
-                            .map_err(|e| crate::EngineError::Other(e.to_string()))?;
-                        for (key, change) in changes {
-                            value[key.as_str()] = change;
-                        }
-                        serde_json::from_value(value).map(Some).map_err(|e| {
-                            crate::EngineError::Other(format!("Invalid worktree settings: {e}"))
-                        })
+                        with_changes(current, changes).map(Some)
                     },
                 )
                 .await

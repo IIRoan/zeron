@@ -3,19 +3,19 @@
 //! (crates/ui/src/shell/browser_control.rs). The window lists its browser
 //! tabs to the engine (`UpdateBrowserHost`), takes each request the engine
 //! routes to it (`AttachBrowserHost`, by tab and chat, only for a tab whose
-//! agent control is on), hands it to the scripts that hold the pages
+//! agent control is on, or a new tab of the agent's own), hands it to the scripts that hold the pages
 //! (ui/screens/panel/browser_agents.luau) and sends their answer back
 //! (`ReplyBrowserHost`), the list sent again first so that the next call can
 //! name a tab this one opened. A page that doesn't answer in time is said
 //! to have timed out, as the desktop app said it.
 //!
 //! ```text
-//! shared  browser_agents.requests   [{ id, chat, tab, command, automation? }]
+//! shared  browser_agents.requests   [{ id, chat, tab?, command, automation? }]
 //! action  browser_agents.tabs(list) [{ tab, chat, title, url?, loading, enabled }]
 //! action  browser_agents.reply      { id, value?, error? }
 //! action  browser_agents.picture    { id, picture }: a screenshot, answered as a PNG
 //! ```
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
 
 use serde_json::{Value as Json, json};
 use zgx_desktop::{TaskSpawner, WindowContext};
@@ -46,14 +46,58 @@ struct Host {
 
 type Me = Rc<RefCell<Host>>;
 
+/// Each window uses agent-<pid>-<launch time>-<chat number>. Another
+/// window or profile may still be using its directories under the same XDG root.
+fn agents_sessions(web_profiles: PathBuf) -> Vec<PathBuf> {
+    std::fs::read_dir(web_profiles)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let mut fields = name.to_str()?.strip_prefix("agent-")?.split('-');
+            let pid = fields.next()?.parse::<u32>().ok()?;
+            fields.next()?.parse::<u128>().ok()?;
+            fields.next()?.parse::<u32>().ok()?;
+            if fields.next().is_some() || !entry.file_type().ok()?.is_dir() {
+                return None;
+            }
+            let owner = PathBuf::from(format!("/proc/{pid}"));
+            (matches!(owner.try_exists(), Ok(false))).then(|| entry.path())
+        })
+        .collect()
+}
+
+/// Deletes agents' own sessions of the app's earlier runs.
+fn forget_old_sessions() {
+    let base = |variable, fallback| {
+        let set = std::env::var_os(variable).map(PathBuf::from).filter(|dir| dir.is_absolute());
+        set.or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(fallback)))
+    };
+    let Some(program) = std::env::current_exe().ok().and_then(|exe| Some(exe.file_stem()?.to_owned())) else {
+        return;
+    };
+    let roots = [base("XDG_DATA_HOME", ".local/share"), base("XDG_CACHE_HOME", ".cache")]
+        .into_iter()
+        .flatten()
+        .map(move |dir| dir.join(&program).join("web-profiles"));
+    std::thread::spawn(move || {
+        for dir in roots.flat_map(agents_sessions) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    });
+}
+
 /// The main window hosts its tabs (Linux, as the desktop app did).
 pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
     if !cfg!(target_os = "linux") {
         return;
     }
+    forget_old_sessions();
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos());
+        .map_or(0, |d| d.as_nanos());
+    host.shared("browser_agents.run", format!("{}-{nanos}", std::process::id()).as_str());
     let me: Me = Rc::new(RefCell::new(Host {
         id: format!("zgx-{}-{nanos:x}", std::process::id()),
         revision: 0,
@@ -109,7 +153,9 @@ fn heard_tabs(me: &Me, list: &Value) {
                     "id": format!("{}/{tab}", host.id),
                     "chatId": chat,
                     "title": t["title"].as_str().unwrap_or("").chars().take(2000).collect::<String>(),
-                    "url": t["url"].as_str(),
+                    // A long redirect must not invalidate the entire desktop's inventory.
+                    "url": t["url"].as_str().filter(|url| url.len() <= 16384),
+                    "agentOwned": t["agentOwned"].as_bool().unwrap_or(false),
                     "loading": t["loading"].as_bool().unwrap_or(false),
                     "enabled": t["enabled"].as_bool().unwrap_or(false),
                 }))
@@ -151,13 +197,16 @@ fn heard_request(me: &Me, rpc: &Rpc, item: Json) {
         return;
     };
     let host_id = me.borrow().id.clone();
-    let Some(tab) = request["browserId"]
-        .as_str()
-        .and_then(|b| b.strip_prefix(&format!("{host_id}/")))
-        .map(str::to_owned)
-    else {
-        send_reply(me, request_id, Err("browser_not_found: tab belongs to another desktop".into()));
-        return;
+    let tab = match request["browserId"].as_str() {
+        // A new tab of the agent's own.
+        None => Json::Null,
+        Some(id) => match id.strip_prefix(&format!("{host_id}/")) {
+            Some(tab) => tab.into(),
+            None => {
+                send_reply(me, request_id, Err("browser_not_found: tab belongs to another desktop".into()));
+                return;
+            }
+        },
     };
     let mut command = request.clone();
     if let Some(fields) = command.as_object_mut() {
@@ -286,4 +335,18 @@ fn send_reply(me: &Me, request_id: String, mut result: Result<Json, String>) {
             .call("ReplyBrowserHost", json!({ "hostId": host_id, "requestId": request_id, "result": result }))
             .await;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_agents_sessions_are_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = format!("agent-{}-12345-1", std::process::id());
+        for name in ["agent-4294967295-12345-1", &live, "agent-notes", "zeron-local", "zeron-agent-7"] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        assert_eq!(super::agents_sessions(dir.path().into()), [dir.path().join("agent-4294967295-12345-1")]);
+        assert!(super::agents_sessions(dir.path().join("none")).is_empty());
+    }
 }

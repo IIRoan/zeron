@@ -1,7 +1,5 @@
 local motion = require("@self/motion")
-local decode = require("@self/decode")
 local RollText = require("@self/roll_text")
-local prefers = require("@self/prefers")
 local locale = require("@self/locale")
 
 export type Level = { value: string, label: string }
@@ -16,64 +14,8 @@ export type Props = {
 }
 
 local H, KNOB = 24, 18
-
-local FPS = 12
-
-type Look = { token: string, to: number, wander: number, drift: number }
-local LOOKS: { [string]: Look } = {
-	none = { token = "none", to = 0.24, wander = 0.18, drift = 0.1 },
-	minimal = { token = "minimal", to = 0.34, wander = 0.22, drift = 0.14 },
-	low = { token = "low", to = 0.44, wander = 0.26, drift = 0.18 },
-	medium = { token = "medium", to = 0.56, wander = 0.3, drift = 0.24 },
-	high = { token = "high", to = 0.68, wander = 0.34, drift = 0.3 },
-	xhigh = { token = "xhigh", to = 0.82, wander = 0.38, drift = 0.38 },
-	max = { token = "max", to = 0.96, wander = 0.44, drift = 0.48 },
-}
-LOOKS.extended, LOOKS.ultra, LOOKS.persistent, LOOKS.deep = LOOKS.xhigh, LOOKS.max, LOOKS.max, LOOKS.max
-local LADDER = { "none", "minimal", "low", "medium", "high", "xhigh", "max" }
-local function look_of(id: string, i: number, n: number): Look
-	local known = LOOKS[id]
-	if known then
-		return known
-	end
-	local at = if n > 1 then (i - 1) / (n - 1) else 0
-	return LOOKS[LADDER[math.clamp(math.floor(at * (#LADDER - 1) + 0.5) + 1, 1, #LADDER)]]
-end
-
-local function ink(look: Look): string
-	return `$zeron.effort.{look.token}`
-end
-
-local FIELD = ui.shader(decode.GLYPHS .. [[
-fn es_hash(p:vec2<f32>)->f32 { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
-fn es_noise(p:vec2<f32>)->f32 {
- let i=floor(p); let f=fract(p); let u=f*f*(3.-2.*f);
- let a=es_hash(i); let b=es_hash(i+vec2(1.,0.));
- let c=es_hash(i+vec2(0.,1.)); let d=es_hash(i+vec2(1.,1.));
- return mix(mix(a,b,u.x),mix(c,d,u.x),u.y);
-}
-fn fill(input:FillInput)->vec4<f32> {
- let ink=input.params[0];
- let r=input.params[1];
- let q=input.params[2];
- let px=max(1.,round(r.x*input.scale))/input.scale;
- let cell=vec2(6.,8.)*px;
- let rows=floor(input.size.y/cell.y);
- let top=(input.size.y-rows*cell.y)*.5;
- let p=vec2(input.p.x,input.p.y-top);
- if p.y<0. || p.y>=rows*cell.y {return vec4(0.);}
- let c=floor(p/cell);
- let u=clamp((c.x+.5)*cell.x/max(q.w,1.),0.,1.);
- var d=r.y+(r.z-r.y)*pow(u,r.w);
- d+=(es_noise(vec2(c.x*.31-input.time*q.y,c.y*.57+q.z))-.5)*q.x;
- d=clamp(d,0.,1.);
- let g=glyph(u32(d*10.999));
- let fp=vec2<u32>(floor((p-c*cell)/px));
- var lit=0.;
- if fp.x<5u && fp.y<7u {lit=f32((select(g.y,g.x>>(fp.y*5u),fp.y<6u)>>(4u-fp.x))&1u);}
- return vec4(ink.rgb,ink.a*lit*(.45+.55*d));
-}
-]], { fps = FPS })
+-- The least between two levels' names.
+local NAME_GAP = 8
 
 return ui.component(function(props: Props): Node
 	local given = props.levels
@@ -100,11 +42,6 @@ return ui.component(function(props: Props): Node
 			end
 		end
 		return 1
-	end
-	local function look(i: number): Look
-		local list = levels()
-		local l = list[i]
-		return look_of(if l then l.value else "", i, #list)
 	end
 	local function inner(): number
 		return math.max((track.width or 200) - 4, KNOB)
@@ -206,50 +143,6 @@ return ui.component(function(props: Props): Node
 			end
 		end)
 	end
-
-	local field = ui.presence(function(): string?
-		if not measured() then
-			return nil
-		end
-		return look(index()).token
-	end, function(): Node
-		local l = look(index())
-		local el = ui.ref()
-		ui.effect(function()
-			local at = pos:get() - 2
-			local node = el:peek()
-			if node then
-				anime.utils.set(node, { shaderParam11 = at })
-			end
-		end)
-		return ui.div {
-			ref = el,
-			w = inner,
-			h = H - 4,
-			bg_shader = FIELD,
-			shader_params = { ink(l), { 1, 0.04, l.to, 1.4 }, { l.wander, l.drift, 3, pos:peek() - 2 }, { 0, 0, 0, 0 } },
-			on_mount = function(node)
-				anime.utils.set(node, { shaderParam11 = pos:peek() - 2 })
-				if not motion.reduced_now() then
-					anime.animate(node, {
-						shaderTime = { 0, 600 },
-						duration = 600000,
-						loop = true,
-						ease = "linear",
-						frameRate = FPS,
-					})
-				end
-			end,
-		}
-	end, {
-		absolute = true,
-		left = 0,
-		top = 0,
-		w = inner,
-		h = H - 4,
-		enter = { opacity = { 0, 1 }, duration = 220 },
-		exit = { opacity = 0, duration = 220 },
-	})
 
 	local notches = ui.each(
 		ui.computed(function(): { number }
@@ -360,10 +253,7 @@ return ui.component(function(props: Props): Node
 					h_full = true,
 					rounded = "$radius.sm",
 					opacity = 0.1,
-					bg = function()
-						local h = hover:get()
-						return ink(look(if h >= 0 then nearest(h) else index()))
-					end,
+					bg = "$accent",
 				},
 			},
 			ui.div {
@@ -384,11 +274,8 @@ return ui.component(function(props: Props): Node
 					right = 0,
 					bottom = 0,
 					opacity = "$zeron.slider.tint",
-					bg = function()
-						return ink(look(index()))
-					end,
+					bg = "$accent",
 				},
-				field,
 				ui.div {
 					absolute = true,
 					left = 0,
@@ -399,9 +286,7 @@ return ui.component(function(props: Props): Node
 					border = 1,
 					opacity = "$zeron.slider.ring",
 					pointer_events = "none",
-					border_color = function()
-						return ink(look(index()))
-					end,
+					border_color = "$accent",
 				},
 			},
 			notches,
@@ -417,9 +302,7 @@ return ui.component(function(props: Props): Node
 				w = grow(KNOB, KNOB + 2),
 				h = grow(H - 2, H),
 				rounded = "$radius.md",
-				bg = function()
-					return ink(look(index()))
-				end,
+				bg = "$accent",
 				shadow = "$shadow.sm",
 				ui.div {
 					absolute = true,
@@ -446,37 +329,92 @@ return ui.component(function(props: Props): Node
 	if not props.title then
 		return groove
 	end
+	-- Every level by name, or its ends alone where the names have no room side by side: the stop under
+	-- the pointer is named above then.
+	local names = ui.ref()
+	local function fits(): boolean
+		return (names.width or 0) + (count() - 1) * NAME_GAP <= (track.width or 0)
+	end
+	local shown_names = ui.computed(function(): { Level }
+		local all = levels()
+		return if #all <= 2 or fits() then all else { all[1], all[#all] }
+	end)
+	local function named(): number
+		local over = hover:get()
+		return if over >= 0 and not pressed:get() and not fits() then nearest(over) else index()
+	end
 	return ui.column {
 		w_full = true,
+		relative = true,
 		gap = "$space.2",
+		ui.text {
+			function(): string
+				local out = {}
+				for _, l in levels() do
+					table.insert(out, l.label)
+				end
+				return table.concat(out)
+			end,
+			literal = true,
+			ref = names,
+			absolute = true,
+			left = 0,
+			top = 0,
+			opacity = 0,
+			pointer_events = "none",
+			aria_hidden = true,
+			text_size = "$font.size.xs",
+		},
 		ui.row {
 			w_full = true,
 			px = "$space.2",
 			items = "center",
 			gap = "$space.2",
-			ui.column {
-				grow = 1,
-				min_w = 0,
-				gap = "$zeron.space.hair",
-				ui.text {
-					props.title,
-					font = "$font.mono",
-					text_size = "$font.size.xs",
-					letter_spacing = 1,
-					color = "$text.tertiary",
-				},
-				RollText {
-					function(): string
-						local l = levels()[index()]
+			ui.text { props.title, grow = 1, min_w = 0, text_size = "$font.size.sm", color = "$text.tertiary" },
+			RollText {
+				function(): string
+					local l = levels()[named()]
 					return if l then l.label else ""
-					end,
-					text_size = "$font.size.sm",
-					weight = "$font.weight.medium",
-					color = "$text.primary",
-				},
+				end,
+				text_size = "$font.size.sm",
+				weight = "$font.weight.medium",
+				color = function(): string
+					return if named() == index() then "$text.primary" else "$text.tertiary"
+				end,
 			},
 			props.accessory,
 		},
 		groove,
+		ui.each(shown_names, function(l: Level): Node
+			return ui.text {
+				l.label,
+				literal = true,
+				truncate = true,
+				min_w = 0,
+				cursor = "pointer",
+				aria_hidden = true,
+				text_size = "$font.size.xs",
+				color = function(): string
+					local now = levels()[index()]
+					return if now and now.value == l.value then "$text.primary" else "$text.tertiary"
+				end,
+				on_click = function()
+					for i, other in levels() do
+						if other.value == l.value then
+							set(i)
+						end
+					end
+				end,
+			}
+		end, {
+			key = function(l: Level): string
+				return l.value
+			end,
+			class = "effort-levels",
+			direction = "row",
+			w_full = true,
+			justify = "between",
+			gap = ui.raw(NAME_GAP, "as the fit counts it"),
+		}),
 	}
 end)

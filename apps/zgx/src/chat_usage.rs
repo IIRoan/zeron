@@ -34,9 +34,23 @@ pub fn install(host: &ScriptHost) {
     });
 }
 
+/// What each service of a `GetProjectTerminals` reply takes now: its id to
+/// `{ cpu, memory }`, as above. One scan for them all; nil off Linux.
+pub async fn services(snapshot: serde_json::Value) -> Result<zgx_script::Value, String> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::services(snapshot).await
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = snapshot;
+        Ok(zgx_script::Value::Nil)
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::groups::{group, services, vm};
+    use super::groups::{self, group, vm};
     use super::scan::{self, Amount, Group};
     use crate::engine;
     use serde_json::json;
@@ -56,7 +70,7 @@ mod linux {
         let project = arg.field("project").map(crate::auth::text).filter(|p| !p.is_empty());
         if let (Some(project), Some(chat)) = (project, ids.first()) {
             if let Ok(snapshot) = engine::get().call("GetProjectTerminals", json!({ "spaceId": project, "chatId": chat })).await {
-                groups.extend(services(&snapshot, matches!(arg.field("checkout_shared"), Some(Value::Bool(true)))));
+                groups.extend(groups::services(&snapshot, matches!(arg.field("checkout_shared"), Some(Value::Bool(true)))));
             }
             if let Ok(reply) = engine::get().call("GetProjectWindowsVm", json!({ "spaceId": project, "brief": true })).await
                 && !reply["settings"].is_null()
@@ -75,6 +89,19 @@ mod linux {
             ("written", Value::Num(a.written)),
             ("processes", Value::Num(a.processes as f64)),
         ]);
+    }
+
+    pub async fn services(snapshot: serde_json::Value) -> Result<Value, String> {
+        let groups = groups::runs(&snapshot);
+        if groups.is_empty() {
+            return Ok(Value::record(Vec::<(&'static str, Value)>::new()));
+        }
+        let (tx, mut rx) = zgx::task::latest();
+        std::thread::spawn(move || tx.send(scan::measure(&groups, std::time::Duration::from_millis(400))));
+        let usage = rx.recv().await.ok_or("failed")?;
+        Ok(crate::plugins::json_value(&serde_json::Value::Object(
+            usage.groups.iter().map(|(g, a)| (g.name.clone(), json!({ "cpu": a.cpu, "memory": a.memory }))).collect(),
+        )))
     }
 
     pub async fn usage(arg: Value) -> Result<Value, String> {

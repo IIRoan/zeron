@@ -1,6 +1,7 @@
 -- A browser tab: a web page beside the chat, as Zeron's right panel has it (crates/ui/src/browser: the address bar, back and forward, reload, open in the default
 
 local ds = require("@ds")
+local Tooltip = require("@ds/tooltip")
 local Icon = require("@ds/icon")
 local IconButton = require("@ds/icon_button").IconButton
 local FileIcon = require("@ds/file_icons")
@@ -11,6 +12,7 @@ local state = require("@app/screens/panel/state")
 local api = require("@app/screens/panel/browser_api")
 local Previews = require("@app/screens/panel/previews")
 local data = require("@app/screens/panel/browser_data")
+local sessions = require("@account/sessions")
 local Suggest = require("@app/screens/panel/browser_suggest")
 local ContextMenu = require("@ds/context_menu")
 local SCRIPT = require("@app/screens/panel/annotate_script")
@@ -24,6 +26,8 @@ do
 		shared = found
 	end
 end
+local Agents = require("@app/screens/panel/browser_agents")
+
 local function profile_name(): string?
 	return data.profile()
 end
@@ -53,7 +57,7 @@ local function glyph(svg: string): Node
 	return ui.svg { src = `code:{svg}`, w = GLYPH, h = GLYPH, shrink = 0, aria_hidden = true, tint = "currentColor" }
 end
 
-local FIELD_CORNER = 14
+local FIELD_CORNER = 10
 
 local heard = ui.state("panel_browser_heard", nil :: any)
 
@@ -93,7 +97,7 @@ end
 command("panel.annotate", ui.t("panel.browser.command.annotate"):get(), "View", "cmd+shift+i", function(s)
 	s.toggle()
 end)
-command("panel.new_browser_tab", ui.t("panel.browser.command.new_tab"):get(), "File", "cmd+t", function(s)
+command("panel.new_browser_tab", ui.t("panel.browser.command.new_tab"):get(), "File", "", function(s)
 	s.new_tab()
 end)
 local CommandPalette = require("@ds/command_palette")
@@ -203,13 +207,20 @@ function M.title(tab: Tab): string?
 	return api.host_of(tab.url)
 end
 
+-- The session each page was made in, by its tab.
+local made_for = ui.state("panel_browser_profile", {} :: { [string]: string })
+
 function M.close(tab: Tab)
-	local web = webs[tab.id] or api.web(`panel-browser-{tab.id}`)
+	Agents.set_enabled(tab.id, false)
+	local web = webs[tab.id] or (made_for:peek()[tab.id] and api.web(`panel-browser-{tab.id}`))
 	webs[tab.id] = nil
+	made_for:set_key(tab.id, nil)
 	pcall(function()
 		web:close()
 	end)
 	titles:set_key(tab.id, nil)
+	downloads:set_key(tab.id, nil)
+	focused_once:set_key(tab.id, nil)
 	icons:set_key(tab.id, nil)
 	finding:set_key(tab.id, nil)
 	annotating:set_key(tab.id, nil)
@@ -285,8 +296,6 @@ end
 
 export type Props = { key: string, tab: string, project: any?, session: any?, open_url: ((url: string) -> ())?, profile: string?, [any]: any }
 
-local made_for = ui.state("panel_browser_profile", {} :: { [string]: string })
-
 local function page_for(id: string, profile: string): any
 	local was = made_for:peek()[id]
 	local web = webs[id]
@@ -315,17 +324,17 @@ end
 
 -- (Linux fork) Agents driving the browser, screens/panel/browser_agents:
 -- its pages are these, found and made the same way.
-local Agents = require("@app/screens/panel/browser_agents")
 Agents.hooks.page = function(id: string): any
-	if webs[id] then
-		return webs[id]
+	-- (Only one `page_for` made: looking one up by its name makes it, and in
+	-- WebKit's own session, not the tab's.)
+	if not webs[id] and made_for:get()[id] then
+		webs[id] = api.web(`panel-browser-{id}`)
 	end
-	local ok, web = pcall(api.web, `panel-browser-{id}`)
-	return if ok then web else nil
+	return webs[id]
 end
-Agents.hooks.make = function(id: string): any
-	local profile = profile_name()
-	return if profile then page_for(id, profile) else nil
+Agents.hooks.make = function(tab: Tab): any
+	local profile = tab.profile or profile_name()
+	return if profile then page_for(tab.id, profile) else nil
 end
 Agents.hooks.close = function(tab: Tab)
 	M.close(tab)
@@ -333,11 +342,33 @@ end
 Agents.hooks.title = function(tab: Tab): string?
 	return M.title(tab)
 end
-Agents.hooks.titled = function(id: string, title: string)
-	if title ~= "" then
-		titles:set_key(id, title)
-	end
+Agents.hooks.watch_title = function(id: string, web: any)
+	ui.effect(function()
+		local t = web.title
+		local now = titles:peek()[id]
+		local next_title = if type(t) == "string" and t ~= "" then t else nil
+		if now ~= next_title then
+			titles:set_key(id, next_title)
+		end
+	end)
 end
+
+-- What an agent's action is called, said after the fact.
+local ACTED: { [string]: string } = {
+	navigate = "panel.browser.agent.did.navigate",
+	back = "panel.browser.agent.did.navigate",
+	forward = "panel.browser.agent.did.navigate",
+	reload = "panel.browser.agent.did.reload",
+	click = "panel.browser.agent.did.click",
+	fill = "panel.browser.agent.did.type",
+	type = "panel.browser.agent.did.type",
+	keypress = "panel.browser.agent.did.key",
+	select = "panel.browser.agent.did.select",
+	scroll = "panel.browser.agent.did.scroll",
+	screenshot = "panel.browser.agent.did.screenshot",
+	evaluate = "panel.browser.agent.did.evaluate",
+}
+local HARNESS: { [string]: string } = { ["claude-code"] = "Claude", codex = "Codex", cursor = "Cursor", grok = "Grok", opencode = "OpenCode" }
 
 -- What a page that turned out to be a file says (WebKit stops a load it
 -- can't show: a download, a zip), as the shipping app's "This file can't
@@ -354,7 +385,11 @@ end
 
 local Page: (props: any) -> Node
 M.Browser = ui.component(function(props: Props): Node
-	return ui.presence(profile_name, function(profile: string): Node
+	local tab = state.find(props.key, props.tab)
+	local own = tab and tab.profile
+	return ui.presence(function(): string?
+		return own or profile_name()
+	end, function(profile: string): Node
 		local with = table.clone(props) :: any
 		with.profile = profile
 		return Page(with)
@@ -447,6 +482,10 @@ Page = ui.component(function(props: Props): Node
 	end
 
 	local function record(url: string?)
+		-- (What an agent opened isn't the person's history.)
+		if t0 and t0.profile then
+			return
+		end
 		if type(url) == "string" and has_page(web) and not web.error then
 			local t = web.title
 			data.visit(profile, url, if type(t) == "string" then t else nil)
@@ -481,14 +520,7 @@ Page = ui.component(function(props: Props): Node
 			record(u)
 		end)
 	end)
-	ui.effect(function()
-		local t = web.title
-		local now = titles:peek()[id]
-		local next_title = if type(t) == "string" and t ~= "" then t else nil
-		if now ~= next_title then
-			titles:set_key(id, next_title)
-		end
-	end)
+	Agents.hooks.watch_title(id, web)
 
 	local function stop_annotating()
 		web:run("window.__zeronAnnotator && window.__zeronAnnotator.stop();")
@@ -798,10 +830,8 @@ Page = ui.component(function(props: Props): Node
 			value = address,
 			input_ref = address_ref,
 			name = ui.t("panel.browser.address") :: any,
-			size = "sm",
-			icon = "global",
+			icon = if t0 and t0.profile then "bot" else "global",
 			placeholder = ui.t("panel.browser.address_placeholder") :: any,
-			rounded = "$radius.full",
 			inputmode = "url",
 			select_on_focus = true,
 			autofocus = not (t0 and t0.url) and not focused_once:peek()[id],
@@ -820,7 +850,7 @@ Page = ui.component(function(props: Props): Node
 						return ui.t("panel.browser.zoom.reset_to", { level = data.percent(zoom_now()) }):get()
 					end,
 					-- zgx-lint: allow(untracked-get)
-					tooltip = ui.t("panel.browser.zoom.reset"):get(),
+					tooltip = Tooltip.of(ui.t("panel.browser.zoom.reset"):get()),
 					h = 20,
 					px = "$space.2",
 					rounded = "$radius.full",
@@ -879,11 +909,13 @@ Page = ui.component(function(props: Props): Node
 		id = `panel-browser-bar-{id}`,
 		label = ui.t("panel.browser.bar"),
 		w_full = true,
-		h = 40,
+		h = "$zeron.size.bar",
 		shrink = 0,
-		px = "$space.2",
+		px = "$space.1",
 		gap = "$space.1",
 		items = "center",
+		border_sides = { 0, 0, 1, 0 },
+		border_color = "$border",
 		ui.row {
 		role = "toolbar",
 		label = ui.t("panel.browser.navigation"),
@@ -944,17 +976,19 @@ Page = ui.component(function(props: Props): Node
 		items = "center",
 		-- (Linux fork) Whether this chat's agent may use the tab (the
 		-- engine's browser tools), as the desktop app's bot button.
-		ds.ToggleButton {
+		if string.match(key, "^chat:.+") then ds.ToggleButton {
 			id = `panel-browser-agents-{id}`,
 			on = agents_on,
 			icon = "bot",
 			tone = "quiet",
-			label = "Allow this chat's agent to control this tab",
+			label = ui.t("panel.browser.agent.allow"),
+			-- (Why none of the person's logins are in a tab the agent opened.)
+			tooltip = if t0 and t0.profile then ui.t("panel.browser.agent.own") else nil,
 			tooltip_side = "bottom",
 			on_change = function(on: boolean)
 				Agents.set_enabled(id, on)
 			end,
-		},
+		} else nil,
 		ds.ToggleButton {
 			id = `panel-browser-annotate-{id}`,
 			on = mode,
@@ -1188,7 +1222,8 @@ Page = ui.component(function(props: Props): Node
 				return `{it().name}, {says(it())}`
 			end,
 			w_full = true,
-			h = 32,
+			h = "$zeron.size.row",
+			px = "$space.2",
 			gap = "$space.2",
 			items = "center",
 			ui.div { w = "$zeron.icon_button.sm", shrink = 0, items = "center", justify = "center", aria_hidden = true, FileIcon { name = one.name, size = 16 } },
@@ -1215,7 +1250,7 @@ Page = ui.component(function(props: Props): Node
 					local x = it()
 					return if x.total and x.total > 0 then (x.received or 0) / x.total else nil
 				end,
-				size = 14,
+				size = 16,
 				tone = "neutral",
 				label = one.name,
 			}),
@@ -1259,10 +1294,9 @@ Page = ui.component(function(props: Props): Node
 		label = ui.t("panel.browser.download.label"),
 		w_full = true,
 		shrink = 0,
-		px = "$space.2",
-		py = "$space.1",
+		p = "$space.1",
 		border_sides = { 0, 0, 1, 0 },
-		border_color = "$border.subtle",
+		border_color = "$border",
 		download_rows,
 	})
 
@@ -1272,18 +1306,18 @@ Page = ui.component(function(props: Props): Node
 		label = ui.t("panel.browser.find.label"),
 		w_full = true,
 		shrink = 0,
-		p = "$space.1",
+		h = "$zeron.size.bar",
+		px = "$space.1",
 		gap = "$space.1",
 		items = "center",
 		border_sides = { 0, 0, 1, 0 },
-		border_color = "$border.subtle",
-		ui.div { w = "$zeron.icon_button.sm", shrink = 0, items = "center", justify = "center", color = "$text.tertiary", Icon { name = "search", size = 14 } },
+		border_color = "$border",
+		ui.div { w = "$zeron.icon_button.sm", shrink = 0, items = "center", justify = "center", color = "$text.tertiary", Icon { name = "search", size = 16 } },
 		ds.TextField {
 			input_ref = find_input,
 			value = query,
 			name = ui.t("panel.browser.find.label") :: any,
 			placeholder = ui.t("panel.browser.find.placeholder") :: any,
-			size = "sm",
 			grow = 1,
 			max_w = FIND_FIELD,
 			select_on_focus = true,
@@ -1365,6 +1399,150 @@ Page = ui.component(function(props: Props): Node
 	end
 	preview_list = services
 
+	-- The chat's agent acting on this page: it says so, and who can take over.
+	local function driven(): any
+		return Agents.driving(id)
+	end
+	local clock = ui.use_state(0)
+	ui.effect(function()
+		if driven() then
+			ui.every(1000, function()
+				clock:set(clock:peek() + 1)
+				return true
+			end)
+		end
+	end)
+	local driver = ui.computed(function(): string
+		local chat = chat_id:get()
+		for _, c in sessions.now:get().chats do
+			if c.id == chat then
+				return HARNESS[c.harness or ""] or ui.t("panel.browser.agent.name"):get()
+			end
+		end
+		return ui.t("panel.browser.agent.name"):get()
+	end)
+	local function did(): string
+		clock:get()
+		local acted = driven()
+		if not acted then
+			return ""
+		end
+		local what = ui.t(ACTED[acted.action] or "panel.browser.agent.did.read"):get()
+		local ago = math.floor((ui.now() - acted.at) / 1000)
+		return if ago > 0 then `{what} · {ui.t("panel.browser.agent.ago", { n = ago }):get()}` else what
+	end
+	local function take_over()
+		Agents.take_over(id)
+	end
+	local function give_back()
+		if Agents.manual(id) and state.find(key, id) then
+			Agents.set_enabled(id, true)
+		end
+	end
+	local function stop_agent()
+		local chat = string.match(key, "^chat:(.+)$")
+		if chat and state.find(key, id) then
+			sessions.stop(chat):after(function() end, function() end)
+		end
+	end
+	-- Permission is independent of the last action. Keep the handover here
+	-- even when the activity mark has faded or the page has been remounted.
+	local driving_strip = ui.presence(function(): string?
+		return if Agents.manual(id) then "manual" elseif Agents.enabled(id) then "agent" else nil
+	end, function(control: string): Node
+		local manual = control == "manual"
+		local function status(): string
+			if manual then
+				return ui.t("panel.browser.agent.in_control"):get()
+			end
+			local key = if driven() then "panel.browser.agent.using" else "panel.browser.agent.allowed"
+			return ui.t(key, { name = driver:get() }):get()
+		end
+		return ui.column {
+			id = `panel-browser-driven-{id}`,
+			role = "status",
+			live = "polite",
+			w_full = true,
+			shrink = 0,
+			pl = "$space.3",
+			pr = "$zeron.space.tight",
+			pb = "$space.1",
+			bg = "$zeron.tone.accent.wash",
+			border_sides = { 0, 0, 1, 0 },
+			border_color = "$zeron.tone.accent.edge",
+			ui.row {
+				w_full = true,
+				h = "$zeron.size.bar",
+				gap = "$space.2",
+				items = "center",
+				if not manual then ui.show(function(): boolean
+					return driven() ~= nil
+				end, ds.StatusGlyph { kind = "working" }) else nil,
+				FadeText { status, shrink = 1, text_size = "$font.size.sm", weight = "$font.weight.medium", color = "$text.primary" },
+				FadeText { did, grow = 1, min_w = 0, text_size = "$font.size.sm", color = "$text.tertiary" },
+				if manual
+					then ds.Button { ui.t("panel.browser.agent.give_back"), tone = "secondary", size = "sm", tooltip = ui.t("panel.browser.agent.give_back_tip"), on_click = give_back }
+					else ds.Button { ui.t("panel.browser.agent.take_over"), tone = "secondary", size = "sm", tooltip = ui.t("panel.browser.agent.take_over_tip"), on_click = take_over },
+				ds.Button { ui.t("panel.browser.agent.stop"), tone = "ghost", size = "sm", tooltip = ui.t("panel.browser.agent.stop_tip"), on_click = stop_agent },
+			},
+			ui.text {
+				ui.t(if t0 and t0.profile then "panel.browser.agent.session" else "panel.browser.agent.personal"),
+				wrap = true,
+				text_size = "$font.size.xs",
+				color = "$text.secondary",
+			},
+		}
+	end, { w_full = true, shrink = 0 })
+	-- Over the page: its edge, and where the agent last clicked.
+	local driving_mark = ui.show(function(): boolean
+		return driven() ~= nil and agents_on:get() and has_page(web)
+	end, ui.div {
+		absolute = true,
+		left = 0,
+		right = 0,
+		top = 0,
+		bottom = 0,
+		border = 2,
+		border_color = "$accent",
+		pointer_events = "none",
+		overflow = "hidden",
+		aria_hidden = true,
+		ui.show(function(): boolean
+			local d = driven()
+			return d ~= nil and d.x ~= nil
+		end, ui.row {
+			absolute = true,
+			left = function(): number
+				local d = driven()
+				return ((d and d.x) or 0) * zoom_now()
+			end,
+			top = function(): number
+				local d = driven()
+				return ((d and d.y) or 0) * zoom_now()
+			end,
+			gap = "$zeron.space.hair",
+			items = "start",
+			color = "$zeron.accent.fill",
+			Icon { name = "cursor", size = 16 },
+			ui.row {
+				mt = "$space.3",
+				h = 16,
+				px = "$space.1",
+				items = "center",
+				rounded = "$radius.sm",
+				bg = "$zeron.accent.fill",
+				ui.text {
+					function(): string
+						return driver:get()
+					end,
+					text_size = "$zeron.kbd.sm",
+					weight = "$font.weight.medium",
+					color = "$zeron.accent.mark",
+				},
+			},
+		}),
+	})
+
 	local failed_url: string? = nil
 
 	local content = ui.presence(function(): string
@@ -1437,7 +1615,7 @@ Page = ui.component(function(props: Props): Node
 				take_download(d)
 			end,
 			on_new_window = function(url: string)
-				if props.open_url and api.allowed(url) then
+				if api.allowed(url) and not Agents.popup(key, id, url) and props.open_url then
 					props.open_url(url)
 				end
 			end,
@@ -1460,7 +1638,7 @@ Page = ui.component(function(props: Props): Node
 		right = 0,
 		top = 0,
 		bottom = 0,
-		bg = "$background",
+		bg = "$zeron.sheet",
 		ui.presence(function(): string
 			if is_file_error(web.error) then
 				return "file"
@@ -1487,11 +1665,13 @@ Page = ui.component(function(props: Props): Node
 			end
 			return ds.EmptyState {
 				icon = if which == "offline" then "wifi-off" else "danger-triangle",
+				tone = "danger",
 				size = "sm",
 				fill = true,
 				title = (if which == "offline" then ui.t("panel.browser.offline_title") else ui.t("panel.browser.failed_title")) :: any,
-				body = if which == "offline"
-					then ui.t("panel.browser.offline_body") :: any
+				body = if which == "offline" then ui.t("panel.browser.offline_body") :: any else nil,
+				detail = if which == "offline"
+					then nil
 					else function(): string
 						return web.error or ""
 					end,
@@ -1526,6 +1706,7 @@ Page = ui.component(function(props: Props): Node
 		end,
 		bar,
 		problem_line,
+		driving_strip,
 		find_bar,
 		downloads_bar,
 		ui.column {
@@ -1534,6 +1715,7 @@ Page = ui.component(function(props: Props): Node
 			grow = 1,
 			min_h = 0,
 			content,
+			driving_mark,
 			trouble,
 		},
 		suggestions.list(field_box, root_ref, FIELD_CORNER),

@@ -13,8 +13,8 @@ Git and GitHub plugins remain disabled. Stock zgx UI and built-in plugin
 source directories are unchanged.
 
 The latest layout choice supersedes the original bottom Services bar:
-Explorer, search, Git, history, and **Services live in the left tools panel**.
-Projects/chats stay on the right. Services has a vertical filterable list
+the tools' rail is at the left with their panel beside it, **Services** among
+its tabs, then the chat. Projects/chats stay on the right. Services has a vertical filterable list
 and adjacent output, stacking vertically in narrow panels. Ordinary shell
 terminals have their own optional dock; Services never occupies that dock.
 
@@ -23,13 +23,13 @@ terminals have their own optional dock; Services never occupies that dock.
 | Fork behaviour | Demo implementation | Evidence and limits |
 | --- | --- | --- |
 | Tools left; project chats right; remembered widths | `linux-workbench/screens/{shell,page,sidebar,fork_layout,prefs}.luau` | Geometry and restart checks. Preferences use engine-owned plugin storage so new signed plugin paths retain them. |
-| File hierarchy, full checkout path and breadcrumbs | `linux-workbench/screens/files.luau`, `files_pane.luau` | Nested files opened in the real UI; directory and clickable breadcrumbs retained. Wide tree is flush with the editor; narrow tree is an edge drawer. |
-| Files added show at once in a big checkout; a Refresh button | Engine `crates/engine/src/workspace_files.rs` (`WatchPlan::Folders`, Linux); the directory bar's refresh in `linux-workbench/screens/files.luau` | Upstream stops watching a checkout over `MAX_WATCH_DIRS` folders and re-reads it every two minutes, and counts what git ignores (`node_modules`, `target`) towards that limit, so most monorepos qualified. The fork watches only the folders git doesn't ignore, one watch per folder, plus folders made later, as the search index does. It falls back to upstream's re-read only if those alone are over the limit. Refresh lists the folder again and repeats the tree's filter search, which also repeats as the folder changes. |
+| File hierarchy, full checkout path and breadcrumbs | `linux-workbench/screens/files.luau`, `files_pane.luau` | Nested files opened in the real UI; directory and clickable breadcrumbs retained. A file picked in the tree opens in its own tab, or goes to the tab that has it; the Files tab keeps the tree (`a_file_picked_in_the_explorer_opens_in_its_own_tab`). Tree and editor share one band. |
+| Files added show at once in a big checkout; a Refresh button | Engine `crates/engine/src/workspace_files.rs` (`WatchPlan::Folders`, Linux); Refresh files in the root row's menu, `linux-workbench/screens/files.luau` | Upstream stops watching a checkout over `MAX_WATCH_DIRS` folders and re-reads it every two minutes, and counts what git ignores (`node_modules`, `target`) towards that limit, so most monorepos qualified. The fork watches only the folders git doesn't ignore, one watch per folder, plus folders made later, as the search index does. It falls back to upstream's re-read only if those alone are over the limit. Refresh lists the folder again and repeats the tree's filter search, which also repeats as the folder changes. |
 | File operations, editor tabs, save/conflict handling and unsaved close guard | Existing zgx workspace/editor, reached through the layout plugin | Reuses the engine workspace protocol; no second file store or editor. |
 | Editor find; content search with case, word, regex, globs, folder and ignored-file controls | Existing zgx editor, a scoped file-viewer adapter, and `linux-workbench/screens/files_search.luau`; bounded `files.search_content` native bridge | Real files, invalid regex, ignored files, include/exclude/folder, and UTF-8 match navigation and focused-editor Ctrl+F checked. |
 | Staged/unstaged/conflict groups, Ctrl/Shift selection, queued staging, partial files, submodules | `zeron-git/{selection,staging,workbench,fork_changes}.luau` | Real index and UI checks; failed queue and conflict-marker regressions. Repository/index sides stay separate. |
 | Syntax and changed-character highlights, split/unified diffs, wrapping | `zeron-git/ui/*`, `src/plugins/highlight.rs` | Shared fork syntax parser, full-document context, UTF-8 regression checks. |
-| The Git History tab and commit graph are off | `HISTORY = false` in `zeron-git/repo.luau` | Git omits its History row and H shortcut. Restored History tabs explain how to close them. Individual commits still open from the History menu, including incoming and outgoing commits. |
+| No Git History tab or commit graph | `zeron-git/commit.luau`, the commit page of upstream's `history.luau` | A sync that conflicts in upstream's History view or graph keeps them out. Individual commits still open from the History menu, including incoming and outgoing commits. |
 | All Git commands, history, stashes, remotes, recoverable discard and conflict actions | `zeron-git/{commands,command_items,grouped_menu,view}.luau`; existing checkout engine | 45 commands in grouped menus and searchable commands. Existing engine integration covered discard/undo, stashes and local bare remotes; no external GitHub mutation. |
 | Recent/fuzzy/full-ref branch picker; create a missing branch | `zeron-git/{branch_choices,branches}.luau` | Real recent/all/fuzzy search and confirmed branch creation. Destructive actions retain captured HEAD, branch, repository and checkout. |
 | Commit drafts per repository; confirmation before staging an empty index; commit/push sequencing | `zeron-git/workbench.luau` | Stable storage survives tool changes; index-only commit and empty-index cancellation checked. Regression checks that push receives the new commit's HEAD and later typing survives completion. |
@@ -121,7 +121,7 @@ zgx. Engine-side work needs no port: zgx runs the same engine.
 | `4742d22f`, `36c40f74` | Sandbox settings in Project settings | `project-sandbox` settings sheet |
 | `e1a3838a`, `04f7db30` | Sandbox build progress and log; the Environment panel's sandbox card, its Open terminal and Rebuild (two presses there, a dialog here) | `project-sandbox` tab; Open terminal asks the panel for a `shell-terminal` tab, which `linux-workbench/screens/panel.luau` turns into the chat's terminal dock (⌘J's) |
 | `e1a3838a`, `04f7db30` | Windows VM for projects: settings, ports, start with services, viewer | `windows-vm` settings sheet; shared engine (`windows_vm.rs`, port keeping) |
-| `e1a3838a`, `04f7db30` | The Environment panel's VM card: screen, state, health, ports, Run in Windows | `windows-vm` tab (screenshots as `host:` images) |
+| `e1a3838a`, `04f7db30` | The Environment panel's VM card: screen, state, health, ports, Run in Windows | `windows-vm` tab: one page with problems and a timeline (pictures as `host:` images) |
 | `e1a3838a`, `04f7db30` | Services' Start after and startup progress | `project-services` 1.2 |
 | `e1a3838a`, `04f7db30` | Sandboxed terminal reopens after a container restart (and Enter reopens an ended shell) | The terminal bridge (`src/terminal.rs`, Linux fork): a shell it opened is opened again in place, by itself after a container stop, Rebuild or engine restart (`TerminalSession::reconnects`), else on Enter; the app's calls about the tab's id reach the new shell (`moved-<id>` beside the claims) |
 | `953a39ab` | `winvm view` borrows the desktop session's display | `scripts/winvm` (shared) |
@@ -181,6 +181,23 @@ zgx. Engine-side work needs no port: zgx runs the same engine.
   had answered the fork's change itself (the panel's "+" placement, the
   narrow files pane without a floating card) upstream's stands. Every
   upstream merge now repeats this per file (see Updating from upstream).
+- Tabs (2.0). One strip for the chats in the title bar, a chat's panel and
+  the dock: `ui/ds/tab_strip.luau` over the plain rules in
+  `ui/ds/tab_model.luau` and `ui/screens/shell/tab_list.luau`. The
+  Workbench's `screens/panel.luau` no longer copies upstream's panel, it
+  wraps ours (`@app-original/screens/panel`): the panel is changed in
+  `ui/screens/panel`. Its tabs are kept in `panel_tabs`; the dock's are the
+  checkout's (`dock:<device>:<folder>`) and which chats show it is
+  `fork.terminal_docks`. `ui/screens/shell/levels.luau` says which level the
+  tab keys act on. A plugin's tab wears a count or a dot with
+  `panel.open_tab { …, badge = … }` or `zeron.badge(session, kind, badge)`
+  (`fork_sdk.luau`), and a launcher row's letter works by being a
+  `PanelHome.Choice`.
+  A plugin's page opened is a tab after the chats (`session_tabs.luau`'s
+  own list; `split.luau` still keeps only chats), and says what is open in
+  it with `ui.shared("plugins.page_titles")`, by `plugin/page`. PR Review
+  does, and its page draws its own header, so the Workbench's `page.luau`
+  leaves the page's out there.
 - Project settings moved out of sheets onto a page, as the desktop app had
   them: Linux Workbench overrides `@app/screens/settings/projects` (copied
   from upstream v0.3.7, `ui/screens/settings/projects.luau` at
@@ -193,6 +210,13 @@ zgx. Engine-side work needs no port: zgx runs the same engine.
   `navigate` permission). The chat list's project gear (and its right-click
   Project settings…) replaces the three per-plugin buttons there. Re-merge
   this copy with the others.
+- **Since 2.0 (Graphite)** the window is laid out as: the 44px rail, the page
+  (the terminal dock under it), the panel, the chat list, under one title bar.
+  Sizes and roles are in `ui/ds/tokens.luau` (`zeron.size`, `zeron.sheet`,
+  `zeron.ask`); every pane, a plugin's too, is drawn in `ui/ds/pane.luau`.
+  Nothing is see-through (`material.see_through()` is false): while any blur
+  shows, zgx redraws the whole window each frame. The point below describes
+  the look before 2.0.
 - The original Linux fork's look, theme-driven: the window and the chat in
   the theme's chrome (`shell`, read as the menus' tint made opaque), the
   tools rail and tools panel in its background, the chat list in Zeron's
@@ -212,9 +236,11 @@ zgx. Engine-side work needs no port: zgx runs the same engine.
   so any turn state said in words failed the transcript). Drop it when
   upstream fixes the same; `fork_tests` covers it.
 
-- Files outside the checkout (absolute links in a chat) are read-only in
-  Linux Workbench's `ui/file_viewer.luau` too. The fork's own change to
-  `ui/ds/file_viewer.luau` had never reached it: `sync-zgx-fork.py` carries
+- Linux Workbench's files pane shows a file in Zeron's own
+  `ui/ds/file_viewer.luau`, with three props only it gives: `notice`,
+  `find_open` and `reveal_for`. Its copy is gone: the fork's own change to
+  the stock one (files outside the checkout, absolute links in a chat, are
+  read-only) had never reached it, as `sync-zgx-fork.py` carries
   only upstream's changes, and `--check` compares recorded commits. **A fork
   change to a stock file that `upstream-copies.txt` lists goes into its copy
   by hand, in the same commit.**
@@ -243,12 +269,12 @@ the beta's copies alone:
   with `git merge-file`: base = the upstream file at the commit it was last
   merged from, theirs = the file in the release, ours = the copy. The
   copies and their commits are listed in `upstream-copies.txt`: Linux
-  Workbench's screen overrides and its `ds/` copies, Zeron Git's copy of
-  the stock Git plugin and of `ds/git`, `ds/git_changes` and
-  `ds/context_menu`, and Project Services' `ds/dialog`. Each line's commit
+  Workbench's screen overrides and its `ds/files_pane`, Zeron Git's copy of
+  the stock Git plugin and of `ds/git` and `ds/git_changes`, and Project
+  Services' `ds/dialog`. Each line's commit
   moves to the release.
-- Shared modules such as the SDK and the Git context menu are distributed
-  at packaging time according to `shared-files.txt`.
+- Shared modules such as the SDK are distributed at packaging time
+  according to `shared-files.txt`.
 - If upstream moved its zgx pin, the zgx fork (branch `zeron-fork` of
   `~/Documents/zgx`) is rebased onto the new pin. The old commit stays as
   `backup/zeron-fork-<commit>`, and `Cargo.toml`'s
@@ -308,9 +334,15 @@ fork plugin copies another upstream file, add a line for it:
 
 ### Installing afterwards
 
-Commit first: the installer wants an engine whose `--build-id` names
-`HEAD`. From the repository root (the environment of the frozen builds,
-for example `target/install-beta-picker-*/build.sh`):
+For a clean, committed change confined to `apps/zgx/ui/`, run
+`python3 scripts/install-linux-fork.py --reuse-installed --prepare`.
+This checks the previous package, compares all other sources to the original
+binary revision, and verifies the new UI package with the existing binaries.
+Use the normal installation procedure with `--reuse-installed` in place of
+the binary arguments. A plugin change or uncommitted input requires a rebuild.
+
+For a full build, commit first so the engine build ID matches `HEAD`.
+Run the following from the repository root in the normal build environment.
 
 ```sh
 source scripts/linux-env.sh

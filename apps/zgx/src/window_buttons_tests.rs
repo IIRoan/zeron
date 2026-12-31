@@ -57,7 +57,6 @@ const TOGGLE: &str = "#titlebar >> role:button \"Toggle sidebar\"";
 const BACK: &str = "#titlebar >> role:button \"Back\"";
 const FORWARD: &str = "#titlebar >> role:button \"Forward\"";
 const PANEL: &str = "#titlebar >> role:button \"Panel\"";
-const VIEW: &str = "role:button \"Sidebar view options\"";
 const TAB: &str = "#session-tabs >> role:tab";
 
 fn press(app: &mut TestApp, x: f32, y: f32) -> Option<WindowGesture> {
@@ -73,7 +72,7 @@ fn press(app: &mut TestApp, x: f32, y: f32) -> Option<WindowGesture> {
 }
 
 fn on_line(app: &mut TestApp, line: f32, when: &str) {
-    for target in [TOGGLE, BACK, FORWARD, PANEL, VIEW] {
+    for target in [TOGGLE, BACK, FORWARD, PANEL] {
         if app.find(target).is_none() {
             continue;
         }

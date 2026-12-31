@@ -310,7 +310,8 @@ mod tests {
                 if (ring.r, ring.g, ring.b) != (accent.r, accent.g, accent.b) {
                     failures.push(format!("{what}: the focus ring isn't the accent's"));
                 }
-                let window = color(&resolved["zeron.window"]);
+                // (The window is the frame; pages, panels and code are the sheet on it.)
+                let sheet = color(&resolved["surface.base"]);
                 let menu = color(&resolved["zeron.menu.solid"]);
                 let mut check = |role: &str, on: Color, min: f32| {
                     let c = color(&resolved[role]).contrast(on);
@@ -318,26 +319,14 @@ mod tests {
                         failures.push(format!("{what}: {role} reads {c:.2}:1 (wants {min})"));
                     }
                 };
-                for under in [window, menu] {
-                    check("text.primary", under, 4.5);
-                    check("text.secondary", under, 4.5);
-                    check("text.tertiary", under, 3.0);
-                }
-                check("accent", window, 3.0);
-                for role in [
-                    "zeron.diff.added", "zeron.diff.removed", "zeron.git.modified", "zeron.git.added", "zeron.git.deleted",
-                    "zeron.pr.open", "zeron.pr.merged", "zeron.status.approval", "zeron.status.failed", "zeron.status.dot.done",
-                    "zeron.tone.accent.ink", "zeron.tone.danger.ink", "zeron.tone.success.ink", "zeron.tone.warning.ink", "zeron.tone.info.ink",
-                ] {
-                    check(role, window, 4.5);
-                }
+                check("accent", sheet, 3.0);
+                check("zeron.status.dot.done", sheet, 4.5);
                 for s in SYNTAX_ROLES {
-                    check(&format!("zeron.syntax.{s}"), window, if QUIET.contains(s) { 3.0 } else { 4.5 });
+                    check(&format!("zeron.syntax.{s}"), sheet, if QUIET.contains(s) { 3.0 } else { 4.5 });
                 }
                 check("zeron.primary.text", color(&resolved["zeron.primary.bg"]), 4.5);
                 check("accent.text", accent, 3.0);
-                check("zeron.destructive.text", color(&resolved["zeron.destructive.bg"]), 3.0);
-                for under in [window, menu] {
+                for under in [sheet, menu] {
                     check("terminal.foreground", under, 4.5);
                     for n in 0..16 {
                         let dim = if kind == "dark" { n == 0 || n == 8 } else { n == 7 || n == 15 };
@@ -363,6 +352,98 @@ mod tests {
         assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
     }
 
+    fn over(top: Color, under: Color, alpha: f32) -> Color {
+        let mix = |t: u8, u: u8| (t as f32 * alpha + u as f32 * (1. - alpha)).round() as u8;
+        Color { r: mix(top.r, under.r), g: mix(top.g, under.g), b: mix(top.b, under.b), a: 0xff }
+    }
+
+    /// Every word on every surface it stands on, 4.5:1 or better: the quieter
+    /// ones on a selected row too, a tone's on its own wash, and a filled
+    /// button's at rest, under the pointer and pressed. Disabled words aside.
+    #[test]
+    fn words_read_on_every_surface_in_every_theme() {
+        const SURFACES: [&str; 6] = ["background", "surface.base", "surface.sunken", "surface.raised", "surface.overlay", "zeron.menu.solid"];
+        const INKS: &[&str] = &[
+            "zeron.status.input", "zeron.status.approval", "zeron.status.done", "zeron.status.failed", "zeron.status.working", "zeron.git.modified",
+            "zeron.git.added", "zeron.git.deleted", "zeron.git.conflict", "zeron.pr.open", "zeron.pr.merged", "zeron.pr.closed", "zeron.pr.draft",
+            "zeron.review.approved", "zeron.review.changes", "zeron.review.pending", "zeron.checks.passing", "zeron.checks.failing", "zeron.diff.added",
+            "zeron.diff.removed",
+        ];
+        const TONES: [&str; 5] = ["accent", "info", "success", "warning", "danger"];
+        const FILLED: [(&str, &[&str]); 3] = [
+            ("zeron.accent.mark", &["zeron.accent.fill"]),
+            ("zeron.primary.text", &["zeron.primary.bg", "zeron.primary.hover", "zeron.primary.active"]),
+            ("zeron.destructive.text", &["zeron.destructive.bg", "zeron.destructive.hover", "zeron.destructive.active"]),
+        ];
+        let rig = Rig::new();
+        let mut keys: Vec<String> = SURFACES.iter().chain(INKS).map(|k| k.to_string()).collect();
+        keys.extend(["text.primary", "text.secondary", "text.tertiary", "selection.item", "zeron.check.on", "zeron.check.mark"].map(String::from));
+        keys.extend(TONES.iter().flat_map(|t| [format!("zeron.tone.{t}.ink"), format!("zeron.tone.{t}.wash")]));
+        keys.extend(FILLED.iter().flat_map(|(text, fills)| std::iter::once(text).chain(*fills)).map(|k| k.to_string()));
+        rig.app.host.shared("theme_check.keys", Value::Nil).set(json_value(&json!(keys)));
+        let mut failures = Vec::new();
+        let mut accents = 0;
+        for theme in builtin() {
+            for v in &theme.variants {
+                let kind = if v.appearance.is_dark() { "dark" } else { "light" };
+                let slots = if theme.id == "zeron" { json!({}) } else { slots_of(&theme) };
+                for accent in ["default", "zeron", "orange", "amber", "green", "cyan", "blue", "pink"] {
+                    rig.app.host.shared("theme_check.accent", Value::Nil).set(Value::from(accent));
+                    let report = rig.wear(&slots, kind);
+                    let of = |role: &str| color(&report["asked"][role]);
+                    // Zeron's own theme wears the first Zeron's colours as they were: its states, tones and
+                    // marks are held to what a sign needs, its words to what words do.
+                    let least = |ink: &str| if theme.id == "zeron" && !ink.starts_with("text.") { 3.0 } else { 4.5 };
+                    let mut check = |ink: &str, under: Color, on: &str| {
+                        let c = of(ink).contrast(under);
+                        // (A wash and a fill under the pointer are rounded once more.)
+                        let slack = if SURFACES.contains(&on) { 0.01 } else { 0.02 };
+                        if c < least(ink) - slack {
+                            failures.push(format!("{} ({kind}, accent {accent}): {ink} on {on} reads {c:.2}:1", v.name));
+                        }
+                    };
+                    for (text, fills) in FILLED {
+                        for fill in fills {
+                            check(text, of(fill), fill);
+                        }
+                    }
+                    if accent != "default" {
+                        accents += 1;
+                        assert!(!["#9277b0", "#7a55c4"].contains(&of("zeron.accent.fill").to_string().as_str()), "{accent} fills what the accent does");
+                        continue;
+                    }
+                    check("zeron.check.mark", of("zeron.check.on"), "zeron.check.on");
+                    let selected = of("selection.item");
+                    for s in SURFACES {
+                        let under = of(s);
+                        check("text.primary", under, s);
+                        for ink in ["text.secondary", "text.tertiary"] {
+                            check(ink, under, s);
+                            let row = over(selected, under, selected.a as f32 / 255.);
+                            if ink == "text.tertiary" && kind == "dark" {
+                                // Dimmer on purpose: brought up to 4.5 here too, it was as bright as text.secondary.
+                                let c = of(ink).contrast(row);
+                                assert!(c >= 3.0, "{}: {ink} on a selected row on {s} reads {c:.2}:1", v.name);
+                            } else {
+                                check(ink, row, &format!("a selected row on {s}"));
+                            }
+                        }
+                        for ink in INKS {
+                            check(ink, under, s);
+                        }
+                        for tone in TONES {
+                            let (ink, wash) = (format!("zeron.tone.{tone}.ink"), of(&format!("zeron.tone.{tone}.wash")));
+                            check(&ink, under, s);
+                            check(&ink, over(wash, under, wash.a as f32 / 255.), &format!("its wash on {s}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(accents > 0);
+        assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
+    }
+
     #[test]
     fn each_scheme_wears_its_own_slot_and_an_empty_one_is_zeron_s() {
         let rig = Rig::new();
@@ -370,10 +451,11 @@ mod tests {
         assert_eq!(zeron["names"], json!({ "dark": "theme-dark", "light": "theme-light" }), "the names never change");
         let slots = json!({ "light": palette(find_builtin("gruvbox").unwrap().variant(false).unwrap(), "gruvbox"),
                             "dark": palette(find_builtin("tokyo-night").unwrap().variant(true).unwrap(), "tokyo-night") });
-        let light = rig.wear(&slots, "light");
-        assert!(same(light["resolved"]["zeron.window"].as_str().unwrap(), "#fbf1c7"), "{}", light["resolved"]["zeron.window"]);
-        let dark = rig.wear(&slots, "dark");
-        assert!(same(dark["resolved"]["zeron.window"].as_str().unwrap(), "#1a1b26"));
+        // (The page wears a light palette's card, a dark one's background.)
+        for (kind, slot) in [("light", "card"), ("dark", "background")] {
+            let (page, worn) = (slots[kind][slot].as_str().unwrap(), rig.wear(&slots, kind));
+            assert!(same(worn["resolved"]["surface.base"].as_str().unwrap(), page), "{kind}: {} for {page}", worn["resolved"]["surface.base"]);
+        }
         let dracula = rig.wear(&slots_of(&find_builtin("dracula").unwrap()), "light");
         assert_eq!(dracula["current"], "theme-light");
         let own_light = rig.wear(&json!({}), "light");
@@ -431,27 +513,17 @@ mod tests {
     }
 
     #[test]
-    fn a_field_on_dark_glass_is_a_wash_the_glass_shows_through() {
+    fn a_field_is_a_solid_well_in_every_theme() {
         let rig = Rig::new();
-        let mut worn = vec![("Zeron".to_string(), rig.wear(&json!({}), "dark"))];
-        for theme in builtin().into_iter().filter(|b| b.id != "zeron") {
-            if let Some(v) = theme.variant(true) {
-                worn.push((v.name.clone(), rig.wear(&slots_of(&theme), "dark")));
+        for theme in builtin() {
+            for dark in [true, false] {
+                let Some(v) = theme.variant(dark) else { continue };
+                let slots = if theme.id == "zeron" { json!({}) } else { slots_of(&theme) };
+                let report = rig.wear(&slots, if dark { "dark" } else { "light" });
+                let (field, sheet) = (color(&report["asked"]["zeron.field.glass"]), color(&report["asked"]["surface.base"]));
+                assert_eq!(field.a, 0xff, "{}: nothing shows through a field: {field}", v.name);
+                assert_ne!((field.r, field.g, field.b), (sheet.r, sheet.g, sheet.b), "{}: a field stands out from its page", v.name);
             }
         }
-        for (what, report) in &worn {
-            let rest = color(&report["asked"]["zeron.field.glass"]);
-            let hover = color(&report["asked"]["zeron.field.glass_hover"]);
-            for (state, c) in [("rest", rest), ("hover", hover)] {
-                assert!(c.a <= 0x20, "{what}: a field on glass ({state}) is a wash, not a slab: {c}");
-                let ink = (c.r as u32 + c.g as u32 + c.b as u32) / 3;
-                assert!(ink >= 0x80, "{what}: a field on glass ({state}) is a wash of the light ink: {c}");
-            }
-            assert!(hover.a > rest.a, "{what}: it lifts under the pointer: {rest} → {hover}");
-        }
-        assert!(same(&color(&worn[0].1["asked"]["zeron.field.glass"]).to_string(), "#ebebeb0f"));
-        let light = rig.wear(&json!({}), "light");
-        assert!(same(&color(&light["asked"]["zeron.field.glass"]).to_string(), "#ffffff59"), "light's field on glass as it was");
-        assert!(same(&color(&light["asked"]["zeron.field.glass_hover"]).to_string(), "#ffffffcc"));
     }
 }

@@ -794,6 +794,7 @@ function M.view(): Node
 							ds.Settings.Group {
 								ui.column {
 									w_full = true,
+									gap = "$space.1",
 									ds.Settings.Row {
 										label = function(): string
 											return if leaving:get()
@@ -810,7 +811,6 @@ function M.view(): Node
 									},
 									search.anchor("delete_account", ui.column {
 										w_full = true,
-										ds.Settings.Rule(),
 										ds.Settings.Row {
 											label = function(): string
 												return if delete_busy:get()

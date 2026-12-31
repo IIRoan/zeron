@@ -14,6 +14,9 @@ use super::examples_tests::{World, Heard, shell_with_limits};
 /// they read the engine.
 #[path = "fork_project_tests.rs"]
 mod project;
+/// Windows VM's panel.
+#[path = "fork_vm_tests.rs"]
+mod vm;
 
 fn shell_with(items: Vec<Item>, world: World) -> (TestApp, Heard) {
     shell_with_limits(items, world, crate::script_limits())
@@ -68,6 +71,55 @@ fn problems(items: Vec<Item>) -> Vec<(String, String)> {
 }
 
 #[test]
+fn direct_windows_uses_the_bundled_workbench_without_host_plugins() {
+    let empty = tempfile::tempdir().unwrap();
+    assert!(super::direct_workbench(empty.path()).is_none());
+    let dir = bundled("linux-workbench");
+    let item = Item { json: super::direct_workbench(dir.parent().unwrap()).unwrap() };
+    assert_eq!(item.permissions(), ["ui.replace"]);
+    assert_eq!(item.plugin().unwrap().entry, dir.join("init.luau"));
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, heard) = shell_with(vec![item], world);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(60);
+    assert_eq!(app.error(), None);
+    assert!(app.find("fork-activity").is_some());
+    assert!(!heard.borrow().iter().any(|(key, _)| key.ends_with(".problem")));
+}
+
+#[test]
+fn direct_viewer_about_shows_the_host_and_manual_zip_instead_of_update_actions() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    let about = app.host.shared("about", zgx_script::Value::Nil);
+    let viewer = |connected| super::json_value(&json!({
+        "app_version": "0.3.39-2.0", "app_build": "1793000000", "available": false,
+        "viewer_host": "192.0.2.1:27816", "connected": connected,
+        "engine_build": if connected { Some("abcdef1234.1793000000") } else { None },
+    }));
+    about.set(viewer(true));
+    app.host.reload().unwrap();
+    app.ui.scene.borrow_mut().resize(1200., 1200.);
+    app.frames(30);
+    assert!(!app.host.run_command("shell.check_updates"));
+    assert!(app.host.run_command("shell.settings"));
+    app.frames(30);
+    app.click(r#"#settings-nav >> role:tab "About & updates""#);
+    app.frames(30);
+    for text in ["Linux host", "192.0.2.1:27816", "Connected · abcdef1", "Windows viewer", "0.3.39-2.0", "Windows ZIP"] {
+        assert!(shows(&mut app, text), "missing {text}: {}", app.tree());
+    }
+    for text in ["Not connected to the engine", "Check for updates", "Not packaged yet", "Linux fork build"] {
+        assert!(!shows(&mut app, text), "unexpected {text}");
+    }
+    about.set(viewer(false));
+    app.frames(10);
+    assert!(shows(&mut app, "Disconnected"));
+    assert!(!shows(&mut app, "abcdef1"));
+    assert_eq!(app.error(), None);
+}
+
+#[test]
 fn every_fork_plugin_loads_into_the_shell() {
     for id in FORK_PLUGINS {
         let said = problems(vec![fork(id)]);
@@ -98,14 +150,30 @@ fn run_fork_script(name: &str) -> TestApp {
 }
 
 #[test]
-fn disabled_git_history_preserves_commit_tabs_and_handles_restored_history() {
-    let mut app = run_fork_script("history");
-    assert!(shows(&mut app, "History is off"), "{}", app.tree());
+fn a_commit_opens_in_its_tab_with_its_files_and_parents() {
+    let mut app = run_fork_script("commit");
+    for said in ["Raise the tide", "Second line", "Ada", "tides.txt"] {
+        assert!(app.wait_until(|a| shows(a, said)), "{said}: {}", app.tree());
+    }
+    app.click("role:link \"history.open_parent\"");
+    assert!(app.wait_until(|a| a.text("opened") == "fed4321"), "{}", app.tree());
 }
 
 #[test]
 fn git_reads_only_the_requested_comparison() {
     assert_eq!(run_fork_script("comparisons").text("passed"), "passed");
+}
+
+#[test]
+fn git_reads_what_its_watcher_hears_without_reading_all_the_time() {
+    let mut app = run_fork_script("watching");
+    assert!(app.wait_until(|a| a.text("passed") == "passed"), "{:?}", app.error());
+}
+
+#[test]
+fn a_turn_starts_with_a_message_and_not_with_an_answer() {
+    let mut app = run_fork_script("turns");
+    assert!(app.wait_until(|a| a.text("passed") == "passed"), "{:?}", app.error());
 }
 
 #[test]
@@ -135,6 +203,24 @@ fn fork_remote_refresh_fetches_then_updates_both_commit_counts() {
 #[test]
 fn fork_staging_queue_reconciles_replies_and_failed_batches() {
     assert_eq!(run_fork_script("queue").text("passed"), "passed");
+}
+
+#[test]
+fn workbench_status_needs_no_plugin_reply_with_or_without_a_snapshot() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (app, _) = shell_with(vec![fork("linux-workbench"), fork("project-services")], world);
+    assert_eq!(app.error(), None);
+    let calls = |id| app.host.shared(&format!("plugin.{id}.calls"), super::vlist(vec![]));
+    let host = json!({ "on_in_window": true, "contributions": [] });
+    for snapshot in [false, true] {
+        let reply = super::immediate_status(&host, Some(&calls("linux-workbench")), snapshot).unwrap();
+        assert_eq!(reply["on_in_window"], true);
+        assert_eq!(reply["contributions"], json!([]));
+        assert!(reply["placements_error"].as_str().unwrap().contains("doesn't support"));
+        assert_eq!(reply.get("snapshot_error").is_some(), snapshot);
+        // An SDK listener still gets the chance to report actual regions.
+        assert!(super::immediate_status(&host, Some(&calls("project-services")), snapshot).is_none());
+    }
 }
 
 /// The Linux Workbench replaces eight of Zeron's screens with the fork's
@@ -186,6 +272,64 @@ fn chat_usage_keeps_project_identity_and_shows_delegation_details() {
     );
     assert!(shows(&mut app, "Atlas · docs"), "{}", app.tree());
     assert!(shows(&mut app, "Check the code samples"), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+/// The hover card's Allow stands only beside a command that is all there, and answers the one read.
+#[test]
+fn the_hover_card_allows_only_what_it_shows_whole() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    let calls: Calls = Calls::default();
+    let kept = calls.clone();
+    app.host.async_action("chat.respond", move |asked: zgx_script::Value| {
+        kept.borrow_mut().push(("chat.respond".into(), super::value_json(&asked)));
+        async move { Ok(zgx_script::Value::Nil) }
+    });
+    app.host.async_action("chat.usage", |_: zgx_script::Value| async move {
+        Ok(super::json_value(&json!({
+            "cpu": 1., "memory": 1000, "read": 0, "written": 0,
+            "processes": 1, "threads": 1, "cores": 4, "groups": [], "top": []
+        })))
+    });
+    let ask = |app: &TestApp, request: &str, approval: serde_json::Value| {
+        let session = json!({ "id": "b1", "state": "ready", "ask": { "request": request, "kind": "approval", "approval": approval } });
+        app.host.shared("chat.lane.hover-card.session", zgx_script::Value::Nil).set(super::json_value(&session));
+    };
+    let rest = |app: &mut TestApp| {
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        app.frames(10);
+    };
+    app.hover("#shell-sidebar >> role:button \"Ship the release\"");
+    assert!(app.wait_until(|a| a.find(".chat-usage-card").is_some()), "{}", app.tree());
+    app.frames(10);
+    let command = |c: &str| json!({ "title": "Run this command?", "command": c });
+    ask(&app, "r1", command("make check"));
+    let allow = ".chat-usage-card >> role:button \"Allow\"";
+    assert!(app.wait_until(|a| a.find(allow).is_some()), "{} {:?}", app.tree(), app.error());
+    for (why, approval) in [
+        ("its end is out of sight", command("cd build\nmake\nmake check\nmake install\nrm -rf ~/work")),
+        ("it is longer than its three lines", command(&format!("{}rm -rf ~/work", "make check && ".repeat(20)))),
+        ("the reviewer's remark on it isn't shown", json!({ "title": "Run this command?", "command": "git push", "detail": "Auto review flagged this: it force-pushes" })),
+        ("a plan is read in the chat", json!({ "title": "Allow this?", "detail": "It starts.", "plan": "1. Look" })),
+    ] {
+        ask(&app, "r2", approval);
+        rest(&mut app);
+        assert!(app.find(allow).is_none(), "{why}: {}", app.tree());
+        assert!(app.find(".chat-usage-card >> role:button \"Open\"").is_some());
+    }
+    ask(&app, "r3", command("make check"));
+    rest(&mut app);
+    assert!(app.find(allow).is_some(), "{}", app.tree());
+    ask(&app, "r4", command("rm -rf ~/work"));
+    app.frames(2);
+    app.click(allow);
+    app.frames(4);
+    assert!(calls.borrow().is_empty(), "a press on its way for another command: {:?}", calls.borrow());
+    rest(&mut app);
+    app.click(allow);
+    assert!(app.wait_until(|_| !calls.borrow().is_empty()));
+    assert_eq!(calls.borrow()[0].1["request"], "r4");
     assert_eq!(app.error(), None);
 }
 
@@ -249,25 +393,6 @@ assert(Model.tail("", 600) == "")
 }
 
 #[test]
-fn the_vm_model_says_its_readings_as_the_desktop_did() {
-    run_luau(
-        "vm-model",
-        &[("windows-vm/model.luau", "model.luau"), ("fork_project.luau", "fork_project.luau")],
-        r#"
-local Model = require("./model")({})
-assert(Model.duration(59) == "0 min")
-assert(Model.duration(3 * 3600 + 20 * 60) == "3 h 20 min")
-assert(Model.duration(2 * 86400 + 5 * 3600) == "2 d 5 h")
-assert(Model.level(50) == "normal" and Model.level(80) == "warning" and Model.level(95) == "critical")
-assert(Model.ran({ exitCode = 0 }) == "Finished · exit code 0")
-assert(Model.ran({ exitCode = 3 }) == "Failed · exit code 3")
-assert(Model.ran({ timedOut = true }) == "Stopped · it ran longer than two minutes")
-assert(Model.ran({}) == "Ended without an exit code")
-"#,
-    );
-}
-
-#[test]
 fn project_models_share_reads_and_reject_late_results() {
     run_luau(
         "project-reads",
@@ -291,6 +416,7 @@ local z = {
         end }
     end,
     toast = function() end,
+    devices = function() return { peek = function() return {} end } end,
 }
 local vm = require("./vm")(z)
 local sandbox = require("./sandbox")(z)
@@ -300,14 +426,10 @@ assert(services.context("s", nil, "/other").key == "d:p:/other:s")
 assert(vm.context("s").scope.cwd == "/repo" and sandbox.context("s").key == "d:p")
 local v = vm.get(vm.context("s"))
 v.refresh()
-v.capture()
-v.diagnose()
 v.disconnect()
 calls.SetProjectWindowsVm.yes({})
-calls.screenshot.yes({result = {src = "old"}})
-calls.diagnostics.yes({result = {uptime = 1}})
 calls.GetProjectWindowsVm.yes({settings = {}})
-assert(v.reply:peek().settings == nil and not v.screen:peek() and not v.health:peek())
+assert(v.reply:peek().settings == nil)
 assert(calls.GetProjectWindowsVm.count == 2)
 calls.GetProjectWindowsVm.yes({})
 v.poll()
@@ -696,6 +818,55 @@ fn step(app: &mut TestApp, name: &str) {
 }
 
 #[test]
+fn pr_review_since_last_look_tracks_pushes_and_ignores_late_comparisons() {
+    let mut app = review_app(r#"
+world.view = "tab"
+local baseline, b, c = string.rep("f", 40), string.rep("b", 40), string.rep("c", 40)
+world.stored = { seen_heads = { [world.pr.url] = { head = baseline } } }
+function world.compare(path)
+    local prefix = `repos/acme/atlas/compare/{baseline}...`
+    assert(string.sub(path, 1, #prefix) == prefix, path)
+    local head = string.sub(path, #prefix + 1)
+    local files = { { filename = "src/sync/queue.ts" } }
+    if head == c then table.insert(files, { filename = "src/sync/added.ts" }) end
+    return { files = files }
+end
+local older
+function steps.push_b()
+    world.hold.compare = true
+    world.pr = table.clone(world.pr)
+    world.pr.headRefOid = b
+end
+function steps.push_c()
+    older = assert(world.held.compare)
+    world.pr = table.clone(world.pr)
+    world.pr.headRefOid = c
+    world.pr.files = { world.pr.files[1], world.pr.files[2], world.file("src/sync/added.ts") }
+    world.diff ..= world.patch({ { path = "src/sync/added.ts", lines = { "added line" } } })
+end
+function steps.newer() assert(world.asked.compare == 3); world.held.compare() end
+function steps.older() older() end
+"#, 1200.);
+    app.click("role:tab \"Code\"");
+    app.frames(30);
+    app.click("role:button \"Since last look · 1\"");
+    app.frames(20);
+    assert!(shows(&mut app, "old queue line") && !shows(&mut app, "socket line"), "{}", app.tree());
+    for push in ["push_b", "push_c"] {
+        step(&mut app, push);
+        app.click("role:button \"Refresh\"");
+        app.frames(30);
+        assert!(shows(&mut app, "socket line") && !shows(&mut app, "Since last look"), "{}", app.tree());
+    }
+    assert!(shows(&mut app, "added line"), "{}", app.tree());
+    for reply in ["newer", "older"] {
+        step(&mut app, reply);
+        assert!(shows(&mut app, "Since last look · 2"), "{}", app.tree());
+        assert!(shows(&mut app, "added line") && !shows(&mut app, "socket line"), "{}", app.tree());
+    }
+}
+
+#[test]
 fn pr_review_follows_a_push_and_keeps_what_it_showed_when_github_is_away() {
     let mut app = review_app(r#"
 world.view = "tab"
@@ -773,6 +944,31 @@ end
     app.click("role:button \"Comment now\"");
     app.frames(30);
     step(&mut app, "sent");
+}
+
+/// The wide page's head is one line: what it cuts, its tooltips say whole.
+#[test]
+fn pr_review_says_a_cut_title_and_branch_whole() {
+    let title = "Keep sync steady when the network drops, and say so in the status bar until every queued edit has gone out again";
+    let mut app = review_app(&format!(r#"
+world.view = "tab"
+world.pr.title = "{title}"
+world.pr.headRefName = "fix/sync-that-keeps-its-queue-while-offline-and-retries"
+"#), 900.);
+    assert!(app.wait_until(|a| a.find("github-pr-head").is_some()), "{}", app.tree());
+    app.frames(30);
+    let said = |app: &mut TestApp, words: &str| app.texts().iter().filter(|t| t.contains(words)).count();
+    let end = app.bounds("#github-pr-head >> role:text \"→ main\"");
+    assert!(end.x + end.width < 900., "the title pushed the branch out of the page: {end:?}");
+    for (over, words) in [(title, title), ("→ main", "fix/sync-that-keeps-its-queue-while-offline-and-retries → main")] {
+        let before = said(&mut app, words);
+        // (Where it starts: the rest of it is cut.)
+        let b = app.bounds(&format!("#github-pr-head >> role:text ~\"{over}\""));
+        app.ui.dispatch(zgx::input::InputEvent::PointerMove { x: b.x + 8., y: b.y + b.height / 2. });
+        assert!(app.wait_until(|a| said(a, words) > before), "nothing says {words}: {}", app.tree());
+        app.hover("#github-pr-tabs");
+        app.frames(60);
+    }
 }
 
 #[test]
@@ -861,6 +1057,72 @@ fn review_home_says_when_github_fails_and_when_there_is_nothing_to_ask() {
 }
 
 #[test]
+fn review_home_counts_checks_and_folds_what_is_done_last() {
+    let mut app = review_app(&format!(r#"{REVIEW_HOME}
+local function ci(state, ok, bad, running)
+    return {{ state = state, contexts = {{ totalCount = ok + bad + running, checkRunCountsByState = {{
+        {{ state = "SUCCESS", count = ok - 1 }}, {{ state = "SKIPPED", count = 1 }}, {{ state = "FAILURE", count = bad }}, {{ state = "IN_PROGRESS", count = running }},
+    }} }} }}
+end
+world.authored = {{
+    world.found("acme/r1", 1, "Two fail", {{ ci = ci("FAILURE", 12, 2, 0) }}),
+    world.found("acme/r2", 2, "Still going", {{ ci = ci("PENDING", 6, 0, 3) }}),
+    world.found("acme/r2", 4, "All good", {{ ci = ci("SUCCESS", 14, 0, 0) }}),
+}}
+world.sessions.s1 = {{ title = "Shipped chat", branch = "done", cwd = "/work/r1", updated = 5 }}
+world.branches.done = world.found("acme/r1", 9, "Shipped", {{ state = "MERGED" }})
+"#), 1100.);
+    assert!(app.wait_until(|a| shows(a, "Two fail") && shows(a, "Closed and merged (1)")), "{}", app.tree());
+    let tree = app.tree();
+    for (row, said) in [("Two fail", "2 failing"), ("Still going", "6/9"), ("All good", "14/14")] {
+        let from = tree.find(&format!("text \"{row}\"")).unwrap_or_else(|| panic!("no {row}: {tree}"));
+        let of_row = tree[from..].split("button \"acme/").next().unwrap();
+        assert!(of_row.contains(&format!("text \"{said}\"")), "{row} doesn't say {said}: {of_row}");
+    }
+    // One header, its name once; what is done after everything still open.
+    assert_eq!(tree.matches("text \"Pull requests\"").count(), 1, "{tree}");
+    assert!(tree.find("Closed and merged (1)") > tree.find("Waiting for review"), "{tree}");
+    // The page has the keys as it opens: `/` goes to the field.
+    app.keys("/");
+    app.frames(10);
+    assert!(app.tree().lines().any(|l| l.contains("textbox") && l.contains("focused")), "{}", app.tree());
+}
+
+#[test]
+fn pr_review_lists_the_threads_under_the_files_and_shows_one_pressed() {
+    let mut app = review_app(r#"
+world.view = "tab"
+local lines = {}
+for i = 1, 80 do lines[i] = `queue {i}` end
+world.pr.files = { world.file("src/sync/queue.ts", 80), world.file("src/sync/socket.ts", 1) }
+world.diff = world.patch({ { path = "src/sync/queue.ts", lines = lines }, { path = "src/sync/socket.ts", lines = { "socket line" } } })
+local function thread(id, path, line, login, more)
+    local t = { id = id, path = path, line = line, originalLine = line, diffSide = "RIGHT", isResolved = false, isOutdated = false,
+        comments = { nodes = { { id = `c{id}`, author = { login = login }, body = `Said by {login}`, createdAt = world.iso(600) } } } }
+    for k, v in more or {} do t[k] = v end
+    return t
+end
+world.pr.reviewThreads = { nodes = {
+    thread("t2", "src/sync/socket.ts", 2, "maya"),
+    thread("t1", "src/sync/queue.ts", 3, "linus", { isResolved = true }),
+    thread("t3", "src/sync/queue.ts", nil, "grace", { originalLine = 40, isOutdated = true }),
+} }
+"#, 1200.);
+    app.click("role:tab \"Code\"");
+    assert!(app.wait_until(|a| shows(a, "queue 1")), "{}", app.tree());
+    app.frames(30);
+    let list = app.tree();
+    assert!(list.contains("2 of 3 open"), "{list}");
+    // In the files' order, each with where it stands.
+    let at = |words: &str| list.find(words).unwrap_or_else(|| panic!("no {words}: {list}"));
+    assert!(at("queue.ts:3 · linus · resolved") < at("queue.ts:40 · grace · outdated"), "{list}");
+    assert!(at("queue.ts:40 · grace · outdated") < at("socket.ts:2 · maya · open"), "{list}");
+    assert!(!shows(&mut app, "Said by maya"), "{}", app.tree());
+    app.click(".pr-review-thread-row ~\"socket.ts:2\"");
+    assert!(app.wait_until(|a| shows(a, "Said by maya")), "the thread wasn't shown: {}", app.tree());
+}
+
+#[test]
 fn pr_review_keeps_a_bounded_number_of_diffs() {
     let mut app = review_app(r#"
 local zeron = { s = function(k) return k end, db = {} }
@@ -924,6 +1186,83 @@ fn git_says_what_went_wrong_and_when_nothing_changed() {
 }
 
 #[test]
+fn git_discard_staged_warns_about_both_sides_and_can_unstage_instead() {
+    let mut app = working_tree("partial");
+    let row = app.bounds("role:button \"staged partial.ts\"");
+    zgx_script::driver::right_click_at(&mut app.ui, (row.x + row.width / 2., row.y + row.height / 2.));
+    app.frames(20);
+    app.click("\"Discard selected…\"");
+    app.frames(30);
+    assert!(shows(&mut app, "staged and unstaged changes"), "{}", app.tree());
+    app.click("role:button \"Unstage\"");
+    app.frames(30);
+    let calls = app.host.states().iter().find(|(k, _)| k.ends_with("working.asked")).map(|(_, v)| super::value_json(v)).unwrap();
+    assert_eq!(calls["SetCheckoutStaged"].as_f64(), Some(1.));
+    assert!(calls.get("DiscardCheckoutChanges").is_none());
+    assert!(app.find("role:button \"unstaged partial.ts\"").is_some(), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+/// Its toolbar names the checkout, which opens the app's Worktrees tab.
+#[test]
+fn git_names_the_checkout_and_opens_the_worktrees() {
+    let mut app = working_tree("clean");
+    assert!(app.wait_until(|a| a.find("#git-checkout >> \"keen-falcon\"").is_some()), "{}", app.tree());
+    app.click("#git-checkout");
+    app.frames(5);
+    let opened = app.host.states().iter().find(|(name, _)| name.ends_with("working.opened")).map(|(_, v)| super::value_json(v));
+    assert_eq!(opened, Some(json!("worktrees")));
+    assert_eq!(app.error(), None);
+}
+
+/// However narrow the panel, its bar folds: Refresh and More stay in it.
+#[test]
+fn git_keeps_refresh_and_more_in_a_narrow_panel() {
+    let mut app = working_tree("clean");
+    for width in [650., 480., 400., 360.] {
+        app.ui.scene.borrow_mut().resize(width, 800.);
+        app.frames(20);
+        let bar = app.bounds("#git-head");
+        assert!(bar.x + bar.width <= width + 0.5, "{width}: {bar:?}");
+        for button in ["Refresh", "More"] {
+            let at = app.bounds(&format!("#git-head >> role:button \"{button}\""));
+            assert!(at.width > 0. && at.x + at.width <= bar.x + bar.width + 1., "{width}: {button} at {at:?} in {bar:?}");
+        }
+    }
+    assert_eq!(app.error(), None);
+}
+
+#[test]
+fn git_diff_clears_the_previous_patch_and_retries_only_the_selected_row() {
+    let mut app = working_tree("slow");
+    app.ui.scene.borrow_mut().resize(1000., 800.);
+    app.frames(20);
+    let reply = |app: &mut TestApp, step: &str| {
+        app.host.set_state("working.reply", super::json_value(&json!(step))).unwrap();
+        app.frames(10);
+        assert_eq!(app.error(), None);
+    };
+    for _ in 0..2 {
+        app.click("role:button \"staged src/sync/offline.ts\"");
+        app.frames(10);
+        assert!(shows(&mut app, "offline line") && shows(&mut app, "Partial diff"), "{}", app.tree());
+        app.click("role:button \"staged src/sync/queue.ts\"");
+        app.frames(10);
+        assert!(shows(&mut app, "Loading the diff"), "{}", app.tree());
+        assert!(app.find("#git-fork-diff >> .diff-line").is_none() && !shows(&mut app, "Partial diff"));
+    }
+    reply(&mut app, "fail");
+    assert!(shows(&mut app, "Cannot read queue.ts"), "{}", app.tree());
+    assert!(app.find("#git-fork-diff >> .diff-line").is_none());
+    app.click("role:button \"Try again\"");
+    app.frames(10);
+    reply(&mut app, "late");
+    assert!(shows(&mut app, "Loading the diff") && !shows(&mut app, "obsolete line"));
+    reply(&mut app, "retry");
+    assert!(shows(&mut app, "queue line") && !shows(&mut app, "offline line"), "{}", app.tree());
+}
+
+#[test]
 fn git_walks_a_large_selection_once_not_once_a_row() {
     let mut app = working_tree("many");
     app.host.set_state("working.select_all", super::json_value(&json!(true))).unwrap();
@@ -940,7 +1279,7 @@ type Calls = std::rc::Rc<std::cell::RefCell<Vec<(String, serde_json::Value)>>>;
 /// page (`settings`), alone in a window with the design system: the project
 /// "Atlas" on device d1, its project tools answered by `reply` (method,
 /// params → the engine's reply) and every call kept in order (a
-/// `zeron.open` among them, as "open").
+/// `zeron.open` or `zeron.compose` among them, as "open").
 fn mount(
     plugin: &str,
     view: &str,
@@ -948,6 +1287,13 @@ fn mount(
 ) -> (TestApp, Calls) {
     let root = bundled(plugin);
     let entry = root.join("app.luau");
+    // (@ds/tokens reads the themes from the app's own folder.)
+    let themes = root.join("ds/themes");
+    std::fs::create_dir_all(&themes).unwrap();
+    for theme in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/ds/themes")).unwrap() {
+        let theme = theme.unwrap().path();
+        std::fs::copy(&theme, themes.join(theme.file_name().unwrap())).unwrap();
+    }
     std::fs::write(
         &entry,
         format!(
@@ -961,12 +1307,19 @@ local fake = {{
 		return {{ id = id }}
 	end,
 	window = function() return {{ shown = true, active = true }} end,
+	context = function(name) return if name == "session" then {{ id = "chat-1" }} else nil end,
+	compose = function(text, to) ui.invoke("test.open", {{ compose = text, session = to.session }}) end,
 	toast = function(text) ui.invoke("test.toast", text) end,
 	open = function(to) ui.invoke("test.open", to) end,
+	devices = function() return ui.state("test.devices", {{ {{ id = "d1", name = "Workstation", here = true }} }}) end,
 }}
 -- (The app's own, @ds/tokens: without them a row has no height to click, a
 -- toolbar's button no size and a dialog no width.)
-ui.theme.tokens {{ zeron = {{ menu = {{ row = 28 }}, icon_button = {{ sm = 24 }}, dialog = {{ sm = 400 }} }} }}
+if "{plugin}" == "windows-vm" then
+	require("@ds/tokens").setup()
+else
+	ui.theme.tokens {{ zeron = {{ size = {{ row = 28, two = 44, bar = 36, button = 28, button_sm = 24, icon = 16, dot = 6 }}, menu = {{ row = 28 }}, icon_button = {{ sm = 24 }}, dialog = {{ sm = 400 }} }} }}
+end
 local zeron = require("./fork_sdk")(fake, "{plugin}")
 local Model = require("./model")(zeron)
 local shown
@@ -988,6 +1341,12 @@ elseif "{view}" == "services" then
 	shown = ui.presence(function() return if open:get() then "services" else "chat" end, function(route)
 		if route == "services" then return View {{ project = "p1" }} end
 		return ui.button {{ id = "open-services", on_click = function() open:set(true) end, ui.text {{ "Open services" }} }}
+	end, {{ w_full = true, h_full = true }})
+elseif "{view}" == "log" then
+	local Log = require("./log")(zeron, Model)
+	local open = ui.state("test.log.open", true)
+	shown = ui.presence(function() return if open:get() then "log" else "" end, function(which)
+		return if which == "log" then Log.Log {{ service = "web", project = "p1" }} else ui.div {{}}
 	end, {{ w_full = true, h_full = true }})
 else
 	shown = require("./view")(zeron, Model) {{ project = "p1" }}
@@ -1039,6 +1398,99 @@ fn shows(app: &mut TestApp, words: &str) -> bool {
     app.texts().iter().any(|t| t.contains(words))
 }
 
+/// The list's keys go down it as it's drawn: this checkout's services, then
+/// the shared databases, wherever the project's settings have them.
+#[test]
+fn the_services_keys_follow_the_list_as_drawn() {
+    let (mut app, _) = mount("project-services", "view", |method, _| match method {
+        "GetProjectTerminals" => json!({
+            "config": {"services": [
+                {"id":"db", "name":"postgres", "command":"podman", "setupPrerequisite": true},
+                {"id":"web", "name":"web", "command":"dev"},
+                {"id":"api", "name":"api", "command":"serve"},
+            ]},
+            "runs": [], "startups": []
+        }),
+        _ => json!([]),
+    });
+    let row = |name: &str| format!("#services-list >> role:tab \"{name}\"");
+    assert!(app.wait_until(|a| a.find(&row("postgres")).is_some()), "{}", app.tree());
+    app.frames(30);
+    let (web, api, db) = (app.bounds(&row("web")).y, app.bounds(&row("api")).y, app.bounds(&row("postgres")).y);
+    assert!(web < api && api < db, "drawn at {web}, {api}, {db}");
+    app.click(&row("web"));
+    for (key, name) in [("arrowdown", "api"), ("arrowdown", "postgres"), ("arrowup", "api"), ("home", "web"), ("end", "postgres")] {
+        app.keys(key);
+        app.frames(10);
+        assert!(app.find(&format!("#service-output-toolbar >> \"{name}\"")).is_some(), "{key} didn't go to {name}: {}", app.tree());
+    }
+}
+
+/// A service's log only watches: its bridge is asked for as one that passes
+/// nothing typed on, and closing it asks nothing of the service.
+#[test]
+fn a_services_log_watches_and_closing_it_leaves_the_service() {
+    let (mut app, calls) = mount("project-services", "log", |method, _| match method {
+        "GetProjectTerminals" => json!({
+            "config": {"services": [{"id":"web", "name":"Frontend", "command":"dev"}]},
+            "runs": [{"serviceId":"web", "status":"running", "terminal":{"id":"t1"}}],
+            "startups": []
+        }),
+        // (No terminal in a test: what it says instead stands in the log.)
+        "ProjectServiceTerminal" => json!({ "refused": "No terminals here" }),
+        _ => panic!("a log asked for {method}"),
+    });
+    assert!(app.wait_until(|a| shows(a, "Frontend · Running") && shows(a, "No terminals here")), "{}", app.tree());
+    assert!(calls.borrow().iter().any(|(m, p)| m == "ProjectServiceTerminal" && p["serviceId"] == "web" && p["watch"] == true), "{:?}", calls.borrow());
+    app.host.set_state("test.log.open", zgx_script::Value::Bool(false)).unwrap();
+    app.frames(60);
+    assert!(app.find("service-log").is_none(), "{}", app.tree());
+    assert!(calls.borrow().iter().all(|(m, _)| m == "GetProjectTerminals" || m == "ProjectServiceTerminal"));
+    assert_eq!(app.error(), None);
+}
+
+/// A log's tab in the shell dock beside its shells: named after its service,
+/// closed without a question, the shells left as they are.
+#[test]
+fn a_services_log_is_a_tab_of_the_dock() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let items = vec![fork("linux-workbench"), fork("project-services")];
+    let (mut app, _) = shell_with(items.clone(), world);
+    app.host.async_action("plugin.project-services.workbench", |v: zgx_script::Value| {
+        let answer = match super::value_json(&v)["method"].as_str() {
+            Some("GetProjectTerminals") => json!({ "config": { "services": [{ "id": "web", "name": "Frontend", "command": "dev" }] }, "runs": [], "startups": [] }),
+            _ => json!({}),
+        };
+        async move { Ok(super::json_value(&answer)) }
+    });
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Shell terminal\"");
+    app.frames(60);
+    let (name, sessions) = app.host.states().iter().find(|(name, _)| name.ends_with("panel_sessions")).map(|(n, v)| (n.clone(), super::value_json(v))).unwrap();
+    let mut sessions = sessions;
+    let dock = sessions.as_object().unwrap().keys().find(|k| k.starts_with("dock:")).unwrap().clone();
+    let tab = json!({ "id": "tab90", "kind": "plugin", "plugin": "project-services", "plugin_kind": "service-log", "title": "Frontend", "icon": "document",
+        "data": { "key": "service:web", "service": "web" } });
+    sessions[&dock]["tabs"].as_array_mut().unwrap().push(tab);
+    sessions[&dock]["active"] = json!("tab90");
+    app.host.set_state(&name, super::json_value(&sessions)).unwrap();
+    app.frames(60);
+    assert_eq!(app.error(), None);
+    assert!(app.find("#fork-terminal-toolbar >> role:tab \"Frontend\"").is_some(), "{}", app.tree());
+    // Its chat's project is told only now, as when the app starts with the log in front.
+    assert!(app.find("service-log").is_none() && shows(&mut app, "No project open"), "{}", app.tree());
+    publish(&app, &items);
+    assert!(app.wait_until(|a| a.find("#dock-plugin >> #service-log").is_some() && shows(a, "Frontend · Stopped")), "{}", app.tree());
+    app.hover("#dock-tab-tab90");
+    app.frames(30);
+    app.click("#dock-tab-tab90 >> role:button \"Close tab\"");
+    app.frames(60);
+    assert!(app.find("#fork-terminal-toolbar >> role:tab \"Frontend\"").is_none(), "{}", app.tree());
+    assert!(app.find("#fork-terminal-toolbar >> role:tab \"Terminal 1\"").is_some() && app.find("role:dialog").is_none(), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
 #[test]
 fn service_rows_follow_the_checkout_after_the_creating_effect_ends() {
     let (mut app, calls) = mount("project-services", "services", |method, _| match method {
@@ -1048,22 +1500,45 @@ fn service_rows_follow_the_checkout_after_the_creating_effect_ends() {
                 {"id":"api", "name":"Backend", "command":"serve"}
             ]},
             "runs": [
-                {"serviceId":"web", "status":"running"},
-                {"serviceId":"api", "status":"failed", "message":"Build failed"}
+                {"serviceId":"web", "status":"running", "ports":[5173]},
+                {"serviceId":"api", "status":"failed", "exitCode":3, "message":"Service exited with status 3. Check the terminal output.", "cause":"Build failed"}
             ],
             "startups": []
         }),
+        // (One of this checkout's, a database, and another checkout's.)
+        "ListActiveProjectServices" => json!([
+            {"name":"Frontend","checkoutPath":"/work/atlas","shared":false,"run":{"serviceId":"web","status":"running","terminal":{"id":"t1"}}},
+            {"name":"Postgres","checkoutPath":"/work/atlas","shared":true,"run":{"serviceId":"db","status":"running","terminal":{"id":"t2"}}},
+            {"name":"Frontend","checkoutPath":"/trees/keen-falcon","shared":false,"run":{"serviceId":"web","status":"running","terminal":{"id":"t3"}}}
+        ]),
+        "StopActiveProjectService" => json!([]),
+        "ProjectServiceUsage" => json!({"web":{"cpu":2.4,"memory":184000000}}),
         _ => panic!("unexpected service request: {method}"),
     });
     app.ui.scene.borrow_mut().resize(900., 650.);
     app.click("#open-services");
-    assert!(app.wait_until(|a| shows(a, "1/2 running")), "{}", app.tree());
+    assert!(app.wait_until(|a| shows(a, "2 services · 1 running · 1 failed")), "{}", app.tree());
+    // Not all up: starting them is what's offered.
+    assert!(app.find("role:button \"Start all\"").is_some() && app.find("role:button \"Stop all\"").is_none(), "{}", app.tree());
     assert!(app.wait_until(|a| a.texts().iter().any(|t| t == "Running") && shows(a, "Failed")), "{}", app.tree());
     assert!(app.find("role:button \"Stop\"").is_some(), "{}", app.tree());
     app.click("role:tab \"Backend\"");
-    assert!(app.wait_until(|a| shows(a, "Build failed")), "{}", app.tree());
-    assert!(app.find("role:button \"Start\"").is_some());
-    assert!(calls.borrow().iter().all(|(m, _)| m == "GetProjectTerminals"));
+    // (Why it failed is under its row from the start.)
+    assert!(shows(&mut app, "exited 3 · Build failed"), "its own words, not the engine's: {}", app.tree());
+    // Every row's port, CPU and memory, from one request.
+    for words in ["Port", "CPU", "Memory", ":5173"] { assert!(shows(&mut app, words), "{words}: {}", app.tree()); }
+    assert!(app.wait_until(|a| shows(a, "184 MB") && shows(a, "2%")), "{}", app.tree());
+    assert!(app.find("role:button \"Actions for Backend\"").is_some());
+    assert!(app.wait_until(|a| a.find("role:button \"Start\"").is_some()), "{}", app.tree());
+    assert!(calls.borrow().iter().all(|(m, _)| ["GetProjectTerminals", "ListActiveProjectServices", "ProjectServiceUsage"].contains(&m.as_str())));
+    assert_eq!(calls.borrow().iter().filter(|(m, _)| m == "ProjectServiceUsage").count(), 1, "one for all, five seconds apart");
+    // What runs in the other checkouts is folded under them, and stops there.
+    assert!(app.wait_until(|a| shows(a, "Other checkouts") && a.texts().iter().any(|t| t == "1 running")), "{}", app.tree());
+    assert!(!shows(&mut app, "keen-falcon"));
+    app.click("role:button \"Other checkouts\"");
+    app.frames(30);
+    app.click("role:button \"Stop Frontend in keen-falcon\"");
+    assert!(app.wait_until(|_| calls.borrow().iter().any(|(m, p)| m == "StopActiveProjectService" && p["terminalId"] == "t3")), "{}", app.tree());
     assert_eq!(app.error(), None);
 }
 
@@ -1074,6 +1549,8 @@ fn running_services_show_checkouts_and_stop_only_the_selected_run() {
             "run":{"serviceId":"api","status":"running","terminal":{"id":"api-first"}}},
         {"name":"Backend","checkoutPath":"/work/atlas/second","shared":false,
             "run":{"serviceId":"api","status":"running","terminal":{"id":"api-second"}}},
+        {"name":"Worker","checkoutPath":"/work/atlas/second","shared":false,
+            "run":{"serviceId":"worker","status":"failed","exitCode":1,"cause":"REDIS_URL not set","terminal":{"id":"worker-second"}}},
         {"name":"Postgres","checkoutPath":"/work/atlas","shared":true,
             "run":{"serviceId":"db","status":"running","readiness":"ready","terminal":{"id":"db"}}}
     ])));
@@ -1084,29 +1561,32 @@ fn running_services_show_checkouts_and_stop_only_the_selected_run() {
         }
         rows.borrow().clone()
     });
-    assert!(app.wait_until(|a| shows(a,"3 running")),"{} {:?}",app.tree(),app.error());
+    assert!(app.wait_until(|a| shows(a,"3 running in 3 checkouts")),"{} {:?}",app.tree(),app.error());
+    // One that failed is in its checkout's card with its reason, and isn't counted.
+    assert!(app.wait_until(|a| shows(a,"exited 1 · REDIS_URL not set")),"{}",app.tree());
+    assert_eq!(calls.borrow()[0].1["failed"],json!(true));
     assert!(shows(&mut app,"Shared databases"));
     assert!(shows(&mut app,"/work/atlas/first") && shows(&mut app,"/work/atlas/second"));
     app.frames(30);
-    inventory.borrow_mut()[2]["run"]["readiness"]=json!("checking");
+    inventory.borrow_mut()[3]["run"]["readiness"]=json!("checking");
     app.click("role:button \"Refresh\"");
     assert!(app.wait_until(|a| shows(a,"Checking readiness")),"a retained row must update its live readiness: {}",app.tree());
-    inventory.borrow_mut()[2]["run"]["readiness"]=json!("ready");
+    inventory.borrow_mut()[3]["run"]["readiness"]=json!("ready");
     app.click("role:button \"Refresh\"");
     assert!(app.wait_until(|a| shows(a,"Ready")),"{}",app.tree());
     app.click("role:button \"Stop Backend in first\"");
     assert!(app.wait_until(|a| shows(a,"2 running")),"{}",app.tree());
-    assert_eq!(inventory.borrow().as_array().unwrap().len(),2);
+    assert_eq!(inventory.borrow().as_array().unwrap().len(),3);
     let stops:Vec<_>=calls.borrow().iter().filter(|(m,_)| m=="StopActiveProjectService").map(|(_,p)| p.clone()).collect();
     assert_eq!(stops,vec![json!({"terminalId":"api-first"})]);
     assert!(!calls.borrow().iter().any(|(m,_)| m=="ControlProjectTerminals"),"inventory must not activate a checkout");
     app.click("role:button \"Stop all\"");
     app.frames(30);
     assert!(shows(&mut app,"Stop all running services?"));
-    assert_eq!(inventory.borrow().as_array().unwrap().len(),2,"bulk stop waits for confirmation");
+    assert_eq!(inventory.borrow().as_array().unwrap().len(),3,"bulk stop waits for confirmation");
     app.click("role:button \"Cancel\"");
     app.frames(30);
-    assert_eq!(inventory.borrow().as_array().unwrap().len(),2);
+    assert_eq!(inventory.borrow().as_array().unwrap().len(),3);
     assert_eq!(app.error(),None);
 }
 
@@ -1205,25 +1685,13 @@ fn the_sandbox_settings_refuse_a_relative_config_and_send_what_the_form_says() {
 }
 
 #[test]
-fn the_vm_tab_offers_to_connect_a_project_that_has_none() {
-    let (mut app, calls) = mount("windows-vm", "view", |method, _| match method {
-        "GetProjectWindowsVm" => json!({ "available": true, "settings": null, "vm": null, "result": null }),
-        _ => json!({}),
-    });
-    assert_eq!(app.error(), None);
-    assert!(app.wait_until(|a| shows(a, "Connect in settings")), "{}", app.tree());
-    assert!(shows(&mut app, "Not connected"));
-    app.click("role:button \"Connect in settings\"");
-    assert!(app.wait_until(|_| calls.borrow().iter().any(|(m, _)| m == "open")));
-    assert_eq!(calls.borrow().iter().find(|(m, _)| m == "open").unwrap().1, json!({ "settings": "project:p1" }));
-}
-
-#[test]
 fn the_vm_settings_connect_the_ports_the_form_says() {
     let (mut app, calls) = mount("windows-vm", "settings", |method, _| match method {
         "GetProjectWindowsVm" => json!({ "available": true, "settings": null, "vm": null, "result": null }),
-        "SetProjectWindowsVm" => json!({ "available": true, "settings": { "root": "/work/atlas", "toVm": [3000], "fromVm": [], "viewer": true, "startWith": ["web"], "autoPorts": true },
+        "SetProjectWindowsVm" => json!({ "available": true, "settings": { "root": "/work/atlas", "toVm": [3000], "fromVm": [], "viewer": true, "startWith": [], "services": ["a"], "autoPorts": true },
             "vm": { "state": "stopped" }, "result": null }),
+        "GetProjectTerminals" => json!({ "config": { "services": [{ "id": "w", "name": "web" }, { "id": "a", "name": "api" }] }, "runs": [], "startups": [] }),
+        "ListActiveProjectServices" => json!([]),
         _ => json!({}),
     });
     assert_eq!(app.error(), None);
@@ -1234,53 +1702,16 @@ fn the_vm_settings_connect_the_ports_the_form_says() {
     assert!(shows(&mut app, "More ports into the VM: nope isn't a port or a range of ports"), "{}", app.tree());
     assert!(!calls.borrow().iter().any(|(m, _)| m == "SetProjectWindowsVm"));
     app.fill("role:textbox \"More ports into the VM\"", "3000");
-    app.fill("role:textbox \"Start with services\"", "web");
+    // Every service starts with Windows, until one is turned off.
+    assert!(app.wait_until(|a| shows(a, "Start web with Windows")), "{}", app.tree());
+    app.frames(30);
+    app.click("role:switch \"Start web with Windows\"");
     app.click("role:button \"Connect\"");
     assert!(app.wait_until(|_| calls.borrow().iter().any(|(m, _)| m == "SetProjectWindowsVm")));
     let sent = calls.borrow().iter().find(|(m, _)| m == "SetProjectWindowsVm").unwrap().1.clone();
     assert_eq!(sent["toVm"], json!([3000]));
-    assert_eq!(sent["startWith"], json!(["web"]));
+    assert_eq!(sent["services"], json!(["a"]));
     assert_eq!(sent["autoPorts"], true);
-}
-
-#[test]
-fn the_vm_tab_shows_a_running_vm_and_runs_a_command_in_it() {
-    let (mut app, calls) = mount("windows-vm", "view", |method, params| match method {
-        "GetProjectWindowsVm" => json!({
-            "available": true,
-            "settings": { "root": "/work/atlas", "toVm": [3000], "fromVm": [8080], "viewer": true, "startWith": [], "autoPorts": true },
-            "vm": { "state": "running", "toVm": [3000, 5173], "fromVm": [8080], "viewer": true },
-            "result": null,
-        }),
-        "ControlProjectWindowsVm" => match params["action"].as_str().unwrap() {
-            "screenshot" => json!({ "result": { "src": "host:plugin/windows-vm/windows-vm/d1/p1", "width": 1280, "height": 800 } }),
-            "diagnostics" => json!({ "result": {
-                "os": "Windows 11 Pro", "uptimeSeconds": 3600, "loggedOnUser": "ada", "cpuLoadPercent": 12,
-                "memoryMB": { "total": 8192, "free": 4096 }, "diskGB": { "total": 64, "free": 32 }, "display": "1280x800",
-                "topProcesses": [{ "name": "explorer", "pid": 4242, "memoryMB": 120 }], "listeningPorts": ["3389"],
-                "stoppedAutomaticServices": [], "recentErrors": [],
-            } }),
-            "exec" => json!({ "result": { "exitCode": 0, "timedOut": false, "stdout": "ATLAS-VM\n", "stderr": "" } }),
-            _ => json!({}),
-        },
-        _ => json!({}),
-    });
-    assert_eq!(app.error(), None);
-    assert!(app.wait_until(|a| shows(a, "Windows 11 Pro")), "{}", app.tree());
-    assert!(shows(&mut app, "Running"));
-    assert!(shows(&mut app, "up 1 h 0 min"));
-    assert!(shows(&mut app, "ada signed in"));
-    assert!(shows(&mut app, "5173"), "the ports connected into Windows");
-    assert!(shows(&mut app, "8080"), "the ports from Windows");
-    assert!(shows(&mut app, "Health"));
-    // Its screen and health were asked for as it read running.
-    assert!(calls.borrow().iter().any(|(m, p)| m == "ControlProjectWindowsVm" && p["action"] == "screenshot"));
-    app.fill("role:textbox", "hostname");
-    app.click("role:button \"Run in PowerShell\"");
-    assert!(app.wait_until(|a| shows(a, "ATLAS-VM")), "{}", app.tree());
-    assert!(shows(&mut app, "Finished · exit code 0 · hostname"));
-    let sent = calls.borrow().iter().find(|(m, p)| m == "ControlProjectWindowsVm" && p["action"] == "exec").unwrap().1.clone();
-    assert_eq!(sent["command"], "hostname");
 }
 
 /// Each plugin's records, from the shell's sessions (as the bridge's).
@@ -1323,7 +1754,7 @@ fn a_project_s_settings_page_holds_each_fork_plugin_s_section() {
     // A plugin's link (the sandbox tab's Set up): Atlas's page.
     app.host.shared("app.link", zgx_script::Value::Nil).set(super::json_value(&json!({ "seq": 1, "settings": "project:atlas" })));
     assert!(app.wait_until(|a| a.find("project-settings").is_some() && shows(a, "Worktrees and services")), "{}", app.tree());
-    assert!(app.wait_until(|a| shows(a, "Branch names") && shows(a, "Off · agents run on this machine.")), "{}", app.tree());
+    assert!(app.wait_until(|a| shows(a, "Shared databases") && shows(a, "Off · agents run on this machine.")), "{}", app.tree());
     for words in ["/work/atlas", "Sandbox", "Windows VM", "Devcontainer config", "More ports into the VM", "Project defaults"] {
         assert!(shows(&mut app, words), "{words}: {}", app.tree());
     }
@@ -1442,7 +1873,7 @@ fn a_long_diff_line_scrolls_sideways_to_its_end() {
     let root = std::env::temp_dir().join(format!("zeron-fork-sideways-{}-{}", std::process::id(), rand_suffix()));
     let ui_copy = root.join("ui");
     std::fs::create_dir_all(&ui_copy).unwrap();
-    for name in ["git_changes.luau", "git.luau", "context_menu.luau"] {
+    for name in ["git_changes.luau", "git.luau"] {
         std::fs::copy(dir().join("zeron-git/ui").join(name), ui_copy.join(name)).unwrap();
     }
     lend_themes(&root);
@@ -1500,6 +1931,45 @@ return ui.div { w = 520, h = 300, View {} }
     let _ = std::fs::remove_dir_all(root);
 }
 
+#[test]
+fn workbench_search_marks_old_and_partial_counts_until_the_current_reply() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    let indexing = std::cell::Cell::new(true);
+    app.host.async_action("files.search_content", move |v: zgx_script::Value| {
+        let query = super::value_json(&v)["query"].as_str().unwrap().to_string();
+        let partial = query == "new" && indexing.replace(false);
+        async move {
+            if query == "bad(" {
+                return Err("bad params: Invalid regular expression".into());
+            }
+            Ok(super::json_value(&json!({
+                "matches": [{"path":"a.txt","line":1,"column":1,"text":query,"ranges":[{"from":0,"to":3}]}],
+                "indexing": partial, "truncated": query == "cut"
+            })))
+        }
+    });
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Find in Files\"");
+    app.frames(240);
+    let field = "#fork-code-search >> role:textbox \"Search code\"";
+    let count = "1 matching line in 1 file";
+    app.fill(field, "old");
+    assert!(app.wait_until(|a| shows(a, count)));
+    app.fill(field, "new");
+    assert!(shows(&mut app, &format!("Updating… · {count}")), "{}", app.tree());
+    assert!(app.find("role:button \"a.txt:1 old\"").is_some());
+    assert!(app.wait_until(|a| shows(a, &format!("Partial results · {count}"))));
+    assert!(app.wait_until(|a| a.texts().iter().any(|t| t == count)));
+    assert!(app.find("role:button \"a.txt:1 new\"").is_some());
+    app.fill(field, "bad(");
+    assert!(app.wait_until(|a| shows(a, &format!("Previous results · {count}"))));
+    app.fill(field, "cut");
+    assert!(app.wait_until(|a| shows(a, &format!("Partial results · {count}"))));
+    assert_eq!(app.error(), None);
+}
+
 /// Find in Files is the Explorer's Code view, as the desktop app's: the
 /// rail's search opens it in the tree's place, a query lists its matching
 /// lines under their files (what it found said over them), the files fold
@@ -1525,6 +1995,8 @@ fn find_in_files_is_the_explorer_s_code_view() {
     }
     app.click("#shell-sidebar >> role:button \"Fix the build\"");
     app.frames(30);
+    // (The mark's artwork is called something else; the app is Zeron.)
+    assert!(app.find("#fork-activity >> role:img \"Zeron\"").is_some(), "{}", app.tree());
     app.click("#fork-activity >> role:button \"Find in Files\"");
     assert!(app.wait_until(|a| a.find("fork-code-search").is_some()), "{}", app.tree());
     // (The panel slides in: settled before it's used.)
@@ -1557,41 +2029,413 @@ fn find_in_files_is_the_explorer_s_code_view() {
     assert!(app.wait_until(|_| asked.borrow().last().unwrap().1["options"]["matchCase"] == true));
     // Nothing found is said in words.
     app.fill("#fork-code-search >> role:textbox \"Search code\"", "nothing");
-    assert!(app.wait_until(|a| shows(a, "No matches")), "{}", app.tree());
-    // Files: the tree again.
-    app.click("#fork-code-search >> role:button \"Search files\"");
+    assert!(app.wait_until(|a| shows(a, "No results for “nothing”")), "{}", app.tree());
+    // Files: the tree again, the filter and tools in the band over it.
+    app.click("#fork-code-search >> role:radio \"Files\"");
     assert!(app.wait_until(|a| a.find("fork-code-search").is_none()), "{}", app.tree());
-    // No band over the tree and the file (its filter, tools and the file's
-    // name); the tree's toggle is the directory bar's.
-    assert!(app.find("#files-pane >> role:textbox \"Filter files\"").is_none(), "{}", app.tree());
-    assert!(!app.shown("file-viewer-head"), "{}", app.tree());
+    assert!(app.wait_until(|a| a.find("#files-pane >> role:textbox \"Filter files\"").is_some()), "{}", app.tree());
+    app.frames(30);
     // Refresh lists the folder again (Workspace.resync): a file added since
     // shows. (The shell fixture answers the listing in Luau.)
-    app.click("#fork-files-directory >> role:button \"Refresh\"");
+    app.click("#fork-files-directory >> role:button \"Folder actions\"");
+    app.frames(30);
+    app.click("role:button \"Refresh files\"");
     app.frames(30);
     assert_eq!(app.error(), None);
     assert!(app.find("#file-tree >> role:treeitem \"README.md\"").is_some(), "{}", app.tree());
+}
+
+#[test]
+fn workbench_search_reveals_hits_in_the_dirty_editor() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.ui.scene.borrow_mut().resize(2200., 800.);
+    let text = "sample line\n".repeat(200);
+    app.host.shared("fixture.file", zgx_script::Value::Nil).set(zgx_script::Value::from(text.as_str()));
+    app.host.async_action("files.search_content", |_: zgx_script::Value| async {
+        Ok(super::json_value(&json!({ "matches": [
+            {"path":"README.md", "line":180, "column":8, "text":"sample line", "ranges":[{"from":7,"to":11}]}
+        ] })))
+    });
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Explorer\"");
+    app.frames(240);
+    app.click("#file-tree >> role:treeitem \"README.md\"");
+    app.frames(60);
+    app.click("role:radio \"Source\"");
+    app.frames(60);
+    let go_to_start = |app: &mut TestApp| {
+        // Position the caret by file line, independent of the virtual editor window.
+        app.click("role:button \"Go to line\"");
+        app.frames(30);
+        app.fill("role:textbox \"Line\"", "20:1");
+        app.keys("Enter");
+        app.frames(30);
+        assert_eq!(app.text("role:button \"Go to line\""), "Ln 20, Col 1");
+    };
+    go_to_start(&mut app);
+    app.ui.dispatch(zgx::input::InputEvent::Text("unsaved".into()));
+    app.frames(60);
+    assert!(app.find("role:img \"Unsaved changes\"").is_some(), "{}", app.tree());
+    for enter in [false, true] {
+        go_to_start(&mut app);
+        app.click("#fork-activity >> role:button \"Find in Files\"");
+        app.frames(60);
+        app.fill("#fork-code-search >> role:textbox \"Search code\"", "line");
+        let hit = "#fork-code-search >> role:button \"README.md:180 sample line\"";
+        assert!(app.wait_until(|a| a.find(hit).is_some()), "{}", app.tree());
+        app.frames(30);
+        if enter {
+            app.keys("Enter");
+        } else {
+            app.click(hit);
+        }
+        app.frames(60);
+        assert_eq!(app.text("role:button \"Go to line\""), "Ln 180, Col 8", "enter={enter}");
+        let (_, drafts) = app.host.states().into_iter().find(|(k, _)| k.ends_with("files_drafts")).unwrap();
+        let draft = super::value_json(&drafts);
+        assert!(draft["mac:/work/atlas"]["README.md"]["text"].as_str().is_some_and(|text| text.contains("unsaved")), "enter={enter}, drafts={draft}");
+        assert_eq!(app.error(), None);
+    }
+}
+
+/// A file picked in the Explorer's tree opens in a tab of its own, or goes to
+/// the tab that has it. The tree's own tab is the tree, across the whole pane;
+/// a file's tab is the file, across the whole pane, its tree hidden until the
+/// toggle asks for it, however wide the panel. Asked for, not incidental
+/// (43de5bc39, 8dd76f26a), and lost once in a rewrite (5af699095) whose test
+/// was changed to match (bbd4d047e): don't make this one expect one tab, or
+/// the tree beside the file.
+#[test]
+fn a_file_picked_in_the_explorer_opens_in_its_own_tab() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    // (Room for the tree beside a file: the file has it all the same.)
+    app.ui.scene.borrow_mut().resize(2400., 900.);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
     let tabs = zgx_script::driver::parse(".file-tab").unwrap();
     let count = |app: &mut TestApp| {
         app.ui.prepare_frame();
         zgx_script::driver::find_all(&app.ui, &app.handle, &tabs).unwrap().len()
     };
-    assert_eq!(count(&mut app), 1);
-    for pick in 0..2 {
-        if pick == 1 {
-            app.click("#fork-activity >> role:button \"Explorer\"");
-            app.frames(60);
-        }
+    // Twice: the second goes to the tab the first opened.
+    for _ in 0..2 {
+        app.click("#fork-activity >> role:button \"Explorer\"");
+        // (The panel slides in: settled before it's used.)
+        app.frames(240);
+        assert!(app.shown("file-tree"), "the tree's tab is gone: {}", app.tree());
+        let (tree, pane) = (app.bounds("file-tree"), app.bounds("files-pane"));
+        assert!(pane.width > 700., "no room for both: {pane:?}");
+        assert!((tree.width - pane.width).abs() < 2., "the tree's tab isn't the tree across the pane: {tree:?} in {pane:?}");
+        assert!(app.find("#files-pane >> role:button \"Toggle file tree\"").is_none(), "a toggle with nothing to toggle: {}", app.tree());
         app.click("#file-tree >> role:treeitem \"README.md\"");
         app.frames(60);
         assert_eq!(app.error(), None);
-        assert_eq!(count(&mut app), 2, "{}", app.tree());
-        assert!(app.find("role:tab \"README.md\"").is_some(), "{}", app.tree());
-        assert!(!app.shown("file-tree"), "{}", app.tree());
+        assert_eq!(count(&mut app), 2, "the tree's tab, and the file's: {}", app.tree());
+        assert!(app.find("role:tab \"README.md\"").is_some() && app.find("role:tab \"Files\"").is_some(), "{}", app.tree());
+        // The file has the pane; the toggle brings the tree beside it.
+        assert!(app.shown("file-viewer-head") && !app.shown("file-tree"), "{}", app.tree());
     }
-    app.click("#fork-files-directory >> role:button \"Toggle file tree\"");
+    app.click("#files-pane >> role:button \"Toggle file tree\"");
     app.frames(60);
-    assert!(app.shown("file-tree"), "{}", app.tree());
+    assert!(app.shown("file-tree") && app.shown("file-viewer-head"), "{}", app.tree());
+    app.click("#files-pane >> role:button \"Toggle file tree\"");
+    app.frames(60);
+    assert!(!app.shown("file-tree"), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+/// The panel's Files tab saved with a file, as 2.0's first builds left it (a
+/// file took the tree's place): it is the tree's again, and the file picked
+/// there opens in its own tab.
+#[test]
+fn a_files_tab_saved_with_a_file_is_the_tree_s_again() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Explorer\"");
+    app.frames(240);
+    let (name, mut panels) = app
+        .host
+        .states()
+        .iter()
+        .map(|(n, v)| (n.clone(), super::value_json(v)))
+        .find(|(_, v)| v.as_object().is_some_and(|m| m.values().any(|s| s["tabs"][0]["kind"] == "files")))
+        .expect("the panel's tabs");
+    for panel in panels.as_object_mut().unwrap().values_mut() {
+        if panel["tabs"][0]["kind"] == "files" {
+            panel["tabs"][0]["file"] = json!("README.md");
+        }
+    }
+    app.host.set_state(&name, super::json_value(&panels)).unwrap();
+    app.frames(60);
+    assert!(app.find("role:tab \"Files\"").is_some(), "{}", app.tree());
+    assert!(app.find("role:tab \"README.md\"").is_none(), "{}", app.tree());
+    app.click("#file-tree >> role:treeitem \"README.md\"");
+    app.frames(60);
+    assert!(app.find("role:tab \"Files\"").is_some() && app.find("role:tab \"README.md\"").is_some(), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+#[test]
+fn workbench_focuses_the_unsaved_editor_in_its_original_chat() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.ui.scene.borrow_mut().resize(2200., 800.);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Explorer\"");
+    app.frames(240);
+    app.click("#file-tree >> role:treeitem \"README.md\"");
+    app.frames(60);
+    app.click("role:radio \"Source\"");
+    app.frames(60);
+    let editor = "role:textbox \"README.md\"";
+    app.type_text(editor, "unsaved");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Explorer\"");
+    app.frames(30);
+    app.click("#shell-sidebar >> role:button \"Write the docs\"");
+    app.frames(60);
+    assert!(app.host.run_command("shell.settings"));
+    app.frames(60);
+    assert!(app.shown("shell-settings"));
+    let editors = app.host.shared("files.unsaved_editors", zgx_script::Value::Nil);
+    let files = editors.signal().with_untracked(super::value_json);
+    assert_eq!(files.as_array().unwrap().len(), 1);
+    let file = &files[0];
+    assert_eq!(file["device"], "mac");
+    assert_eq!(file["root"], "/work/atlas");
+    assert_eq!(file["path"], "README.md");
+    assert_eq!(file["chat"], "a1");
+    app.host.shared("files.focus_editor", zgx_script::Value::Nil).set(super::json_value(&file["tab"]));
+    app.frames(60);
+    assert!(app.shown(editor) && !app.shown("shell-settings"), "{}", app.tree());
+    assert!(editors.signal().with_untracked(super::value_json)[0]["tab"] == file["tab"]);
+    let (_, drafts) = app.host.states().into_iter().find(|(k, _)| k.ends_with("files_drafts")).unwrap();
+    let draft = super::value_json(&drafts);
+    assert!(draft["mac:/work/atlas"]["README.md"]["text"].as_str().unwrap().contains("unsaved"));
+    assert_eq!(app.error(), None);
+}
+
+/// What goes wrong with a file is said from a bar beside the files, which
+/// stay where they are (plugins-fork/README.md, Problems; 3fe05fe90): from the
+/// directory's row, or from the file's own bar while the tree is hidden.
+#[test]
+fn an_explorer_problem_takes_no_room_from_the_files() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Explorer\"");
+    app.frames(240);
+    let slots: Vec<String> = app.host.states().iter().map(|(n, _)| n.clone()).filter(|n| n.contains("slot") && n.ends_with(".problem")).collect();
+    assert!(!slots.is_empty(), "no workspace says its problems");
+    let say = |app: &mut TestApp, problem: serde_json::Value| {
+        for slot in &slots {
+            app.host.set_state(slot, super::json_value(&problem)).unwrap();
+        }
+        app.frames(60);
+    };
+    let problem = json!({ "what": "files.workspace.not_saved", "name": "README.md", "why": "No space left on device" });
+    let (tree, pane) = (app.bounds("file-tree"), app.bounds("files-pane"));
+    say(&mut app, problem.clone());
+    assert_eq!(app.error(), None);
+    assert!(app.shown("files-problem"), "{}", app.tree());
+    assert_eq!((app.bounds("file-tree"), app.bounds("files-pane")), (tree, pane), "the problem moved the files");
+    say(&mut app, json!(null));
+    // A file with the pane to itself: the tree, and its row, are hidden.
+    app.click("#file-tree >> role:treeitem \"README.md\"");
+    app.frames(240);
+    assert!(!app.shown("file-tree"), "{}", app.tree());
+    let viewer = app.bounds("file-viewer-head");
+    say(&mut app, problem);
+    assert_eq!(app.bounds("file-viewer-head"), viewer, "the problem moved the file");
+    if app.find("role:button \"Dismiss\"").is_none() {
+        app.click("#file-problem");
+        app.frames(30);
+    }
+    assert!(shows(&mut app, "No space left on device"), "{}", app.tree());
+    app.click("role:button \"Dismiss\"");
+    app.frames(60);
+    assert!(app.find("file-problem").is_none(), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+/// Replace all acts on what the search in the field found, never on an
+/// earlier one's matches while a new one runs or its pattern fails; a match
+/// skipped stays skipped as the same search answers again.
+#[test]
+fn replace_all_never_acts_on_an_earlier_search() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    let searches = Calls::default();
+    let file = app.host.shared("fixture.file", zgx_script::Value::Nil);
+    file.set(zgx_script::Value::from("foo one\nfoo two\nfoo three"));
+    let file = file.signal();
+    let text = move || super::value_json(&file.with_untracked(zgx_script::Value::clone)).as_str().unwrap().to_string();
+    {
+        let (searches, text) = (searches.clone(), text.clone());
+        app.host.async_action("files.search_content", move |v: zgx_script::Value| {
+            let v = super::value_json(&v);
+            searches.borrow_mut().push(("search".into(), v.clone()));
+            let query = v["query"].as_str().unwrap_or("").to_string();
+            let matches: Vec<_> = text()
+                .lines()
+                .enumerate()
+                .filter_map(|(i, l)| {
+                    l.find(&query)
+                        .map(|at| json!({ "path": "a.txt", "line": i + 1, "column": at + 1, "text": l, "ranges": [{ "from": at, "to": at + query.len() }] }))
+                })
+                .collect();
+            async move {
+                if query == "foo(" {
+                    return Err("bad params: Invalid regular expression".into());
+                }
+                Ok(super::json_value(&json!({ "matches": matches, "truncated": false, "indexing": false })))
+            }
+        });
+    }
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Find in Files\"");
+    assert!(app.wait_until(|a| a.find("fork-code-search").is_some()), "{}", app.tree());
+    app.frames(240);
+    let field = "#fork-code-search >> role:textbox \"Search code\"";
+    app.fill(field, "foo");
+    assert!(app.wait_until(|a| shows(a, "3 matching lines in 1 file")), "{}", app.tree());
+    app.click("#fork-code-search >> role:button \"Replace\"");
+    app.frames(30);
+    app.fill("#fork-code-search >> role:textbox \"Replace with\"", "bar");
+    app.frames(30);
+    // Another query, and at once the key.
+    app.fill(field, "foobar");
+    app.keys("ctrl+alt+Enter");
+    app.frames(60);
+    assert_eq!(text(), "foo one\nfoo two\nfoo three", "replaced an earlier search's matches");
+    // One that fails: its matches before stay listed, and stay as they are.
+    app.fill(field, "foo");
+    assert!(app.wait_until(|a| shows(a, "3 matching lines in 1 file")), "{}", app.tree());
+    app.frames(60);
+    // Enter too: it waits for what these words find, which is nothing.
+    app.fill(field, "foobar");
+    app.keys("Enter");
+    app.frames(60);
+    assert!(app.find("role:tab \"a.txt\"").is_none(), "opened an earlier search's match: {}", app.tree());
+    app.fill(field, "foo");
+    assert!(app.wait_until(|a| shows(a, "3 matching lines in 1 file")), "{}", app.tree());
+    app.frames(60);
+    app.fill(field, "foo(");
+    assert!(app.wait_until(|a| a.find("fork-code-search-error").is_some()), "{}", app.tree());
+    app.keys("ctrl+alt+Enter");
+    app.frames(60);
+    assert_eq!(text(), "foo one\nfoo two\nfoo three");
+    // The first line skipped, another replaced and the search asked again:
+    // Replace all still leaves the first.
+    let asked = searches.borrow().len();
+    app.fill(field, "foo");
+    // (The lines from before are listed until it answers.)
+    assert!(app.wait_until(|_| searches.borrow().len() > asked), "{}", app.tree());
+    app.frames(30);
+    app.hover("#fork-code-search >> role:button \"a.txt:1 foo one\"");
+    app.frames(30);
+    app.click("#fork-code-search >> role:button \"Skip\"");
+    assert!(app.wait_until(|a| shows(a, "2 matching lines in 1 file")), "{}", app.tree());
+    app.frames(30);
+    let asked = searches.borrow().len();
+    app.hover("#fork-code-search >> role:button \"a.txt:2 foo two\"");
+    app.frames(30);
+    app.click("#fork-code-search >> role:button \"Replace this\"");
+    assert!(app.wait_until(|_| text() == "foo one\nbar two\nfoo three" && searches.borrow().len() > asked), "{}", app.tree());
+    app.frames(60);
+    assert!(shows(&mut app, "1 matching line in 1 file"), "a skipped match came back: {}", app.tree());
+    app.click(field);
+    app.keys("ctrl+alt+Enter");
+    assert!(app.wait_until(|_| text() == "foo one\nbar two\nbar three"), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+/// The panel is up to 840 wide while the Explorer is in front, the page
+/// keeping 480, and is what it was without it: the Explorer's room is never
+/// kept as the person's width, however often it comes and goes.
+#[test]
+fn the_panel_widens_for_the_explorer_and_goes_back() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.ui.scene.borrow_mut().resize(1700., 900.);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Explorer\"");
+    app.frames(120);
+    let wide = app.bounds("#shell-files").width;
+    let page = app.bounds("#fork-conversation-column").width;
+    assert!(wide <= 840.5 && page >= 479.5, "the panel is {wide}, the page {page}");
+    let new_tab = |app: &mut TestApp| {
+        app.click("#panel-head >> role:button \"New tab\"");
+        app.frames(120);
+        app.bounds("#shell-files").width
+    };
+    let own = new_tab(&mut app);
+    assert!(own < wide - 40., "no wider for the Explorer: {own} → {wide}");
+    for round in 0..3 {
+        app.click("#panel-head >> role:tab \"Files\"");
+        app.frames(120);
+        assert!((app.bounds("#shell-files").width - wide).abs() < 1., "round {round}: {}", app.bounds("#shell-files").width);
+        let back = new_tab(&mut app);
+        assert!((back - own).abs() < 1., "round {round}: it added up, {own} → {back}");
+    }
+    app.click("#panel-head >> role:tab \"Files\"");
+    app.frames(120);
+    // Back from settings it stands as it was left, not opened again: the
+    // composer slid out from over it.
+    let composer = app.bounds("#chat-composer").x;
+    assert!(app.host.run_command("shell.settings"));
+    app.frames(60);
+    assert!(app.find("shell-settings").is_some(), "{}", app.tree());
+    app.keys("Escape");
+    app.frames(2);
+    assert!((app.bounds("#chat-composer").x - composer).abs() < 1., "the composer is at {}, not {composer}", app.bounds("#chat-composer").x);
+    assert_eq!(app.error(), None);
+}
+
+#[test]
+fn workbench_remembers_terminal_maximisation_per_chat() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.ui.scene.borrow_mut().resize(1500., 900.);
+    let visit = |app: &mut TestApp, name: &str| {
+        app.click(&format!("#shell-sidebar >> role:button \"{name}\""));
+        app.frames(60);
+    };
+    let shell = |app: &mut TestApp| {
+        app.click("#fork-activity >> role:button \"Shell terminal\"");
+        app.frames(60);
+    };
+    let height = |app: &mut TestApp| app.bounds("#fork-terminal-container").height;
+    visit(&mut app, "Write the docs");
+    shell(&mut app);
+    let normal = height(&mut app);
+    visit(&mut app, "Fix the build");
+    shell(&mut app);
+    app.click("#fork-terminal-toolbar >> role:button \"Maximise terminals\"");
+    app.frames(60);
+    let full = height(&mut app);
+    assert!(full > normal);
+    visit(&mut app, "Write the docs");
+    assert_eq!(height(&mut app), normal);
+    visit(&mut app, "Fix the build");
+    assert_eq!(height(&mut app), full);
+    shell(&mut app);
+    shell(&mut app);
+    assert_eq!(height(&mut app), full);
+    app.click("#fork-terminal-edge");
+    app.keys("ArrowDown");
+    app.frames(60);
+    assert!(height(&mut app) < full);
+    assert!(app.find("role:button \"Maximise terminals\"").is_some());
     assert_eq!(app.error(), None);
 }
 
@@ -1646,13 +2490,193 @@ fn the_rail_and_the_shell_dock_say_what_is_in_front() {
     assert_eq!(app.error(), None);
 }
 
+/// The frame: the rail, the panel, the page at its right and the chat list,
+/// with the window's controls over the list. No bar and no header over a chat:
+/// the page and the panel start at the window's edge.
+#[test]
+fn the_frame_puts_the_page_between_the_panel_and_the_chats() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.ui.scene.borrow_mut().resize(1500., 900.);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    app.click("#fork-activity >> role:button \"Explorer\"");
+    app.frames(90);
+    let (rail, bar) = (app.bounds("#fork-activity"), app.bounds("#titlebar"));
+    let (page, panel, list) = (app.bounds("#fork-conversation-column"), app.bounds("#shell-files"), app.bounds("#shell-sidebar"));
+    assert_eq!((rail.x, rail.width, bar.height, bar.x + bar.width), (0., 44., 36., 1500.), "{}", app.tree());
+    assert!((panel.x - 44.).abs() <= 1. && (panel.x + panel.width - page.x).abs() <= 1. && list.x >= page.x + page.width - 1., "page {page:?}, panel {panel:?}, list {list:?}");
+    assert!(page.width >= 300. && panel.width >= 360. && page.y < 12. && panel.y == page.y, "page {page:?}, panel {panel:?}");
+    assert!(bar.x >= list.x - 8., "the controls reach over the page: {bar:?}, list {list:?}");
+    assert!(app.find("session-header").is_none(), "{}", app.tree());
+    // Its menu has the chat's actions and the page's own.
+    app.click("#page-more");
+    app.frames(30);
+    for item in ["Rename…", "New side chat", "Fork chat", "Toggle panel", "Toggle terminal", "Archive"] {
+        assert!(app.find(&format!("role:menuitem \"{item}\"")).is_some(), "{item}: {}", app.tree());
+    }
+    app.keys("Escape");
+    app.frames(30);
+    // Without the list they have a bar of their own, over the page.
+    app.click("#titlebar-list");
+    app.frames(90);
+    let (page, bar) = (app.bounds("#fork-conversation-column"), app.bounds("#titlebar"));
+    assert!(page.y >= bar.height, "the bar covers the page: {page:?}, {bar:?}");
+    assert_eq!(app.error(), None);
+}
+
+/// A chat with side chats or subagents has its details a press away: a button
+/// in the title bar counting those at work, and the page menu's entry.
+#[test]
+fn a_chat_with_side_chats_has_its_session_details() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.ui.scene.borrow_mut().resize(1500., 900.);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    assert!(app.find("#titlebar-session-details").is_none(), "{}", app.tree());
+    let sessions = app.host.shared("sessions", super::json_value(&json!({})));
+    let mut now = super::value_json(&sessions.signal().with_untracked(Clone::clone));
+    now["children"] = json!({ "a1": [{ "id": "s1", "parent": "a1", "title": "Read the log", "device": "mac", "updated": 1, "created": 1 }] });
+    now["chats"].as_array_mut().unwrap().iter_mut().find(|c| c["id"] == "a1").unwrap()["working_side_chats"] = json!(1);
+    sessions.set(super::json_value(&now));
+    app.frames(30);
+    assert_eq!(app.text("#titlebar-session-count"), "1", "{}", app.tree());
+    app.click("#page-more");
+    app.frames(30);
+    app.click("role:menuitem \"Show chat details\"");
+    app.frames(90);
+    assert!(app.find("#shell-files").is_some(), "{}", app.tree());
+    app.click("#titlebar-session-details");
+    app.frames(90);
+    assert!(app.find("role:button \"Show chat details\"").is_some(), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+/// A tool that is off says what it needs, under the pointer.
+#[test]
+fn a_rail_tool_that_is_off_says_why() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.frames(30);
+    app.hover("#fork-activity >> role:button \"Explorer\"");
+    let says = |app: &mut TestApp| app.texts().iter().any(|t| t.contains("open a chat to use its checkout"));
+    assert!(app.wait_until(says), "{:?}", app.texts());
+    assert_eq!(app.error(), None);
+}
+
+/// Esc ends the chat's run only as a press of its own from outside a text field: in one it is that
+/// field's, and held down it is still the press before.
+#[test]
+fn esc_in_a_text_field_never_ends_the_run() {
+    use zgx::input::{InputEvent, Key, Modifiers};
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    // (The fixture counts what the window hands the chat; what that ends is `store.escape`'s own.)
+    let taken = |app: &TestApp| app.host.shared("fixture_escapes", zgx_script::Value::Num(0.)).signal().with_untracked(zgx_script::Value::as_f64);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    let esc = |app: &mut TestApp, repeat: bool| {
+        app.ui.dispatch(InputEvent::KeyDown { key: Key::Escape, modifiers: Modifiers::default(), repeat });
+        app.settle();
+        app.frames(4);
+    };
+    app.click("#fork-activity >> role:button \"Find in Files\"");
+    assert!(app.wait_until(|a| a.find("fork-code-search").is_some()), "{}", app.tree());
+    app.frames(240);
+    app.click("#fork-code-search >> role:textbox \"Search code\"");
+    esc(&mut app, false);
+    assert_eq!(taken(&app), Some(0.), "Esc in a text field went to the run");
+    // From a control that has no use for it: a tool on the rail.
+    let row = app.find("#fork-activity >> role:button \"Find in Files\"");
+    assert!(row.is_some(), "{}", app.tree());
+    app.ui.input.focus(&app.ui.scene, row);
+    app.frames(4);
+    esc(&mut app, true);
+    assert_eq!(taken(&app), Some(0.), "a held Esc went to the run");
+    esc(&mut app, false);
+    assert_eq!(taken(&app), Some(1.), "a press of its own does: {}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+#[test]
+fn workbench_stacks_two_chats_beside_explorer_and_restores_the_split() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.ui.scene.borrow_mut().resize(1900., 900.);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    let tree = json!([{ "kind": "row", "shares": [0.4, 0.6],
+        "children": [{ "kind": "leaf", "id": "a1" }, { "kind": "leaf", "id": "a2" }] }]);
+    app.host.set_state("screens/shell/split.luau::inset_split_trees", super::json_value(&tree)).unwrap();
+    app.frames(60);
+    app.click("#fork-activity >> role:button \"Explorer\"");
+    app.frames(120);
+    let panes = |app: &mut TestApp| (app.bounds("#split-pane-a1"), app.bounds("#split-pane-a2"));
+    let wide = panes(&mut app);
+    assert!(wide.0.width < wide.1.width && wide.0.x + wide.0.width <= wide.1.x);
+    app.ui.scene.borrow_mut().resize(760., 900.);
+    app.frames(120);
+    assert!(app.shown("files-pane"));
+    let (top, bottom) = panes(&mut app);
+    assert!(top.width >= 288. && bottom.width >= 288., "{top:?} {bottom:?}");
+    assert!(top.y + top.height <= bottom.y && top.x == bottom.x);
+    app.click("#split-head-a2");
+    app.frames(60);
+    assert_eq!(app.bounds("#shell-page"), bottom);
+    app.click("#split-head-a1");
+    app.frames(60);
+    app.ui.scene.borrow_mut().resize(1900., 900.);
+    app.frames(120);
+    assert_eq!(panes(&mut app), wide);
+    assert_eq!(app.error(), None);
+}
+
+/// A split's side stands as it was as it gains focus: its composer (the
+/// window's own, once focused) in the same place, still saying where it works.
+#[test]
+fn a_side_gaining_focus_keeps_its_composer_and_where_it_works() {
+    let world: World = std::rc::Rc::new(std::cell::RefCell::new(json!({ "viewer": "ada" })));
+    let (mut app, _) = shell_with(vec![fork("linux-workbench")], world);
+    app.ui.scene.borrow_mut().resize(1900., 900.);
+    // The host says whose session each pane shows, of what project and agent.
+    let shows = |app: &TestApp, pane: &str, id: &str| {
+        app.host.shared(&format!("chat.{pane}session"), zgx_script::Value::Nil).set(super::json_value(&json!({ "id": id, "state": "ready", "harness": "claude-code", "project": "atlas", "device": "mac" })));
+    };
+    shows(&app, "", "a1");
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    app.frames(30);
+    let tree = json!([{ "kind": "row", "children": [{ "kind": "leaf", "id": "a1" }, { "kind": "leaf", "id": "a3" }] }]);
+    app.host.set_state("screens/shell/split.luau::inset_split_trees", super::json_value(&tree)).unwrap();
+    app.frames(30);
+    // (As the engine answers: once the side is open.)
+    shows(&app, "lane.split-a3.", "a3");
+    app.frames(60);
+    let at = |app: &mut TestApp, composer: &str| {
+        let place = app.target(&format!("{composer} >> #composer-place-project[1]")).map(|_| app.bounds(&format!("{composer} >> #composer-place-project[1]")));
+        (app.bounds(&format!("{composer} >> #composer-box")), place.map(|p| (p.x, p.y, p.width)).ok())
+    };
+    let (window, side) = ("#chat-composer-dock", |id: &str| format!("#lane-composer-split-{id}"));
+    let (a1_on, a3_off) = (at(&mut app, window), at(&mut app, &side("a3")));
+    assert!(a3_off.1.is_some(), "a3, not focused, doesn't say where it works: {}", app.tree());
+    app.click("#split-head-a3");
+    shows(&app, "", "a3");
+    shows(&app, "lane.split-a1.", "a1");
+    app.frames(60);
+    let (a1_off, a3_on) = (at(&mut app, &side("a1")), at(&mut app, window));
+    for (id, on, off) in [("a1", a1_on, a1_off), ("a3", a3_on, a3_off)] {
+        assert!(on.1.is_some_and(|(_, _, w)| w > 1.), "{id}, focused, doesn't say where it works: {on:?}");
+        assert_eq!(on, off, "{id} focused, then not: {}", app.tree());
+    }
+    assert_eq!(app.error(), None);
+}
+
 /// A file outside the checkout (an absolute link in a chat) opens to read:
-/// the Workbench's own file viewer keeps it as Zeron's does.
+/// the file viewer, Zeron's and the Workbench's, keeps it from being edited.
 #[test]
 fn a_file_outside_the_checkout_is_read_only_in_the_workbench_viewer() {
     let root = std::env::temp_dir().join(format!("zeron-fork-readonly-{}-{}", std::process::id(), rand_suffix()));
     std::fs::create_dir_all(root.join("ds/themes")).unwrap();
-    std::fs::copy(dir().join("linux-workbench/ui/file_viewer.luau"), root.join("file_viewer.luau")).unwrap();
     for theme in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/ds/themes")).unwrap().flatten() {
         std::fs::copy(theme.path(), root.join("ds/themes").join(theme.file_name())).unwrap();
     }
@@ -1661,7 +2685,7 @@ fn a_file_outside_the_checkout_is_read_only_in_the_workbench_viewer() {
         &entry,
         r#"
 require("@ds").setup()
-local Viewer = require("./file_viewer")
+local Viewer = require("@ds/file_viewer")
 local saved = ui.state("saved", "")
 local function view(id: string, readonly: boolean): Node
 	return ui.div { id = id, w = 500, h = 200, Viewer {
@@ -1796,6 +2820,17 @@ assert(sent[2]==app and next[2]==app and not model.edit(next,"db","timeout","30"
 local updated = model.edit(next, "app", "name", "Server")
 assert(updated[2].name=="Server" and app.name=="Web" and updated[2].dependsOn[1]=="db")
 assert(not model.edit(updated,"gone","name","ignored"))
+-- Saved over what is there by then: another's edits, order and additions stay.
+local function s(id, name) return {id=id,name=name} end
+local before = {s("a","A"), s("b","B"), s("c","C")}
+local mine = {s("a","A2"), s("b","B"), s("new","N")}
+local now = {s("b","B2"), s("a","A"), s("c","C"), s("d","D")}
+local out = {}
+for _, x in model.merge(before, mine, now) do table.insert(out, x.id .. "=" .. x.name) end
+assert(table.concat(out, " ") == "b=B2 a=A2 d=D new=N", table.concat(out, " "))
+assert(#model.merge(before, before, {}) == 0 and #model.merge(before, {}, now) == 1)
+assert(model.reason({status="failed",exitCode=1,cause="REDIS_URL not set",message="generic"}) == "exited 1 · REDIS_URL not set")
+assert(model.reason({status="failed",message="older engine's words"}) == "older engine's words" and model.reason({status="running"}) == "")
 "#);
 }
 
@@ -1828,5 +2863,96 @@ fn worktree_database_edits_save_the_selected_fields() {
         {"path":".env.local","mode":"copy"}, {"path":".env","mode":"copy"}
     ]));
     assert_eq!(sent["databases"][0]["setupPrerequisite"], json!({"command":"check-db","timeoutSeconds":45}));
+    assert_eq!(app.error(), None);
+}
+
+/// What the page's own rows or the Services tab saved while this form was open
+/// stays: Save sends what was changed in it, over the settings as they are.
+#[test]
+fn worktree_settings_save_only_what_the_form_changed() {
+    let elsewhere = std::rc::Rc::new(std::cell::Cell::new(false));
+    let later = elsewhere.clone();
+    let (mut app, calls) = mount("project-services", "setup", move |method, _| match method {
+        "GetProjectTerminals" => json!({"config":{"services":[]}, "runs":[], "startups":[]}),
+        _ => json!({
+            "settings": {
+                "branchPrefix": if later.get() { "team/" } else { "zeron/" },
+                "serviceMode": if later.get() { "parallel" } else { "followActive" },
+                "installCommand": "npm ci", "dependencies": "install", "envFiles": [], "variables": {},
+            },
+            "databases": [], "worktrees": []
+        }),
+    });
+    app.ui.scene.borrow_mut().resize(800., 1200.);
+    assert!(app.wait_until(|a| shows(a, "Project defaults apply")), "{}", app.tree());
+    assert!(!shows(&mut app, "Branch names"), "the prefix has its own row on the page");
+    app.click("role:tab \"Dependencies\"");
+    app.frames(30);
+    app.fill("role:textbox \"Install command\"", "make deps");
+    elsewhere.set(true);
+    app.click("role:button \"Save\"");
+    assert!(app.wait_until(|_| calls.borrow().iter().any(|(m, _)| m == "SaveWorktreeSettings")), "{}", app.tree());
+    let sent = calls.borrow().iter().find(|(m, _)| m == "SaveWorktreeSettings").unwrap().1.clone();
+    assert_eq!(sent["changes"], json!({ "installCommand": "make deps" }), "{sent}");
+    assert_eq!(sent["settings"]["branchPrefix"], "team/");
+    assert_eq!(sent["settings"]["serviceMode"], "parallel");
+    assert_eq!(sent["settings"]["installCommand"], "make deps");
+    assert_eq!(app.error(), None);
+}
+
+#[test]
+fn a_service_s_last_lines_are_plain_words() {
+    run_luau("service-log", &[
+        ("project-services/model.luau", "model.luau"),
+        ("fork_project.luau", "fork_project.luau"),
+    ], r#"
+local last = require("./model")({}).last_lines
+local shown = last("\27]0;title\7\27[2J\27[1;31mError:\27[0m no REDIS_URL\r\n10%\r50%\r100%\r\nbye  \r\n\r\n", 40)
+assert(shown == "Error: no REDIS_URL\n100%\nbye", shown)
+assert(last("a\nb\nc", 2) == "b\nc")
+assert(last("", 40) == "" and last("\n\n", 40) == "")
+"#);
+}
+
+/// The edit sheet: an empty field is marked and nothing is sent; a save goes
+/// over what is there by then, so a service added elsewhere stays, in place.
+#[test]
+fn the_edit_sheet_marks_what_is_empty_and_loses_no_service() {
+    let later = std::rc::Rc::new(std::cell::Cell::new(false));
+    let grown = later.clone();
+    let (mut app, calls) = mount("project-services", "view", move |method, _| match method {
+        "GetProjectTerminals" => {
+            let mut services = vec![
+                json!({"id":"db","name":"postgres","command":"start-db","directory":"","restartOnFailure":false,"setupPrerequisite":{"command":"check","timeoutSeconds":20}}),
+                json!({"id":"web","name":"web","command":"dev","directory":"","restartOnFailure":false,"dependsOn":[]}),
+                json!({"id":"worker","name":"worker","command":"work","directory":"","restartOnFailure":false,"dependsOn":["db"]}),
+            ];
+            if grown.get() { services.insert(2, json!({"id":"mail","name":"mail","command":"mail","directory":"","restartOnFailure":false,"dependsOn":[]})); }
+            json!({"config":{"services":services},"runs":[],"startups":[]})
+        }
+        "ListActiveProjectServices" => json!([]),
+        _ => json!({"config":{"services":[]},"runs":[],"startups":[]}),
+    });
+    app.ui.scene.borrow_mut().resize(1000., 800.);
+    assert!(app.wait_until(|a| shows(a, "2 services") || shows(a, "3 services")), "{}", app.tree());
+    app.click("role:button \"Edit services\"");
+    assert!(app.wait_until(|a| a.find("role:tab \"Edit worker\"").is_some()), "{}", app.tree());
+    app.frames(30);
+    app.click("role:tab \"Edit worker\"");
+    app.frames(30);
+    app.fill("role:textbox \"Command\"", "");
+    app.click("role:button \"Save\"");
+    assert!(app.wait_until(|a| shows(a, "Needed")), "{}", app.tree());
+    assert!(!calls.borrow().iter().any(|(m, _)| m == "SaveProjectTerminals"));
+    app.fill("role:textbox \"Command\"", "work --fast");
+    app.frames(5);
+    assert!(!shows(&mut app, "Needed"), "{}", app.tree());
+    later.set(true);
+    app.click("role:textbox \"Command\"");
+    app.keys("ctrl+s");
+    assert!(app.wait_until(|_| calls.borrow().iter().any(|(m, _)| m == "SaveProjectTerminals")), "{}", app.tree());
+    let sent = calls.borrow().iter().find(|(m, _)| m == "SaveProjectTerminals").unwrap().1["config"]["services"].clone();
+    let said: Vec<_> = sent.as_array().unwrap().iter().map(|s| format!("{}={}", s["id"].as_str().unwrap(), s["command"].as_str().unwrap())).collect();
+    assert_eq!(said, ["db=start-db", "web=dev", "mail=mail", "worker=work --fast"]);
     assert_eq!(app.error(), None);
 }

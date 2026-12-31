@@ -1,4 +1,4 @@
-//! Device-local browser automation. Tabs belong to a chat and need explicit consent.
+//! Device-local browser automation. Tabs belong to a chat; one the person opened needs their consent.
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -10,6 +10,9 @@ pub struct BrowserTab {
     pub url: Option<String>,
     pub loading: bool,
     pub enabled: bool,
+    /// The agent's separate session, as opposed to a tab explicitly lent by the user.
+    #[serde(default)]
+    pub agent_owned: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -36,7 +39,9 @@ pub enum BrowserAction {
 #[serde(rename_all = "camelCase")]
 pub struct BrowserRequest {
     pub chat_id: String,
-    pub browser_id: String,
+    /// None for a `NewTab` of the agent's own; every other command names its tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_id: Option<String>,
     #[serde(flatten)]
     pub command: BrowserAction,
 }
@@ -64,6 +69,10 @@ mod tests {
         let value = serde_json::json!({"chatId":"chat","browserId":"host/1","action":"fill","ref":"document:1","value":"hello"});
         let request: BrowserRequest = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(serde_json::to_value(request).unwrap(), value);
+        let own =
+            serde_json::json!({"chatId":"chat","action":"new_tab","url":"https://example.test/"});
+        let request: BrowserRequest = serde_json::from_value(own.clone()).unwrap();
+        assert_eq!(serde_json::to_value(request).unwrap(), own);
         assert!(
             serde_json::from_value::<BrowserRequest>(
                 serde_json::json!({"chatId":"chat","browserId":"host/1","action":"shell"})

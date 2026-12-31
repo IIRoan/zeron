@@ -19,9 +19,7 @@ fn mount(script: &str, shared: bool) -> (tempfile::TempDir, TestApp) {
     }
     std::fs::copy(project.join("plugins-fork/fork_project.luau"), root.path().join("fork_project.luau")).unwrap();
     std::fs::copy(project.join("plugins-fork/project-sandbox/model.luau"), root.path().join("sandbox.luau")).unwrap();
-    for name in ["git_changes.luau", "context_menu.luau"] {
-        std::fs::copy(project.join("plugins-fork/zeron-git/ui").join(name), root.path().join(name)).unwrap();
-    }
+    std::fs::copy(project.join("plugins-fork/zeron-git/ui/git_changes.luau"), root.path().join("git_changes.luau")).unwrap();
     let entry = root.path().join("app.luau");
     std::fs::write(&entry, format!("require(\"@ds\").setup()\nlocal git=require(\"./git\")\nlocal test_view=nil\n{script}\nreturn test_view or ui.text {{'ready'}}")).unwrap();
     let mut app = TestApp::new(move |runtime| ScriptHost::new(runtime, &entry)

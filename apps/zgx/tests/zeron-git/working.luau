@@ -18,9 +18,9 @@ local kept = {}
 zeron.store = function(key: string, default: any): any
     kept[key] = kept[key] or ui.state(`working.store.{key}`, default); return kept[key]
 end
-local session = { id = "chat", cwd = "/atlas", device = "local", project = "p" }
+local session = { id = "chat", cwd = "/trees/keen-falcon", device = "local", project = "p" }
 zeron.sessions = function(): any return { chat = session } end
-zeron.context_of = function(): any return session end
+zeron.context_of = function(kind: string): any return if kind == "project" then { id = "p", path = "/atlas" } else session end
 zeron.window = function(): any return { shown = true, active = true } end
 zeron.composed = function(): any return {} end
 zeron.slot = function(): Node return ui.div {} end
@@ -43,6 +43,8 @@ local function repositories(): { any }
     local files = {}
     if which == "many" then
         for i = 1, 380 do table.insert(files, file(string.format("src/module_%03d/file_%03d.ts", i // 10, i), "unchanged", "modified")) end
+    elseif which == "partial" then
+        files = { file("partial.ts", "modified", "modified"), file("other.ts", "added", "unchanged") }
     elseif which ~= "clean" then
         files = {
             file("src/sync/queue.ts", "modified", "unchanged"), file("src/sync/offline.ts", "added", "unchanged"),
@@ -52,16 +54,40 @@ local function repositories(): { any }
     end
     return { { path = "", name = "atlas", complete = which ~= "incomplete", files = files, submodules = {}, git = git } }
 end
-zeron.workbench = function(method: string): any
+zeron.workbench = function(method: string, _context: any, params: any): any
     count(method)
     if method == "GetCheckoutChanges" and case:peek() == "unread" then return failed("fatal: index file corrupt")
     elseif method == "GetCheckoutChanges" then return done({ repositories = repositories() })
+    elseif method == "PreviewCheckoutDiscard" then
+        return done({ paths = params.paths, fileCount = #params.paths, includeStaged = params.includeStaged })
+    elseif method == "SetCheckoutStaged" then
+        assert(not params.staged and #params.paths == 1 and params.paths[1] == "partial.ts")
+        local repos = repositories()
+        repos[1].files[1].index = "unchanged"
+        return done({ repositories = repos })
     elseif method == "GetCheckoutGitDetails" then return done({ state = git, remotes = { "origin" }, publishRemote = "origin", incoming = {}, outgoing = {}, recent = {} })
     elseif method == "GetCheckoutChangeDiff" then
         return done({ checksum = "1", patch = "@@ -10,4 +10,6 @@ export class Queue {\n   private items: Edit[] = [];\n-  push(edit: Edit) {\n-    this.items.push(edit);\n+  push(edit: Edit): number {\n+    // Kept while offline: sent once the socket is back.\n+    this.items.push(edit);\n+    return this.items.length;\n   }\n" })
     end
     return done({})
 end
+-- Hold successive reads of the second staged row, including a return to
+-- the same path and revision before its first read has finished.
+local read = zeron.workbench
+local pending = {}
+zeron.workbench = function(method: string, context: any, params: any): any
+    if case:peek() ~= "slow" or method ~= "GetCheckoutChangeDiff" then return read(method, context, params) end
+    if params.path == "src/sync/offline.ts" then return done({ patch = "@@ -0,0 +1 @@\n+offline line\n", truncated = true }) end
+    assert(params.path == "src/sync/queue.ts" and params.staged)
+    return { after = function(_, ok, bad) table.insert(pending, { ok = ok, bad = bad }) end }
+end
+local reply = ui.state("working.reply", "")
+ui.effect(function()
+    local step = reply:get()
+    if step == "fail" then pending[2].bad({ message = "Cannot read queue.ts" })
+    elseif step == "late" then pending[1].ok({ patch = "@@ -0,0 +1 @@\n+obsolete line\n" })
+    elseif step == "retry" then pending[3].ok({ patch = "@@ -0,0 +1 @@\n+queue line\n" }) end
+end)
 -- `working.select_all` selects every row, and `working.walked` says how
 -- many times the selection was then walked.
 local Selection = require("./selection")
@@ -69,6 +95,7 @@ local walks, walk = 0, Selection.paths
 Selection.paths = function(...) walks += 1; return walk(...) end
 local Repo = require("./repo")(zeron)
 local View = require("./view")(zeron, Repo, require("./words")(zeron))
+local opened = ui.state("working.opened", "")
 local walked = ui.state("working.walked", -1)
 local theme = ui.state("working.theme", "zeron-dark")
 local m = Repo.get("chat")
@@ -87,4 +114,4 @@ ui.effect(function()
     ui.after(0, function() walked:set(walks) end)
 end)
 return ui.column { id = "root", w_full = true, h_full = true, px = "$space.3", bg = "$zeron.window", theme = function(): string return theme:get() end,
-    View { tab = { data = { session = "chat" } }, view = "changes" } }
+    View { tab = { data = { session = "chat" } }, view = "changes", panel = { open_tab = function(tab: any) opened:set(tab.kind) end } } }

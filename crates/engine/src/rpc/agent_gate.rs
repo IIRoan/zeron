@@ -22,6 +22,16 @@ fn refused(message: impl Into<String>) -> RpcError {
     RpcError::Failed(message.into())
 }
 
+/// The root of the project sandbox `folder` is in, if any.
+fn sandbox_of(folder: Option<String>) -> Result<Option<std::path::PathBuf>, RpcError> {
+    let Some(folder) = folder else {
+        return Ok(None);
+    };
+    crate::sandbox::for_path(std::path::Path::new(&folder))
+        .map(|sandbox| sandbox.map(|sandbox| sandbox.root))
+        .map_err(|e| refused(e.to_string()))
+}
+
 impl EngineRpc {
     /// The folder a chat's agent runs in: its own, or its project's.
     pub(super) fn chat_folder(&self, chat: &Chat) -> Option<String> {
@@ -50,14 +60,6 @@ impl EngineRpc {
         if method == methods::MUTATE && !creating {
             return Ok(());
         }
-        let sandbox_of = |folder: Option<String>| -> Result<Option<std::path::PathBuf>, RpcError> {
-            let Some(folder) = folder else {
-                return Ok(None);
-            };
-            crate::sandbox::for_path(std::path::Path::new(&folder))
-                .map(|sandbox| sandbox.map(|sandbox| sandbox.root))
-                .map_err(|e| refused(e.to_string()))
-        };
         let Some(root) = sandbox_of(
             chat.and_then(|id| chats.iter().find(|c| c.id == id))
                 .and_then(|c| self.chat_folder(c)),
@@ -110,6 +112,59 @@ impl EngineRpc {
         }
     }
 
+    fn admit_agent_chat(&self, params: &mut Value, origin: Option<&str>, chats: &[Chat]) -> Result<(), RpcError> {
+        let find = |id: &str| chats.iter().find(|c| c.id == id);
+        let parent = params["parentChatId"].as_str();
+        let own = origin.and_then(find);
+        let nested = own.is_some_and(|c| c.parent_chat_id.is_some());
+        if parent.and_then(find).is_some_and(|p| p.parent_chat_id.is_some()) && parent != origin {
+            return Err(refused("Only the lead itself can create reviewers"));
+        }
+        let tasks = self.sessions.delegations();
+        if !nested && params["team"].is_null() {
+            if let Some(id) = origin.filter(|_| params["childKind"] == "subagent" && parent == origin) {
+                tasks.check_ordinary_launch(&self.doc_host, id).map_err(refused)?;
+            }
+            return Ok(());
+        }
+        let own = own.ok_or_else(|| refused("A team requires an originating chat"))?;
+        let root = own.parent_chat_id.as_deref().unwrap_or(&own.id);
+        if parent != Some(&own.id)
+            || params["childKind"] != "subagent"
+            || own.archived
+            || own.device_id != self.doc_host.device_id()
+            || params["cloud"] == true
+            || params["deviceId"] != own.device_id
+            || !params["branch"].is_null()
+            || params["worktree"] == true
+            || params["spaceId"] != json!(own.space_id)
+            || params["cwd"] != json!(own.cwd)
+            || (nested && own.child_kind != Some(zeron_proto::ChildKind::Subagent))
+            || find(root).is_none_or(|c| c.parent_chat_id.is_some() || c.archived || c.device_id != own.device_id)
+        {
+            return Err(refused(
+                "Team members must be direct subagents in the same local folder",
+            ));
+        }
+        if own.config.as_ref().is_some_and(|c| c.plan) {
+            params["config"]["plan"] = json!(true);
+        }
+        let child = params["chatId"]
+            .as_str()
+            .filter(|id| !id.is_empty() && find(id).is_none())
+            .ok_or_else(|| refused("Team members need a new chat id"))?;
+        let budget = serde_json::from_value(params["team"].clone()).map_err(|e| refused(e.to_string()))?;
+        tasks
+            .reserve(
+                root,
+                &crate::delegation::current_turn(&self.doc_host, root),
+                &own.id,
+                child,
+                budget,
+            )
+            .map_err(refused)
+    }
+
     pub(super) fn agent_gate(&self, method: &str, mut params: Value) -> Result<Value, RpcError> {
         let Caller::Agent { chat } = zeron_rpc::caller() else {
             return Ok(params);
@@ -132,12 +187,48 @@ impl EngineRpc {
             method,
             methods::RUN_COMMAND | methods::READ_COMMAND_OUTPUT | methods::STOP_COMMAND | methods::LIST_BACKGROUND_COMMANDS
         );
+        // Bind both inventory and control to the caller. Recheck access on each
+        // use of an agent-created session, including after a mode change.
+        if matches!(method, methods::LIST_BROWSER_TABS | methods::CONTROL_BROWSER) {
+            let Some(id) = chat.as_deref() else {
+                return Err(refused("browser_denied: browser tools require a Zeron chat"));
+            };
+            params["chatId"] = json!(id);
+            if method == methods::LIST_BROWSER_TABS
+                || params["browserId"].as_str().is_some_and(|tab| !self.browser.agent_owned(id, tab))
+            {
+                return Ok(params);
+            }
+            let chats = self.workspace.read_chats().unwrap_or_default();
+            let caller = self.calling(id, &chats);
+            let folder = chats.iter().find(|c| c.id == id).and_then(|c| self.chat_folder(c));
+            if caller.ceiling.is_some_and(|(_, access)| access != AccessMode::FullAccess) || sandbox_of(folder)?.is_some() {
+                return Err(refused(
+                    "browser_denied: an agent's browser requires full access outside a project sandbox. Ask the person to open a tab in this chat and turn on its bot button, then use browser_list_tabs",
+                ));
+            }
+            return Ok(params);
+        }
         if !command && !matches!(method, methods::MUTATE | methods::QUEUE_MESSAGE | methods::QUEUE_COMMAND) {
             return Ok(params);
         }
         let chats = self.workspace.read_chats().unwrap_or_default();
         self.keep_in_sandbox(method, &params, chat.as_deref(), &chats)?;
         let calling = chat.as_deref().map(|id| self.calling(id, &chats));
+        if let Some(origin) = chat.as_deref()
+            && (method == methods::QUEUE_MESSAGE
+                || (method == methods::QUEUE_COMMAND
+                    && matches!(params["command"]["kind"].as_str(), Some("run" | "steer"))))
+        {
+            self.sessions
+                .delegations()
+                .check_send(
+                    origin,
+                    params["chatId"].as_str().unwrap_or_default(),
+                    params["command"]["messageId"].as_str(),
+                )
+                .map_err(refused)?;
+        }
         let attributed = |target: &str, text: &str| {
             let delegated = calling.as_ref().is_some_and(|c| {
                 chats.iter().any(|chat| {
@@ -153,10 +244,10 @@ impl EngineRpc {
                 delegated,
             )
         };
+        let full = calling.as_ref().is_none_or(|c| {
+            c.ceiling.is_none_or(|(_, access)| access == AccessMode::FullAccess)
+        });
         if command {
-            let full = calling.as_ref().is_none_or(|c| {
-                c.ceiling.is_none_or(|(_, access)| access == AccessMode::FullAccess)
-            });
             if !full {
                 return Err(refused(
                     "A command runs as the person, unconfined: only a chat with full access runs one. Ask the person to give this chat full access, or to run it themselves",
@@ -187,6 +278,7 @@ impl EngineRpc {
                         config["sandbox"] = json!(sandbox);
                         config["access"] = json!(access);
                     }
+                    self.admit_agent_chat(&mut params, chat.as_deref(), &chats)?;
                     Ok(params)
                 }
                 "renameChat" | "setChatArchived" | "markChatSeen" => Ok(params),
@@ -241,20 +333,21 @@ impl EngineRpc {
                         command["prompt"] = json!(attributed(&target_id, prompt));
                     }
                     "respondInput" => {
-                        let approves = command["answers"].as_array().into_iter().flatten().any(|answer| {
-                            answer["labels"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .any(|l| l.as_str().is_some_and(|l| l.trim().eq_ignore_ascii_case("yes")))
-                        });
-                        let full = calling.as_ref().is_none_or(|c| {
-                            c.ceiling.is_none_or(|(_, access)| access == AccessMode::FullAccess)
-                        });
+                        let mut labels = command["answers"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .flat_map(|answer| answer["labels"].as_array().into_iter().flatten());
+                        let approves = labels.clone().any(|l| l.as_str().is_some_and(|l| l.trim().eq_ignore_ascii_case("yes")));
                         if approves && !full {
                             return Err(refused(
                                 "This chat isn't in full access, so it can't approve what another chat asks: tell the person, who answers it in that chat",
                             ));
+                        }
+                        // Claude reads the plan's access choice across all answers. Even a
+                        // full-access agent may only approve with the existing permissions.
+                        if approves && labels.any(|l| serde_json::from_value::<AccessMode>(l.clone()).is_ok()) {
+                            return Err(refused("Only the person can change access when approving a plan. Answer Yes alone to keep the current access."));
                         }
                     }
                     _ => {}
@@ -433,6 +526,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_a_full_access_agent_opens_a_browser_of_its_own() {
+        let (_temp, core) = core().await;
+        chat(&core, "careful", "Careful", "read-only", "supervised").await;
+        chat(&core, "app", "App", "workspace-write", "full-access").await;
+        let rpc = core.rpc_service();
+        let own = json!({"chatId":"careful","action":"new_tab","url":"https://example.test/"});
+        let gate = |who: &'static str, params: Value| {
+            let rpc = rpc.clone();
+            with_caller(agent(who), async move { rpc.agent_gate(methods::CONTROL_BROWSER, params) })
+        };
+        for who in ["careful", "nowhere"] {
+            let refused = gate(who, own.clone()).await;
+            assert!(
+                matches!(&refused, Err(zeron_rpc::RpcError::Failed(m)) if m.starts_with("browser_denied")),
+                "{who}: {refused:?}"
+            );
+        }
+        // In its own chat, whichever it named.
+        assert_eq!(gate("app", own.clone()).await.unwrap()["chatId"], "app");
+        // In a tab the person let it use, any agent goes on as before.
+        let mut lent = own;
+        lent["browserId"] = json!("host/1");
+        assert_eq!(gate("careful", lent.clone()).await.unwrap(), lent);
+        assert_eq!(gate("app", lent.clone()).await.unwrap()["chatId"], "app");
+        let listed = with_caller(agent("app"), async {
+            rpc.agent_gate(methods::LIST_BROWSER_TABS, json!({"chatId":"careful"}))
+        }).await.unwrap();
+        assert_eq!(listed["chatId"], "app");
+        let _host = rpc.browser.attach("host".into()).unwrap();
+        rpc.browser.update("host", 1, serde_json::from_value(json!([{
+            "id":"host/1", "chatId":"careful", "title":"Test", "loading":false,
+            "enabled":true, "agentOwned":true
+        }])).unwrap()).unwrap();
+        let snapshot = json!({"browserId":"host/1", "action":"snapshot"});
+        assert!(gate("careful", snapshot).await.is_err());
+        assert!(with_caller(Caller::Agent { chat: None }, async {
+            rpc.agent_gate(methods::CONTROL_BROWSER, lent)
+        }).await.is_err());
+        core.sessions.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn a_chat_shows_the_commands_its_agent_left_running() {
         let (_temp, core) = core().await;
         chat(&core, "free", "Free", "danger-full-access", "full-access").await;
@@ -583,6 +718,24 @@ mod tests {
         with_caller(agent("bold"), async { rpc.agent_gate(methods::QUEUE_COMMAND, answer("yes")) })
             .await
             .unwrap();
+        core.sessions.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn only_the_person_can_change_access_with_a_plan_approval() {
+        let (_temp, core) = core().await;
+        chat(&core, "bold", "Bold", "workspace-write", "full-access").await;
+        chat(&core, "child", "Child", "workspace-write", "supervised").await;
+        let rpc = core.rpc_service();
+        for answers in [
+            json!([{"questionId":"q", "labels":["Yes", "full-access"]}]),
+            json!([{"questionId":"other", "labels":["auto-accept-edits"]}, {"questionId":"q", "labels":["yes"]}]),
+        ] {
+            let params = json!({"chatId":"child", "command":{"kind":"respondInput", "requestId":"r", "answers":answers}});
+            let result = with_caller(agent("bold"), async { rpc.agent_gate(methods::QUEUE_COMMAND, params.clone()) }).await;
+            assert!(result.unwrap_err().to_string().contains("Only the person"));
+            assert_eq!(rpc.agent_gate(methods::QUEUE_COMMAND, params.clone()).unwrap(), params);
+        }
         core.sessions.shutdown().await;
     }
 

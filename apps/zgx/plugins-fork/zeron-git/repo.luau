@@ -22,11 +22,12 @@ export type Status = {
 	device: string?,
 	remote: string?,
 	who: string?,
+	-- Its device tells of every change itself.
+	watched: boolean?,
 }
 
 export type File = Changes.File & { old: string?, binary: boolean? }
 
-export type Commit = { sha: string, parents: { string }, author: string, email: string, at: number, refs: { string }, subject: string }
 
 export type Diff = { lines: { any }?, cut: boolean?, problem: Problem? }
 
@@ -35,7 +36,7 @@ local MAX_LINES = 2000
 
 return function(zeron: any)
 	local gitds = require("./ui/git")
-	local M = { HISTORY = false }
+	local M = {}
 
 	function M.problem(err: any): Problem
 		local text = if type(err) == "table" and err.message then tostring(err.message) else tostring(err)
@@ -96,6 +97,8 @@ return function(zeron: any)
 			asked = ui.state(`git.{id}.asked`, false),
 			scope = ui.state(`git.{id}.scope`, "working"),
 			base = ui.state(`git.{id}.base`, nil :: string?),
+			-- Whose last turn "turn" is of, when it isn't this chat's: a side chat's.
+			side = ui.state(`git.{id}.side`, nil :: string?),
 			changes = ui.state(`git.{id}.changes`, nil :: any),
 			changes_problem = ui.state(`git.{id}.changes_problem`, nil :: Problem?),
 			diffs = ui.state(`git.{id}.diffs`, 0),
@@ -114,14 +117,6 @@ return function(zeron: any)
 			listening = false,
 			answered_at = 0,
 		}
-		if M.HISTORY then
-			m.history = ui.state(`git.{id}.history`, nil :: { commits: { Commit }, more: boolean }?)
-			m.history_problem = ui.state(`git.{id}.history_problem`, nil :: Problem?)
-			m.history_head = ""
-			m.history_all = ui.state(`git.{id}.history_all`, false)
-			m.history_query = ui.state(`git.{id}.history_query`, "")
-			m.history_loading_state = ui.state(`git.{id}.history_loading`, false)
-		end
 		models[id] = m
 
 		local function where(): (string?, string?)
@@ -144,7 +139,7 @@ return function(zeron: any)
 
 		function m.load_changes()
 			-- The native checkout read already supplies the working tree.
-			local scope, base = m.scope:peek(), m.base:peek()
+			local scope, base, side = m.scope:peek(), m.base:peek(), m.side:peek()
 			if scope == "working" then return end
 			if m.loading_changes then
 				m.again = true
@@ -154,13 +149,13 @@ return function(zeron: any)
 			m.again = false
 			local function finish(c: any?, problem: Problem?)
 				m.loading_changes = false
-				if scope == m.scope:peek() and base == m.base:peek() then
+				if scope == m.scope:peek() and base == m.base:peek() and side == m.side:peek() then
 					if c then m.changes:set(c) end
 					m.changes_problem:set(problem)
 				end
 				if m.again then m.load_changes() end
 			end
-			m.call("changes", { scope = scope, base = base, chat = id }, 120):after(function(c: any)
+			m.call("changes", { scope = scope, base = base, chat = side or id }, 120):after(function(c: any)
 				finish(c, nil)
 			end, function(err: any)
 				finish(nil, M.problem(err))
@@ -181,12 +176,17 @@ return function(zeron: any)
 				return
 			end
 			m.busy = true
+			local asked = ui.now()
 			local function settled()
 				m.busy = false
+				m.read_at = ui.now() + (ui.now() - asked) * 4
 				if m.again_status then
 					local again_force = m.again_force
 					m.again_status, m.again_force = false, false
 					m.refresh(again_force)
+				elseif m.again_heard then
+					m.again_heard = false
+					m.heard()
 				end
 			end
 			m.call("status", { watch = true }, 90):after(function(s: Status)
@@ -201,9 +201,6 @@ return function(zeron: any)
 					m.seen = key
 					m.load_changes()
 				end
-				if m.history and m.history:peek() and (s.oid or "") .. (s.branch or "") ~= m.history_head then
-					m.load_history(false)
-				end
 				m.answered_at = ui.now()
 				settled()
 			end, function(err: any)
@@ -217,11 +214,24 @@ return function(zeron: any)
 			return next(m.showing) ~= nil and zeron.window(true).shown
 		end
 
+		-- A build that keeps writing files is heard all the time: reading
+		-- takes at most a fifth of it. A single change is read at once.
 		function m.heard()
-			if shown() then
-				m.refresh()
-			else
+			if not shown() then
 				m.stale = true
+				return
+			end
+			local wait = (m.read_at or 0) - ui.now()
+			if m.busy then
+				m.again_heard = true
+			elseif wait <= 0 then
+				m.refresh()
+			elseif not m.held then
+				m.held = true
+				ui.after(wait, function()
+					m.held = false
+					m.heard()
+				end)
 			end
 		end
 
@@ -286,12 +296,13 @@ return function(zeron: any)
 			end)
 		end
 
-		function m.set_scope(scope: string, base: string?)
-			if m.scope:peek() == scope and m.base:peek() == base then
+		function m.set_scope(scope: string, base: string?, side: string?)
+			if m.scope:peek() == scope and m.base:peek() == base and m.side:peek() == side then
 				return
 			end
 			m.scope:set(scope)
 			m.base:set(base)
+			m.side:set(side)
 			m.changes:set(nil)
 			m.changes_problem:set(nil)
 			m.seen = ""
@@ -346,7 +357,7 @@ return function(zeron: any)
 			return {}
 		end
 
-		-- Comparison and history controls report failures in their own places.
+		-- Comparison controls report failures in their own places.
 		function m.act(action: any, done: (() -> ())?)
 			local what = action.kind
 			local w = m.workbench
@@ -365,39 +376,6 @@ return function(zeron: any)
 				m.acting:set(nil)
 				m.act_problem:set({ what = what, problem = M.problem(err) })
 				m.refresh(true)
-			end)
-		end
-
-		local asked_for = ""
-		function m.load_history(more: boolean)
-			local all, query = m.history_all:peek(), m.history_query:peek()
-			local what = `{all}|{query}`
-			if m.history_loading_state:peek() and what == asked_for and more then
-				return
-			end
-			m.history_loading_state:set(true)
-			asked_for = what
-			local have = m.history:peek()
-			local skip = if more and have then #have.commits else 0
-			local s = m.status:peek()
-			m.history_head = if s then (s.oid or "") .. (s.branch or "") else ""
-			m.call("history", { skip = skip, limit = 200, all = all, query = if query ~= "" then query else nil }, 60):after(function(h: any)
-				if asked_for ~= what then
-					return
-				end
-				m.history_loading_state:set(false)
-				local commits = if more and have then table.clone(have.commits) else {}
-				for _, c in h.commits or {} do
-					table.insert(commits, c)
-				end
-				m.history:set({ commits = commits, more = h.more == true, query = query, all = all })
-				m.history_problem:set(nil)
-			end, function(err: any)
-				if asked_for ~= what then
-					return
-				end
-				m.history_loading_state:set(false)
-				m.history_problem:set(M.problem(err))
 			end)
 		end
 
@@ -443,17 +421,15 @@ return function(zeron: any)
 		return m
 	end
 
-	M.KINDS = { changes = "git-changes", history = "git-history", commit = "git-commit" }
+	M.KINDS = { changes = "git-changes", commit = "git-commit" }
 	function M.open_tab(panel: any, session: string, view: string, scope: string?)
-		local history = view == "history"
-		if history and not M.HISTORY then return end
 		if scope == "working" or scope == "branch" or scope == "turn" then
 			M.get(session).set_scope(scope, nil)
 		end
 		panel.open_tab {
-			kind = if history then M.KINDS.history else M.KINDS.changes,
-			title = zeron.s(if history then "tab.history" else "tab.changes"),
-			icon = if history then "git-commit" else "file-diff",
+			kind = M.KINDS.changes,
+			title = zeron.s("tab.changes"),
+			icon = "git-branch",
 			data = { session = session },
 		}
 	end
@@ -474,8 +450,6 @@ return function(zeron: any)
 					author = c.author,
 					email = c.email,
 					at = c.at,
-					refs = c.refs or {},
-					remotes = c.remotes,
 				},
 			},
 		}

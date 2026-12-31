@@ -13,7 +13,7 @@ local M = {}
 M.ID = "members"
 M.TITLE = "Members"
 
-search.index(M.ID, ui.t("settings.members.title"), ui.t("settings.members.terms"), {
+M.INDEX = { M.ID, ui.t("settings.members.title"), ui.t("settings.members.terms"), {
 	{
 		key = "org_name",
 		title = ui.t("settings.members.org_name.label"),
@@ -23,7 +23,7 @@ search.index(M.ID, ui.t("settings.members.title"), ui.t("settings.members.terms"
 	{ key = "people", title = ui.t("settings.members.people.label"), terms = ui.t("settings.members.people.terms") },
 	{ key = "people", title = ui.t("settings.members.invite.label"), terms = ui.t("settings.members.invite.terms") },
 	{ key = "invitations", title = ui.t("settings.members.invitations.label"), terms = ui.t("settings.members.invitations.terms") },
-})
+} }
 
 local query = ui.state("settings_members_query", "")
 local removing = ui.state("settings_members_removing", "")
@@ -101,7 +101,7 @@ local function member_row(_m: store.Member, _i: number, m: State<store.Member>):
 		end,
 		lead = ds.Avatar {
 			seed = first.username or id,
-			size = 32,
+			size = 20,
 			label = member_name(first),
 			src = function(): string
 				return store.photo_file(m:get().avatar)
@@ -172,7 +172,7 @@ local function invitation_row(_i: store.Invitation, _n: number, inv: State<store
 			end
 			return if day then ui.t("settings.members.invited_on", { day = day }):get() else ui.t("settings.members.invited"):get()
 		end,
-		lead = ds.Avatar { seed = inv:peek().email, size = 32 },
+		lead = ds.Avatar { seed = inv:peek().email, size = 20 },
 		badge = ui.show(function()
 			return inv:get().state == "expired"
 		end, ds.Badge { ui.t("settings.members.expired"), tone = "warning" }),

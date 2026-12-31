@@ -19,7 +19,8 @@ M.ROW_RADIUS = "$radius.lg"
 M.ICON = 18
 local PAD = "$space.2"
 local PAD_PT = 8
-M.LANE_H = 32
+-- A row, and the room under it.
+M.LANE_H = M.ROW_H + 2
 M.LANE_FIRST = 5
 local SLIDE = { duration = 260, ease = "out(3)" }
 
@@ -102,16 +103,44 @@ function M.Row(props: RowProps): Node
 	return ui.row(box)
 end
 
-export type ChoiceProps = { id: string, icon: Icon.Name, label: string | Message, key: string, on_click: () -> () }
+-- `kind`: the kind of tab it opens. With it the row says so while one is open, and its letter is Zeron's to hear.
+export type ChoiceProps = { id: string, icon: Icon.Name, label: string | Message, key: string, kind: string?, on_click: () -> () }
 
+-- What it opens, with its letter, while the launcher has the keys. The launcher passes on the letters that aren't its own
+-- (`panel_letters`) as `panel_key`: a row with a `kind` needs no more than its letter; one without hears `panel_key` itself (Git's).
 function M.Choice(props: ChoiceProps): Node
+	local taken: any = ui.use_context("panel_letters", nil)
+	local passed: any = ui.use_context("panel_key", nil)
+	local kinds: any = ui.use_context("panel_kinds", nil)
+	local owner = if taken then taken:peek()[props.key] else nil
+	local mine = owner == nil or owner == props.id
+	if passed and mine and props.kind then
+		local seen = passed:peek().n
+		ui.effect(function()
+			local now = passed:get()
+			if now.n ~= seen then
+				seen = now.n
+				if now.key == props.key then
+					ui.after(0, props.on_click)
+				end
+			end
+		end)
+	end
 	return M.Row {
 		id = props.id,
 		class = "panel-home-choice",
 		icon = props.icon,
 		label = props.label,
 		on_click = props.on_click,
-		trail = Kbd { text = props.key, size = "md", tone = "quiet" },
+		trail = ui.row {
+			shrink = 0,
+			gap = "$space.2",
+			items = "center",
+			ui.show(function(): boolean
+				return kinds ~= nil and props.kind ~= nil and kinds:get()[props.kind] == true
+			end, ui.text { locale.t("panel.home.open_now"), text_size = "$font.size.sm", color = "$text.tertiary" }),
+			if mine then Kbd { text = props.key, size = "md", tone = "quiet" } else nil,
+		},
 	}
 end
 
@@ -253,7 +282,7 @@ function M.Lanes(props: LanesProps): Node
 		end
 		return SessionRow.detail(
 			if l.project then l.project.name else nil,
-			if l.device then l.device.name else nil,
+			if l.device and not l.device.here then l.device.name else nil,
 			l.branch,
 			organize(),
 			on("location"),
@@ -559,7 +588,7 @@ function M.Lanes(props: LanesProps): Node
 		if g and g.kind == "project" and not on("project_icon") then
 			return 12.5
 		end
-		return SessionRow.SLOT / 2
+		return SessionRow.LEAD / 2
 	end
 	local function trunk_at(path: { LaneGroup }, depth: number): number
 		local x = 0
@@ -575,8 +604,10 @@ function M.Lanes(props: LanesProps): Node
 				return nil
 			end
 			local path = it.path or {}
-			local depth = if it.kind == "group" then #path else #path
-			if depth == 0 then
+			local depth = #path
+			-- (A group's own rows stand flush under its head, as the sidebar's:
+			-- the tree is for a group in a group.)
+			if depth == 0 or (depth == 1 and it.kind ~= "group") then
 				return nil
 			end
 			return {
@@ -671,7 +702,7 @@ function M.Lanes(props: LanesProps): Node
 								weight = "$font.weight.semibold",
 							}, badge, g.hue or "gray", g.src, g.emoji, g.project)
 						end
-						return SessionRow.tile(Icon { name = if g.here then "laptop" elseif g.cloud then "cloud" else "remote-server", size = 12 }, badge)
+						return SessionRow.tile(Icon { name = if g.here then "laptop" elseif g.cloud then "cloud" else "remote-server", size = 16 }, badge)
 					end,
 					count = function(): number
 						return (now:get() :: Item).n or 0

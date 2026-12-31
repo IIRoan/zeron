@@ -63,7 +63,7 @@ test("what a draft grows it down to still takes the pointer, and a send goes as 
 	app:frames(40)
 	app:click('role:button "Model"')
 	app:frames(20)
-	expect(app:has('role:option "Sonnet"') or app:has('~"Reasoning"') or app:has('~"REASONING"')).to_be(true)
+	expect(app:has('role:option "Sonnet"') or app:has('~"Reasoning"') or app:has('~"Reasoning"')).to_be(true)
 	app:key("Escape")
 	app:frames(30)
 	app:click('role:button "Send message"')

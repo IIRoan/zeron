@@ -5554,8 +5554,11 @@ dependencies = [
  "httparse",
  "log",
  "rand",
+ "rustls",
+ "rustls-pki-types",
  "sha1",
  "thiserror 2.0.21",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
@@ -7188,6 +7191,7 @@ dependencies = [
  "resvg",
  "rusqlite",
  "rustc-hash 2.1.3",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
@@ -7262,7 +7266,7 @@ dependencies = [
 [[package]]
 name = "zgx"
 version = "0.4.1"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "fixed_decimal",
  "foldhash 0.2.0",
@@ -7291,7 +7295,7 @@ dependencies = [
 [[package]]
 name = "zgx-3d"
 version = "0.4.1"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "bytemuck",
  "zgx",
@@ -7301,7 +7305,7 @@ dependencies = [
 [[package]]
 name = "zgx-alacritty-terminal"
 version = "0.26.9"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "base64 0.22.1",
  "bitflags 2.13.2",
@@ -7326,7 +7330,7 @@ dependencies = [
 [[package]]
 name = "zgx-arboard"
 version = "3.6.3"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "clipboard-win",
  "image",
@@ -7345,7 +7349,7 @@ dependencies = [
 [[package]]
 name = "zgx-components"
 version = "0.4.1"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "zgx",
 ]
@@ -7353,7 +7357,7 @@ dependencies = [
 [[package]]
 name = "zgx-cosmic-text"
 version = "0.20.1"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "bitflags 2.13.2",
  "fontdb",
@@ -7379,7 +7383,7 @@ dependencies = [
 [[package]]
 name = "zgx-desktop"
 version = "0.4.1"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -7430,12 +7434,12 @@ dependencies = [
 [[package]]
 name = "zgx-ghostty-sys"
 version = "0.4.1"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 
 [[package]]
 name = "zgx-gpu"
 version = "0.4.1"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "ash",
  "bincode",
@@ -7477,7 +7481,7 @@ dependencies = [
 [[package]]
 name = "zgx-harfrust"
 version = "0.5.6"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
@@ -7489,7 +7493,7 @@ dependencies = [
 [[package]]
 name = "zgx-mlua"
 version = "0.12.11"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "bstr",
  "either",
@@ -7504,7 +7508,7 @@ dependencies = [
 [[package]]
 name = "zgx-mlua-sys"
 version = "0.13.2"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "cc",
  "cfg-if",
@@ -7516,12 +7520,12 @@ dependencies = [
 [[package]]
 name = "zgx-module"
 version = "0.4.1"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 
 [[package]]
 name = "zgx-resvg"
 version = "0.51.1"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "filtra",
  "log",
@@ -7536,7 +7540,7 @@ dependencies = [
 [[package]]
 name = "zgx-run"
 version = "0.4.1"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "serde_json",
  "ureq 3.5.0",
@@ -7548,7 +7552,7 @@ dependencies = [
 [[package]]
 name = "zgx-script"
 version = "0.4.1"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "base64 0.22.1",
  "crc32fast",
@@ -7579,7 +7583,7 @@ dependencies = [
 [[package]]
 name = "zgx-skrifa"
 version = "0.40.1"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "bytemuck",
  "read-fonts",
@@ -7588,7 +7592,7 @@ dependencies = [
 [[package]]
 name = "zgx-swash"
 version = "0.2.13"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "yazi",
  "zeno",
@@ -7598,7 +7602,7 @@ dependencies = [
 [[package]]
 name = "zgx-taffy"
 version = "0.9.4"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "arrayvec",
  "grid",
@@ -7609,7 +7613,7 @@ dependencies = [
 [[package]]
 name = "zgx-terminal"
 version = "0.4.1"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -7626,7 +7630,7 @@ dependencies = [
 [[package]]
 name = "zgx-text"
 version = "0.4.1"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "fontconfig-parser",
  "memchr",
@@ -7643,7 +7647,7 @@ dependencies = [
 [[package]]
 name = "zgx-usvg"
 version = "0.51.1"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "data-url",
  "filtra_types",
@@ -7662,7 +7666,7 @@ dependencies = [
 [[package]]
 name = "zgx-vte"
 version = "0.15.4"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "arrayvec",
  "bitflags 2.13.2",
@@ -7674,7 +7678,7 @@ dependencies = [
 [[package]]
 name = "zgx-zune-jpeg"
 version = "0.5.15"
-source = "git+file:///var/home/roan/Documents/zgx?rev=980067cc9e35498cc065f7962ad3cf016116a98f#980067cc9e35498cc065f7962ad3cf016116a98f"
+source = "git+file:///var/home/roan/Documents/zgx?rev=e135a3861bfa87b80b5fcd294d7bea08ac618afb#e135a3861bfa87b80b5fcd294d7bea08ac618afb"
 dependencies = [
  "zune-core",
 ]

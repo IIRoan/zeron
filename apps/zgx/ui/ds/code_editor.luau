@@ -9,6 +9,7 @@ local TextField = require("@self/text_field")
 local ContextMenu = require("@self/context_menu")
 
 local Folds = require("@self/code_folds")
+local LineDiff = require("@self/line_diff")
 local View = require("@self/code_view")
 local Syntax = require("@self/syntax")
 local Inline = require("@self/inline_block")
@@ -29,6 +30,7 @@ export type Props = {
 	line_numbers: boolean?,
 	wrap: (boolean | State<boolean>)?,
 	on_save: ((text: string) -> ())?,
+	can_save: (() -> boolean)?,
 	reveal: State<any>?,
 	find_open: State<boolean>?,
 	status: boolean?,
@@ -39,7 +41,9 @@ export type Props = {
 	on_block_moved: ((key: string, line: number) -> ())?,
 	dirty: State<boolean>?,
 	saved: State<string>?,
-	commands: { [string]: () -> () }?,
+	-- What the file was at its last commit: lines unlike it get a bar beside their number.
+	base_text: (() -> string?)?,
+	commands: { [string]: any }?,
 	label: string?,
 	text_size: number?,
 	escape_hint: string?,
@@ -81,6 +85,7 @@ local OWN = {
 	line_numbers = true,
 	wrap = true,
 	on_save = true,
+	can_save = true,
 	reveal = true,
 	find_open = true,
 	status = true,
@@ -91,6 +96,7 @@ local OWN = {
 	on_block_moved = true,
 	dirty = true,
 	saved = true,
+	base_text = true,
 	commands = true,
 	label = true,
 	place = true,
@@ -1378,7 +1384,7 @@ return ui.component(function(props: Props): Node
 	end
 
 	local function save()
-		if readonly then
+		if readonly or (props.can_save and not props.can_save()) then
 			return
 		end
 		reconcile()
@@ -1676,6 +1682,21 @@ return ui.component(function(props: Props): Node
 		c.fold_all = fold_all
 		c.unfold_all = unfold_all
 		c.go_to_line = open_goto
+		-- What is selected on one line, or else the word the caret is in.
+		c.selected = function(): string
+			local a, f = selection()
+			local from, to = math.min(a, f), math.max(a, f)
+			if from == to then
+				while from > 0 and string.find(string.sub(view.text, from, from), "[%w_]") do
+					from -= 1
+				end
+				while string.find(string.sub(view.text, to + 1, to + 1), "[%w_]") do
+					to += 1
+				end
+			end
+			local said = string.sub(view.text, from + 1, to)
+			return if #said <= 200 and not string.find(said, "\n", 1, true) then said else ""
+		end
 	end
 	local function commit_goto()
 		local text = goto_text:peek()
@@ -2141,6 +2162,9 @@ return ui.component(function(props: Props): Node
 		elseif e.ctrl and k == "g" then
 			open_goto()
 			return true
+		elseif e.cmd and e.shift and k == "m" and props.on_add_block then
+			props.on_add_block(view:line_of(sel_f))
+			return true
 		elseif e.cmd and k == "s" and not e.shift then
 			save()
 			return true
@@ -2434,6 +2458,30 @@ return ui.component(function(props: Props): Node
 	local function numbers_end(w: number): number
 		return w - (if folding then FOLD_SLOT + NUMBER_GAP else 8)
 	end
+	local marks: { [number]: string } = {}
+	local marked = ui.use_state(0)
+	if props.base_text then
+		local base_text = props.base_text
+		local old_text: string?, old_lines = nil :: string?, {} :: { string }
+		ui.effect(function()
+			revision:get()
+			local base = base_text()
+			ui.on_cleanup(ui.after(if marked:peek() == 0 then 0 else 150, function()
+				local now: { [number]: string } = {}
+				-- (Past 2 MB the marks aren't worth the wait at each pause.)
+				if base and #base + #view.text < 2 * 1024 * 1024 then
+					if base ~= old_text then
+						old_text, old_lines = base, LineDiff.split(base)
+					end
+					now = LineDiff.marks(LineDiff.hunks(old_lines, LineDiff.split(view.text)))
+				end
+				if next(now) ~= nil or next(marks) ~= nil then
+					marks = now
+					marked:set(marked:peek() + 1)
+				end
+			end))
+		end)
+	end
 	local function numbers(): Node
 		return ui.canvas {
 			absolute = true,
@@ -2455,7 +2503,12 @@ return ui.component(function(props: Props): Node
 					end)
 				end
 				local x = numbers_end(w)
+				marked:get()
 				for k, r in win.rows do
+					local mark = if r.spacer then nil else marks[r.line]
+					if mark then
+						c:rect(0, (k - 1) * LINE, 2, LINE, `$zeron.git.{mark}`)
+					end
 					if not r.spacer and not r.more then
 						number_at(c, r.line, x, (k - 1) * LINE + LINE / 2, "$text.tertiary")
 					end
@@ -3038,6 +3091,7 @@ return ui.component(function(props: Props): Node
 			table.insert(entries, { separator = true })
 			table.insert(entries, {
 				label = locale.s("ds.code_editor.add_comment"),
+				shortcut = "cmd+shift+m",
 				on_select = function()
 					add(view:line_of(f))
 				end,

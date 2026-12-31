@@ -104,6 +104,9 @@ test("Activity: a chat asleep waits in Asleep, saying when it wakes, and wears t
 	app:click(`{SIDE} >> role:button "Asleep 1"`)
 	settle(app)
 	expect(shows(app, "Tidy the tests")).to_be(true)
+	-- (Off the row: under the pointer its actions take the time's place.)
+	app:hover("#shell-page")
+	settle(app)
 	expect(app:tree(SIDE):find('text "3h"', 1, true) ~= nil).to_be(true)
 	app:command("woke")
 	settle(app)
@@ -219,4 +222,22 @@ test("Activity: a subagent's approval is its parent's, out of the shelf", functi
 	settle(app)
 	expect(shows(app, "Write the docs")).to_be(true)
 	expect(app:error()).to_be(nil)
+end)
+
+test("Activity: pins that come after the list push it down, no title over another", function()
+	local app = open()
+	local now = table.clone(app:state("sessions"))
+	now.places = { pinned = { "a3" }, sections = {} }
+	app:set_state("sessions", now)
+	local came = false
+	for _ = 1, 30 do
+		app:frames(1)
+		-- (Opening, it has the height the list under it leaves: none, no row.)
+		if shows(app, "Pinned") then
+			came = true
+			expect(top(app, "Activity") > top(app, "Pinned")).to_be(true)
+		end
+	end
+	expect(came).to_be(true)
+	expect(top(app, "Activity") - top(app, "Pinned") >= 56).to_be(true)
 end)

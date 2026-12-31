@@ -890,7 +890,7 @@ async fn publication_remote(
     })
 }
 
-async fn publish(root: &Path, remote: &str, branch: &str) -> Result<(), EngineError> {
+pub(crate) async fn publish(root: &Path, remote: &str, branch: &str) -> Result<(), EngineError> {
     known_remote(root, remote).await?;
     run(
         root,
@@ -905,6 +905,32 @@ async fn publish(root: &Path, remote: &str, branch: &str) -> Result<(), EngineEr
     )
     .await
     .map(drop)
+}
+
+/// A push by URL and commit cannot use --set-upstream. Fetch just the
+/// published branch to verify the commit gh will use and restore tracking.
+pub(crate) async fn verify_publication(
+    root: &Path,
+    url: &str,
+    branch: &str,
+    head: &str,
+) -> Result<(), EngineError> {
+    let tracking = format!("refs/remotes/origin/{branch}");
+    let refspec = format!("refs/heads/{branch}:{tracking}");
+    run(
+        root,
+        &[
+            "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
+            "--", url, &refspec,
+        ],
+        None,
+    )
+    .await?;
+    if text(root, &["rev-parse", "--verify", &tracking]).await? != head {
+        return Err(fail("The published branch no longer points at the confirmed commit."));
+    }
+    run(root, &["branch", "--set-upstream-to", &tracking, "--", branch], None).await?;
+    Ok(())
 }
 
 async fn pull(root: &Path, rebase: Option<bool>) -> Result<(), EngineError> {
@@ -1327,6 +1353,25 @@ mod tests {
     async fn act(root: &Path, action: Action) -> Result<RepositoryGitActionResult, EngineError> {
         let head = state(root).await.unwrap().head;
         perform(root, action, head.as_deref()).await
+    }
+
+    #[tokio::test]
+    async fn a_confirmed_publication_tracks_only_the_verified_branch() {
+        let dir = repo();
+        let remote = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let url = remote.path().to_str().unwrap();
+        git(remote.path(), &["init", "-q", "--bare"]);
+        git(root, &["remote", "add", "origin", url]);
+        git(root, &["switch", "-c", "team/topic"]);
+        let head = git(root, &["rev-parse", "HEAD"]);
+        let refspec = format!("{head}:refs/heads/team/topic");
+        git(root, &["push", "--no-follow-tags", "--", url, &refspec]);
+        assert!(verify_publication(root, url, "team/topic", "another").await.is_err());
+        assert!(state(root).await.unwrap().upstream.is_none());
+        verify_publication(root, url, "team/topic", &head).await.unwrap();
+        assert_eq!(git(root, &["rev-parse", "--abbrev-ref", "@{upstream}"]), "origin/team/topic");
+        assert_eq!(git(root, &["rev-parse", "@{upstream}"]), head);
     }
 
     #[tokio::test]

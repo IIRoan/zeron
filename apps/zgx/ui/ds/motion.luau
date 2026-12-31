@@ -158,12 +158,9 @@ M.TAB_SPRING = { stiffness = 420, damping = 34 } :: SpringOptions
 function M.tab_ease(): AnimeEase
 	return anime.createSpring { stiffness = M.TAB_SPRING.stiffness, damping = M.TAB_SPRING.damping }
 end
-M.TAB_LIFT = 1.03
-M.TAB_LIFT_TWEEN = { duration = 120, ease = "out(3)" } :: TweenOptions
 M.TAB_SLIDE_SPRING = { stiffness = 600, damping = 49 } :: SpringOptions
 function M.tab_slide(): { [string]: any }?
 	return M.layout { spring = anime.createSpring(M.TAB_SLIDE_SPRING) }
 end
-M.TAB_EDGE, M.TAB_EDGE_SPEED = 32, 700
 
 return M

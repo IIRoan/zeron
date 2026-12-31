@@ -2,7 +2,7 @@ local Tooltip = require("@self/tooltip")
 
 local recipe = ui.variants {
 	base = {
-		rounded = "$radius.lg",
+		rounded = "$radius.xl",
 		border = 1,
 		border_color = "#00000000",
 	},
@@ -25,7 +25,6 @@ local recipe = ui.variants {
 				border_color = "$border",
 				inset_shadow = "$zeron.highlight",
 				shadow = "$shadow.lg",
-				backdrop_blur = 30,
 			},
 		},
 		interactive = {

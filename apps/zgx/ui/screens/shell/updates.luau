@@ -1,6 +1,7 @@
 -- What there is to update, wherever: on the top bar, beside the panel toggle, a button that only shows when there's something, wearing the marks of what's waiting
 
 local ds = require("@ds")
+local Tooltip = require("@ds/tooltip")
 local sessions = require("@account/sessions")
 local locale = require("@ds/locale")
 local Menu = require("@ds/menu")
@@ -385,7 +386,7 @@ local function skip_button(r: any): Node?
 	return ui.button {
 		id = `update-skip-{r.id}`,
 		label = `{locale.s("shell.updates.skip")} · {name_of(r)}`,
-		tooltip = locale.s("shell.updates.skip_hint"),
+		tooltip = Tooltip.of(locale.s("shell.updates.skip_hint")),
 		h = ACTION_H,
 		px = ui.raw(4, "words, close by what's beside them"),
 		shrink = 0,
@@ -810,7 +811,9 @@ local function tile(at: number): Node
 	})
 end
 
-M.Button = ui.component(function(): Node
+-- (`words`: as a pill that says how many, on the accent's wash.)
+M.Button = ui.component(function(props: { words: boolean? }): Node
+	local words = props.words == true
 	local open = ui.use_state(false)
 	local reviewing = ui.use_state(false)
 	local hovered = ui.use_state(false)
@@ -842,9 +845,12 @@ M.Button = ui.component(function(): Node
 				if open:get() then
 					return "$zeron.selected.flat.bg"
 				end
-				return if hovered:get() then "$hover" else "#00000000"
+				return if hovered:get() then (if words then "$zeron.tone.accent.edge" else "$hover") elseif words then "$zeron.tone.accent.wash" else "#00000000"
 			end,
 			color = function(): string
+				if words then
+					return "$zeron.tone.accent.ink"
+				end
 				return if open:get() or hovered:get() then "$text.primary" else "$text.secondary"
 			end,
 			on_hover = function(inside: boolean)
@@ -860,6 +866,17 @@ M.Button = ui.component(function(): Node
 				end
 				return ds.Icon { name = if which == "done" then "check" else "download", size = GLYPH }
 			end, { w = GLYPH, h = GLYPH, shrink = 0 }),
+			if words
+				then ui.text {
+					function(): string
+						return locale.s("shell.updates.button", { n = #rows:get() })
+					end,
+					shrink = 0,
+					aria_hidden = true,
+					text_size = "$font.size.sm",
+					weight = "$font.weight.medium",
+				}
+				else nil,
 	}
 	return ui.div { shrink = 0, panel(open, trigger, reviewing), review(reviewing) }
 end)

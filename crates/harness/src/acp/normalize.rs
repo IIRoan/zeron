@@ -3,7 +3,7 @@ use zeron_proto::{AgentEvent, SlashCommand, TodoItem, TodoStatus, ToolCall, Tool
 
 pub(crate) const OUTPUT_CAP: usize = 16 * 1024;
 
-pub(crate) const DIFF_TEXT_CAP: usize = 64 * 1024;
+pub const DIFF_TEXT_CAP: usize = 64 * 1024;
 
 fn str_field(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or("").to_owned()
@@ -320,7 +320,9 @@ fn windowed_diff(path: String, raw_old: Option<&str>, raw_new: &str) -> ToolDiff
     }
 }
 
-pub(crate) fn file_diff(path: String, old_text: Option<&str>, new_text: &str) -> Option<ToolDiff> {
+/// The change between two texts, whole up to 64 KB each. Of longer ones the unchanged ends are left
+/// off and at most 64 KB kept, which it then says.
+pub fn file_diff(path: String, old_text: Option<&str>, new_text: &str) -> Option<ToolDiff> {
     if old_text.unwrap_or("") == new_text {
         return None;
     }

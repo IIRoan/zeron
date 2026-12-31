@@ -144,9 +144,14 @@ return function(zeron: any,m: any,problem: any)
         end)
     end
     -- The timer's read. What Git's watcher hears, and what you press, reads at once.
-    function w.poll() if os.clock()>=(w.poll_at or 0) then w.refresh() end end
+    -- (No timer while it hears everything: all but a nested repository's index.)
+    function w.poll()
+        local status=m.status:peek()
+        if status and status.watched and w.verified:peek() and #w.repositories:peek()<2 then return end
+        if os.clock()>=(w.poll_at or 0) then w.refresh() end
+    end
     -- The engine's commits (parentShas, authorName, authorEmail, authoredAt
-    -- in ISO 8601) in History's shape, which a commit's tab opens with.
+    -- in ISO 8601) in the shape a commit's tab opens with.
     local function seconds(iso: string?): number
         local y,mo,d,h,mi,s,zone=string.match(iso or "","^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)(.*)$")
         if not y then return 0 end
@@ -158,7 +163,7 @@ return function(zeron: any,m: any,problem: any)
     local function commits(list: {any}?): {any}
         local out={}
         for _,c in list or {} do
-            table.insert(out,{sha=c.sha,subject=c.subject or "",parents=c.parentShas or {},refs=c.refs or {},
+            table.insert(out,{sha=c.sha,subject=c.subject or "",parents=c.parentShas or {},
                 author=c.authorName or "",email=c.authorEmail or "",at=seconds(c.authoredAt)})
         end
         return out

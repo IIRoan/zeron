@@ -102,7 +102,7 @@ local function load_all()
 		end
 	end, function() end)
 	load("credit", "GetCommitCredit", credit)
-	load("worktrees", "GetWorktreeSettings", worktrees)
+	load("worktrees", "GetWorktreeLocationSettings", worktrees)
 	load("titles", "GetTitleSettings", titles)
 	load("background", "GetBackgroundSettings", background)
 end
@@ -184,6 +184,7 @@ local function naming(): Node
 			end
 		end)
 		return ds.Select {
+			size = "sm",
 			value = chosen,
 			name = ui.t("settings.general.thread_naming.label"),
 			w = 200,
@@ -213,7 +214,7 @@ local function set_worktrees(on: boolean, dir: string?)
 	local settings = { useCustomDirectory = on, customDirectory = dir or w.settings.customDirectory }
 	local next = table.clone(w) :: any
 	next.settings = settings
-	change("worktrees", worktrees, next, "SetWorktreeSettings", settings)
+	change("worktrees", worktrees, next, "SetWorktreeLocationSettings", settings)
 end
 ui.effect(function()
 	local w = worktrees:get()
@@ -247,7 +248,7 @@ function M.view(): Node
 					end,
 					control = ui.div {
 						id = "settings-language",
-						ds.Select { value = language.chosen, name = ui.t("settings.general.language.label"), w = 180, options = language.options },
+						ds.Select { size = "sm", value = language.chosen, name = ui.t("settings.general.language.label"), w = 180, options = language.options },
 					},
 				}),
 				row("send_with", {
@@ -257,7 +258,7 @@ function M.view(): Node
 							then ui.t("settings.general.send_with.enter"):get()
 							else ui.t("settings.general.send_with.mod_enter"):get()
 					end,
-					control = ds.Select { value = prefs.send_with, name = ui.t("settings.general.send_with.label"), w = 128, options = prefs.SEND_WITH },
+					control = ds.Select { size = "sm", value = prefs.send_with, name = ui.t("settings.general.send_with.label"), w = 128, options = prefs.SEND_WITH },
 				}),
 				row("compact_mode", {
 					label = ui.t("settings.general.compact_mode.label"),
@@ -379,8 +380,8 @@ function M.view(): Node
 					end),
 				}), ui.show(custom, ui.column {
 					w_full = true,
-					ds.Settings.Rule(),
 					ds.Settings.Row {
+					nested = true,
 					label = ui.t("settings.general.worktrees.folder"),
 					description = ui.t("settings.general.worktrees.folder_hint"),
 					stacked = true,

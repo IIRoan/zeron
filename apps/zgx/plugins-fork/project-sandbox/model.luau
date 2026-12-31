@@ -28,6 +28,13 @@ return function(zeron: any)
 		return step ~= nil and string.find(step, `^{STEP} Failed`) ~= nil
 	end
 
+	-- "2:14", "1:02:09": how long a build has run.
+	function M.clock(seconds: number): string
+		local s = math.max(0, math.floor(seconds))
+		local h = s // 3600
+		return if h > 0 then string.format("%d:%02d:%02d", h, s % 3600 // 60, s % 60) else string.format("%d:%02d", s // 60, s % 60)
+	end
+
 	-- The log's last line with something on it, for a one-line progress.
 	function M.latest(log: string?): string?
 		local last = nil

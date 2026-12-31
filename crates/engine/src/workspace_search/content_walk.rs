@@ -131,7 +131,8 @@ pub(super) fn search(
                 result.truncated = true;
                 break;
             }
-            let Some(first) = matcher.find(text) else {
+            // (`a*` also matches nothing, on every line: that is no match.)
+            let Some(first) = matcher.find_iter(text).find(|matched| !matched.is_empty()) else {
                 continue;
             };
             if file_matches >= per_file || result.matches.len() >= limit {
@@ -154,7 +155,7 @@ pub(super) fn search(
             let ranges = matcher
                 .find_iter(text)
                 .take_while(|matched| matched.start() < end)
-                .filter(|matched| matched.end() > start)
+                .filter(|matched| !matched.is_empty() && matched.end() > start)
                 .map(|matched| {
                     (
                         matched.start().saturating_sub(start) as u32,

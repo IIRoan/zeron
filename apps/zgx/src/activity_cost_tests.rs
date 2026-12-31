@@ -211,11 +211,12 @@ fn reply(id: &str, len: usize) -> Json {
 
 #[test]
 fn a_reply_made_from_its_patches_is_the_reply_built_whole() {
-    let patched = |entry: &Json, ids: &[&str]| {
+    let mut head = None;
+    let mut patched = |entry: &Json, ids: &[&str]| {
         let set: std::collections::HashSet<String> = ids.iter().map(|s| s.to_string()).collect();
-        crate::chat::trusting(Some(&set), || built(entry))
+        let row = crate::chat::trusting(Some(&set), &mut head, || built(entry));
+        (row, crate::chat::draft_of(entry))
     };
-    let patched = |entry: &Json, ids: &[&str]| (patched(entry, ids), crate::chat::draft_of(entry));
     let whole =
         |entry: &Json| crate::chat::built_whole(|| (built(entry), crate::chat::draft_of(entry)));
     let mut entry = turn(0, 200, None, true);
@@ -285,7 +286,7 @@ fn a_reply_made_from_its_patches_is_the_reply_built_whole() {
         whole(&entry),
         "text after the run"
     );
-    assert_eq!(crate::chat::live_row_hits() - hits, fast, "built whole");
+    assert_eq!(crate::chat::live_row_hits() - hits, fast, "no run of steps to go on with: built whole");
 }
 
 #[test]
@@ -301,13 +302,149 @@ fn a_reply_with_no_text_made_from_its_patches_is_the_reply_built_whole() {
         let id = format!("t{i}");
         entry["parts"].as_array_mut().unwrap().push(call(i, 1));
         let set: std::collections::HashSet<String> = [id].into_iter().collect();
-        let fast = crate::chat::trusting(Some(&set), || built(&entry));
+        let fast = crate::chat::trusting(Some(&set), &mut None, || built(&entry));
         assert_eq!(
             (fast, crate::chat::draft_of(&entry)),
             whole(&entry),
             "call {i}"
         );
     }
+}
+
+/// Every kind of part a turn has, arriving, growing and finishing in any order: what is made from
+/// the patches is what is made whole, and a long turn isn't made whole at each of them.
+#[test]
+fn a_long_reply_made_from_its_patches_is_the_reply_built_whole_whatever_comes() {
+    let whole = |entry: &Json| crate::chat::built_whole(|| (built(entry), crate::chat::draft_of(entry)));
+    let hits = crate::chat::live_row_hits();
+    let mut made = 0;
+    for seed in 0..60u64 {
+        let mut state = seed * 7919 + 17;
+        let mut roll = |n: u64| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) % n
+        };
+        // (Half of the turns have only what most have: words, steps and thoughts.)
+        let kinds = if seed % 2 == 0 { 60 } else { 100 };
+        let mut entry = json!({ "id": format!("w{seed}"), "role": "assistant", "status": "streaming", "createdAt": 1_762_000_000_000_i64, "parts": [] });
+        let mut changed: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut head = None;
+        for i in 0..160 {
+            let id = format!("p{i}");
+            let parts = entry["parts"].as_array_mut().unwrap();
+            let len = parts.len() as u64;
+            let step = |p: &Json| p["kind"] == "tool";
+            let earlier = |roll: u64| (len > 0).then(|| (len - 1 - roll % len.min(9)) as usize);
+            match roll(kinds) {
+                0..12 => parts.push(json!({ "id": id, "kind": "text", "text": if i % 5 == 0 { "" } else { "Next is the *harbour*." } })),
+                12..30 => {
+                    let mut part = call(i, 2);
+                    part["id"] = json!(id);
+                    part["resolved"] = json!(false);
+                    if i % 4 == 0 {
+                        part["outputTruncated"] = json!(true);
+                        part["outputLines"] = json!(900);
+                    }
+                    parts.push(part);
+                }
+                30..36 => parts.push(json!({ "id": id, "kind": "reasoning", "text": if i % 3 == 0 { "" } else { "The numbers don't add up." } })),
+                36..44 => {
+                    // Words or thoughts going on.
+                    let Some(at) = parts.iter().rposition(|p| p["kind"] == "text" || p["kind"] == "reasoning") else { continue };
+                    let more = format!("{} And {i} more.", parts[at]["text"].as_str().unwrap());
+                    parts[at]["text"] = json!(more);
+                    changed.insert(parts[at]["id"].as_str().unwrap().into());
+                    continue;
+                }
+                44..60 => {
+                    // A step finishing, the last ones first.
+                    let Some(at) = earlier(roll(9)).filter(|at| step(&parts[*at])) else { continue };
+                    parts[at]["resolved"] = json!(true);
+                    parts[at]["output"] = json!(format!("done {i}"));
+                    parts[at]["isError"] = json!(roll(6) == 0);
+                    if parts[at]["subagentStatus"].is_string() {
+                        parts[at]["subagentStatus"] = json!("done");
+                    }
+                    changed.insert(parts[at]["id"].as_str().unwrap().into());
+                }
+                60..66 => {
+                    // An ask about a step, or about whatever stands near.
+                    let about = earlier(roll(9)).filter(|at| step(&parts[*at]) && roll(2) == 0).map(|at| parts[at]["id"].clone());
+                    let mut question = json!({ "header": "Run command", "question": "Allow this command?", "options": [{ "label": "Yes" }, { "label": "No" }] });
+                    if let Some(about) = about {
+                        question["about"] = json!({ "tool": about });
+                    }
+                    parts.push(json!({ "id": id, "kind": "input", "resolved": false, "questions": [question] }));
+                }
+                66..76 => {
+                    let Some(at) = parts.iter().rposition(|p| p["kind"] == "input" && p["resolved"] == false) else { continue };
+                    parts[at]["resolved"] = json!(true);
+                    parts[at]["answers"] = json!([{ "labels": [if roll(2) == 0 { "Yes" } else { "No" }] }]);
+                    changed.insert(parts[at]["id"].as_str().unwrap().into());
+                }
+                76..81 => parts.push(json!({ "id": id, "kind": "tool", "resolved": true, "isError": roll(2) == 0, "output": "no such file",
+                    "call": { "kind": "mcp", "server": "zeron", "tool": if roll(2) == 0 { "show_image" } else { "show_visual" }, "input": {} } })),
+                81..84 => parts.push(json!({ "id": id, "kind": "image", "path": format!("/tmp/{i}.png"), "name": "a.png" })),
+                84..87 => parts.push(json!({ "id": id, "kind": "visual", "path": format!("/tmp/{i}.luau"), "title": "Tides" })),
+                87..92 => parts.push(json!({ "id": id, "kind": "tool", "resolved": false, "subagentRef": format!("s{i}"), "subagentStatus": "running",
+                    "call": { "kind": "unknown", "name": "Agent", "input": { "description": "Look at the tides" } } })),
+                92..96 => parts.push(json!({ "id": id, "kind": "tool", "resolved": roll(2) == 0, "chats": ["c9"],
+                    "call": { "kind": "mcp", "server": "zeron", "tool": "create_chat", "input": { "title": "Tides", "prompt": "Look" } } })),
+                _ => parts.push(json!({ "id": id, "kind": "error", "message": "The connection was lost." })),
+            }
+            if entry["parts"].as_array().unwrap().last().is_some_and(|p| p["id"] == id.as_str()) {
+                changed.insert(id);
+            }
+            // (Some changes come together.)
+            if roll(4) == 0 {
+                continue;
+            }
+            let set = std::mem::take(&mut changed);
+            let patched = (crate::chat::trusting((i > 0).then_some(&set), &mut head, || built(&entry)), crate::chat::draft_of(&entry));
+            assert_eq!(patched, whole(&entry), "turn {seed}, change {i}: {set:?} in {:#}", entry["parts"]);
+            made += 1;
+        }
+    }
+    let kept = crate::chat::live_row_hits() - hits;
+    assert!(kept * 10 > made * 4, "made from what was kept: {kept} of {made}");
+}
+
+/// What one more step costs a reply of thousands: not all the others again.
+#[test]
+fn a_step_of_a_long_reply_with_words_between_costs_the_same_as_of_a_short_one() {
+    let cost = |n: usize| {
+        let mut entry = json!({ "id": format!("long{n}"), "role": "assistant", "status": "streaming", "createdAt": 1_762_000_000_000_i64, "parts": [] });
+        let parts = entry["parts"].as_array_mut().unwrap();
+        for i in 0..n {
+            let mut part = call(i, 40);
+            part["outputTruncated"] = json!(true);
+            parts.push(part);
+            if i % 4 == 3 {
+                parts.push(json!({ "id": format!("x{i}"), "kind": "text", "text": "Next is the harbour." }));
+            }
+        }
+        let mut head = None;
+        crate::chat::trusting(None, &mut head, || built(&entry));
+        let mut times: Vec<Duration> = (0..40)
+            .map(|i| {
+                let words = i % 2 == 0;
+                let id = format!("new{i}");
+                let mut part = call(n + i, 40);
+                part["id"] = json!(id);
+                entry["parts"].as_array_mut().unwrap().push(if words { json!({ "id": id, "kind": "text", "text": "And on." }) } else { part });
+                let set = std::collections::HashSet::from([id]);
+                let start = thread_cpu();
+                std::hint::black_box(crate::chat::trusting(Some(&set), &mut head, || built(&entry)));
+                thread_cpu() - start
+            })
+            .collect();
+        times.sort();
+        times[times.len() / 2]
+    };
+    let (short, long) = (cost(100), cost(3000));
+    eprintln!("a step: {short:?} after 100, {long:?} after 3000");
+    // (Lists of all its steps are copied, by reference: that much still grows.)
+    assert!(long < short * 12 + Duration::from_micros(500), "{short:?} after 100 steps, {long:?} after 3000");
 }
 
 fn built(entry: &Json) -> Value {
@@ -358,6 +495,7 @@ struct Bench {
     gpu: Option<GpuRenderer>,
     messages: Shared,
     draft: Shared,
+    head: Option<crate::chat::LiveHead>,
     before: Vec<Value>,
     after: Vec<Value>,
     clock: Option<(zgx::clock::VirtualClock, Duration)>,
@@ -433,7 +571,7 @@ impl Bench {
         let draft = app.host.shared("chat.draft", Value::Nil);
         let before = vec![built(&prompt("u0", "Where were we?")), built(&reply("a0", 3000)), built(&prompt("u1", "Make the group cheap."))];
         let at_frame = std::env::var_os("ACTIVITY_PUBLISH_AT_FRAME").is_some();
-        let mut bench = Self { app, gpu, messages, draft, before, after: Vec::new(), clock, at_frame, ticked: false, spare, step: 1. / 60. };
+        let mut bench = Self { app, gpu, messages, draft, head: None, before, after: Vec::new(), clock, at_frame, ticked: false, spare, step: 1. / 60. };
         bench.settle(10);
         bench
     }
@@ -463,7 +601,7 @@ impl Bench {
         let patched: std::collections::HashSet<String> = patched.iter().cloned().collect();
         self.publishing();
         let start = thread_cpu();
-        let row = crate::chat::trusting(Some(&patched), || built(entry));
+        let row = crate::chat::trusting(Some(&patched), &mut self.head, || built(entry));
         let draft = crate::chat::draft_of(entry);
         let host = thread_cpu() - start;
         let mut list = self.before.clone();

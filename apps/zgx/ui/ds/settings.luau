@@ -1,30 +1,33 @@
 local locale = require("@self/locale")
 local Links = require("@ds/links")
 local Icon = require("@self/icon")
+local look = require("@self/look")
 local Tile = require("@self/tile")
 local control = require("@self/control")
-local material = require("@self/material")
 local SectionTitle = require("@self/section_title")
 local Hint = require("@self/hint")
 local FadeText = require("@self/fade_text")
 local PrivateText = require("@self/private_text")
-local look = require("@self/look")
 local Tabs = require("@self/tabs")
 local SearchField = require("@self/search_field")
 local EmptyState = require("@self/empty_state")
 local Button = require("@self/button")
 local skeleton = require("@self/skeleton")
+local Tooltip = require("@self/tooltip")
 
 local M = {}
 
 local MIN_TEXT = 180
-local CHEVRON = 14
-local SEARCH_INK = 1.5
+local ROW = "$zeron.settings.row"
 
-M.TEXT_INSET = 17
+-- Where a row's words start: 8 in the row, 4 in the card, past its 1 edge.
+M.TEXT_INSET = 13
+-- The room between a card's sides and its rows. Rows stand on each other, a
+-- hairline between them.
+local PAD = "$space.1"
 
 function M.inset(pad: number?): any
-	return ui.raw(M.TEXT_INSET - (pad or 0), "a row's 16 inset, past the card's 1 edge")
+	return ui.raw(M.TEXT_INSET - (pad or 0), "a row's words' inset, past the card's 1 edge")
 end
 
 export type PageProps = {
@@ -52,14 +55,14 @@ function M.Page(props: PageProps): Node
 		grow = 1,
 		min_w = 0,
 		w_full = if props.aside then top else true,
-		gap = "$space.6",
+		gap = "$zeron.settings.gap",
 		table.unpack(children),
 	}
 	local body: Node
 	if props.aside then
 		body = ui.div {
 			w_full = true,
-			gap = "$space.6",
+			gap = "$zeron.settings.gap",
 			direction = function(): Direction
 				return if top() then "column_reverse" else "row"
 			end,
@@ -84,30 +87,29 @@ function M.Page(props: PageProps): Node
 	return ui.column {
 		w_full = true,
 		max_w = ui.theme.get("zeron.settings.measure") :: number?,
-		gap = "$space.6",
+		gap = "$zeron.settings.gap",
 		ui.row {
 			px = M.inset(),
 			gap = "$space.3",
-			items = "end",
+			items = "start",
 			flex_wrap = true,
 			ui.column {
 				grow = 1,
 				basis = 0,
 				min_w = MIN_TEXT,
 				gap = "$space.1",
-				ui.text { props.title, literal = true, heading = 1, text_size = "$font.size.xl", line_height = "$font.line.xl", weight = "$font.weight.semibold", color = "$text.primary" },
+				ui.row {
+					min_h = "$zeron.size.button",
+					items = "center",
+					ui.text { props.title, literal = true, heading = 1, text_size = "$font.size.lg", line_height = "$font.line.lg", weight = "$font.weight.semibold", color = "$text.primary" },
+				},
 				if props.description
-					then ui.text { props.description, literal = true, text_size = "$font.size.md", line_height = 20, color = "$text.secondary", wrap = true }
+					then ui.text { props.description, literal = true, text_size = "$font.size.md", line_height = "$font.line.md", color = "$text.secondary", wrap = true }
 					else nil,
 			},
-			if props.trail and props.trail_top
-				then ui.row {
-					self = "start",
-					min_h = ui.theme.get("font.line.xl") :: number?,
-					items = "center",
-					props.trail,
-				}
-				else props.trail,
+			if props.trail
+				then ui.row { min_h = "$zeron.size.button", items = "center", props.trail }
+				else nil,
 		},
 		body,
 	}
@@ -129,14 +131,16 @@ function M.Section(props: SectionProps): Node
 	if props.title or props.description then
 		head = ui.column {
 			px = M.inset(),
-			gap = "$space.1",
-			if props.title then SectionTitle { props.title, trail = props.trail, heading = 2 } else nil,
+			pb = if props.description then "$space.2" else nil,
+			if props.title
+				then ui.row { min_h = "$zeron.size.row", items = "center", SectionTitle { props.title, trail = props.trail, heading = 2 } }
+				else nil,
 			if props.description then Hint { props.description } else nil,
 		}
 	end
 	return ui.column {
 		w_full = true,
-		gap = "$space.2",
+		gap = "$zeron.space.hair",
 		role = "group",
 		label = props.title,
 		head,
@@ -144,42 +148,33 @@ function M.Section(props: SectionProps): Node
 	}
 end
 
+-- A card: raised, its rows 4 from its sides. (What reaches past it is cut:
+-- its first row's hairline, above the row.)
+local function card(props: { [any]: any }): { [any]: any }
+	props.w_full = true
+	props.rounded = "$radius.xl"
+	props.bg = "$zeron.settings.card"
+	props.border = 1
+	props.border_color = "$border"
+	props.px = PAD
+	props.overflow = "hidden"
+	return props
+end
+M.card = card
+
+-- A row brings its own hairline. (Kept for plugins that still ask for one.)
 function M.Rule(): Node
-	return ui.div {
-		class = "settings-rule",
-		h = 1,
-		w_full = true,
-		shrink = 0,
-		bg = "$zeron.settings.rule",
-		aria_hidden = true,
-	}
+	return ui.div { hidden = true }
 end
 
 function M.Later(on: () -> boolean, row: Node): Node
-	return ui.show(on, ui.column { w_full = true, M.Rule(), row })
+	return ui.show(on, row)
 end
 
 export type GroupProps = { [number]: Child }
 
 function M.Group(props: GroupProps): Node
-	local items: { any } = {}
-	local n = 0
-	for _, c in ipairs(props :: any) do
-		if n > 0 then
-			table.insert(items, M.Rule())
-		end
-		table.insert(items, c)
-		n += 1
-	end
-	return ui.column {
-		w_full = true,
-		rounded = "$radius.xl",
-		bg = material.pick("$zeron.settings.tint", "$zeron.settings.card"),
-		border = 1,
-		border_color = "$zeron.settings.edge",
-		overflow = "hidden",
-		table.unpack(items),
-	}
+	return ui.column(card { table.unpack(props :: any) })
 end
 
 M.CatalogRow = ui.component(function(props: { row: Node, over: State<boolean>? }): Node
@@ -187,6 +182,7 @@ M.CatalogRow = ui.component(function(props: { row: Node, over: State<boolean>? }
 	return ui.column {
 		class = "catalog-row",
 		w_full = true,
+		rounded = "$radius.md",
 		bg = function(): string
 			return if over:get() then "$hover" else "#00000000"
 		end,
@@ -201,38 +197,18 @@ local CatalogRow = M.CatalogRow
 export type EachOptions = { key: (item: any) -> any, wash: boolean? }
 
 function M.Each(list: State<{ any }>, row: (item: any, i: number, now: State<any>) -> Node, opts: EachOptions): Node
-	local key = opts.key
-	local function first(item: any): boolean
-		local head = list:get()[1]
-		return head ~= nil and key(head) == key(item)
-	end
 	return ui.show(
 		function(): boolean
 			return #list:get() > 0
 		end,
-		ui.column {
-			w_full = true,
-			rounded = "$radius.xl",
-			bg = material.pick("$zeron.settings.tint", "$zeron.settings.card"),
-			border = 1,
-			border_color = "$zeron.settings.edge",
-			overflow = "hidden",
+		ui.column(card {
 			ui.each(list, function(item: any, i: number, now: State<any>): Node
-				return ui.column {
-					w_full = true,
-					ui.show(
-						function(): boolean
-							return not first(item)
-						end,
-						M.Rule()
-					),
-					if opts.wash then CatalogRow { row = row(item, i, now) } else row(item, i, now),
-				}
+				return if opts.wash then CatalogRow { row = row(item, i, now) } else row(item, i, now)
 			end, {
-				key = key,
+				key = opts.key,
 				w_full = true,
 			}),
-		}
+		})
 	)
 end
 
@@ -295,20 +271,15 @@ function M.EachList(list: State<{ any }>, row: (item: any, i: State<number>, now
 		function(): boolean
 			return #unique:get() > 0
 		end,
-		ui.column {
-			w_full = true,
-			rounded = "$radius.xl",
-			bg = "$zeron.settings.card",
-			border = 1,
-			border_color = "$zeron.settings.edge",
-			overflow = "hidden",
+		ui.column(card {
 			ui.list {
 				data = unique,
 				key = opts.key,
 				heights = function(): { number }
 					local out: { number } = {}
-					for i, item in unique:get() do
-						out[i] = opts.height(item) + (if i > 1 then 1 else 0)
+					local list_now = unique:get()
+					for i, item in list_now do
+						out[i] = opts.height(item)
 					end
 					return out
 				end,
@@ -326,27 +297,27 @@ function M.EachList(list: State<{ any }>, row: (item: any, i: State<number>, now
 					end
 					return ui.column {
 						w_full = true,
-						ui.show(
-							function(): boolean
-								return i:get() > 1
-							end,
-							M.Rule()
-						),
 						row(item, i, now),
 					}
 				end,
 			},
-		}
+		})
 	)
 end
 
-function M.truncated_row_h(lead: number?): number
-	local scaled = look.text_theme() or {}
-	local function token(name: string, default: number): number
-		return scaled[name] or (ui.theme.get(name) :: number?) or default
+-- The height of a row that cuts its words short, for a list that asks before
+-- it is drawn: `described`, its description's line under its name.
+function M.truncated_row_h(described: boolean): number
+	-- (The chosen text size, which the theme here doesn't know.)
+	local sized = look.text_theme() or {}
+	local function n(token: string): number
+		return sized[token] or ui.theme.get(token) :: number
 	end
-	local words = token("font.line.md", 18) + token("zeron.space.hair", 2) + token("font.line.sm", 16)
-	return math.max(token("zeron.settings.row", 52), 2 * token("space.3", 12) + math.max(words, lead or 0))
+	local words = 2 * n("zeron.space.tight") + n("font.line.md")
+	if described then
+		words += n("zeron.space.hair") + n("font.line.sm")
+	end
+	return math.max(n("zeron.settings.row"), words)
 end
 
 export type RowProps = {
@@ -368,104 +339,53 @@ export type RowProps = {
 	byline: (string | Message | () -> string)?,
 	detail: (string | Message | () -> string?)?,
 	detail_action: Node?,
+	-- Only means something while the row above is on: a step in.
+	nested: boolean?,
+	-- Something is happening to it: its row in that tone's wash.
+	tone: ("accent" | "warning" | "danger")?,
 }
 
+-- What a row says of itself, under its name: all of it, or on one line where
+-- the row cuts its words short. What changes as things go may say nothing.
+local function Said(props: RowProps): Node
+	local text = props.description :: any
+	local style: { [any]: any } = { text, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" }
+	local words: Node
+	if props.private_description then
+		style.truncate = true
+		words = PrivateText(style)
+	elseif props.truncate then
+		style.min_w = 0
+		words = ui.row {
+			w_full = true,
+			tooltip = Tooltip.of(text),
+			FadeText(style),
+		}
+	else
+		style.literal, style.wrap = true, true
+		words = ui.text(style)
+	end
+	if type(text) ~= "function" then
+		return words
+	end
+	return ui.show(function(): boolean
+		return (control.text(text) or "") ~= ""
+	end, words)
+end
+
 function M.Row(props: RowProps): Node
-	local text = ui.column {
-		grow = 1,
-		min_w = 0,
-		gap = "$zeron.space.hair",
-		ui.row {
-			gap = "$space.2",
-			items = "center",
-			min_w = 0,
-			if props.private_label
-				then PrivateText {
-					props.label,
-					truncate = props.truncate,
-					grow = if props.truncate then 1 else nil,
-					text_size = "$font.size.md",
-					line_height = "$font.line.md",
-					weight = "$font.weight.medium",
-					color = if props.danger then "$zeron.tone.danger.ink" else "$text.primary",
-				}
-				elseif props.truncate
-				then FadeText {
-					props.label,
-					grow = if props.badge then nil else 1,
-					shrink = 1,
-					min_w = 0,
-					text_size = "$font.size.md",
-					line_height = "$font.line.md",
-					weight = "$font.weight.medium",
-					color = if props.danger then "$zeron.tone.danger.ink" else "$text.primary",
-				}
-				else ui.text {
-					props.label,
-					literal = true,
-					text_size = "$font.size.md",
-					line_height = "$font.line.md",
-					weight = "$font.weight.medium",
-					color = if props.danger then "$zeron.tone.danger.ink" else "$text.primary",
-					wrap = true,
-				},
-			props.badge,
-		},
-		if props.byline and props.truncate
-			then FadeText { props.byline, min_w = 0, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" }
-			elseif props.byline
-			then ui.text { props.byline, literal = true, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary", wrap = true }
-			else nil,
-		if props.description and props.private_description
-			then PrivateText {
-				props.description,
-				truncate = props.truncate,
-				text_size = "$font.size.sm",
-				line_height = "$font.line.sm",
-				color = "$text.tertiary",
-			}
-			elseif props.description and props.truncate
-			then FadeText { props.description, min_w = 0, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" }
-			elseif props.description
-			then ui.text { props.description, literal = true, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary", wrap = true }
-			else nil,
-		if props.detail
-			then ui.show(function(): boolean
-				local d = control.text(props.detail)
-				return d ~= nil and d ~= ""
-			end, ui.row {
-				w_full = true,
-				gap = "$space.3",
-				items = "start",
-				ui.text {
-					function(): string
-						return control.text(props.detail) or ""
-					end,
-					literal = true,
-					grow = 1,
-					min_w = 0,
-					text_size = "$font.size.sm",
-					line_height = "$font.line.sm",
-					color = "$text.tertiary",
-					wrap = true,
-				},
-				props.detail_action,
-			})
-			else nil,
-	}
+	local ink = if props.danger then "$zeron.tone.danger.ink" else "$text.primary"
+	local label: Node
+	if props.private_label then
+		label = PrivateText { props.label, truncate = props.truncate, text_size = "$font.size.md", line_height = "$font.line.md", color = ink }
+	elseif props.truncate then
+		label = FadeText { props.label, shrink = 1, min_w = 0, text_size = "$font.size.md", line_height = "$font.line.md", color = ink }
+	else
+		label = ui.text { props.label, literal = true, shrink = 1, min_w = 0, text_size = "$font.size.md", line_height = "$font.line.md", color = ink, wrap = true }
+	end
 	local lead: Node? = props.lead
 	if not lead and props.icon then
-		lead = ui.row {
-			w = 28,
-			h = 28,
-			shrink = 0,
-			items = "center",
-			justify = "center",
-			rounded = "$radius.lg",
-			bg = "$zeron.secondary.bg",
-			color = "$text.secondary",
-			Icon { name = props.icon, size = 16 },
-		}
+		lead = ui.row { w = 20, h = 20, shrink = 0, items = "center", justify = "center", color = "$text.secondary", Icon { name = props.icon, size = 16 } }
 	end
 	local trail: Node? = props.control
 	if props.on_click then
@@ -474,25 +394,87 @@ function M.Row(props: RowProps): Node
 			items = "center",
 			shrink = 0,
 			color = "$text.tertiary",
-			if props.value then ui.text { props.value, literal = true, text_size = "$font.size.md", color = "$text.secondary" } else nil,
-			ui.div { y = -0.5, x = CHEVRON * (1 - 15 / 24), Icon { name = "alt-arrow-right", size = CHEVRON } },
+			if props.value then ui.text { props.value, literal = true, text_size = "$font.size.sm", color = "$text.tertiary" } else nil,
+			Icon { name = "alt-arrow-right", size = 16 },
 		}
 	end
 	local function disabled(): boolean
 		return control.value(props.disabled) == true
 	end
+	local name = ui.row {
+		w_full = true,
+		min_w = 0,
+		gap = "$space.2",
+		items = "center",
+		label,
+		props.badge,
+		if props.byline
+			then FadeText { props.byline, shrink = 1, min_w = 0, text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" }
+			else nil,
+	}
+	local line = ui.row {
+		w_full = true,
+		min_h = ROW,
+		py = "$zeron.space.tight",
+		gap = "$space.3",
+		items = "center",
+		lead,
+		ui.column {
+			grow = 1,
+			basis = 0,
+			min_w = 0,
+			gap = "$zeron.space.hair",
+			name,
+			if props.description then Said(props) else nil,
+		},
+		if trail and not props.stacked
+			then ui.row { shrink = 0, max_w = ui.theme.get("zeron.settings.control") :: number?, items = "center", justify = "end", trail }
+			else nil,
+	}
 	local row: { [any]: any } = {
 		w_full = true,
-		px = "$space.4",
-		py = "$space.3",
-		gap = if props.stacked then "$space.3" else "$space.4",
+		pl = if props.nested then "$space.5" else "$space.2",
+		pr = "$space.2",
+		rounded = "$radius.md",
+		bg = if props.tone then `$zeron.tone.{props.tone}.wash` else nil,
+		relative = true,
 		disabled = props.disabled,
 		opacity = if props.disabled
 			then function(): any
 				return if disabled() then "$zeron.disabled" else nil
 			end
 			else nil,
+		line,
 	}
+	if props.stacked and trail then
+		table.insert(row, ui.div { w_full = true, pb = "$space.2", trail })
+	end
+	if props.detail then
+		-- What is happening to it now (it failed, it is downloading): under
+		-- the line, and only while there is something to say.
+		table.insert(row, ui.show(function(): boolean
+			local d = control.text(props.detail)
+			return d ~= nil and d ~= ""
+		end, ui.row {
+			w_full = true,
+			pb = "$zeron.space.tight",
+			gap = "$space.3",
+			items = "start",
+			ui.text {
+				function(): string
+					return control.text(props.detail) or ""
+				end,
+				literal = true,
+				grow = 1,
+				min_w = 0,
+				text_size = "$font.size.sm",
+				line_height = "$font.line.sm",
+				color = "$text.tertiary",
+				wrap = true,
+			},
+			props.detail_action,
+		}))
+	end
 	if props.on_click then
 		row.role = "button"
 		row.label = props.label
@@ -509,34 +491,21 @@ function M.Row(props: RowProps): Node
 		end
 		row.hover = { bg = "$hover" }
 		row.active = { bg = "$pressed" }
-		row.focus = { outline = "$zeron.focus.width", outline_color = "$zeron.focus.ring", outline_offset = -2 }
+		row.focus = control.ring
 	end
-	if props.stacked then
-		row.direction = "column"
-		row.items = "stretch"
-		table.insert(row, ui.row { gap = "$space.3", items = "center", lead or text, if lead then text else nil })
-		if trail then
-			table.insert(row, trail)
-		end
-	else
-		row.direction = "row"
-		row.items = "center"
-		local keeps_trail = props.truncate or props.on_click ~= nil
-		row.flex_wrap = not keeps_trail
-		table.insert(row, ui.row {
-			grow = 1,
-			basis = 0,
-			min_w = if keeps_trail then 0 else MIN_TEXT,
-			gap = "$space.3",
-			items = "center",
-			lead,
-			text,
-		})
-		if trail then
-			table.insert(row, ui.row { shrink = 0, max_w = ui.theme.get("zeron.settings.control") :: number?, items = "center", justify = "end", trail })
-		end
-	end
-	return ui.row(row)
+	-- Between it and the row above. (Over a card's first there's none: the card
+	-- cuts it.)
+	table.insert(row, ui.div {
+		class = "settings-hairline",
+		absolute = true,
+		left = 8,
+		right = 8,
+		top = -1,
+		h = 1,
+		bg = "$border.subtle",
+		pointer_events = "none",
+	})
+	return ui.column(row)
 end
 
 export type NavItem = { value: any?, label: (string | Message)?, icon: Icon.Name?, tile: { label: string, hue: string?, svg: string? }?, heading: (string | Message)?, class: string? }
@@ -563,9 +532,8 @@ function M.Nav(props: NavProps): Node
 			return ui.row {
 				h = "$zeron.menu.heading",
 				px = "$space.2",
-				pt = "$space.2",
 				items = "center",
-				ui.text { item.heading, literal = true, text_size = "$font.size.xs", weight = "$font.weight.medium", color = "$text.tertiary" },
+				ui.text { item.heading, literal = true, text_size = "$font.size.sm", weight = "$font.weight.medium", color = "$text.tertiary" },
 			}
 		else
 			local function on(): boolean
@@ -591,7 +559,7 @@ function M.Nav(props: NavProps): Node
 					return if on() then "$text.primary" else "$text.secondary"
 				end,
 				hover = { color = "$text.primary" },
-				focus = { outline = "$zeron.focus.width", outline_color = "$zeron.focus.ring", outline_offset = -2 },
+				focus = control.ring,
 				on_click = function()
 					if props.on_choose then
 						props.on_choose(item.value)
@@ -799,7 +767,7 @@ end
 function M.Catalog(props: CatalogProps): Node
 	local query, tab = props.search.value, props.tabs.value
 	local function said(node: Node): Node
-		return ui.column { w_full = true, py = "$space.6", px = "$space.4", node }
+		return ui.column { w_full = true, node }
 	end
 	local function nomatch(): Node
 		return said(EmptyState {
@@ -816,29 +784,16 @@ function M.Catalog(props: CatalogProps): Node
 		})
 	end
 	local function rows(): Node
-		local key = props.key
-		local function first(item: any): boolean
-			local head = props.found:get()[1]
-			return head ~= nil and key(head) == key(item)
-		end
 		return ui.each(props.found, function(item: any, i: number, now: State<any>): Node
-			return ui.column {
-				w_full = true,
-				ui.show(function(): boolean
-					return not first(item)
-				end, M.Rule()),
-				CatalogRow { row = props.row(item, i, now) },
-			}
-		end, { key = key, w_full = true })
+			return CatalogRow { row = props.row(item, i, now) }
+		end, { key = props.key, w_full = true })
 	end
 	local function inside(key: string): Node
 		if key == "loading" then
 			return ui.column {
 				w_full = true,
 				skeleton.Row { trail = 40 },
-				M.Rule(),
 				skeleton.Row { title = 96, line = 280, trail = 40 },
-				M.Rule(),
 				skeleton.Row { title = 120, line = 200, trail = 40 },
 			}
 		end
@@ -850,32 +805,23 @@ function M.Catalog(props: CatalogProps): Node
 		end
 		return rows()
 	end
-	local search = ui.div {
-		w_full = true,
-		shrink = 0,
-		p = "$space.1",
-		theme = { radius = { md = control.nest("$radius.xl", 1, "$space.1") } },
-		SearchField {
-			value = query,
-			placeholder = props.search.placeholder,
-			name = props.search.placeholder,
-			size = "sm",
-			quiet = true,
-			w_full = true,
-			pl = M.TEXT_INSET - 1 - ((ui.theme.get("space.1") :: number?) or 4) - SEARCH_INK,
-		},
-	}
-	local function card(): Node
-		return ui.column {
+	local function body(key: string): Node
+		local own = props.states and props.states[key]
+		if own then
+			return own()
+		end
+		return ui.column(card {
 			id = "catalog-card",
-			w_full = true,
-			rounded = "$radius.xl",
-			bg = material.pick("$zeron.settings.tint", "$zeron.settings.card"),
-			border = 1,
-			border_color = "$zeron.settings.edge",
-			overflow = "hidden",
-			search,
-			M.Rule(),
+			ui.div {
+				w_full = true,
+				py = "$space.1",
+				SearchField {
+					value = query,
+					placeholder = props.search.placeholder,
+					name = props.search.placeholder,
+					w_full = true,
+				},
+			},
 			ui.presence(function(): string
 				local s = props.status()
 				if #props.found:get() > 0 then
@@ -885,14 +831,7 @@ function M.Catalog(props: CatalogProps): Node
 				end
 				return if query:get() ~= "" then `list:{tab:get()}:nomatch` else `list:{tab:get()}:none`
 			end, inside, { w_full = true, enter = { opacity = { 0, 1 }, duration = 120 }, exit = { opacity = 0, duration = 60 }, mode = "wait" }),
-		}
-	end
-	local function body(key: string): Node
-		local own = props.states and props.states[key]
-		if own then
-			return own()
-		end
-		return card()
+		})
 	end
 	local column: { any } = {
 		w_full = true,
@@ -905,7 +844,6 @@ function M.Catalog(props: CatalogProps): Node
 				value = tab,
 				label = props.tabs.label,
 				rule = true,
-				inset = M.inset(ui.theme.get("space.1") :: number?),
 				options = props.tabs.options,
 				trail = trail(props),
 			},

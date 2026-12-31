@@ -8,7 +8,8 @@ return function(zeron: any, Model: any)
         -- read (`errors`) doesn't answer it.
         stop_error=ui.state("services.running.stop_error",""),
         pending=ui.state("services.running.pending",{} :: any),
-        loaded=ui.state("services.running.loaded",false)}
+        loaded=ui.state("services.running.loaded",false),
+        read_at=ui.state("services.running.read_at",0)}
     local loading: {[string]: boolean}={}
     local epochs: {[string]: number}={}
     local function set(state: any, key: string, value: any)
@@ -18,10 +19,10 @@ return function(zeron: any, Model: any)
         local current=Model.context(nil,context.project)
         return current~=nil and current.scope.device==context.scope.device and current.root==context.root
     end
-    local function refresh(context: any, pressed: number?)
+    local function refresh(context: any, manual: boolean?)
         local id=context.project
         if loading[id] then return end
-        if pressed then set(m.errors,id,nil) end
+        if manual==true then set(m.errors,id,nil) end
         loading[id]=true
         local epoch=epochs[id] or 0
         local function current(): boolean
@@ -29,16 +30,16 @@ return function(zeron: any, Model: any)
             if next(loading)==nil then m.loaded:set(true) end
             return epoch==(epochs[id] or 0) and valid(context)
         end
-        zeron.workbench("ListActiveProjectServices",context):after(function(rows: any)
+        zeron.workbench("ListActiveProjectServices",context,{failed=true}):after(function(rows: any)
             if not current() then return end
+            m.read_at:set(os.time())
             set(m.rows,id,{context=context,services=rows})
             set(m.errors,id,nil)
         end,function(err: any)
-            if current() then m.refresh_failed=pressed;set(m.errors,id,`{context.name}: {Model.message(err)}`) end
+            if current() then set(m.errors,id,{context=context,message=Model.message(err)}) end
         end)
     end
     function m.refresh(manual: boolean?)
-        local pressed = if manual == true then os.time() else nil
         local projects=zeron.projects()
         for id in projects do
             local entry=m.rows:peek()[id]
@@ -48,7 +49,7 @@ return function(zeron: any, Model: any)
         for id in m.errors:peek() do if not projects[id] then set(m.errors,id,nil) end end
         for id in projects do
             local context=Model.context(nil,id)
-            if context then refresh(context,pressed) end
+            if context then refresh(context,manual) end
         end
         if next(projects)==nil then m.loaded:set(true) end
     end
@@ -66,7 +67,8 @@ return function(zeron: any, Model: any)
                 end
                 table.insert(group.rows,row)
                 group.by_terminal[row.run.terminal.id] = row
-                count += 1
+                -- (One that failed is listed, and isn't running.)
+                if row.run.status~="failed" then count += 1;group.up=true end
             end
         end
         table.sort(groups,function(a: any,b: any): boolean
@@ -75,10 +77,13 @@ return function(zeron: any, Model: any)
             if a.path~=b.path then return a.path<b.path end
             return a.key<b.key
         end)
-        return {groups=groups, by_key=by_key, count=count}
+        local checkouts = 0
+        for _,group in groups do if group.up then checkouts += 1 end end
+        return {groups=groups, by_key=by_key, count=count, checkouts=checkouts}
     end)
     function m.groups(): {any} return inventory:get().groups end
     function m.count(): number return inventory:get().count end
+    function m.checkouts(): number return inventory:get().checkouts end
     function m.group(key: string): any
         return inventory:get().by_key[key] or {rows={}, by_terminal={}}
     end

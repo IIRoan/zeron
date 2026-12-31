@@ -11,7 +11,11 @@ require("@app/screens/language")
 if ui.shared("window", "onboarding"):peek() == "main" then
 	require("@app/screens/plugins")
 	local shell = require("@app/screens/shell")
-	return shell()
+	local address = ui.shared("direct.address", ""):peek()
+	if address == "" then
+		return shell()
+	end
+	return require("@app/screens/direct_recovery")(shell(), address)
 end
 
 local onboarding = require("@app/screens/onboarding")

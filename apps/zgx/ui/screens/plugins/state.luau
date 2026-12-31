@@ -72,6 +72,10 @@ function M.review(id: string, device: string?, device_name: string?)
 	end
 end
 
+function M.retry(id: string, hash: string): any
+	return ui.call("plugins.retry", { id = id, hash = hash })
+end
+
 function M.set_off(id: string, off: boolean, device: string?): any
 	return ui.call("plugins.set_off", { id = id, off = off, device = device })
 end

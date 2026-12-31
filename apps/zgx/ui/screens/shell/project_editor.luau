@@ -1,6 +1,7 @@
 -- Edit project: a project's name and its icon, from its header's right click (the sidebar's "Edit project…").
 
 local ds = require("@ds")
+local Tooltip = require("@ds/tooltip")
 local sessions = require("@account/sessions")
 local projects = require("@account/projects")
 local look = require("@app/screens/shell/project_look")
@@ -298,7 +299,7 @@ local function colours(): Node
 			swatches,
 			ui.button {
 				label = ui.t(`shell.sidebar.project.edit.hue.{h}`),
-				tooltip = locale.s(`shell.sidebar.project.edit.hue.{h}`),
+				tooltip = Tooltip.of(locale.s(`shell.sidebar.project.edit.hue.{h}`)),
 				role = "radio",
 				checked = chosen,
 				w = RING,

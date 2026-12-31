@@ -331,6 +331,10 @@ pub struct Chat {
     pub child_kind: Option<ChildKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sleep: Option<ChatSleep>,
+    /// Why the chat has no folder to run in: empty until its worktree is
+    /// made, else what went wrong. Read it with [`Chat::unplaced`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unplaced: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -384,6 +388,12 @@ where
 impl Chat {
     pub fn is_top_level(&self) -> bool {
         self.parent_chat_id.is_none() && !crate::voice::is_orchestrator_chat(&self.id)
+    }
+
+    /// Set while the chat has no folder: nothing may run for it until a place
+    /// is chosen, least of all in the project's own folder.
+    pub fn unplaced(&self) -> Option<&str> {
+        self.unplaced.as_deref().filter(|_| self.cwd.is_none())
     }
 
     pub fn on_chat2(&self) -> bool {
@@ -944,6 +954,15 @@ pub struct WorkspaceContentSearchOptions {
     /// Explicitly include files excluded by ignore rules.
     #[serde(default)]
     pub include_ignored: bool,
+    /// Every matching line, past the request's limits: what replacing them
+    /// all needs. A line of a read-only file then comes without its text and
+    /// ranges, as it is not to be written.
+    #[serde(default)]
+    pub every: bool,
+    /// Files the client just wrote. They are looked at again before the
+    /// search: the index hears of them only a moment later.
+    #[serde(default)]
+    pub changed: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1884,11 +1903,15 @@ impl TerminalSession {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalStatus {
     pub busy: bool,
     pub exited: bool,
+    /// What runs in it, as typed (`bun test upload`): what a terminal's tab
+    /// is called. None at a prompt, and where the system can't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2318,6 +2341,7 @@ mod tests {
         assert_eq!(options.include, "*.rs");
         assert!(options.folder.is_empty());
         assert!(!options.include_ignored);
+        assert!(!options.every && options.changed.is_empty());
         let answer: WorkspaceContentSearchResult = serde_json::from_value(serde_json::json!({
             "matches":[], "truncated":false, "indexing":false, "optionsSupported":true
         })).unwrap();

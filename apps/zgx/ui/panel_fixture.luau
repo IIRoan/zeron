@@ -41,25 +41,34 @@ tapi.command = function(id: string, _device: string?): any
 	return settle(`bridge {id}`)
 end
 local defer_status = ui.state("test_defer_term_status", false)
-local reply_status: (() -> ())? = nil
+-- (Every call waits: the strip asks too.)
+local reply_status: { () -> () } = {}
 ui.command {
 	id = "test.reply_term_status",
 	title = "Reply to Terminal Status",
 	run = function()
-		local reply = reply_status
-		reply_status = nil
-		if reply then
+		local replies = reply_status
+		reply_status = {}
+		for _, reply in replies do
 			reply()
 		end
 	end,
 }
+local status_error = ui.state("test_term_status_error", "")
 tapi.status = function(_id: string, _device: string?): any
+	if status_error:peek() ~= "" then
+		return { after = function(_, _done: any, failed: (any) -> ())
+			ui.after(0, function()
+				failed({ message = status_error:peek() })
+			end)
+		end }
+	end
 	local status = { busy = busy:peek(), exited = false }
 	if defer_status:peek() then
 		return { after = function(_, done: (any) -> ())
-			reply_status = function()
+			table.insert(reply_status, function()
 				done(status)
-			end
+			end)
 		end }
 	end
 	return settle(status)
@@ -119,9 +128,19 @@ local function web_note(what: string)
 	web_calls:set(table.concat(web_said, ","))
 end
 local pages: { [string]: any } = {}
-local page_handlers: { [string]: any } = {}
+local page_handlers: { [any]: any } = {}
 local web_nonce = ui.state("test_web_nonce", 0)
 local find_at = 1
+local pending_click: ((value: any, err: string?) -> ())? = nil
+ui.command {
+	id = "test.finish_click",
+	title = "Resolve agent click target",
+	run = function()
+		local reply = assert(pending_click)
+		pending_click = nil
+		reply({ point = { x = 20, y = 40 } }, nil)
+	end,
+}
 local function fake_web(id: string): any
 	local fields: { [string]: any } = {
 		url = ui.state(`test_web_url_{id}`, ""),
@@ -182,8 +201,13 @@ local function fake_web(id: string): any
 			web_note(`close:{id}`)
 			pages[id] = nil
 		end,
+		click = function()
+			web_note("click")
+		end,
 		eval = function(_self: any, js: string, reply: ((value: any, err: string?) -> ())?)
-			if string.find(js, "__zeronFind", 1, true) then
+			if js == "defer click" then
+				pending_click = reply
+			elseif string.find(js, "__zeronFind", 1, true) then
 				local q = string.match(js, "%.find%((%b\"\")") or string.match(js, "%.find%(('[^']*')")
 				local by = string.match(js, "%.step%((%-?%d+)%)")
 				web_note(if q then `find:{string.sub(q, 2, -2)}` elseif by then `step:{by}` else "find:clear")
@@ -218,9 +242,10 @@ local function fake_web(id: string): any
 		end,
 	})
 end
-bapi.web = function(id: string, _options: any?): any
+bapi.web = function(id: string, options: any?): any
 	local w = pages[id]
 	if not w then
+		ui.state(`test_web_profile_{id}`, ""):set(if options then options.profile else "WebKit's own")
 		w = fake_web(id)
 		pages[id] = w
 		ui.state("test_web_last_id", ""):set(id)
@@ -228,7 +253,12 @@ bapi.web = function(id: string, _options: any?): any
 	return w
 end
 bapi.view = function(props: any): Node
-	page_handlers[props.id or "page"] = props
+	page_handlers[props.web] = props
+	ui.on_cleanup(function()
+		if page_handlers[props.web] == props then
+			page_handlers[props.web] = nil
+		end
+	end)
 	return ui.column {
 		id = "stub-web",
 		grow = 1,
@@ -242,14 +272,47 @@ end
 bapi.open_externally = function(url: string)
 	web_note(`external:{url}`)
 end
+local account = require("@account/sessions") :: any
+local stopped = ui.state("test_browser_stopped", "")
+account.stop = function(chat: string): any
+	stopped:set(chat)
+	return settle(nil)
+end
+local refused = ui.state("test_delete_refused", false)
+local result = ui.state("test_delete_result", "")
+account.request_delete = function(): any
+	return settle(nil, if refused:peek() then "refused" else nil)
+end
+ui.command {
+	id = "test.delete_chat",
+	title = "Delete chat",
+	run = function()
+		account.delete("chat-1"):after(function()
+			result:set("deleted")
+		end, function(err: any)
+			result:set(err.message)
+		end)
+	end,
+}
+local agent_request = ui.state("test_agent_request", nil :: any)
+ui.command {
+	id = "test.agent_request",
+	title = "Agent Request",
+	run = function()
+		(require("@app/screens/panel/browser_agents") :: any).run(agent_request:peek())
+	end,
+}
 local web_window = ui.state("test_web_window", "")
+local web_from = ui.state("test_web_window_from", "")
 ui.command {
 	id = "test.web_new_window",
 	title = "Web New Window",
 	run = function()
-		for _, h in page_handlers do
-			if h.on_new_window then
+		local from = web_from:peek()
+		for web, h in page_handlers do
+			if h.on_new_window and (from == "" or web == pages[`panel-browser-{from}`]) then
 				h.on_new_window(web_window:peek())
+				return
 			end
 		end
 	end,
@@ -435,6 +498,29 @@ ui.command {
 	end,
 }
 ui.command {
+	id = "test.open_source_control",
+	title = "Open Git's Changes, as the tools rail does",
+	run = function()
+		local id = session:peek().id
+		Panel.open_plugin_tab(id, { plugin = "git", kind = "git-changes", title = "Source control", icon = "git-branch", data = { session = id, project = "p1" } })
+	end,
+}
+ui.command {
+	id = "test.make_worktree",
+	title = "The chat's worktree is being made",
+	run = function()
+		require("@account/sessions").now:set({ state = "ready", chats = { { id = "chat-1", title = "Chat", project = "p1", cwd = "/proj", updated = 1, created = 1 } }, projects = { { id = "p1", name = "proj", path = "/proj" } }, archived = {}, children = {}, devices = {} } :: any)
+		require("@app/screens/chat/store").making:set({ ["chat-1"] = "/proj" })
+	end,
+}
+ui.command {
+	id = "test.worktree_made",
+	title = "The chat's worktree is there",
+	run = function()
+		require("@account/sessions").now:set({ state = "ready", chats = { { id = "chat-1", title = "Chat", project = "p1", cwd = "/trees/one", updated = 1, created = 1 } }, projects = { { id = "p1", name = "proj", path = "/proj" } }, archived = {}, children = {}, devices = {} } :: any)
+	end,
+}
+ui.command {
 	id = "test.open_git_history",
 	title = "Open Git's History",
 	run = function()
@@ -452,6 +538,7 @@ for _, which in { "a", "b" } do
 		end,
 	}
 end
+local picker = ui.state("test_browser_picker", false)
 local built = generation:peek()
 
 return ui.column {
@@ -470,6 +557,7 @@ return ui.column {
 		end
 		return Panel.home_key(e)
 	end,
+	require("@app/screens/panel/browser_agents").Stage {},
 	ui.presence(function(): string
 		return tostring(generation:get())
 	end, function(): Node
@@ -491,5 +579,11 @@ return ui.column {
 			h_full = true,
 		}
 	end, { w_full = true, grow = 1, min_h = 0 }),
+	ui.show(picker, require("@app/screens/panel/browser_picker") {
+		session = session,
+		anchor = function(click): Node
+			return ui.div { id = "test-browser", role = "button", label = "Browser", w = 32, h = 32, on_click = click }
+		end,
+	}),
 	ui.div { id = "outside", label = "Outside", role = "button", focusable = true, h = 4, w_full = true },
 }

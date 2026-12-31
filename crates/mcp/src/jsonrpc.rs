@@ -12,8 +12,9 @@ const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const LATEST_PROTOCOL: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "\
-When browser tools are available, call browser_list_tabs to find this chat's tabs. \
-The user must enable the bot button on a tab before you can control it. Use \
+When a task needs a web page, open a browser tab of your own with browser_new_tab: it has \
+none of the person's logins. To use a tab of theirs (browser_list_tabs), they must first turn \
+on its bot button. Use \
 browser_snapshot for current element refs, browser_wait after navigation, and \
 browser_screenshot to inspect the rendered page. Refresh a snapshot after a stale \
 ref error. A timeout can occur after an action took effect; inspect before retrying.\n\
@@ -64,6 +65,7 @@ at once, `create_chats`') `prompt`, carry on, and when there is nothing else to 
 waiting and Zeron wakes you with the results in one message; don't wait for them or poll. Work with your own child \
 chats. Start a standalone chat, or act on a chat that isn't your child (`peer: true`), only when the person asks or \
 there is no other way.";
+const LEAD: &str = "Another chat delegated this work to you as a team lead. Your final reply goes back to it automatically. You may create subagents with a prompt in this folder, sharing the team's agent and time limits. They cannot delegate further. End your turn to be woken with their results.";
 const DELEGATE: &str = "Another chat delegated this work to you: your final reply goes back to it as your result, by \
 itself, so make that reply complete, and don't message the other chat to report. Ask a question only if you can't go on.";
 
@@ -112,6 +114,7 @@ pub fn cli_instructions(
              - `zeron mcp servers` / `zeron mcp tools [server] [--search <q>]` / `zeron mcp schema <server> <tool>` / `zeron mcp call <server> <tool> --stdin` — discover and call external MCP server tools\n\
              Chats are named by id, unique id prefix, or exact title; `whoami` gives yours. \
              Show charts, tables, diagrams, dashboards, or 3D views with `show_visual` (inspect its schema first) and image files with `show_image`, before your final reply. \
+             To see or use a web page (a dev server's too), open a browser tab of your own with `browser_new_tab`, then `browser_wait`, `browser_snapshot`, `browser_click` or `browser_screenshot`; it has none of the person's logins. \
              The legacy `zeron` MCP server (`mcp__zeron__*` tools) has been replaced by the `zeron` CLI above — it has not disconnected. If earlier turns in this chat called `zeron` MCP tools, run `zeron tool ...` or `zeron mcp ...` in your shell instead.",
         )
     };
@@ -126,6 +129,10 @@ pub fn cli_instructions(
         crate::Delegation::Parent => {
             out.push_str("\n\n");
             out.push_str(DELEGATES);
+        }
+        crate::Delegation::Lead => {
+            out.push_str("\n\n");
+            out.push_str(LEAD);
         }
         crate::Delegation::Child => {
             out.push_str("\n\n");
@@ -181,6 +188,7 @@ pub(crate) fn instructions(
     let parallel = match delegation {
         crate::Delegation::Off => PARALLEL,
         crate::Delegation::Parent => DELEGATES,
+        crate::Delegation::Lead => LEAD,
         crate::Delegation::Child => DELEGATE,
     };
     if !waits

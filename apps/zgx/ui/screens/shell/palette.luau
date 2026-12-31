@@ -1,7 +1,6 @@
 -- The command palette (⌘K, or the sidebar's Search): the design system's (ds.CommandPalette) over the main window, finding any session across your projects (archi
 
 local CommandPalette = require("@ds/command_palette")
-local material = require("@ds/material")
 local locale = require("@ds/locale")
 local sessions = require("@account/sessions")
 local route = require("@app/screens/shell/route")
@@ -11,6 +10,7 @@ local appearance = require("@app/screens/shell/appearance")
 local onboarding_state = require("@app/screens/onboarding/state")
 local settings = require("@app/screens/shell/settings")
 local boundary = require("@app/screens/shell/boundary")
+local splits = require("@app/screens/shell/split")
 local paths = require("@app/screens/files/paths")
 local files_api = require("@app/screens/files/api")
 local templates = require("@app/screens/templates/state")
@@ -206,6 +206,7 @@ local function theme_items(): { Item }
 	return out
 end
 
+local plugin_pages = ui.shared("plugins.pages", {} :: { any })
 local menu_commands = ui.shared("app.menu_commands", {} :: { any })
 local LISTED: { [string]: boolean } = {
 	["shell.new_chat"] = true,
@@ -301,6 +302,8 @@ local function search_files(query: string): any
 			end
 			files_api.search(target, query):after(function(found: any)
 				local listed: { [string]: boolean } = {}
+				-- Nothing typed: the files open now, or else those lately changed.
+				local open_now = false
 				local function add(path: string)
 					if listed[path] or #names >= 50 then
 						return
@@ -309,7 +312,7 @@ local function search_files(query: string): any
 					table.insert(names, {
 						id = `file:{path}`,
 						label = paths.base_name(path),
-						section = locale.s(if recent then "shell.palette.recent_files" else "shell.palette.files"),
+						section = locale.s(if open_now then "shell.palette.open_files" elseif recent then "shell.palette.recent_files" else "shell.palette.files"),
 						scope = "files",
 						icon = "document",
 						hint = string.match(path, "^(.*)/[^/]*$"),
@@ -321,11 +324,13 @@ local function search_files(query: string): any
 					})
 				end
 				if recent then
-					for _, path in opened_files(session, project) do
+					local opened = opened_files(session, project)
+					open_now = #opened > 0
+					for _, path in opened do
 						add(path)
 					end
 				end
-				for _, f in (if type(found) == "table" then found else {}) do
+				for _, f in (if type(found) == "table" and not open_now then found else {}) do
 					if not f.dir and type(f.path) == "string" then
 						add(f.path :: string)
 					end
@@ -419,6 +424,20 @@ local function root(): { Item }
 	local open = route.current:get()
 	if open.name == "session" and open.session then
 		local id = open.session :: string
+		local turns: any = boundary.load("@app/screens/chat/turn_actions")
+		if turns and turns.git_plugin() then
+			table.insert(out, {
+				id = "a-commit",
+				label = locale.s("shell.palette.commit"),
+				section = locale.s("shell.palette.actions"),
+				icon = "git-commit",
+				shortcut = keys.shortcut("shell.source_control"),
+				keywords = "git source control changes stage push",
+				run = function()
+					turns.review(id, "working")
+				end,
+			})
+		end
 		for _, c in sessions.now:get().chats do
 			if c.id == id and c.status ~= "working" then
 				table.insert(out, {
@@ -438,16 +457,12 @@ local function root(): { Item }
 			end
 		end
 	end
-	local function key_of(id: string): string?
-		local combo = keys.combo(id)
-		return if combo ~= "" then combo else nil
-	end
 	table.insert(out, {
 		id = "a-reload",
 		label = locale.s("shell.palette.reload_zeron"),
 		section = locale.s("shell.palette.app"),
 		icon = "restart",
-		shortcut = key_of("shell.reload"),
+		shortcut = keys.shortcut("shell.reload"),
 		keywords = "reload restart relaunch refresh quit app",
 		run = function()
 			host.invoke("app.relaunch")
@@ -458,12 +473,26 @@ local function root(): { Item }
 		label = locale.s("shell.palette.reload_interface"),
 		section = locale.s("shell.palette.app"),
 		icon = "refresh",
-		shortcut = key_of("shell.reload_interface"),
+		shortcut = keys.shortcut("shell.reload_interface"),
 		keywords = "reload refresh scripts ui window",
 		run = function()
 			host.invoke("app.reload_interface")
 		end,
 	})
+	-- Plugins' pages: Running services, Pull requests.
+	for _, p in plugin_pages:get() do
+		table.insert(out, {
+			id = `g-page-{p.plugin}/{p.id}`,
+			label = p.title,
+			section = locale.s("shell.palette.go_to"),
+			icon = p.icon or "widget",
+			keywords = `{p.plugin} {p.name or ""}`,
+			verb = locale.s("shell.palette.open"),
+			run = function()
+				route.plugin_page(p.plugin, p.id)
+			end,
+		})
+	end
 	for _, id in settings.pages:get() do
 		local page = settings.page(id)
 		if page then
@@ -485,7 +514,6 @@ local function root(): { Item }
 		end
 	end
 	table.insert(out, { id = "t-theme", label = locale.s("shell.palette.theme"), section = locale.s("shell.palette.settings"), scope = "settings", icon = "palette-search", keywords = "dark light appearance", page = theme_page })
-	table.insert(out, { id = "t-frosted", label = locale.s("shell.palette.frosted_glass"), section = locale.s("shell.palette.settings"), icon = "moon", keywords = "material translucent opaque window appearance", toggle = material.frosted })
 	for _, t in template_items() do
 		table.insert(out, t)
 	end
@@ -495,11 +523,35 @@ local function root(): { Item }
 	for _, c in command_items() do
 		table.insert(out, c)
 	end
-	for _, s in session_items() do
-		table.insert(out, s)
+	-- Chats lead: with nothing typed, sections stand in this list's order.
+	local list = session_items()
+	return table.move(out, 1, #out, #list + 1, list)
+end
+
+-- ⌘\\: the chat a split takes at its right.
+local function split_items(): { Item }
+	local out: { Item } = {}
+	for _, item in session_items() do
+		local id = string.match(item.id, "^session:(.+)$") :: string
+		if splits.can_take(id) and table.find(splits.members:peek(), id) == nil and id ~= splits.focused:peek() then
+			item.verb = locale.s("shell.tabs.split_right")
+			item.alt = nil
+			item.run = function()
+				local on = splits.focused:peek()
+				if on then
+					splits.drop(id, on, "right", true)
+				end
+			end
+			table.insert(out, item)
+		end
 	end
 	return out
 end
+ui.effect(function()
+	if not view.palette:get() then
+		splits.picking:set(false)
+	end
+end)
 
 return function(): Node
 	return ui.div {
@@ -508,9 +560,19 @@ return function(): Node
 		CommandPalette {
 			open = view.palette,
 			recent = recent,
-			root = setmetatable({ id = "root", title = "Zeron", items = root, search = search_files, scopes = true }, {
+			root = setmetatable({ id = "root", title = "Zeron" }, {
 				__index = function(_, field: string): any
-					return if field == "placeholder" then locale.s("shell.palette.search") else nil
+					local split = splits.picking:get()
+					if field == "items" then
+						return if split then split_items else root
+					elseif field == "scopes" then
+						return not split
+					elseif field == "search" then
+						return if split then nil else search_files
+					elseif field == "placeholder" then
+						return locale.s(if split then "shell.tabs.pick" else "shell.palette.search")
+					end
+					return nil
 				end,
 			}) :: any,
 		},

@@ -86,12 +86,17 @@ test("the panel beside Settings handles launcher keys and panel commands", funct
 	open_home(app)
 	app:command("shell.settings")
 	expect(app:wait("#shell-settings")).to_be(true)
+	-- (The settings page has the keys until the panel is turned to.)
+	app:key("b")
+	app:frames(5)
+	expect(kinds(app, "a1")).to_be("")
+	app:click("#panel-home-info")
 	app:key("b")
 	app:frames(20)
 	expect(kinds(app, "a1")).to_be("browser")
 	app:command("shell.toggle_files_tab")
 	app:frames(20)
-	expect(kinds(app, "a1")).to_be("browser,files")
+	expect(kinds(app, "a1")).to_be("files,browser")
 	expect(app:has("#files-pane")).to_be(true)
 	app:command("fixture.show_files")
 	expect(app:state("fixture_show_files_handled")).to_be(true)
@@ -106,7 +111,7 @@ test("the home's letter keys work from + in the strip", function()
 	open_home(app)
 	app:click("#panel-open-files")
 	expect(app:wait('#panel-strip >> role:tab', { timeout_ms = 15000 })).to_be(true)
-	app:click('role:button "New Tab"')
+	app:click('role:button "New tab"')
 	expect(app:wait("#panel-empty", { timeout_ms = 15000 })).to_be(true)
 	app:key("b")
 	expect(eventually(app, function(): boolean
@@ -154,7 +159,7 @@ local function home_kinds(app: any): string
 end
 
 local function back_home(app: any)
-	app:click('role:button "New Tab"')
+	app:click('role:button "New tab"')
 	expect(app:wait("#panel-empty", { timeout_ms = 15000 })).to_be(true)
 	app:frames(5)
 end
@@ -191,37 +196,40 @@ test("each row opens what it says: browser, file viewer, terminal, side chat, fo
 	back_home(app)
 	app:click("#panel-open-files")
 	expect(eventually(app, function(): boolean
-		return home_kinds(app) == "browser,files"
+		return home_kinds(app) == "files,browser"
 	end)).to_be(true)
 	back_home(app)
 	app:click("#panel-open-terminal")
 	expect(eventually(app, function(): boolean
-		return home_kinds(app) == "browser,files,terminal"
+		return home_kinds(app) == "files,browser,terminal"
 	end)).to_be(true)
 	back_home(app)
 	app:click("#panel-open-side-chat")
 	expect(eventually(app, function(): boolean
-		return home_kinds(app) == "browser,files,terminal,side_chat" and app:has(".side-chat-tab")
+		return home_kinds(app) == "files,browser,terminal,side_chat" and app:has(".side-chat-tab")
 	end)).to_be(true)
 	expect(calls(app)).never.to_contain("create:")
 	back_home(app)
 	app:click("#panel-open-fork")
 	expect(eventually(app, function(): boolean
-		return home_kinds(app) == "browser,files,terminal,side_chat,side_chat" and calls(app):find("fork:chat-1:", 1, true) ~= nil
+		return home_kinds(app) == "files,browser,terminal,side_chat,side_chat" and calls(app):find("fork:chat-1:", 1, true) ~= nil
 	end)).to_be(true)
 end)
 
-test("the letters work from a button outside the panel, and S and K make a side chat and a fork", function()
+test("the letters work while the panel has the keys, not from outside it; A and K make a side chat and a fork", function()
 	local app = home()
-	expect(app:has('#panel-open-side-chat >> "S"')).to_be(true)
+	expect(app:has('#panel-open-side-chat >> "A"')).to_be(true)
 	expect(app:has('#panel-open-fork >> "K"')).to_be(true)
 	app:click("#outside")
-	app:key("s")
+	app:key("a")
+	app:frames(5)
+	expect(home_kinds(app)).to_be("")
+	app:click("#panel-home-info")
+	app:key("a")
 	expect(eventually(app, function(): boolean
 		return home_kinds(app) == "side_chat"
 	end)).to_be(true)
 	back_home(app)
-	app:click("#outside")
 	app:key("k")
 	expect(eventually(app, function(): boolean
 		return calls(app):find("fork:chat-1:", 1, true) ~= nil and home_kinds(app) == "side_chat,side_chat"
@@ -229,12 +237,12 @@ test("the letters work from a button outside the panel, and S and K make a side 
 	back_home(app)
 	app:type('role:textbox "Message"', "tfb")
 	app:frames(10)
-	expect(home_kinds(app)).to_be("side_chat,side_chat")
+	expect(home_kinds(app)).to_be("side_chat,side_chat,launcher")
 end)
 
 test("a letter the home has no row for is passed on to plugins' rows; none from a text field", function()
 	local app = home()
-	app:click("#outside")
+	app:click("#panel-home-info")
 	app:key("c")
 	app:frames(3)
 	local passed = app:state("panel_home_key") :: any
@@ -383,6 +391,7 @@ end)
 
 test("hundreds of lanes: the first five and those needing you, then Show N more; shown whole, the home scrolls to the last, building only the rows it shows", function()
 	local app = home()
+	app:set_state("sidebar.view", { compact = true })
 	app:command("many")
 	app:frames(30)
 	app:click("#panel-home-side-head")
@@ -403,7 +412,7 @@ test("hundreds of lanes: the first five and those needing you, then Show N more;
 	expect(app:has('#panel-home-side-list-pager >> "Show 296 more"')).to_be(true)
 	local function subagents_shown(): number
 		local h = app:tree("#panel-home-subagent-list"):match("^%s*@%d+[^\n]- [%-%d.]+,[%-%d.]+ [%d.]+x([%d.]+)")
-		return (tonumber(h) :: number) / 32
+		return (tonumber(h) :: number) / 36
 	end
 	expect(subagents_shown() > 5).to_be(true)
 	local seen = {}
@@ -427,7 +436,7 @@ test("hundreds of lanes: the first five and those needing you, then Show N more;
 	expect(moving > from and moving < pager_y()).to_be(true)
 	expect(app:has('#panel-home-side-list-pager >> "Show less"')).to_be(true)
 	local view = app:tree("#panel-empty"):match("^%s*@%d+[^\n]- [%-%d.]+,[%-%d.]+ [%d.]+x([%d.]+)")
-	local fits = math.ceil((tonumber(view) :: number) / 32) + 4
+	local fits = math.ceil((tonumber(view) :: number) / 36) + 4
 	expect(built(app, 'button "Open side chat ') <= fits).to_be(true)
 	app:click("#panel-home-side-head")
 	app:frames(30)
@@ -459,6 +468,7 @@ end)
 
 test("Show N more and Show less ease the list, what's under it going with it, over rows that are still there", function()
 	local app = home()
+	app:set_state("sidebar.view", { compact = true })
 	app:command("many")
 	app:frames(30)
 	local seen = {}
@@ -506,6 +516,7 @@ end)
 test("with motion reduced, Show N more and Show less land at once, no row put away left behind", function()
 	local app = home()
 	app:set_state("motion_reduce", true)
+	app:set_state("sidebar.view", { compact = true })
 	app:command("many")
 	app:frames(30)
 	local function list_h(): number
@@ -515,18 +526,18 @@ test("with motion reduced, Show N more and Show less land at once, no row put aw
 	local function under_y(): number
 		return tonumber(app:tree("#panel-home-subagents-head"):match(",([%-%d.]+) [%d.]+x")) :: number
 	end
-	expect(list_h()).to_be(192)
+	expect(list_h()).to_be(216)
 	app:click("#panel-home-side-list-pager")
 	app:frames(2)
 	local y = under_y()
-	expect(list_h() > 192).to_be(true)
+	expect(list_h() > 216).to_be(true)
 	app:frames(30)
 	expect(under_y()).to_be(y)
 	app:scroll("#panel-empty", y - 300)
 	app:frames(5)
 	app:click("#panel-home-side-list-pager")
 	app:frames(2)
-	expect(list_h()).to_be(192)
+	expect(list_h()).to_be(216)
 end)
 
 test("a part folded stays folded for its session, across sessions and a reload; another's is its own", function()
@@ -567,6 +578,9 @@ end
 
 test("the home stands a little over the panel's middle as its parts open, close and grow", function()
 	local app = home()
+	-- (Tall enough for the whole lift while every part is open.)
+	app:resize(1000, 1200)
+	app:frames(30)
 	local py, ph = span_of(app, "#panel-empty")
 	local by, bh = span_of(app, "#panel-home-block")
 	local lift = (py + ph - by - bh) - (by - py)
@@ -598,7 +612,8 @@ test("side chats and subagents are the sidebar's rows: its header, its pager, it
 	app:set_state("sidebar.view", { details = { harness = false } })
 	app:frames(30)
 	local without = left_of(app, '#panel-home-side-list >> "Why does the sync test flake?"') :: number
-	expect(without < with_mark).to_be(true)
+	-- (Its lead is a state's place too: the mark goes, the titles hold still.)
+	expect(without).to_be(with_mark)
 	app:set_state("sidebar.view", { details = { harness = true } })
 	app:frames(30)
 	expect(left_of(app, '#panel-home-side-list >> "Why does the sync test flake?"')).to_be(with_mark)
@@ -721,26 +736,30 @@ test("side chats follow the sidebar's density: compact rows as the sidebar's, re
 	local shell = mount("shell_fixture.luau")
 	shell:resize(1200, 800)
 	shell:frames(30)
+	shell:set_state("screens/shell/sidebar.luau::shell_sidebar_compact", true)
+	shell:frames(40)
 	local sidebar_compact = row_h(shell, "#shell-sidebar", "Fix the build") :: number
 	shell:set_state("screens/shell/sidebar.luau::shell_sidebar_compact", false)
 	shell:frames(40)
 	local sidebar_regular = row_h(shell, "#shell-sidebar", "Fix the build") :: number
 	expect(sidebar_regular > sidebar_compact).to_be(true)
 
+	-- (On another device: this one goes without saying.)
 	local app = home()
+	app:command("side_elsewhere")
 	app:set_state("sidebar.view", { compact = true, organize = "project" })
 	app:frames(30)
-	expect(row_h(app, "#panel-home-side-list", "Open side chat Draft the release notes")).to_be(sidebar_compact)
+	expect(row_h(app, "#panel-home-side-list", "Open side chat Try it on the devbox")).to_be(sidebar_compact)
 	app:set_state("sidebar.view", { compact = false, organize = "project" })
 	app:frames(40)
-	expect(row_h(app, "#panel-home-side-list", "Open side chat Draft the release notes")).to_be(sidebar_regular)
-	expect(app:tree('role:button "Open side chat Draft the release notes"')).to_contain("work-laptop")
+	expect(row_h(app, "#panel-home-side-list", "Open side chat Try it on the devbox")).to_be(sidebar_regular)
+	expect(app:tree('role:button "Open side chat Try it on the devbox"')).to_contain("devbox")
 	app:set_state("sidebar.view", { compact = false, organize = "project", details = { location = false } })
 	app:frames(40)
-	expect(row_h(app, "#panel-home-side-list", "Open side chat Draft the release notes")).to_be(sidebar_compact)
+	expect(row_h(app, "#panel-home-side-list", "Open side chat Try it on the devbox")).to_be(sidebar_compact)
 	app:set_state("sidebar.view", { compact = true, organize = "project" })
 	app:frames(40)
-	expect(row_h(app, "#panel-home-side-list", "Open side chat Draft the release notes")).to_be(sidebar_compact)
+	expect(row_h(app, "#panel-home-side-list", "Open side chat Try it on the devbox")).to_be(sidebar_compact)
 end)
 
 test("a side chat row's menu is the sidebar's, without pin or move; a top-level chat's keeps them", function()
@@ -822,8 +841,8 @@ end)
 test("a port's menu opens it, opens it in the default browser, or copies its address", function()
 	local app = home()
 	app:command("port_menu")
-	expect(tostring(app:state("test_menu_labels"))).to_be("Open,Open in Default Browser,Copy URL")
-	app:set_state("test_menu_pick", "Open in Default Browser")
+	expect(tostring(app:state("test_menu_labels"))).to_be("Open,Open in default browser,Copy URL")
+	app:set_state("test_menu_pick", "Open in default browser")
 	app:command("port_menu_pick")
 	expect(calls(app)).to_contain("external:http://web.proj.localhost:7400")
 	app:set_state("test_menu_pick", "Open")
@@ -1144,4 +1163,17 @@ test("a side chats' group has the sidebar's \"+\" under the pointer: a new side 
 	expect(at2.device).to_be("d")
 	app:frames(20)
 	expect(app:state(`chat_lane_project_{id2}`)).to_be("p1")
+end)
+
+test("what it opens stands over the actions; Files first, what a chat starts last", function()
+	local app = home()
+	expect(app:wait(".panel-home-action", { timeout_ms = 15000 })).to_be(true)
+	local tree = app:tree("#panel-home-block")
+	local last = 0
+	for _, id in { "#panel-open-files", "#panel-open-browser", "#panel-open-terminal", "#panel-open-side-chat", "#panel-open-fork", "#panel-home-actions" } do
+		local at = tree:find(id, 1, true) or 0
+		expect(at > last).to_be(true)
+		last = at
+	end
+	expect(app:has('.panel-home-action >> "npm run dev"')).to_be(true)
 end)

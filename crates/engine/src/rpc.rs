@@ -6,6 +6,7 @@ mod remote_plugins;
 mod voice_chat;
 mod voice_remote;
 mod windows_vm;
+mod worktrees;
 use async_trait::async_trait;
 use base64::Engine as _;
 use futures::StreamExt;
@@ -252,11 +253,12 @@ struct DeleteWorktreeParams {
     repo_path: String,
     #[serde(alias = "path")]
     worktree_path: String,
-    /// Older callers force removal and delete Zeron-owned branches.
+    /// Without it, uncommitted changes refuse the removal.
     #[serde(default)]
-    force: Option<bool>,
+    force: bool,
+    /// A branch Zeron made; unforced, only when its commits are elsewhere.
     #[serde(default)]
-    delete_branch: Option<bool>,
+    delete_branch: bool,
     #[serde(default)]
     archive_sessions: bool,
 }
@@ -316,6 +318,8 @@ struct StopWaitingParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RegisterDelegatedParams {
+    #[serde(default)]
+    defer_supersede: bool,
     chat_id: String,
     child_chat_id: String,
     message_id: String,
@@ -339,6 +343,7 @@ struct NoteHandedParams {
     chat_id: String,
     index: usize,
     handed_chat_id: String,
+    failure: Option<zeron_proto::delegation::StartFailure>,
     title: Option<String>,
     #[serde(default)]
     message: bool,
@@ -384,6 +389,7 @@ struct ProjectTerminalsParams {
 #[serde(rename_all = "camelCase")]
 struct WorktreeSettingsParams {
     space_id: String,
+    chat_id: Option<String>,
     #[serde(default)]
     checkout_path: Option<String>,
     #[serde(default)]
@@ -392,6 +398,10 @@ struct WorktreeSettingsParams {
     /// older clients, which leave databases unchanged.
     #[serde(default)]
     databases: Option<Vec<zeron_proto::ProjectTerminalService>>,
+    /// Instead of `settings`: only the named fields change, over whatever is
+    /// saved by then.
+    #[serde(default)]
+    changes: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -768,6 +778,9 @@ enum MutateParams {
         branch: Option<String>,
         #[serde(default)]
         cwd: Option<String>,
+        /// Its first message makes its worktree; until then it has no folder.
+        #[serde(default)]
+        worktree: bool,
         #[serde(default)]
         parent_chat_id: Option<String>,
         #[serde(default, deserialize_with = "zeron_proto::lenient_child_kind")]
@@ -828,7 +841,13 @@ enum MutateParams {
     #[serde(rename_all = "camelCase")]
     SetChatConfig { chat_id: String, config: ChatConfig },
     #[serde(rename_all = "camelCase")]
-    DeleteChat { chat_id: String },
+    DeleteChat {
+        chat_id: String,
+        /// What becomes of the worktree Zeron made for it, once no other chat
+        /// uses it. Unsaid: removed, unless that would lose work.
+        #[serde(default)]
+        worktree: Option<crate::worktree_lifecycle::OnDelete>,
+    },
     #[serde(rename_all = "camelCase")]
     RenameDevice { device_id: String, name: String },
     #[serde(rename_all = "camelCase")]
@@ -2077,6 +2096,7 @@ impl EngineRpc {
                 config,
                 branch,
                 cwd,
+                worktree,
                 parent_chat_id,
                 child_kind,
                 cloud: _,
@@ -2097,6 +2117,9 @@ impl EngineRpc {
                         child_kind,
                     )
                     .map_err(failed)?;
+                if worktree {
+                    self.workspace.set_chat_unplaced(&chat_id, "").map_err(failed)?;
+                }
                 if let Some(branch) = branch.as_deref().filter(|b| !b.is_empty()) {
                     self.workspace
                         .set_chat_branch(&chat_id, branch)
@@ -2246,7 +2269,7 @@ impl EngineRpc {
                     .map_err(failed)
                     .map(drop)
             }
-            MutateParams::DeleteChat { chat_id } => {
+            MutateParams::DeleteChat { chat_id, worktree } => {
                 let deleted = self.workspace.chat(&chat_id).ok().flatten();
                 let on_cloud = deleted
                     .as_ref()
@@ -2282,7 +2305,7 @@ impl EngineRpc {
                         terminals: self.terminals.clone(),
                         device_id: self.doc_host.device_id().to_string(),
                     }
-                    .chat_deleted(&deleted, &remaining);
+                    .chat_deleted(&deleted, &remaining, worktree);
                 }
                 Ok(())
             }
@@ -2532,6 +2555,7 @@ fn forward_deadline(method: &str) -> std::time::Duration {
         | methods::CREATE_CHAT_WORKTREE
         | methods::DELETE_WORKTREE
         | methods::PREPARE_WORKTREE
+        | methods::PROJECT_WORKTREES
         | methods::CONTROL_PROJECT_TERMINALS
         | methods::SAVE_PROJECT_TERMINALS
         | methods::SAVE_WORKTREE_SETTINGS =>
@@ -2688,6 +2712,7 @@ fn forwardable(method: &str) -> bool {
             | methods::PREPARE_WORKTREE
             | methods::CANCEL_WORKTREE_SETUP
             | methods::GET_WORKTREE_SETUP_LOG
+            | methods::PROJECT_WORKTREES
             // Background processes run in the chat host's runtime.
             | methods::STOP_BACKGROUND_TASK
             | methods::READ_BACKGROUND_TASK_OUTPUT
@@ -2746,6 +2771,7 @@ fn forwardable(method: &str) -> bool {
             | methods::READ_ATTACHMENT_CHUNK
             | methods::READ_CHAT_IMAGE_CHUNK
             | methods::READ_TOOL_OUTPUT
+            | methods::READ_TOOL_DIFF
             | methods::UPDATE_STATUS
             | methods::APPLY_UPDATE
             | methods::WATCH_HARNESS_UPDATES
@@ -3304,25 +3330,34 @@ impl EngineRpc {
                     .map(zeron_proto::view::single_line)
                     .find(|t| !t.trim().is_empty())
                     .unwrap_or_else(|| "Subagent".into());
+                let nested = self
+                    .workspace
+                    .chat(&p.chat_id)
+                    .map_err(|e| RpcError::Failed(e.to_string()))?
+                    .is_some_and(|chat| chat.parent_chat_id.is_some());
                 let task = self
                     .sessions
                     .delegations()
-                    .register(crate::delegation::NewTask {
-                        parent_turn_id: crate::delegation::current_turn(&self.doc_host, &p.chat_id),
-                        parent_chat_id: p.chat_id,
-                        target_device_id: child.device_id.clone(),
-                        message_id: p.message_id,
-                        harness: child
-                            .config
-                            .as_ref()
-                            .map_or_else(|| self.doc_host.harness_for(&child.id), |c| c.harness),
-                        model: child.config.as_ref().and_then(|c| c.model.clone()),
-                        title: title.chars().take(120).collect(),
-                        mode: p.mode.unwrap_or_default(),
-                        completion_wake: p.completion_wake.unwrap_or_default(),
-                        baseline: crate::delegation::baseline_of(&sessions, &child),
-                        child_chat_id: child.id,
-                    })
+                    .register_from(
+                        crate::delegation::NewTask {
+                            parent_turn_id: crate::delegation::current_turn(&self.doc_host, &p.chat_id),
+                            parent_chat_id: p.chat_id,
+                            target_device_id: child.device_id.clone(),
+                            message_id: p.message_id,
+                            harness: child
+                                .config
+                                .as_ref()
+                                .map_or_else(|| self.doc_host.harness_for(&child.id), |c| c.harness),
+                            model: child.config.as_ref().and_then(|c| c.model.clone()),
+                            title: title.chars().take(120).collect(),
+                            mode: p.mode.unwrap_or_default(),
+                            completion_wake: p.completion_wake.unwrap_or_default(),
+                            baseline: crate::delegation::baseline_of(&sessions, &child),
+                            child_chat_id: child.id,
+                        },
+                        nested,
+                        p.defer_supersede,
+                    )
                     .map_err(RpcError::Failed)?;
                 RpcReply::value(&task)
             }
@@ -3333,14 +3368,16 @@ impl EngineRpc {
                     "cancel" => match tasks.cancel(&p.chat_id, &p.task_id) {
                         Some(task) => {
                             if task.is_open() {
-                                crate::delegation::interrupt(&self.doc_host, &task.child_chat_id);
+                                crate::delegation::interrupt(&self.doc_host, &self.sessions, &task.child_chat_id);
                             }
                             true
                         }
                         None => false,
                     },
                     "acknowledge" => tasks.acknowledge(&p.chat_id, &p.task_id, p.status),
+                    "retry" => tasks.retry_delivery(&p.chat_id, &p.task_id),
                     "async" => tasks.make_async(&p.chat_id, &p.task_id),
+                    "confirm" => tasks.confirm(&p.chat_id, &p.task_id),
                     "discard" => tasks.discard(&p.chat_id, &p.task_id),
                     other => return Err(RpcError::BadParams(format!("unknown action {other:?}"))),
                 };
@@ -3353,6 +3390,7 @@ impl EngineRpc {
                     zeron_proto::AgentEvent::Handed {
                         index: p.index,
                         chat_id: p.handed_chat_id,
+                        failure: p.failure,
                         title: p.title,
                         message: p.message,
                     },
@@ -3577,6 +3615,15 @@ impl RpcService for EngineRpc {
             methods::CONTROL_BROWSER => Ok(RpcReply::Value(self.browser.execute(parse_params(params)?).await?)),
             methods::ENGINE_INFO => RpcReply::value(&self.engine_info),
             methods::LIST_CLOUD_BRANCHES => Box::pin(self.cloud_branches(params)).await,
+            methods::ENGINE_READY if params["forLocalUpdate"] == true => {
+                let idle = !self.sessions.any_active()
+                    && self.sessions.background_count() == 0
+                    && !self.terminals.any_open()
+                    && self.commands.running() == 0
+                    && !self.repos.worktree_settings().has_running_workflows()
+                    && !self.doc_host.has_waiting_commands();
+                RpcReply::value(&serde_json::json!({ "ready": true, "updateIdle": idle }))
+            }
             methods::ENGINE_READY => RpcReply::value(&serde_json::json!({ "ready": true })),
             methods::LIST_HARNESSES => {
                 let include = include_registry(&params);
@@ -3863,6 +3910,10 @@ impl RpcService for EngineRpc {
                     source_chat_id: String,
                     #[serde(default)]
                     parent_chat_id: Option<String>,
+                    /// The reply the copy ends with; the newest finished one
+                    /// when it isn't named.
+                    #[serde(default)]
+                    through_message_id: Option<String>,
                 }
                 let p: ForkParams = parse_params(params)?;
                 let parent_chat_id = p
@@ -3901,6 +3952,7 @@ impl RpcService for EngineRpc {
                     .rposition(|entry| {
                         entry.role == zeron_doc::MessageRole::Assistant
                             && entry.status == Some(zeron_doc::MessageStatus::Complete)
+                            && p.through_message_id.as_ref().is_none_or(|id| *id == entry.id)
                     })
                     .ok_or_else(|| {
                         RpcError::Failed(
@@ -4648,6 +4700,7 @@ impl RpcService for EngineRpc {
                     child_kind,
                     cloud,
                     cloud_reach,
+                    worktree: _,
                 } = &p
                     && let Some(host) = Box::pin(self.cloud_chat_host(
                         chat_id,
@@ -5873,43 +5926,42 @@ impl RpcService for EngineRpc {
             }
             methods::DELETE_WORKTREE => {
                 let p: DeleteWorktreeParams = parse_params(params)?;
-                let force = p.force.unwrap_or(true);
+                let force = p.force;
                 self.repos.validate_worktree_removal(
                     std::path::Path::new(&p.repo_path),
                     std::path::Path::new(&p.worktree_path), force,
                 ).await.map_err(|e| RpcError::Failed(e.to_string()))?;
-                let target = std::path::Path::new(&p.worktree_path).canonicalize()
-                    .unwrap_or_else(|_| (&p.worktree_path).into());
-                let chats: Vec<_> = self.workspace.read_chats()
-                    .map_err(|e| RpcError::Failed(e.to_string()))?.into_iter()
-                    .filter(|chat| chat.device_id == self.doc_host.device_id())
-                    .filter(|chat| chat.cwd.as_ref().is_some_and(|cwd| {
-                        std::path::Path::new(cwd).canonicalize().unwrap_or_else(|_| cwd.into()).starts_with(&target)
-                    })).collect();
-                if chats.iter().any(|chat| self.sessions.session_status(&chat.id).is_some_and(|s| {
-                    matches!(s.status, zeron_proto::SessionStatus::Working | zeron_proto::SessionStatus::AwaitingInput)
-                })) {
+                let chats = self.chats_in(std::path::Path::new(&p.worktree_path))?;
+                if self.agents_working(&chats) {
                     return Err(RpcError::Failed("Stop agents using this worktree before removing it.".into()));
                 }
                 let profiles=self.project_actions.project_terminals.clone();
                 let root=std::path::PathBuf::from(&p.repo_path); let cwd=std::path::PathBuf::from(&p.worktree_path);
                 tokio::task::spawn_blocking(move||profiles.stop_checkout(&root,&cwd)).await.map_err(|e|RpcError::Failed(e.to_string()))?.map_err(|e|RpcError::Failed(e.to_string()))?;
-                self.repos
-                    .remove_worktree(
+                let branch = self.repos
+                    .remove_worktree_with_branch(
                         std::path::Path::new(&p.repo_path),
                         std::path::Path::new(&p.worktree_path),
                         force,
-                        p.delete_branch.unwrap_or(true),
+                        p.delete_branch,
                     )
                     .await
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
-                if p.archive_sessions {
+                let mut result = serde_json::json!({ "ok": true });
+                if p.archive_sessions && !chats.is_empty() {
+                    // Git can decline deletion or a custom cleanup can remove
+                    // the branch itself. Offer only a checkout we can recreate.
+                    let root = std::path::Path::new(&p.repo_path);
+                    let path = std::path::Path::new(&p.worktree_path);
+                    let can_restore = !branch.is_empty() && branch != "HEAD"
+                        && self.repos.check_worktree_restore(root, path, &branch).await.is_ok();
+                    result["restoreBranch"] = if can_restore { branch } else { String::new() }.into();
                     for chat in chats {
                         self.workspace.set_chat_archived(&chat.id, true)
                             .map_err(|e| RpcError::Failed(e.to_string()))?;
                     }
                 }
-                RpcReply::value(&serde_json::json!({ "ok": true }))
+                RpcReply::value(&result)
             }
             methods::LIST_PROJECT_ACTIONS => {
                 let p: ListProjectActionsParams = parse_params(params)?;
@@ -5979,6 +6031,18 @@ impl RpcService for EngineRpc {
                 let profiles = self.project_actions.project_terminals.clone();
                 adopt_legacy_services(&profiles, &environments, &space.id, &root).await?;
                 match method {
+                    methods::SAVE_WORKTREE_SETTINGS if p.changes.is_some() => {
+                        let changes = p.changes.unwrap_or_default();
+                        if let Some(key) = changes.keys().find(|key| !services::app_editable(key)) {
+                            return Err(RpcError::BadParams(format!("Unknown worktree setting: {key}")));
+                        }
+                        profiles
+                            .edit_environment(&environments, &space.id, &root, checkout.as_deref(), |current| {
+                                services::with_changes(current, changes).map(Some)
+                            })
+                            .await
+                            .map_err(|e| RpcError::Failed(e.to_string()))?;
+                    }
                     methods::SAVE_WORKTREE_SETTINGS => {
                         profiles
                             .save_environment(
@@ -6033,6 +6097,9 @@ impl RpcService for EngineRpc {
                     .services;
                 let (databases, apps): (Vec<_>, Vec<_>) =
                     project.into_iter().partition(|s| s.is_database());
+                if let (Some(chat), Some(path)) = (p.chat_id.as_deref(), checkout.as_deref()) {
+                    snapshot.pending_setup = self.doc_host.pending_setup(chat, path);
+                }
                 snapshot.databases = databases;
                 snapshot.app_services = match &snapshot.settings.services {
                     Some(own) => own
@@ -6056,6 +6123,7 @@ impl RpcService for EngineRpc {
             | methods::SET_PROJECT_WINDOWS_VM
             | methods::CONTROL_PROJECT_WINDOWS_VM => self.project_windows_vm(method, params).await,
             methods::CHAT_WINDOWS_VM => self.chat_windows_vm(params).await,
+            methods::PROJECT_WORKTREES => self.project_worktrees(params).await,
             methods::GET_CHAT_WORKTREE_SETTINGS | methods::EDIT_CHAT_WORKTREE_SETTINGS => {
                 self.chat_worktree_settings(method, params).await
             }
@@ -6065,15 +6133,17 @@ impl RpcService for EngineRpc {
                 let profiles = self.project_actions.project_terminals.clone();
                 let terminal = params.get("terminalId").and_then(serde_json::Value::as_str).map(str::to_owned);
                 let stop = method == methods::STOP_ACTIVE_PROJECT_SERVICE;
-                let rows = tokio::task::spawn_blocking(move || {
+                let failed = params.get("failed").and_then(serde_json::Value::as_bool).unwrap_or(false);
+                let mut rows = tokio::task::spawn_blocking(move || {
                     let root = std::path::Path::new(&space.path);
                     if stop {
                         let terminal = terminal.ok_or_else(|| crate::EngineError::Other("Choose a service run to stop".into()))?;
                         profiles.stop_active_run(&space.id, root, &terminal)?;
                     }
-                    profiles.active_runs(&space.id, root)
+                    profiles.active_runs(&space.id, root, failed)
                 }).await.map_err(|e| RpcError::Failed(e.to_string()))?
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
+                self.fill_ports(rows.iter_mut().map(|row| &mut row.run));
                 RpcReply::value(&rows)
             }
             methods::GET_PROJECT_TERMINALS
@@ -6149,7 +6219,7 @@ impl RpcService for EngineRpc {
                     }
                 }
                 let project_id = space.id.clone();
-                let snapshot = if matches!(method, methods::CONTROL_PROJECT_TERMINALS | methods::CONTROL_CHAT_SERVICE) {
+                let mut snapshot = if matches!(method, methods::CONTROL_PROJECT_TERMINALS | methods::CONTROL_CHAT_SERVICE) {
                     let snapshot = profiles
                         .control_checkout(
                             &self.terminals,
@@ -6186,6 +6256,7 @@ impl RpcService for EngineRpc {
                     .map_err(|e| RpcError::Failed(e.to_string()))?
                     .map_err(|e| RpcError::Failed(e.to_string()))?
                 };
+                self.fill_ports(snapshot.runs.iter_mut());
                 if chat_services {
                     Ok(RpcReply::Value(services::snapshot(&project_id, snapshot, p.include_service_config)))
                 } else {
@@ -6363,7 +6434,7 @@ impl RpcService for EngineRpc {
                     .unwrap_or(crate::commands::DEFAULT_TIMEOUT);
                 let outcome = self
                     .commands
-                    .run(&cwd, &p.command, timeout)
+                    .run(&cwd, &p.command, timeout, p.chat_id.as_deref())
                     .await
                     .map_err(RpcError::Failed)?;
                 RpcReply::value(&outcome)
@@ -6390,12 +6461,38 @@ impl RpcService for EngineRpc {
                     .unwrap_or_default();
                 Ok(RpcReply::Stream(self.commands.watch(chat.to_owned())))
             }
+            methods::TERMINAL_HISTORY => {
+                if !zeron_rpc::caller().is_local() {
+                    return Err(RpcError::Failed("Terminal history is local to this device".into()));
+                }
+                let terminals = self.terminals.clone();
+                let action = params["action"].as_str().unwrap_or_default().to_owned();
+                let p: TerminalIdParams = parse_params(params)?;
+                let record = tokio::task::spawn_blocking(move || {
+                    terminals.history(&p.terminal_id, &action)
+                })
+                .await
+                .map_err(|e| RpcError::Failed(e.to_string()))?
+                .map_err(|e| RpcError::Failed(e.to_string()))?;
+                RpcReply::value(&record)
+            }
             methods::TERMINAL_STATUS => {
+                let include_output = params["includeOutput"] == true;
                 let p: TerminalIdParams = parse_params(params)?;
                 let status = self
                     .terminals
                     .status(&p.terminal_id)
                     .map_err(|e| RpcError::Failed(e.to_string()))?;
+                if include_output {
+                    let (output, code) = self
+                        .terminals
+                        .output_tail(&p.terminal_id)
+                        .map_err(|e| RpcError::Failed(e.to_string()))?;
+                    let mut reply = serde_json::json!(status);
+                    reply["output"] = output.into();
+                    reply["exitCode"] = code.into();
+                    return RpcReply::value(&reply);
+                }
                 RpcReply::value(&status)
             }
             methods::LIST_AGENT_ACCOUNTS => {
@@ -6569,7 +6666,7 @@ impl RpcService for EngineRpc {
                 .map_err(|e| RpcError::BadParams(e.to_string()))?;
                 RpcReply::value(&chunk)
             }
-            methods::READ_TOOL_OUTPUT => {
+            methods::READ_TOOL_OUTPUT | methods::READ_TOOL_DIFF => {
                 let p: ReadToolOutputParams = parse_params(params)?;
                 let chat_id = crate::tool_output::journal_chat(&p.chat_id);
                 let chat = self
@@ -6581,20 +6678,25 @@ impl RpcService for EngineRpc {
                     return Err(RpcError::BadParams("chat belongs to another device".into()));
                 }
                 use crate::tool_output::ToolOutputError as E;
+                let failed = |e: E| match e {
+                    E::NotACommand | E::BadOffset => RpcError::BadParams(e.to_string()),
+                    E::NotAvailable => {
+                        RpcError::Capability(capability_errors::TOOL_OUTPUT_UNAVAILABLE.into())
+                    }
+                    E::NotFinished => {
+                        RpcError::Capability(capability_errors::TOOL_OUTPUT_NOT_FINISHED.into())
+                    }
+                    E::Journal(err) => RpcError::Failed(err.to_string()),
+                };
+                if method == methods::READ_TOOL_DIFF {
+                    let diff = self.sessions.read_tool_diff(p.chat_id, p.tool_id, p.execution_key);
+                    return RpcReply::value(&diff.await.map_err(failed)?);
+                }
                 let chunk = self
                     .sessions
                     .read_tool_output(&p.chat_id, &p.tool_id, p.execution_key.as_deref(), p.offset)
                     .await
-                    .map_err(|e| match e {
-                        E::NotACommand | E::BadOffset => RpcError::BadParams(e.to_string()),
-                        E::NotAvailable => RpcError::Capability(
-                            capability_errors::TOOL_OUTPUT_UNAVAILABLE.into(),
-                        ),
-                        E::NotFinished => RpcError::Capability(
-                            capability_errors::TOOL_OUTPUT_NOT_FINISHED.into(),
-                        ),
-                        E::Journal(err) => RpcError::Failed(err.to_string()),
-                    })?;
+                    .map_err(failed)?;
                 RpcReply::value(&chunk)
             }
             methods::PUBLISH_VISUAL => {

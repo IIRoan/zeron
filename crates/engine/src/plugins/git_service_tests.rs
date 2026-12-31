@@ -19,11 +19,9 @@ async fn call(plugins: &Plugins, method: &str, params: Value) -> Value {
     }
 }
 
-async fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
-    let plugins = Plugins::new(dir.path(), "dev-1");
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/zgx/plugins-builtin/git");
-    let to = plugins.plugins_dir().join("git");
+async fn install(plugins: &Plugins, from: &str, id: &str) {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/zgx").join(from).join(id);
+    let to = plugins.plugins_dir().join(id);
     std::fs::create_dir_all(to.join("locales")).unwrap();
     for file in ["zeron-plugin.json", "init.luau", "service.luau", "icon.svg"] {
         if src.join(file).exists() {
@@ -34,10 +32,16 @@ async fn fixture() -> Fixture {
         std::fs::write(to.join("init.luau"), "return nil").unwrap();
     }
     std::fs::write(to.join("zeron.luau"), scaffold::SDK).unwrap();
-    let signed = call(&plugins, methods::SIGN_PLUGIN, json!({ "id": "git" })).await;
+    let signed = call(plugins, methods::SIGN_PLUGIN, json!({ "id": id })).await;
     assert!(signed.get("rpc_error").is_none(), "{signed}");
-    let decided = call(&plugins, methods::DECIDE_PLUGIN, json!({ "id": "git", "allow": true, "hash": signed["hash"] })).await;
+    let decided = call(plugins, methods::DECIDE_PLUGIN, json!({ "id": id, "allow": true, "hash": signed["hash"] })).await;
     assert_eq!(decided["status"], "on", "{decided}");
+}
+
+async fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let plugins = Plugins::new(dir.path(), "dev-1");
+    install(&plugins, "plugins-builtin", "git").await;
     let scratch = tempfile::tempdir().unwrap();
     let known = scratch.path().display().to_string();
     plugins.set_folders(move || vec![known.clone()]);
@@ -231,6 +235,49 @@ async fn branch_turn_and_commit_scopes() {
     assert_eq!(git(&repo, &["branch", "--show-current"]).trim(), "main");
     let bad = f.ask("switch", json!({ "cwd": c, "branch": "no..good" })).await;
     assert!(bad["message"].as_str().unwrap().starts_with("bad_name:"), "{bad}");
+}
+
+#[tokio::test]
+async fn turns_starting_at_once_in_one_checkout_each_get_their_last_turn() {
+    let f = fixture().await;
+    install(&f.plugins, "plugins-fork", "zeron-git").await;
+    let repo = f.repo("shared");
+    for i in 0..400 {
+        write(&repo, &format!("sub/f{i}.txt"), &format!("{i}\n"));
+    }
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "First"]);
+    let (root, sub) = (cwd(&repo), cwd(&repo.join("sub")));
+    let ask = |plugin: &'static str, method: &'static str, args: Value| {
+        let plugins = &f.plugins;
+        async move {
+            let asked = json!({ "plugin": plugin, "method": method, "args": args, "timeout": 120 });
+            call(plugins, methods::CALL_PLUGIN_SERVICE, asked).await
+        }
+    };
+    for round in 0..3 {
+        write(&repo, &format!("before-{round}.txt"), "before\n");
+        let chat = |n: usize| format!("chat-{round}-{n}");
+        // Two chats at the root and one in a subfolder, while the built-in
+        // plugin, on beside the fork's, notes the same turns.
+        let started = tokio::join!(
+            ask("zeron-git", "turn_start", json!({ "cwd": root, "chat": chat(0) })),
+            ask("zeron-git", "turn_start", json!({ "cwd": root, "chat": chat(1) })),
+            ask("zeron-git", "turn_start", json!({ "cwd": sub, "chat": chat(2) })),
+            ask("git", "turn_start", json!({ "cwd": root, "chat": chat(0) })),
+            ask("git", "turn_start", json!({ "cwd": root, "chat": chat(1) })),
+        );
+        for one in [&started.0, &started.1, &started.2, &started.3, &started.4] {
+            assert_eq!(one["ok"], true, "round {round}: {one}");
+        }
+        let made = format!("made-{round}.txt");
+        write(&repo, &made, "made\n");
+        for (n, c) in [(0, &root), (1, &root), (2, &sub)] {
+            let turn = ask("zeron-git", "changes", json!({ "cwd": c, "scope": "turn", "chat": chat(n) })).await;
+            assert_eq!(turn["ok"], true, "{turn}");
+            assert_eq!(by_path(&turn["value"]["files"]).keys().collect::<Vec<_>>(), vec![&made], "chat {n}: {turn}");
+        }
+    }
 }
 
 #[tokio::test]

@@ -130,7 +130,7 @@ test("Shortcuts lists Focus composer on ⌘L and Open Location with no key; a ne
 	app:frames(30)
 	local page = app:tree("#settings-page")
 	expect(page:find('"Change Focus composer, now ⌘L"', 1, true) ~= nil or page:find('"Change Focus composer, now Ctrl+L"', 1, true) ~= nil).to_be(true)
-	expect(page).to_contain('"Change Open Location, now None"')
+	expect(page).to_contain('"Change Open location, now None"')
 	app:click('#settings-page >> role:button ~"Change Focus composer"')
 	app:frames(5)
 	app:key("cmd+shift+l")

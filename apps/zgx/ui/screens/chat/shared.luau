@@ -25,34 +25,8 @@ M.picks = ui.shared("chat.composer.picks", {} :: { [string]: { [string]: any } }
 M.offset = ui.shared("chat.transcript.offset", 1e9)
 M.shown = ui.shared("chat.transcript.session", nil :: string?)
 M.anchor = ui.shared("chat.transcript.anchor", nil :: any)
-local pill_widths: { [string]: State<number?> } = {}
-function M.pill_width_of(kind: "jump" | "waiting", key: string): State<number?>
-	local k = `{kind}|{key}`
-	local s = pill_widths[k]
-	if not s then
-		s = ui.shared(`chat.pills.{k}`, nil :: number?)
-		pill_widths[k] = s
-	end
-	return s :: State<number?>
-end
-local pill_owner: { [string]: any } = {}
-function M.pill_teller(kind: "jump" | "waiting", key: string): (w: number?) -> ()
-	local me = {}
-	local s = M.pill_width_of(kind, key)
-	local k = `{kind}|{key}`
-	return function(w: number?)
-		if w == nil and pill_owner[k] ~= me then
-			return
-		end
-		pill_owner[k] = if w == nil then nil else me
-		if s:peek() ~= w then
-			s:set(w)
-		end
-	end
-end
+-- Whose transcript sits over the window's composer.
 M.at_foot = ui.shared("chat.pills.at_foot", "page")
-M.jump_width = M.pill_width_of("jump", "page")
-M.pill_width = M.pill_width_of("waiting", "window")
 M.places = ui.shared("chat.transcript.places", {} :: { [string]: any })
 local KEPT_PLACES = 200
 local saved_places = ui.persist("chat_places", {} :: { [string]: any })
@@ -105,8 +79,11 @@ end)
 local kept = ui.shared("chat.composer.drafts", {} :: { [string]: any })
 local here = ui.shared("chat.composer.here", "")
 M.focus = ui.state("chat_focus", 0)
+-- Whether the page's box has the keyboard.
+M.box_keys = ui.state("chat_box_keys", false)
 M.dock_h = ui.state("chat_dock_h", 52)
 M.dock_target = ui.state("chat_dock_target", 52)
+M.dock_foot = ui.state("chat_dock_foot", 28)
 local made = ui.shared("chat.composer.chips_made", 0)
 local function chip_id(kind: string): string
 	local n = made:peek() + 1
@@ -115,28 +92,6 @@ local function chip_id(kind: string): string
 end
 
 local saved_new = ui.persist("chat_new_draft", nil :: any)
-do
-	local all = kept:peek()
-	local was = saved_new:peek()
-	if type(was) == "table" and all[""] == nil and here:peek() == "" and M.text:peek() == "" and #M.cargo:peek() == 0 then
-		ui.batch(function()
-			M.text:set(if type(was.text) == "string" then was.text else "")
-			M.atoms:set(if type(was.atoms) == "table" then ComposerAtoms.restyle(was.atoms) else {})
-			M.cargo:set(if type(was.cargo) == "table" then was.cargo else {})
-			M.quotes:set(if type(was.quotes) == "table" then was.quotes else {})
-			local top = made:peek()
-			for _, c in M.cargo:peek() do
-				local n = tonumber(string.match(tostring(c.id or ""), "(%d+)$"))
-				if n and n > top then
-					top = n
-				end
-			end
-			if top ~= made:peek() then
-				made:set(top)
-			end
-		end)
-	end
-end
 local SAVE_EVERY = 250
 local saved_at = -math.huge
 local function save_new()
@@ -157,28 +112,6 @@ local function save_new()
 		saved_new:set(now)
 	end
 end
-ui.effect(function()
-	if here:get() == "" then
-		M.text:len()
-		M.atoms:len()
-		M.cargo:get()
-		M.quotes:get()
-	else
-		kept:len()
-	end
-	local wait = SAVE_EVERY - (ui.now() - saved_at)
-	if wait <= 0 then
-		save_new()
-	else
-		ui.after(wait, save_new)
-	end
-end)
-local closing = ui.shared("app.closing", false)
-ui.effect(function()
-	if closing:get() == true then
-		save_new()
-	end
-end)
 
 local FileLinks = require("@app/screens/chat/file_links")
 M.file_link = FileLinks.link
@@ -214,6 +147,25 @@ end
 
 M.showing_now = M.owner
 
+export type QueueEdit = { chat: string?, item: string, aside: string, aside_cargo: { any }?, aside_atoms: { any }?, aside_quotes: { [string]: string }? }
+export type MessageDraft = { text: string, atoms: { ComposerAtoms.AtomEntry }?, cargo: { any }, quotes: { [string]: string } }
+export type DraftFields = { text: State<string>, atoms: State<{ ComposerAtoms.AtomEntry }>, quotes: State<{ [string]: string }> }
+
+-- The window and the focused split share one composer, even if the lane
+-- acquired the edit lease and the page's queue has no editing flag.
+M.editing = ui.state("chat_editing", nil :: QueueEdit?)
+
+function M.park_edit(key: string, item: string, draft: MessageDraft)
+	local old = kept:peek()[key] or {}
+	kept:set_key(key, {
+		text = draft.text, atoms = draft.atoms, cargo = draft.cargo, quotes = draft.quotes, chosen = old.chosen,
+		edit = {
+			chat = key, item = item, aside = old.text or "", aside_atoms = old.atoms,
+			aside_cargo = old.cargo or {}, aside_quotes = old.quotes,
+		},
+	})
+end
+
 function M.show(key: string)
 	local was = here:peek()
 	if was == key then
@@ -222,8 +174,9 @@ function M.show(key: string)
 	ui.batch(function()
 		local all = table.clone(kept:peek())
 		local text, atoms, cargo, quotes, chosen = M.text:peek(), ComposerAtoms.live(M.atoms), M.cargo:peek(), M.quotes:peek(), M.chosen:peek()
-		if text ~= "" or #cargo > 0 or next(chosen) ~= nil then
-			all[was] = { text = text, atoms = atoms, cargo = cargo, quotes = quotes, chosen = chosen }
+		local edit = M.editing:peek()
+		if edit or text ~= "" or #cargo > 0 or next(chosen) ~= nil then
+			all[was] = { text = text, atoms = atoms, cargo = cargo, quotes = quotes, chosen = chosen, edit = edit }
 		else
 			all[was] = nil
 		end
@@ -231,6 +184,7 @@ function M.show(key: string)
 		all[key] = nil
 		kept:set(all)
 		here:set(key)
+		M.editing:set(if now then now.edit else nil)
 		ComposerAtoms.apply(
 			M.text,
 			M.atoms,
@@ -243,22 +197,13 @@ function M.show(key: string)
 	end)
 end
 
-function M.take(): (string, { any }, string, { ComposerAtoms.AtomEntry })
-	local raw = M.text:peek()
-	local atoms = ComposerAtoms.live(M.atoms)
-	local encoded = ComposerAtoms.encode(raw, atoms)
-	local text = Quote.expand(encoded, Quote.kept(encoded, M.quotes:peek()))
-	local cargo = M.cargo:peek()
-	ui.batch(function()
-		M.text:set("")
-		M.atoms:set({})
-		M.cargo:set({})
-		M.quotes:set({})
-	end)
+function M.take(): (string, MessageDraft)
+	local draft = M.lift() or { text = "", atoms = {}, cargo = {}, quotes = {} }
+	local encoded = ComposerAtoms.encode(draft.text, draft.atoms)
 	if here:peek() == "" then
 		save_new()
 	end
-	return text, cargo, raw, atoms
+	return Quote.expand(encoded, Quote.kept(encoded, draft.quotes)), draft
 end
 
 function M.lift(): { text: string, atoms: { ComposerAtoms.AtomEntry }, cargo: { any }, quotes: { [string]: string } }?
@@ -275,36 +220,74 @@ function M.lift(): { text: string, atoms: { ComposerAtoms.AtomEntry }, cargo: { 
 	return { text = text, atoms = atoms, cargo = cargo, quotes = quotes }
 end
 
-function M.lay(d: { text: string, atoms: { ComposerAtoms.AtomEntry }?, cargo: { any }, quotes: { [string]: string } })
-	local here_text, here_atoms, here_cargo = M.text:peek(), ComposerAtoms.live(M.atoms), M.cargo:peek()
-	ui.batch(function()
-		if here_text == "" and #here_cargo == 0 then
-			ComposerAtoms.apply(M.text, M.atoms, d.text, if type(d.atoms) == "table" then d.atoms else {})
-			M.cargo:set(d.cargo)
-			M.quotes:set(d.quotes)
-			return
+-- A send can fail after navigation or while the next message is being written.
+-- Put the original, unexpanded draft back with its own attachments and quote keys.
+function M.restore(key: string, d: MessageDraft, side: DraftFields?, editing: State<QueueEdit?>?)
+	local fields: DraftFields? = side or (if here:peek() == key then M else nil)
+	-- While the composer is borrowed by a queue edit, the draft lives in aside.
+	local edit = if editing then editing:peek() else nil
+	if edit and edit.chat ~= key then edit = nil end
+	local parked = if not fields then kept:peek()[key] else nil
+	if parked then edit = parked.edit end
+	local old = if edit then {
+		text = edit.aside, atoms = edit.aside_atoms, quotes = edit.aside_quotes,
+	} elseif fields then {
+		text = fields.text:peek(), atoms = ComposerAtoms.live(fields.atoms), quotes = fields.quotes:peek(),
+	} else kept:peek()[key] or {}
+	local words = old.text or ""
+	local prefix = if words == "" or d.text == "" then words else words .. "\n\n"
+	local atoms = table.clone(old.atoms or {})
+	local quotes = table.clone(old.quotes or {})
+	for line, passage in d.quotes do
+		quotes[line] = passage
+	end
+	local cargo = table.clone(if edit then edit.aside_cargo or {} else M.peek_cargo(key))
+	local top = 0
+	for _, item in cargo do
+		top = math.max(top, item.mention or 0)
+	end
+	local links: { [string]: string } = {}
+	for _, item in d.cargo do
+		if item.path and item.mention and item.mention <= top then
+			item = table.clone(item)
+			item.mention = top + 1
+			links[item.id] = Carried.mention(item)
 		end
-		local quotes = table.clone(M.quotes:peek())
-		for line, passage in d.quotes do
-			quotes[line] = passage
+		top = math.max(top, item.mention or 0)
+		table.insert(cargo, item)
+	end
+	for _, a in ComposerAtoms.shift(d.atoms, ComposerAtoms.char_len(prefix)) do
+		local data = a.data
+		local link = if data and data.cargo_id then links[data.cargo_id] else nil
+		if link and data then
+			local updated = table.clone(data)
+			updated.link = link
+			a.data = updated
 		end
-		M.quotes:set(quotes)
-		if d.text ~= "" then
-			local prefix_chars = if here_text == "" then 0 else ComposerAtoms.char_len(here_text .. "\n\n")
-			local combined = table.clone(here_atoms)
-			if type(d.atoms) == "table" and #d.atoms > 0 then
-				for _, a in ComposerAtoms.shift(d.atoms, prefix_chars) do
-					table.insert(combined, a)
-				end
-			end
-			ComposerAtoms.apply(M.text, M.atoms, if here_text == "" then d.text else `{here_text}\n\n{d.text}`, combined)
+		table.insert(atoms, a)
+	end
+	if edit then
+		local saved = table.clone(edit)
+		saved.aside, saved.aside_atoms, saved.aside_cargo = prefix .. d.text, atoms, cargo
+		saved.aside_quotes = quotes
+		if parked then
+			kept:set_key({ key, "edit" }, saved)
+		elseif editing then
+			editing:set(saved)
 		end
-		for _, item in d.cargo do
-			local moved = table.clone(item)
-			moved.mention = nil
-			M.push_cargo(nil, moved)
-		end
-	end)
+	elseif fields then
+		ui.batch(function()
+			ComposerAtoms.apply(fields.text, fields.atoms, prefix .. d.text, atoms)
+			fields.quotes:set(quotes)
+			M.set_cargo_of(key, cargo)
+		end)
+	else
+		kept:set_key(key, { text = prefix .. d.text, atoms = atoms, cargo = cargo, quotes = quotes, chosen = old.chosen })
+	end
+end
+
+function M.lay(d: MessageDraft)
+	M.restore(here:peek(), d)
 	M.focus:add(1)
 end
 
@@ -397,6 +380,172 @@ function M.set_cargo_of(key: string, list: { any })
 	set_cargo(key, list)
 end
 
+-- A queue editor's lease ends with the process. Keep a recoverable copy of
+-- its words and files separate from the ordinary draft behind it.
+local saved_chats = ui.persist("chat_drafts", {} :: { [string]: any })
+local sending: { [string]: { MessageDraft } } = {}
+local revisions = ui.shared("chat.composer.revisions", {} :: { [string]: { MessageDraft } })
+local restored: { [string]: string } = {}
+local function read_draft(d: any): MessageDraft?
+	if type(d) ~= "table" then return nil end
+	local cargo = if type(d.cargo) == "table" then d.cargo else {}
+	local top = made:peek()
+	for _, item in cargo do
+		local n = tonumber(string.match(tostring(item.id or ""), "(%d+)$"))
+		if n and n > top then top = n end
+		if item.id and item.path then restored[item.id] = item.path end
+	end
+	if top ~= made:peek() then made:set(top) end
+	return {
+		text = if type(d.text) == "string" then d.text else "",
+		atoms = if type(d.atoms) == "table" then ComposerAtoms.restyle(d.atoms) else {},
+		cargo = cargo, quotes = if type(d.quotes) == "table" then d.quotes else {},
+	}
+end
+do
+	local drafts = table.clone(kept:peek())
+	if drafts[""] == nil and here:peek() == "" and M.text:peek() == "" and #M.cargo:peek() == 0 then
+		local fresh = read_draft(saved_new:peek())
+		if fresh then
+			M.text:set(fresh.text)
+			M.atoms:set(fresh.atoms or {})
+			M.cargo:set(fresh.cargo)
+			M.quotes:set(fresh.quotes)
+		end
+	end
+	local saved = saved_chats:peek()
+	if type(saved) == "table" and here:peek() == "" and not next(drafts) then
+		local pending: { [string]: { MessageDraft } } = {}
+		for id, entry in saved do
+			if type(id) ~= "string" or id == "" or type(entry) ~= "table" then continue end
+			drafts[id] = read_draft(entry.draft)
+			local copies = {}
+			for _, d in if type(entry.revisions) == "table" then entry.revisions else {} do
+				local copy = read_draft(d)
+				if copy then table.insert(copies, copy) end
+			end
+			if #copies > 0 then revisions:set_key(id, copies) end
+			if type(entry.pending) == "table" then pending[id] = entry.pending end
+		end
+		kept:set(drafts)
+		-- Recover unacknowledged sends like refused ones, never retry automatically.
+		for id, list in pending do
+			for _, d in list do
+				local draft = read_draft(d)
+				if draft then M.restore(id, draft) end
+			end
+		end
+	end
+end
+
+function M.attachment_missing(path: string): boolean
+	local ok, missing = pcall(ui.call_sync, "chat.attachment_missing", path)
+	return ok and missing == true
+end
+
+function M.missing_attachment(cargo: { any }, local_chat: boolean): string?
+	for _, item in cargo do
+		if item.path and restored[item.id] == item.path and (not item.on_host or local_chat) and M.attachment_missing(item.path) then
+			return item.name or item.path
+		end
+	end
+	return nil
+end
+
+local function save_chats()
+	local all: { [string]: any } = {}
+	for id, copies in revisions:peek() do
+		all[id] = { revisions = table.clone(copies) }
+	end
+	local function put(id: string, d: any, edit: QueueEdit?)
+		if id == "" then return end
+		local text, atoms, cargo, quotes = d.text, d.atoms, d.cargo, d.quotes
+		if edit then
+			if text ~= "" or #cargo > 0 then
+				all[id] = all[id] or { revisions = {} }
+				table.insert(all[id].revisions, { text = text, atoms = atoms, cargo = cargo, quotes = quotes })
+			end
+			text, atoms, cargo, quotes = edit.aside, edit.aside_atoms, edit.aside_cargo or {}, edit.aside_quotes
+		end
+		if text ~= "" or #cargo > 0 then
+			all[id] = all[id] or {}
+			all[id].draft = { text = text, atoms = atoms, cargo = cargo, quotes = quotes }
+		end
+	end
+	for id, d in kept:peek() do
+		put(id, d, d.edit)
+	end
+	if here:peek() ~= "" then
+		put(here:peek(), {
+			text = M.text:peek(), atoms = ComposerAtoms.live(M.atoms),
+			cargo = M.cargo:peek(), quotes = M.quotes:peek(),
+		}, M.editing:peek())
+	end
+	for id, pending in sending do
+		all[id] = all[id] or {}
+		all[id].pending = pending
+	end
+	local before = saved_chats:peek()
+	if next(all) or (type(before) == "table" and next(before)) then
+		saved_chats:set(all)
+	end
+end
+
+function M.has_revision(): boolean
+	return not M.editing:get() and revisions:get()[here:get()] ~= nil
+end
+
+function M.resolve_revision(restore: boolean)
+	local id = here:peek()
+	local copies = revisions:peek()[id]
+	if not copies or M.editing:peek() then return end
+	local left = table.clone(copies)
+	local copy = table.remove(left, 1)
+	revisions:set_key(id, if #left > 0 then left else nil)
+	if restore and copy then M.lay(copy) end
+	save_chats()
+end
+
+-- Taking a draft clears the box optimistically. Keep each send until its own
+-- callback, even when another send or a chat switch overtakes it.
+function M.sending(id: string, draft: MessageDraft): () -> ()
+	local pending = sending[id] or {}
+	sending[id] = pending
+	table.insert(pending, draft)
+	save_chats()
+	return function()
+		local at = table.find(pending, draft)
+		if not at then return end
+		table.remove(pending, at)
+		if #pending == 0 then sending[id] = nil end
+		save_chats()
+	end
+end
+
+local function save_all()
+	save_new()
+	save_chats()
+end
+ui.effect(function()
+	here:get()
+	M.text:len()
+	M.atoms:len()
+	M.cargo:get()
+	M.quotes:get()
+	M.editing:get()
+	kept:len()
+	local wait = SAVE_EVERY - (ui.now() - saved_at)
+	if wait <= 0 then
+		save_all()
+	else
+		ui.after(wait, save_all)
+	end
+end)
+local closing = ui.shared("app.closing", false)
+ui.effect(function()
+	if closing:get() == true then save_all() end
+end)
+
 function M.push_cargo(key: string?, item: any)
 	if item.path and item.mention == nil then
 		local top = 0
@@ -422,14 +571,6 @@ function M.take_cargo_of(key: string): { any }
 		set_cargo(key, {})
 	end
 	return list
-end
-
-function M.restore_cargo_of(key: string, list: { any })
-	local all = table.clone(list)
-	for _, item in M.peek_cargo(key) do
-		table.insert(all, item)
-	end
-	set_cargo(key, all)
 end
 
 function M.insert_cargo_chips(items: { any }, target: { text: State<string>, atoms: State<{ ComposerAtoms.AtomEntry }> }?)
@@ -711,7 +852,7 @@ function M.chat_of(id: string): { title: string, mark: string?, status: string?,
 	end
 	local title = string.match(string.gsub(found.title or "", "%s+", " "), "^%s*(.-)%s*$") or ""
 	local status = found.status
-	if status == "input" and chat_asks:get()[id] == "approval" then
+	if status == "input" and (chat_asks:get()[id] == "approval" or chat_asks:get()[id] == "plan") then
 		status = "approval"
 	elseif status == nil and found.parent ~= nil and (found.updated or 0) <= (found.created or 0) then
 		status = "connecting"
@@ -1257,6 +1398,22 @@ function M.model_accounts(device: () -> string?): any
 			agents.refresh_device(account_key(device()))
 		end,
 	}
+end
+
+-- The model an agent runs on with none chosen: its own default, else the first it has.
+function M.default_of(models: { any }, harness: string?): any
+	local first = nil
+	for _, m in models do
+		local h = harness or m.harness
+		harness = h
+		if m.harness == h then
+			if m.default then
+				return m
+			end
+			first = first or m
+		end
+	end
+	return first
 end
 
 return M

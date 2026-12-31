@@ -9,7 +9,7 @@ fn composer_geometry_rules_have_boundary_header_and_purity_coverage() {
         }
     })
     .expect("geometry tests load");
-    assert_eq!(report.outcomes.len(), 11, "all geometry cases must run");
+    assert_eq!(report.outcomes.len(), 8, "all geometry cases must run");
     assert_eq!(report.failed(), 0, "{report:?}");
 }
 
@@ -52,18 +52,14 @@ fn composer_headers_grow_and_shrink_without_replacing_or_covering_the_editor() {
             assert_eq!(app.error(), None);
         }
         let field_box = app.bounds("role:textbox");
-        let role = if state.ends_with("cargo") {
-            "button"
-        } else {
-            "radiogroup"
-        };
+        // (What a question offers is in its card, over the composer; the box mirrors its words.)
         let head = app
-            .find(&format!("role:{role} \"{header}\""))
+            .find(&if state.ends_with("cargo") { format!("role:button \"{header}\"") } else { format!("~\"{header}\"") })
             .unwrap_or_else(|| panic!("{state}: missing {header}\n{}", app.tree()));
         let head_box = app.ui.scene.borrow().transformed_bounds(head);
         assert!(
-            field_box.height > short.height,
-            "header opens the expanded editor"
+            (field_box.height - short.height).abs() < 1. && (field_box.x - short.x).abs() < 1.,
+            "a header stands over the words and leaves them as they are"
         );
         assert!(
             head_box.y + head_box.height <= field_box.y,

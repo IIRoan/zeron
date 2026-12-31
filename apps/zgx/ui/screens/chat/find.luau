@@ -2,37 +2,13 @@
 
 local ds = require("@ds")
 local locale = require("@ds/locale")
-local MarkdownFind = require("@ds/markdown_find")
+local Index = require("@app/screens/chat/find_index")
 local store = require("@app/screens/chat/store")
 local route = require("@app/screens/shell/route")
 
-export type Match = { key: string, block: number, k: number, row: number }
+export type Match = Index.Hit
 
-local function sources(m: any): { { key: string, text: string, breaks: boolean? } }
-	if m.role == "user" then
-		return { { key = `{m.id}:u`, text = m.text or "", breaks = true } }
-	end
-	if m.role ~= "assistant" then
-		return {}
-	end
-	local blocks = m.blocks
-	if blocks == nil and m.runs ~= nil then
-		local ok, list = pcall(ui.call_sync, "chat.reply_blocks", m.id)
-		blocks = if ok and type(list) == "table" then list else {}
-	end
-	if blocks then
-		local out = {}
-		for _, b in blocks do
-			if b.kind == "text" and b.text then
-				table.insert(out, { key = `{m.id}:{b.id}`, text = b.text })
-			end
-		end
-		return out
-	end
-	return { { key = `{m.id}:r`, text = m.text or "" } }
-end
-
-local function bind(name: string, messages: any, can_open: () -> boolean, bar_id: string): any
+local function bind(name: string, messages: any, session: any, can_open: () -> boolean, bar_id: string): any
 	local M: any = {}
 
 
@@ -41,39 +17,31 @@ local function bind(name: string, messages: any, can_open: () -> boolean, bar_id
 	M.at = ui.shared(`{name}.at`, 0)
 	local focus = ui.shared(`{name}.focus`, 0)
 
-	local parsed: { [string]: { text: string, blocks: { MarkdownBlock } } } = {}
-	local function blocks_of(key: string, text: string, breaks: boolean?): { MarkdownBlock }
-		local hit = parsed[key]
-		if hit and hit.text == text then
-			return hit.blocks
-		end
-		local list = MarkdownFind.parse(text, breaks)
-		parsed[key] = { text = text, blocks = list }
-		return list
-	end
-
+	local include = ui.shared(`{name}.output`, false)
+	local index = Index.bind(messages, M.shown, include)
 	M.matches = ui.computed(function(): { Match }
-		local out: { Match } = {}
-		local q = string.lower(M.query:get())
-		if not M.shown:get() or q == "" then
-			return out
-		end
-		for row = 1, messages:len() do
-			local m = messages:at(row)
-			for _, src in sources(m) do
-				for n, b in blocks_of(src.key, src.text, src.breaks) do
-					for k = 1, MarkdownFind.count(b, q) do
-						table.insert(out, { key = src.key, block = n, k = k, row = row })
-					end
-				end
-			end
-		end
-		return out
+		return if M.shown:get() then index.matches(string.lower(M.query:get())) else {}
 	end)
 
+	-- Prepending older rows shifts indices. Keep the same occurrence selected.
+	local previous: { Match } = {}
+	local previous_query = ""
 	ui.effect(function()
 		local list = M.matches:get()
 		local at = M.at:peek()
+		local query = M.query:peek()
+		local selected = if query == previous_query then previous[at] else nil
+		previous, previous_query = list, query
+		if selected then
+			for i, hit in list do
+				if hit.key == selected.key and hit.block == selected.block and hit.k == selected.k then
+					if i ~= at then
+						M.at:set(i)
+					end
+					return
+				end
+			end
+		end
 		if #list == 0 then
 			if at ~= 0 then
 				M.at:set(0)
@@ -130,13 +98,18 @@ local function bind(name: string, messages: any, can_open: () -> boolean, bar_id
 		}
 	end
 
+	local function pending(): boolean
+		local s = session:get()
+		return s ~= nil and (s.history_pending == true or s.state == "loading")
+	end
+
 	local function tally(): string
 		if M.query:get() == "" then
 			return ""
 		end
 		local n = #M.matches:get()
 		if n == 0 then
-			return locale.s("chat.find.no_results")
+			return locale.s(if pending() then "chat.find.loading" else "chat.find.no_results")
 		end
 		return locale.s("chat.find.tally", { at = M.at:get(), n = n })
 	end
@@ -172,8 +145,10 @@ local function bind(name: string, messages: any, can_open: () -> boolean, bar_id
 				absolute = true,
 				top = 8,
 				right = 16,
-				w = 380,
-				p = "$space.1",
+				w = 414,
+				max_w = "100%",
+				h = 36,
+				px = "$space.1",
 				gap = "$space.1",
 				items = "center",
 				rounded = "$radius.lg",
@@ -207,7 +182,9 @@ local function bind(name: string, messages: any, can_open: () -> boolean, bar_id
 							max_w = 120,
 							tabular = true,
 							text_size = "$font.size.xs",
-							color = "$text.tertiary",
+							color = function(): string
+								return if M.query:get() ~= "" and none() and not pending() then "$danger" else "$text.tertiary"
+							end,
 						},
 					},
 					on_key = function(e: any): boolean?
@@ -228,6 +205,26 @@ local function bind(name: string, messages: any, can_open: () -> boolean, bar_id
 						return nil
 					end,
 				},
+				ds.IconButton {
+					icon = "terminal",
+					label = ui.t("chat.find.output"),
+					size = "sm",
+					lit = include,
+					tooltip_side = "bottom",
+					on_click = function()
+						include:set(not include:peek())
+					end,
+				},
+				ui.show(function()
+					return M.query:get() ~= "" and include:get() and index.partial()
+				end, function()
+					return ui.text {
+						ui.t("chat.find.partial"),
+						text_size = "$font.size.xs",
+						color = "$text.secondary",
+						tooltip = locale.s("chat.find.partial_tip"),
+					}
+				end),
 				glyph("chat.find.previous", "arrow-up", function()
 					M.step(-1)
 				end, none),
@@ -242,7 +239,7 @@ local function bind(name: string, messages: any, can_open: () -> boolean, bar_id
 	return M
 end
 
-local M = bind("chat.find", store.messages, function(): boolean
+local M = bind("chat.find", store.messages, store.session, function(): boolean
 	return route.session:peek() ~= nil
 end, "chat-find")
 M.bind = bind

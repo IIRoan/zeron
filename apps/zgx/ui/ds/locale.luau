@@ -180,6 +180,12 @@ function M.elapsed(seconds: number): string
 	return M.s("time.short.hours_minutes_seconds", { h = m // 60, m = m % 60, s = t % 60 })
 end
 
+-- A count that runs: 0:07, 12:34, 1:02:03.
+function M.timer(seconds: number): string
+	local t = math.max(0, math.floor(seconds))
+	return if t >= 3600 then string.format("%d:%02d:%02d", t // 3600, t // 60 % 60, t % 60) else string.format("%d:%02d", t // 60, t % 60)
+end
+
 function M.ago_short(seconds: number): string
 	local t = math.max(0, math.floor(seconds))
 	if t < 60 then

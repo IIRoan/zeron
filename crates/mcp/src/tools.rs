@@ -6,6 +6,7 @@ use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use zeron_doc::{SessionCommandPayload, TranscriptWindow};
+use zeron_proto::delegation::StartFailure;
 use zeron_proto::{
     AccessMode, Chat, ChatConfig, HarnessId, ReasoningLevel, RunRequest, SandboxLevel, Session, SessionStatus,
     Space, UserInputAnswer,
@@ -733,6 +734,12 @@ struct BatchArgs {
     requests: Vec<Value>,
 }
 
+#[derive(Default)]
+struct CreateAttempt {
+    step: StartFailure,
+    created: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct ChatArgs {
     chat: String,
@@ -798,6 +805,7 @@ struct PendingTurn {
 #[derive(Deserialize, Default)]
 struct CreateChatArgs {
     kind: Option<ChatKind>,
+    team: Option<zeron_proto::delegation::TeamBudget>,
     project: Option<String>,
     device: Option<String>,
     parent: Option<String>,
@@ -1258,7 +1266,7 @@ impl Tools {
             "list_models" => self.list_models(parse(args)?).await,
             "list_chats" => Box::pin(self.list_chats(parse(args)?)).await,
             "get_chat" => Box::pin(self.get_chat(parse(args)?)).await,
-            "create_chat" => Box::pin(self.create_chat(parse(args)?, 0)).await,
+            "create_chat" => Box::pin(self.create_chat(parse(args)?, 0, &mut CreateAttempt::default())).await,
             "create_chats" => Box::pin(self.batch(parse(args)?, true)).await,
             "send_messages" => Box::pin(self.batch(parse(args)?, false)).await,
             "read_chat" => self.read_chat(parse(args)?).await,
@@ -1268,6 +1276,7 @@ impl Tools {
             "respond_to_input" => self.respond_to_input(parse(args)?).await,
             "archive_chat" => self.archive_chat(parse(args)?).await,
             delegation::TASK_STATUS if self.has(name) => self.task_status(parse(args)?).await,
+            delegation::RETRY_DELIVERY if self.has(name) => self.retry_delivery(parse(args)?).await,
             delegation::CANCEL_TASK if self.has(name) => self.cancel_task(parse(args)?).await,
             SHOW_VISUAL => self.show_visual(parse(args)?).await,
             SHOW_IMAGE => self.show_image(parse(args)?).await,
@@ -1474,29 +1483,70 @@ impl Tools {
             (1..=MAX_BATCH).contains(&args.requests.len()),
             "requests must contain between 1 and {MAX_BATCH} items"
         );
-        let results = futures::future::join_all(args.requests.into_iter().enumerate().map(
+        let results = futures::future::join_all(args.requests.iter().enumerate().map(
             |(index, args)| async move {
+                let mut attempt = CreateAttempt::default();
                 let result = if create {
-                    match serde_json::from_value(args) {
-                        Ok(args) => Box::pin(self.create_chat(args, index)).await,
+                    match serde_json::from_value(args.clone()) {
+                        Ok(args) => Box::pin(self.create_chat(args, index, &mut attempt)).await,
                         Err(error) => Err(error.into()),
                     }
                 } else {
-                    match serde_json::from_value(args) {
+                    match serde_json::from_value(args.clone()) {
                         Ok(args) => Box::pin(self.send_message(args, index)).await,
                         Err(error) => Err(error.into()),
                     }
                 };
                 match result {
                     Ok(result) => json!({"index": index, "isError": false, "result": result}),
-                    Err(error) => {
-                        json!({"index": index, "isError": true, "error": error.to_string()})
+                    Err(error) if create => {
+                        let title = args["title"].as_str();
+                        let chat = attempt.created.as_deref().unwrap_or_default();
+                        self.note_handed(index, chat, title, false, Some(attempt.step)).await;
+                        json!({"index": index, "isError": true, "error": error.to_string(),
+                            "step": attempt.step, "createdChatId": attempt.created})
                     }
+                    Err(error) => json!({"index": index, "isError": true, "error": error.to_string()}),
                 }
             },
         ))
         .await;
-        Ok(json!({"results": results}))
+        let mut reply = json!({});
+        if create {
+            let mut create_again = Vec::new();
+            let mut send_again = Vec::new();
+            let mut failed = 0;
+            for (request, result) in args.requests.into_iter().zip(&results) {
+                if result["isError"] != true {
+                    continue;
+                }
+                failed += 1;
+                // A failed prompt can already have a durable child. Never create it twice.
+                if let Some(chat) = result["createdChatId"].as_str() {
+                    if let Some(text) = request["prompt"].as_str().filter(|p| !p.trim().is_empty()) {
+                        let mut send = json!({ "chat": chat, "text": text });
+                        for key in ["wake", "mode", "wait", "timeout_secs"] {
+                            if let Some(value) = request.get(key) {
+                                send[key] = value.clone();
+                            }
+                        }
+                        send_again.push(send);
+                    }
+                } else {
+                    create_again.push(request);
+                }
+            }
+            reply["started"] = json!(results.len() - failed);
+            reply["failed"] = json!(failed);
+            if !create_again.is_empty() {
+                reply["retry"]["create_chats"] = json!({ "requests": create_again });
+            }
+            if !send_again.is_empty() {
+                reply["retry"]["send_messages"] = json!({ "requests": send_again });
+            }
+        }
+        reply["results"] = Value::Array(results);
+        Ok(reply)
     }
 
     async fn whoami(&self) -> anyhow::Result<Value> {
@@ -1695,7 +1745,7 @@ impl Tools {
         Ok(summary)
     }
 
-    async fn create_chat(&self, args: CreateChatArgs, index: usize) -> anyhow::Result<Value> {
+    async fn create_chat(&self, args: CreateChatArgs, index: usize, attempt: &mut CreateAttempt) -> anyhow::Result<Value> {
         let explicit_parent = args
             .parent
             .as_deref()
@@ -1725,6 +1775,29 @@ impl Tools {
             (_, true) => ChatKind::Subagent,
         };
 
+        let lead = self.delegation() == Delegation::Lead;
+        let team = lead || args.team.is_some();
+        if let Some(budget) = args.team {
+            anyhow::ensure!(
+                self.delegation() == Delegation::Parent,
+                "Only the root chat sets the team budget"
+            );
+            budget.validate().map_err(anyhow::Error::msg)?;
+        }
+        if team {
+            anyhow::ensure!(
+                kind == ChatKind::Subagent
+                    && parent_chat_id == self.zeron.origin().chat_id
+                    && args.prompt.as_deref().is_some_and(|p| !p.trim().is_empty())
+                    && args.project.is_none()
+                    && args.device.is_none()
+                    && !args.cloud
+                    && args.branch.is_none()
+                    && args.cwd.is_none(),
+                "Team members must be your own subagents with a prompt in your current folder"
+            );
+        }
+        let mut plan = args.plan;
         let mut ceiling = AccessMode::FullAccess;
         let mut sandbox_ceiling = SandboxLevel::DangerFullAccess;
         let mut own: Option<Chat> = None;
@@ -1733,16 +1806,21 @@ impl Tools {
         {
             let origin = self.zeron.resolve_chat(origin).await?;
             anyhow::ensure!(
-                origin.parent_chat_id.is_none(),
+                if lead {
+                    origin.parent_chat_id.is_some() && origin.child_kind == Some(zeron_proto::ChildKind::Subagent)
+                } else {
+                    origin.parent_chat_id.is_none()
+                },
                 "A delegated chat can't create chats of its own. Do the work in this chat, or ask the chat that started you."
             );
             if let Some(config) = &origin.config {
+                plan |= team && config.plan;
                 ceiling = config.access;
                 sandbox_ceiling = config.sandbox;
             }
             own = Some(origin);
         }
-        if let Some(parent) = parent_chat_id.as_deref() {
+        if !lead && let Some(parent) = parent_chat_id.as_deref() {
             let parent = self.zeron.resolve_chat(parent).await?;
             anyhow::ensure!(
                 parent.parent_chat_id.is_none(),
@@ -1750,6 +1828,7 @@ impl Tools {
                 parent.title.as_deref().unwrap_or(&parent.id)
             );
         }
+        attempt.step = StartFailure::Target;
         let (space, device_id) = self
             .zeron
             .resolve_target(args.project.as_deref(), args.device.as_deref())
@@ -1759,7 +1838,7 @@ impl Tools {
             .and_then(|own| own.config.as_ref())
             .map(|c| (c.harness, c.model.clone()));
         let inherited = own
-            .filter(|_| kind == ChatKind::Subagent && self.delegation() == Delegation::Parent)
+            .filter(|_| kind == ChatKind::Subagent && self.delegation().can_delegate())
             .filter(|own| {
                 args.project.is_none() && !args.cloud && own.device_id == device_id && parent_chat_id.as_deref() == Some(own.id.as_str())
             });
@@ -1767,6 +1846,7 @@ impl Tools {
             Some(id) if space.is_none() => self.zeron.spaces().await?.into_iter().find(|s| s.id == id),
             _ => space,
         };
+        attempt.step = StartFailure::Harness;
         let harnesses = self.zeron.harnesses_on(Some(&device_id)).await?;
         let harness = match args.harness.as_deref() {
             Some(raw) if args.cloud => {
@@ -1788,6 +1868,7 @@ impl Tools {
             }
             None => default_harness(&harnesses).with_context(|| format!("device {device_id}"))?,
         };
+        attempt.step = StartFailure::Model;
         if let Some(model) = args.model.as_deref().filter(|_| !args.cloud) {
             let models = self.zeron.models_on(harness, Some(&device_id)).await?;
             anyhow::ensure!(
@@ -1817,6 +1898,7 @@ impl Tools {
                 None => None,
             },
         };
+        attempt.step = StartFailure::Settings;
         let reasoning: Option<ReasoningLevel> = match args.reasoning.as_deref() {
             Some(raw) => Some(parse_enum("reasoning level", raw).map_err(anyhow::Error::msg)?),
             None => None,
@@ -1857,7 +1939,7 @@ impl Tools {
                 modes.iter().map(|m| m.label()).collect::<Vec<_>>().join(", ")
             );
             anyhow::ensure!(
-                !args.plan || info.supports_plan,
+                !plan || info.supports_plan,
                 "{harness:?} on device {device_id} has no plan mode"
             );
         }
@@ -1870,7 +1952,7 @@ impl Tools {
             model_options: Default::default(),
             sandbox,
             access,
-            plan: args.plan,
+            plan,
         };
 
         let chat_id = uuid::Uuid::new_v4().to_string();
@@ -1880,6 +1962,9 @@ impl Tools {
             "deviceId": device_id,
             "config": config,
         });
+        if let Some(budget) = args.team {
+            mutate["team"] = json!(budget);
+        }
         if let Some(space) = &space {
             mutate["spaceId"] = json!(space.id);
         }
@@ -1926,7 +2011,9 @@ impl Tools {
         if args.cloud {
             mutate["cloud"] = json!(true);
         }
+        attempt.step = StartFailure::Creation;
         let created = self.zeron.mutate(mutate).await?;
+        attempt.created = Some(chat_id.clone());
         let (device_id, cwd) = if args.cloud {
             (
                 created["deviceId"]
@@ -1948,8 +2035,6 @@ impl Tools {
                 .mutate(json!({ "op": "renameChat", "chatId": chat_id, "title": title }))
                 .await?;
         }
-
-        Box::pin(self.note_handed(index, &chat_id, args.title.as_deref(), false)).await;
 
         let signed_out = harnesses
             .iter()
@@ -1974,7 +2059,9 @@ impl Tools {
                 "{harness:?} does not look signed in on this device, so its first turn may fail. Pick a connected harness (list_harnesses) if it does."
             ));
         }
+        let note = self.note_handed(index, &chat_id, args.title.as_deref(), false, None);
         if let Some(prompt) = args.prompt.filter(|p| !p.trim().is_empty()) {
+            attempt.step = StartFailure::Delivery;
             let chat = Chat {
                 id: chat_id.clone(),
                 device_id: device_id.clone(),
@@ -2001,14 +2088,16 @@ impl Tools {
                 last_seen_at: None,
                 room_gen: None,
                 sleep: None,
+                unplaced: None,
             };
             let wait = args.wait || args.mode == Some(delegation::Mode::Wait);
             let message_id = uuid::Uuid::new_v4().to_string();
             let task =
-                Box::pin(self.delegate(&chat, &message_id, wait, args.wake, args.title.as_deref())).await?;
+                Box::pin(self.delegate(&chat, &message_id, wait, args.wake, args.title.as_deref(), false)).await?;
             let delivered =
                 Box::pin(self.deliver(&chat, space.as_ref(), &harnesses, None, prompt, "run", message_id)).await;
             let delivered = self.sent_or_discard(task.as_ref(), delivered).await?;
+            Box::pin(note).await;
             result["sent"] = delivered.receipt;
             if let Some(task) = &task {
                 task.describe(&mut result, wait);
@@ -2030,8 +2119,13 @@ impl Tools {
                 if let Some(task) = &task {
                     self.after_wait(task, turn.as_ref().ok(), &mut result).await;
                 }
-                result["turn"] = turn?;
+                // A follow error after acceptance is not a failed start.
+                result["turn"] = turn.unwrap_or_else(|error| {
+                    json!({ "outcome": "unknown", "followError": format!("{error:#}"), "replies": [] })
+                });
             }
+        } else {
+            Box::pin(note).await;
         }
         Ok(result)
     }
@@ -2108,7 +2202,7 @@ impl Tools {
         let message_id = uuid::Uuid::new_v4().to_string();
         let child = self.is_delegate(&chat);
         let mut task = if child && mode != "queue" {
-            self.delegate(&chat, &message_id, wait, args.wake, chat.title.as_deref())
+            self.delegate(&chat, &message_id, wait, args.wake, chat.title.as_deref(), true)
                 .await?
         } else {
             None
@@ -2117,12 +2211,14 @@ impl Tools {
             .deliver(&chat, space, &harnesses, baseline.as_ref(), body, mode, message_id)
             .await;
         let delivered = self.sent_or_discard(task.as_ref(), delivered).await?;
-        if child && task.is_none() {
+        if let Some(task) = &task {
+            self.confirm_correction(task).await;
+        } else if child {
             task = self
-                .delegate(&chat, &delivered.message_id, wait, args.wake, chat.title.as_deref())
+                .delegate(&chat, &delivered.message_id, wait, args.wake, chat.title.as_deref(), false)
                 .await?;
         }
-        Box::pin(self.note_handed(index, &chat.id, None, true)).await;
+        Box::pin(self.note_handed(index, &chat.id, None, true, None)).await;
         result["sent"] = delivered.receipt;
         if let Some(task) = &task {
             task.describe(&mut result, wait);
@@ -2632,7 +2728,9 @@ mod tests {
         writes: Mutex<Vec<(String, Value)>>,
         handed: Mutex<Vec<Value>>,
         dispatch_barrier: Option<tokio::sync::Barrier>,
+        reject_command: bool,
         beta_parent: Option<String>,
+        awaiting_input: bool,
         deep: bool,
         accounts: Option<Value>,
         remote_accounts: Option<Value>,
@@ -2731,6 +2829,10 @@ mod tests {
                 methods::LIST_AGENT_ACCOUNTS if self.accounts.is_some() && !remote => {
                     RpcReply::Value(self.accounts.clone().unwrap())
                 }
+                methods::WATCH_SESSIONS if self.awaiting_input => stream(json!([{
+                    "chatId":"child", "deviceId":"dev-local", "status":"awaitingInput",
+                    "updatedAt":chrono::Utc::now()
+                }])),
                 methods::WATCH_SESSIONS => stream(json!([])),
                 methods::REGISTER_DELEGATED_TASK => {
                     self.writes.lock().unwrap().push((method.into(), params.clone()));
@@ -2796,6 +2898,7 @@ mod tests {
                         .push((method.to_owned(), params.clone()));
                     RpcReply::Value(json!({ "id": "img:1", "name": params["name"] }))
                 }
+                methods::QUEUE_COMMAND if self.reject_command => return Err(RpcError::Failed("offline".into())),
                 methods::MUTATE | methods::QUEUE_COMMAND | methods::QUEUE_MESSAGE => {
                     let cloud_create = method == methods::MUTATE
                         && params["op"] == "createChat"
@@ -3357,6 +3460,101 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn corrections_are_confirmed_only_after_delivery() {
+        for awaiting_input in [true, false] {
+            let world = Arc::new(World {
+                awaiting_input,
+                extra_chats: vec![json!({
+                    "id": "child", "deviceId": "dev-local", "title": "Child", "archived": false,
+                    "parentChatId": "chat-alpha-1", "childKind": "subagent",
+                    "createdAt": "2026-09-01T00:00:00Z",
+                    "config": { "harness": "claude-code", "sandbox": "workspace-write" },
+                })],
+                ..Default::default()
+            });
+            let tools = parent_tools(&world, "chat-alpha-1");
+            let sent = tools.call("send_message", json!({ "chat": "child", "text": "correction" })).await;
+            let writes = world.writes.lock().unwrap();
+            assert_eq!(writes[0].0, methods::REGISTER_DELEGATED_TASK);
+            assert_eq!(writes[0].1["deferSupersede"], true);
+            if awaiting_input {
+                assert!(sent.unwrap_err().contains("waiting for an answer"));
+                assert_eq!(writes[1].1["action"], "discard");
+                assert_eq!(writes.len(), 2);
+            } else {
+                sent.unwrap();
+                assert_eq!(writes[1].0, methods::QUEUE_COMMAND);
+                assert_eq!(writes[2].1["action"], "confirm");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn nested_team_only_a_lead_can_add_local_reviewers_with_inherited_restrictions() {
+        let world = Arc::new(World {
+            extra_chats: vec![json!({
+                "id": "lead", "deviceId": "dev-local", "parentChatId": "chat-alpha-1", "childKind": "subagent",
+                "archived": false, "spaceId": "space-1", "cwd": "/repo/tree", "createdAt": "2026-09-01T00:00:00Z",
+                "config": { "harness": "claude-code", "sandbox": "read-only", "access": "supervised", "plan": true },
+            })],
+            ..Default::default()
+        });
+        let root = parent_tools(&world, "chat-alpha-1");
+        let budget = json!({"max_agents": 3, "runtime_secs": 60});
+        root.call("create_chat", json!({"team": budget, "prompt": "review"}))
+            .await
+            .unwrap();
+        assert_eq!(world.writes.lock().unwrap()[0].1["team"], budget);
+        for bad in [
+            json!({"max_agents": 0, "runtime_secs": 60}),
+            json!({"max_agents": 3, "runtime_secs": 3601}),
+        ] {
+            root.call("create_chat", json!({"team": bad, "prompt": "review"}))
+                .await
+                .unwrap_err();
+        }
+        let role = |delegation| {
+            tools(
+                world.clone(),
+                Origin {
+                    chat_id: Some("lead".into()),
+                    device_id: Some("dev-local".into()),
+                    delegation,
+                    ..Default::default()
+                },
+            )
+        };
+        let child = role(Delegation::Child);
+        child.call("create_chat", json!({"prompt": "no"})).await.unwrap_err();
+        let lead = role(Delegation::Lead);
+        assert!(lead.has("task_status") && lead.has("cancel_task"));
+        let args = json!({"prompt": "yes", "access": "full-access", "sandbox": "danger-full-access"});
+        let made = lead.call("create_chat", args).await.unwrap();
+        assert_eq!(made["status"], "running");
+        assert_eq!(made["parentChatId"], "lead");
+        let writes = world.writes.lock().unwrap().clone();
+        let create = &writes.iter().rev().find(|(_, p)| p["op"] == "createChat").unwrap().1;
+        assert_eq!(create["config"]["access"], "supervised");
+        assert_eq!(create["config"]["sandbox"], "read-only");
+        assert_eq!(create["config"]["plan"], true);
+        assert_eq!(create["cwd"], "/repo/tree");
+        assert_eq!(create["spaceId"], "space-1");
+        for bad in [
+            json!({"prompt": "no", "team": budget}),
+            json!({"prompt": "no", "kind": "chat"}),
+            json!({"prompt": "no", "kind": "side"}),
+            json!({"prompt": "no", "parent": "Alpha"}),
+            json!({"prompt": "no", "device": "dev-remote"}),
+            json!({"prompt": "no", "cwd": "/tmp"}),
+            json!({"prompt": "no", "cloud": true}),
+            json!({}),
+        ] {
+            lead.call("create_chat", bad).await.unwrap_err();
+        }
+        assert_eq!(writes.len(), world.writes.lock().unwrap().len());
+    }
+
+    #[tokio::test]
     async fn a_delegate_works_in_its_parents_folder_unless_told_where() {
         let world = Arc::new(World {
             extra_chats: vec![json!({
@@ -3392,6 +3590,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn retry_failed_starts_only_replays_the_two_rejected_requests() {
+        let world = Arc::new(World::default());
+        let tools = parent_tools(&world, "chat-alpha-1");
+        let requests: Vec<_> = (0..10).map(|i| json!({
+            "title": format!("Agent {i}"), "prompt": format!("task {i}"),
+            "model": if i == 2 || i == 7 { "invalid" } else { "opus" },
+        })).collect();
+        let reply = tools.call("create_chats", json!({ "requests": requests })).await.unwrap();
+        assert_eq!(reply["started"], 8);
+        assert_eq!(reply["failed"], 2);
+        let mut retry = reply["retry"]["create_chats"].clone();
+        assert_eq!(retry["requests"], json!([requests[2], requests[7]]));
+        for (i, index) in [2, 7].into_iter().enumerate() {
+            assert_eq!(reply["results"][index]["step"], "model");
+            assert!(reply["results"][index]["error"].as_str().unwrap().contains("not offered"));
+            retry["requests"][i]["model"] = json!("opus");
+        }
+        let count = || world.writes.lock().unwrap().iter().filter(|(_, p)| p["op"] == "createChat").count();
+        assert_eq!(count(), 8);
+        let retried = tools.call("create_chats", retry).await.unwrap();
+        assert_eq!(retried["started"], 2);
+        assert!(retried.get("retry").is_none());
+        assert_eq!(count(), 10);
+    }
+
+    #[tokio::test]
+    async fn retry_failed_prompt_reuses_the_existing_child() {
+        let world = Arc::new(World { reject_command: true, ..Default::default() });
+        let tools = parent_tools(&world, "chat-alpha-1");
+        let reply = tools.call("create_chats", json!({ "requests": [
+            { "title": "Audit", "prompt": "go", "wake": "all" }
+        ] })).await.unwrap();
+        let chat = reply["results"][0]["createdChatId"].as_str().unwrap();
+        assert_eq!(reply["started"], 0);
+        assert_eq!(reply["failed"], 1);
+        assert!(reply["retry"].get("create_chats").is_none());
+        assert_eq!(reply["retry"]["send_messages"]["requests"], json!([{ "chat": chat, "text": "go", "wake": "all" }]));
+        let notes = world.handed.lock().unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0]["failure"], "delivery");
+    }
+
+    #[tokio::test]
     async fn a_batch_says_which_chat_each_request_became() {
         let world = Arc::new(World::default());
         let tools = parent_tools(&world, "chat-alpha-1");
@@ -3407,10 +3648,11 @@ mod tests {
             .map(|p| (p["index"].as_u64().unwrap(), p["title"].clone(), p["handedChatId"].clone()))
             .collect();
         noted.sort_by_key(|(index, ..)| *index);
-        assert_eq!(noted.len(), 2, "the one refused became nothing");
+        assert_eq!(noted.len(), 3);
         assert_eq!((noted[0].0, &noted[0].1), (0, &json!("A")));
-        assert_eq!((noted[1].0, &noted[1].1), (2, &json!("C")));
-        assert_eq!(noted[1].2, made["results"][2]["result"]["chatId"]);
+        assert_eq!(noted[1], (1, json!("B"), json!("")));
+        assert_eq!((noted[2].0, &noted[2].1), (2, &json!("C")));
+        assert_eq!(noted[2].2, made["results"][2]["result"]["chatId"]);
     }
 
     #[tokio::test]
@@ -3507,8 +3749,13 @@ mod tests {
         let tools = parent_tools(&world, "chat-alpha-1");
         let listed = tools.call("task_status", json!({})).await.unwrap();
         assert_eq!(listed["tasks"][0]["taskId"], "t1");
+        assert_eq!(listed["tasks"][0]["parentChatId"], "chat-alpha-1");
         assert_eq!(listed["tasks"][0]["unreachable"], true);
         tools.call("task_status", json!({ "task": "nope" })).await.unwrap_err();
+        let retry = tools.call("retry_task_delivery", json!({ "task": "t1" })).await.unwrap();
+        assert_eq!(retry["retryRequested"], true);
+        assert_eq!(world.writes.lock().unwrap().last().unwrap().1["action"], "retry");
+        tools.call("retry_task_delivery", json!({ "task": "nope" })).await.unwrap_err();
         let cancelled = tools.call("cancel_task", json!({ "task": "t1" })).await.unwrap();
         assert_eq!(cancelled["status"], "cancelled");
         tools.call("cancel_task", json!({ "task": "nope" })).await.unwrap_err();

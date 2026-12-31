@@ -14,6 +14,8 @@ local art = require("@app/screens/shell/art")
 local shared = require("@app/screens/chat/shared")
 local sessions = require("@account/sessions")
 local cloud = require("@account/cloud")
+local checkouts = require("@app/screens/worktrees/data")
+local Setup = require("@app/screens/worktrees/setup")
 local LinkNotice = require("@app/screens/chat/link_notice")
 local CloudTray = require("@app/screens/chat/cloud_tray")
 local Held = require("@app/screens/chat/held")
@@ -52,20 +54,7 @@ local plugin_default_seen = ui.persist("chat_new_defaults_plugin", 0)
 local FIELDS = { "model", "effort", "fast", "options", "access", "plan" }
 local WHERE = { "checkout", "device", "project", "branch" }
 local DRAFTED: { [string]: boolean } = { model = true, effort = true, fast = true, options = true }
-local function default_of(models: { any }, harness: string?): any
-	local first = nil
-	for _, m in models do
-		local h = harness or m.harness
-		harness = h
-		if m.harness == h then
-			if m.default then
-				return m
-			end
-			first = first or m
-		end
-	end
-	return first
-end
+local default_of = shared.default_of
 local function equal(a: any, b: any): boolean
 	if type(a) == "table" or type(b) == "table" then
 		local x: { [string]: any } = if type(a) == "table" then a else {}
@@ -122,6 +111,20 @@ local function Composer(): Node
 		end
 		return nil
 	end
+	-- (What it runs as is known before its transcript is here.)
+	local function told(): store.Session?
+		local s = store.session:get()
+		local id = session_id:get()
+		return if s and id and s.id == id and (s.state == "ready" or (s :: any).agent ~= nil) then s else nil
+	end
+	-- Whose model, access and place the controls hold: "" for a new chat's.
+	local values_of = ui.state("chat_composer_values_of", "")
+	-- The chat just made here, and what it was sent with: the engine lists it before it knows of that.
+	local made_with = ui.state("chat_composer_made_with", nil :: { id: string, access: string?, plan: boolean }?)
+	local unknown = ui.computed(function(): boolean
+		local id = session_id:get()
+		return id ~= nil and values_of:get() ~= id
+	end)
 
 	local model = ui.state("chat_model", nil :: string?)
 	local effort = ui.state("chat_effort", nil :: string?)
@@ -138,11 +141,58 @@ local function Composer(): Node
 		{ model = model, effort = effort, fast = fast, options = options, access = access, plan = plan }
 
 	local applied: { [string]: any } = {}
+	local function made_as(id: string, req: any)
+		local now = { id = id, access = req.access, plan = req.plan == true }
+		for _, k in FIELDS do
+			applied[k] = locals[k]:peek()
+		end
+		ui.batch(function()
+			values_of:set(id)
+			made_with:set(now)
+		end)
+		-- (Whatever it says by then is so.)
+		ui.after(5000, function()
+			local held = made_with:peek()
+			if held and held.id == id then
+				made_with:set(nil)
+			end
+		end)
+	end
 	local was = ui.state("chat_composer_was", "?" :: string?)
+	-- (A base picked for one worktree isn't the next one's: From begins at
+	-- the project's own.)
+	local function forget_base()
+		if defaults:peek().branch ~= nil then
+			local d = table.clone(defaults:peek()) :: any
+			d.branch = nil
+			defaults:set(d)
+		end
+	end
+	if was:peek() == "?" then
+		forget_base()
+	end
+	local left = session_id:peek()
 	ui.effect(function()
 		local id = session_id:get()
-		local s = open()
+		local s = open() or (if unknown:get() then told() else nil)
+		local made = made_with:get()
+		-- (Left, it is a chat like any other: what was picked in it since is so.)
+		if made and left == made.id and id ~= made.id then
+			made = nil
+			made_with:set(nil)
+		end
+		left = id
+		if s and made and made.id == id and (s.access ~= made.access or (s.plan == true) ~= made.plan) then
+			return
+		end
 		ui.batch(function()
+			if id == nil or s then
+				values_of:set(id or "")
+			elseif unknown:peek() then
+				for _, k in FIELDS do
+					locals[k]:set(NONE[k])
+				end
+			end
 			if id == nil then
 				if was:peek() ~= nil then
 					local d = defaults:peek()
@@ -295,7 +345,7 @@ local function Composer(): Node
 			return
 		end
 		local s = store.session:peek()
-		if not s or s.id ~= id or s.state ~= "ready" then
+		if not s or s.id ~= id or unknown:peek() then
 			return
 		end
 		local pick: { [string]: any } = {}
@@ -392,13 +442,57 @@ local function Composer(): Node
 			end
 		end
 	end)
+	-- A chat without a folder (its worktree couldn't be made) is given one
+	-- here, as a new chat is. Not while its worktree is on its way.
+	local homeless = ui.computed(function(): checkouts.Homeless?
+		local id = session_id:get()
+		return if id then checkouts.homeless(checkouts.chat(id)) else nil
+	end)
+	local function placing(): boolean
+		return homeless:get() ~= nil and open() ~= nil and not CloudMachine.sending_last(store.messages)
+	end
 	local where = Where.bind {
 		device = device,
 		project = project,
 		checkout = checkout,
 		branch = branch,
-		active = new_chat,
+		active = function(): boolean
+			return new_chat() or placing()
+		end,
+		stays = function(): boolean
+			return not new_chat()
+		end,
+		gone = function(): any
+			local none = homeless:get()
+			return if none and none.gone then { id = session_id:get() or "", name = none.name or "", branch = none.branch } else nil
+		end,
 	}
+	-- Its folder may have gone, or its setup ended, while nothing looked.
+	local looked = ui.computed(function(): string
+		local c = checkouts.chat(session_id:get())
+		local at = checkouts.checkout_of(c)
+		local s = open()
+		return if at and not at.main and s then `{s.id}|{at.path}|{c.status or ""}|{#(s.queue or {})}` else ""
+	end)
+	ui.effect(function()
+		if looked:get() ~= "" then
+			ui.after(100, function()
+				local at = checkouts.checkout_of(checkouts.chat(session_id:peek()))
+				if at and not at.main then
+					checkouts.look(at.project, at.path)
+				end
+			end)
+		end
+	end)
+	-- What came back unsent, by chat, until that chat sends again.
+	local given_back = ui.persist("chat_given_back", {} :: { [string]: { text: string?, attachments: any } })
+	local given: { [string]: boolean } = {}
+	-- Its first message, called back while its worktree was being set up.
+	local function called_back(): boolean
+		local s = open()
+		local at = checkouts.checkout_of(checkouts.chat(session_id:get()))
+		return s ~= nil and at ~= nil and not at.main and not s.running and store.messages:len() == 0
+	end
 	local warm = Warm.bind {
 		session = function(): string?
 			return session_id:get()
@@ -421,6 +515,7 @@ local function Composer(): Node
 			project:get()
 			checkout:get()
 			branch:get()
+			where.work.existing:get()
 			if where.blocked:peek() then
 				return nil
 			end
@@ -456,7 +551,7 @@ local function Composer(): Node
 	end)
 
 	local running = ui.computed(function(): boolean
-		local s = open()
+		local s = told()
 		return s ~= nil and s.running == true
 	end)
 	local own_notice = ui.state("chat_own_notice", nil :: any)
@@ -465,6 +560,7 @@ local function Composer(): Node
 		return if lane and id and lane == `split-{id}` then lane else nil
 	end
 	local asks = Asks.bind {
+		text = shared.text,
 		id = function(): string?
 			return session_id:peek()
 		end,
@@ -474,7 +570,7 @@ local function Composer(): Node
 		end,
 		session = open,
 		chosen = shared.chosen,
-		asked = ui.state("chat_asked_by", nil :: any),
+		asked = ui.shared("chat.asked_by", nil :: any),
 		say = function(tone: string, key: string)
 			own_notice:set { tone = tone, key = key, dismissable = true }
 		end,
@@ -607,7 +703,9 @@ local function Composer(): Node
 			local back = table.clone(e)
 			back.refused = true
 			Held.add(chat, back)
-			own_notice:set { tone = "danger", key = send_error_key(err), dismissable = true }
+			if shared.showing() == chat then
+				own_notice:set { tone = "danger", key = send_error_key(err), dismissable = true }
+			end
 		end)
 	end
 	ui.effect(function()
@@ -621,6 +719,10 @@ local function Composer(): Node
 			end
 		end
 	end)
+	local function missing_file(): string?
+		local s = open()
+		return shared.missing_attachment(shared.cargo:get(), s ~= nil and s.device == sessions.here:get())
+	end
 	local notice = ui.computed(function(): any
 		local mine = own_notice:get()
 		if mine then
@@ -631,9 +733,41 @@ local function Composer(): Node
 			end
 			return mine
 		end
+		local missing = missing_file()
+		if missing then
+			return { tone = "warning", text = ui.t("chat.composer.missing_attachment", { name = missing }):get() }
+		end
+		if shared.has_revision() then
+			return {
+				tone = "warning", revision = true, dismissable = true,
+				text = ui.t("chat.composer.recovered_edit"):get(),
+				action = ui.t("chat.composer.add_edit"):get(),
+			}
+		end
+		local none = homeless:get()
+		if none and none.gone and where.work.lost() then
+			return {
+				tone = "warning",
+				text = ui.t(if (none.branch or "") ~= "" then "chat.composer.folder_gone_from" else "chat.composer.folder_gone", { name = none.name, branch = none.branch }):get(),
+				action = if (none.branch or "") ~= "" then ui.t("worktrees.recreate"):get() else nil,
+			}
+		end
 		local why = where.blocked:get()
 		if why then
 			return { tone = "warning", text = why }
+		end
+		if none and not none.gone and placing() then
+			local why = none.why or ""
+			return if why ~= ""
+				then { tone = "danger", text = ui.t("chat.composer.no_worktree", { why = why }):get() }
+				else { tone = "warning", text = ui.t("chat.composer.no_place"):get() }
+		end
+		if called_back() then
+			local c = checkouts.chat(session_id:get())
+			local state = checkouts.state(c and c.cwd)
+			if state and state.phase == "interrupted" then
+				return { tone = "neutral", text = ui.t("chat.composer.setup_cancelled", { name = checkouts.folder(c and c.cwd) }):get() }
+			end
 		end
 		local s = open()
 		if s and s.notice then
@@ -649,13 +783,19 @@ local function Composer(): Node
 			end
 		end
 		local intent = Draft.has_text(shared.text) or #shared.cargo:get() > 0 or #queue:get() > 0
-		return LinkNotice.of {
+		local link = LinkNotice.of {
 			connection = sessions.connection:get(),
 			cloud = machine.cloud_link(intent),
 			host_unreachable = host_unreachable,
 			host = host,
 			intent = intent,
 		}
+		if link then
+			return link
+		end
+		-- Two agents in one checkout can write over each other's edits.
+		local beside = checkouts.shared_work(checkouts.chat(session_id:get()))
+		return if beside then { tone = "warning", text = beside } else nil
 	end)
 
 	local looked_up = ui.state("chat_catalog_asked", false)
@@ -718,8 +858,13 @@ local function Composer(): Node
 		end,
 	}
 
-	local editing = ui.state("chat_editing", nil :: { item: string, aside: string, aside_cargo: { any }?, aside_atoms: { any }? }?)
+	local editing = shared.editing
+	local function recover(id: string, draft: shared.MessageDraft)
+		shared.restore(id, draft, nil, editing)
+	end
 	local edits = Asks.queue_edits {
+		quotes = shared.quotes,
+		recover = recover,
 		id = function(): string?
 			return session_id:peek()
 		end,
@@ -729,9 +874,7 @@ local function Composer(): Node
 		focus = function()
 			shared.focus:add(1)
 		end,
-		say = function(tone: string, key: string)
-			own_notice:set { tone = tone, key = key, dismissable = true }
-		end,
+		notice = own_notice,
 		cargo = function(): { any }
 			return shared.cargo:peek()
 		end,
@@ -740,13 +883,52 @@ local function Composer(): Node
 		end,
 	}
 	local end_edit = edits.finish
+	-- What a chat without a folder was sent waits first in its queue: it goes
+	-- back into the box, unless something else is being written there.
+	local taking: string? = nil
+	local function fill(words: string?, attachments: any)
+		ui.batch(function()
+			shared.text:set(words or "")
+			shared.atoms:set({})
+			shared.cargo:set(Asks.chips_of(attachments))
+		end)
+	end
+	ui.effect(function()
+		local id, s, head = session_id:get(), open(), queue:get()[1]
+		if not id or not s or s.running or not (placing() or called_back()) then
+			return
+		elseif not head then
+			-- Older versions kept this separately from ordinary drafts.
+			local words = given_back:peek()[id]
+			if words and not given[id] and shared.showing_now() == id and shared.text:peek() == "" and #shared.cargo:peek() == 0 then
+				given[id] = true
+				fill(words.text, words.attachments)
+			end
+			return
+		elseif head.locked then
+			return
+		elseif shared.showing_now() ~= id or taking == head.id or editing:peek() or shared.text:peek() ~= "" or #shared.cargo:peek() > 0 then
+			return
+		end
+		taking = head.id
+		store.queue_edit(id, head.id):after(function(got: any)
+			local here = shared.showing() == id and shared.text:peek() == "" and #shared.cargo:peek() == 0
+			if here and got then
+				given[id] = true
+				given_back:set_key(id, { text = got.text, attachments = got.attachments })
+				fill(got.text, got.attachments)
+				shared.focus:add(1)
+			end
+			store.queue_finish(id, head.id, if here and got then "discard" else "cancel"):after(function() end, function() end)
+			taking = nil
+		end, function()
+			taking = nil
+		end)
+	end)
 	ui.effect(function()
 		local key = session_id:get() or ""
 		if shared.showing() == key then
 			return
-		end
-		if editing:peek() then
-			end_edit("cancel")
 		end
 		shared.show(key)
 	end)
@@ -774,10 +956,10 @@ local function Composer(): Node
 		end)
 	end)
 
-	local function send(text: string)
+	local function send(text: string, on_queued: ((string?) -> ())?)
 		if editing:peek() then
 			end_edit("commit")
-			return
+			return true
 		end
 		local zeron = completions.command_of(shared.text:peek())
 		if zeron then
@@ -788,36 +970,56 @@ local function Composer(): Node
 			ZeronCommands.run(zeron, session_id:peek())
 			return
 		end
-		local typed, carried, raw_draft, raw_atoms = shared.take()
+		-- (True: the draft stays.)
+		if where.blocked:peek() or missing_file() then
+			return true
+		end
+		-- Once taken, this composer owns both clearing and restoring the draft.
+		local typed, draft = shared.take()
+		local carried = draft.cargo
 		local pack = Carried.pack(carried, typed, text)
 		local attachments = pack.attachments
 		local words = Carried.settle(Invocations.encode(if pack.typed ~= "" then pack.typed else text), carried)
 		local text_out = Carried.text(words, pack)
 		local id = session_id:peek()
+		local done = if id then shared.sending(id, draft) else function() end
+		local function give_back(chat: string, notice: any)
+			if shared.showing() == chat then
+				own_notice:set(notice)
+			end
+			recover(chat, draft)
+			done()
+		end
+		local function refused(chat: string, e: any)
+			give_back(chat, { tone = "danger", key = send_error_key(e), dismissable = true })
+		end
 		own_notice:set(nil)
 		if id then
 			local pick = shared.picks:peek()[id]
-			local req: { [string]: any } = { session = id, text = text_out, attachments = attachments, appshots = Appshots.of_cargo(carried) }
-			if pick then
-				for k, v in pick do
-					req[k] = v
-				end
-				if pick.model then
-					for _, m in store.catalog:peek().models do
-						if m.value == pick.model then
-							req.harness = m.harness
-							break
-						end
-					end
-					if not req.harness then
-						req.harness = string.match(pick.model, "^([^/]+)/")
-					end
-				end
+			local req = store.page_picks(id)
+			req.session, req.text, req.attachments, req.appshots = id, text_out, attachments, Appshots.of_cargo(carried)
+			local place, makes = if placing() then where.plan() else nil, false
+			if place and place.worktree then
+				req.worktree, req.cwd, req.project = true, place.cwd, place.project
+				req.branch, req.worktree_name, req.worktree_branch = place.branch, place.name, place.own_branch
+				where.sent()
+				place = nil
+				makes = true
 			end
 			local function deliver(message_id: string?)
 				local queued = message_id == nil
 				req.message_id = message_id
-				store.send(req :: any):after(function()
+				if makes and message_id then
+					Setup.expect(id, message_id)
+				end
+				store.send(req :: any):after(function(item: string?)
+					done()
+					if on_queued then on_queued(item) end
+					if given_back:peek()[id] then
+						local all = table.clone(given_back:peek())
+						all[id] = nil
+						given_back:set(all)
+					end
 					if not queued and (req.model or req.effort or req.fast ~= nil or req.options) then
 						local all = table.clone(shared.picks:peek())
 						if same_pick(all[id], pick) then
@@ -826,51 +1028,61 @@ local function Composer(): Node
 						end
 					end
 				end, function(e: any)
-					own_notice:set { tone = "danger", key = send_error_key(e), dismissable = true }
-					if shared.text:peek() == "" then
-						ComposerAtoms.apply(shared.text, shared.atoms, if #raw_atoms > 0 then raw_draft else text_out, raw_atoms)
-					end
-					shared.restore_cargo_of(id, carried)
+					refused(id, e)
 				end)
 			end
-			if machine.hold_reason() then
-				Held.add(id, { id = store.new_id(), at = os.time(), text = words, req = req })
-				return
-			end
-			if running:peek() then
-				deliver(nil)
-				return
-			end
-			local mid = store.new_id()
-			local catalog = store.catalog:peek()
-			local from_h = T.session_harness(catalog, store.session:peek())
-			local sw = T.switch_row(catalog, from_h, req.harness, mid)
-			local lane = foot_lane(id)
-			local lists = { store.messages }
-			if lane then
-				table.insert(lists, lanes.view(lane).messages)
-			end
-			T.send(function()
-				for _, list in lists do
-					if list:index_of("id", mid) == nil then
-						if sw and list:len() > 0 then
-							local tail = list:at(list:len())
-							if (not tail or tail.role ~= "switch") and list:index_of("id", sw.id) == nil then
-								list:push(sw)
-							end
-						end
-						list:push {
-							id = mid,
-							role = "user",
-							text = words,
-							attachments = Carried.shown(pack),
-							waiting = "sending",
-						}
-					end
+			local function go()
+				if machine.hold_reason() then
+					Held.add(id, { id = store.new_id(), at = os.time(), text = words, req = req })
+					done()
+					return
 				end
-				deliver(mid)
-			end, mid, if lane then `lane.{lane}` else nil)
-			return
+				if running:peek() then
+					deliver(nil)
+					return
+				end
+				local mid = store.new_id()
+				local catalog = store.catalog:peek()
+				local from_h = T.session_harness(catalog, store.session:peek())
+				local sw = T.switch_row(catalog, from_h, req.harness or from_h, mid, (store.session:peek() or {} :: any).model, req.model)
+				local lane = foot_lane(id)
+				local lists = { store.messages }
+				if lane then
+					table.insert(lists, lanes.view(lane).messages)
+				end
+				T.send(function()
+					for _, list in lists do
+						if list:index_of("id", mid) == nil then
+							if sw and list:len() > 0 then
+								local tail = list:at(list:len())
+								if (not tail or tail.role ~= "switch") and list:index_of("id", sw.id) == nil then
+									list:push(sw)
+									-- (The host says so too, as it hears of it.)
+									ui.shared(if list == store.messages then "chat.switches" else `chat.lane.{lane}.switches`, {} :: { any }):push(sw)
+								end
+							end
+							list:push {
+								id = mid,
+								role = "user",
+								text = Carried.says(words, pack),
+								attachments = Carried.shown(pack),
+								waiting = "sending",
+							}
+						end
+					end
+					deliver(mid)
+				end, mid, if lane then `lane.{lane}` else nil)
+			end
+			if not place or not place.cwd then
+				go()
+				return true
+			end
+			-- Given its folder first: it may run nowhere before that.
+			req.cwd = place.cwd
+			ui.call("sessions.move", { id = id, cwd = place.cwd, branch = place.branch }):after(go, function(e: any)
+				give_back(id, { tone = "danger", text = if type(e) == "table" then tostring(e.message) else tostring(e), dismissable = true })
+			end)
+			return true
 		end
 		local req: store.Request = {
 			text = text_out,
@@ -893,25 +1105,9 @@ local function Composer(): Node
 				break
 			end
 		end
-		if where.blocked:peek() then
-			return
-		end
 		local plan = where.plan()
 		local failed = function(why: string?)
-			own_notice:set { tone = "danger", text = why, key = if why then nil else "chat.composer.didnt_start", dismissable = true }
-			if shared.text:peek() == "" then
-				ComposerAtoms.apply(shared.text, shared.atoms, if #raw_atoms > 0 then raw_draft else text_out, raw_atoms)
-			end
-			shared.restore_cargo_of("", carried)
-		end
-		local function first_send_failed(chat_id: string, e: any)
-			if session_id:peek() == chat_id then
-				own_notice:set { tone = "danger", key = send_error_key(e), dismissable = true }
-				if shared.text:peek() == "" then
-					ComposerAtoms.apply(shared.text, shared.atoms, if #raw_atoms > 0 then raw_draft else text_out, raw_atoms)
-				end
-			end
-			shared.restore_cargo_of(chat_id, carried)
+			give_back("", { tone = "danger", text = why, key = if why then nil else "chat.composer.didnt_start", dismissable = true })
 		end
 		if plan.cloud then
 			warm.stop()
@@ -928,6 +1124,7 @@ local function Composer(): Node
 			store.creating(req)
 			store.open(chat_id)
 			slide_to = chat_id
+			made_as(chat_id, req)
 			route.open_session(chat_id)
 			sessions
 				.create({ id = chat_id, project = plan.project, branch = plan.branch, cloud = true, reach = reach:peek() })
@@ -937,7 +1134,7 @@ local function Composer(): Node
 					reach:set(nil)
 					store.created(chat_id)
 					store.send(req):after(function() end, function(e: any)
-						first_send_failed(chat_id, e)
+						refused(chat_id, e)
 					end)
 				end, function(e: any)
 					local why = if type(e) == "table" and type(e.message) == "string" and string.find(e.message, " ", 1, true)
@@ -949,9 +1146,11 @@ local function Composer(): Node
 						ui.after(0, function()
 							failed(why)
 						end)
+					else
+						failed(why)
 					end
 				end)
-			return
+			return true
 		end
 		own_notice:set { key = "chat.composer.starting", spinner = true }
 		req.project = plan.project
@@ -965,6 +1164,7 @@ local function Composer(): Node
 				device = if plan.project then nil else plan.device,
 				branch = plan.branch,
 				cwd = if plan.worktree then nil else plan.cwd,
+				worktree = plan.worktree or nil,
 				cloud = plan.cloud,
 			})
 			:after(function(made: any)
@@ -985,12 +1185,20 @@ local function Composer(): Node
 				T.sent_here(req.message_id :: string)
 				req.cwd = plan.cwd
 				req.worktree = plan.worktree
+				req.worktree_name, req.worktree_branch = plan.name, plan.own_branch
+				local project_row = checkouts.project(plan.project)
+				if plan.worktree or (not plan.cloud and project_row and plan.cwd and plan.cwd ~= project_row.path) then
+					Setup.expect(id, req.message_id :: string)
+				end
+				where.sent()
+				forget_base()
 				own_notice:set(nil)
 				store.open(id)
 				slide_to = id
+				made_as(id, req)
 				route.open_session(id)
 				store.send(req):after(function() end, function(e: any)
-					first_send_failed(id, e)
+					refused(id, e)
 				end)
 			end, function(e: any)
 				if warmed then
@@ -1001,6 +1209,7 @@ local function Composer(): Node
 					else nil
 				failed(why)
 			end)
+		return true
 	end
 
 	local live_branch = ui.state("chat_live_branch", { key = "", name = nil :: string? })
@@ -1035,8 +1244,8 @@ local function Composer(): Node
 	end)
 	local accounts = shared.model_accounts(run_device)
 	local branch_fixed_state = ui.computed(function(): ds.ComposerFixed?
-		local s = open()
-		if not s then
+		local s = told()
+		if not s or placing() then
 			return nil
 		end
 		local path: string?, project: string? = nil, nil
@@ -1068,7 +1277,7 @@ local function Composer(): Node
 			name = name,
 			cloud = is_cloud,
 			reach = if machine then machine.reach else nil,
-			worktree = path ~= nil and s.cwd ~= nil and s.cwd ~= path,
+			worktree = homeless:get() ~= nil or (path ~= nil and s.cwd ~= nil and s.cwd ~= path),
 			project = project,
 			hue = if project and s.project then (if look then look.hue else route.hue(s.project)) else nil,
 			src = if look then look.src else nil,
@@ -1097,6 +1306,7 @@ local function Composer(): Node
 				if math.abs(shared.dock_h:peek() - sizes.presented) > 0.01 then
 					shared.dock_h:set(sizes.presented)
 				end
+				shared.dock_foot:set(sizes.foot)
 				if math.abs(shared.dock_target:peek() - sizes.target) > 0.01 then
 					shared.dock_target:set(sizes.target)
 				end
@@ -1106,10 +1316,6 @@ local function Composer(): Node
 			open_model = shared.open_model,
 			model_open = model_open,
 			tray = TRAY,
-			aside = function(): number?
-				return shared.pill_width_of("jump", shared.at_foot:get()):get()
-			end,
-			on_pill_width = shared.pill_teller("waiting", "window"),
 			value = shared.text,
 			atoms = shared.atoms,
 			placeholder = ui.t("chat.composer.placeholder"),
@@ -1132,15 +1338,16 @@ local function Composer(): Node
 			models_loading = function(): boolean
 				return store.catalog:get().complete ~= true
 			end,
+			unknown = unknown,
 			model_label = function(): string?
-				local s = open()
+				local s = told()
 				if s and s.model == model:get() then
 					return s.model_label
 				end
 				return nil
 			end,
 			default_model = function(): string?
-				local s = open()
+				local s = told()
 				if not s or s.model ~= nil or s.harness == nil then
 					return nil
 				end
@@ -1178,6 +1385,7 @@ local function Composer(): Node
 			branch = branch,
 			branches = where.branches,
 			branches_empty = where.branches_empty,
+			work = where.work,
 			branch_fixed = branch_fixed,
 			on_reach = function(r: string)
 				local s = open()
@@ -1192,9 +1400,10 @@ local function Composer(): Node
 			on_remove_cargo = shared.remove_cargo,
 			cargo_chip = Carried.chip_spec,
 			on_attach = function()
+				local owner = shared.showing()
 				ui.open_files({ title = ui.t("chat.composer.attach_files"):get(), multiple = true }):after(function(files: any)
 					if files and #files > 0 then
-						shared.attach_files(files)
+						shared.attach_files(files, if shared.showing() == owner then nil else owner)
 					end
 				end, function() end)
 			end,
@@ -1203,14 +1412,16 @@ local function Composer(): Node
 				shared.drop_files(files)
 			end,
 			on_paste_image = function(): boolean
+				local owner = shared.showing()
 				store.paste_image():after(function(path: string?)
 					if type(path) == "string" and path ~= "" then
-						shared.attach_pasted_image(path)
+						shared.attach_pasted_image(path, if shared.showing() == owner then nil else owner)
 					end
 				end, function() end)
 				return true
 			end,
 			drop_overlay = false,
+			has_keys = shared.box_keys,
 			on_send = send,
 			on_stop = function()
 				local id = session_id:peek()
@@ -1249,9 +1460,12 @@ local function Composer(): Node
 					return
 				end
 				local e = if chat then Held.remove(chat, held) else nil
-				if e then
-					local words, draft = e.req.text or e.text, shared.text:peek()
-					shared.text:set(if draft == "" then words else `{draft}\n\n{words}`)
+				if chat and e then
+					recover(chat, {
+						text = e.req.text or e.text,
+						cargo = Asks.chips_of(e.req.attachments, false),
+						quotes = {},
+					})
 				end
 			end,
 			on_queue_save = edits.on_queue_save,
@@ -1327,14 +1541,41 @@ local function Composer(): Node
 			on_close_question = asks.on_close_question,
 			on_back = asks.on_back,
 			approval = asks.approval,
-			can_always = asks.can_always,
 			on_approve = asks.on_approve,
 			on_deny = asks.on_deny,
+			on_show_ask = T.latest,
+			on_instead = function(text: string): boolean?
+				-- A queued edit saved, or a command of Zeron's, says nothing to the agent.
+				if editing:peek() or completions.command_of(shared.text:peek()) then
+					return send(text)
+				end
+				asks.instead(function(on_queued: (string?) -> ())
+					send(text, on_queued)
+				end)
+				return true
+			end,
 			notice = notice,
 			on_dismiss_notice = function()
-				own_notice:set(nil)
+				if (notice:peek() or {}).revision then
+					shared.resolve_revision(false)
+				else
+					own_notice:set(nil)
+				end
 			end,
-			on_notice_action = machine.wake,
+			on_notice_action = function()
+				if (notice:peek() or {}).revision then
+					shared.resolve_revision(true)
+					return
+				end
+				local none = homeless:peek()
+				local c = checkouts.chat(session_id:peek())
+				local p = if none and none.gone and c then checkouts.project(c.project) else nil
+				if none and p then
+					require("@app/screens/worktrees/actions").restore(p, none.path :: string, none.branch or "")
+				else
+					machine.wake()
+				end
+			end,
 			alerts = machine.alerts,
 			on_alert_action = machine.on_alert,
 			on_dismiss_alert = machine.dismiss,
@@ -1343,6 +1584,7 @@ local function Composer(): Node
 				local id = session_id:get()
 				return id ~= nil and s ~= nil and s.id == id and (s.state == "missing" or s.state == "offline")
 			end,
+			blocked = where.blocked,
 			focus = shared.focus,
 			mentions = completions.lists,
 			on_mention = completions.on_mention,
@@ -1483,6 +1725,61 @@ local function Composer(): Node
 			end)
 		end
 	end)
+	local HINTS = {
+		{ keys = "cmd+k", words = "chat.home.hint.search" },
+		{ text = "@", words = "chat.home.hint.mention" },
+		{ text = "/", words = "chat.home.hint.commands" },
+		{ keys = "shift+enter", words = "chat.home.hint.newline" },
+	}
+	-- Around the new chat's composer: the greeting over it, the keys and plugins' cards under it.
+	local function around(): Node
+		local hints: { [any]: any } = { gap = "$space.5", items = "center", justify = "center", flex_wrap = true, selectable = false }
+		for _, h in HINTS do
+			table.insert(hints, ui.row {
+				gap = "$zeron.space.tight",
+				items = "center",
+				shrink = 0,
+				ds.Kbd { keys = h.keys, text = h.text, tone = "quiet" },
+				ui.text { ui.t(h.words), text_size = "$font.size.sm", line_height = "$font.line.sm", color = "$text.tertiary" },
+			})
+		end
+		return ui.overlay {
+			absolute = true,
+			left = 0,
+			right = 0,
+			top = 0,
+			bottom = 0,
+			pointer_events = "none",
+			ui.column {
+				id = "chat-greeting",
+				absolute = true,
+				left = 0,
+				right = 0,
+				bottom = "100%",
+				pb = "$space.4",
+				items = "center",
+				ui.text {
+					ui.t("chat.home.greeting"),
+					role = "heading",
+					text_size = "$zeron.prose.h1.size",
+					line_height = "$zeron.prose.h1.line",
+					weight = "$font.weight.semibold",
+					color = "$text.primary",
+					align = "center",
+				},
+			},
+			ui.column {
+				absolute = true,
+				left = 0,
+				right = 0,
+				top = "100%",
+				pt = "$space.5",
+				gap = "$space.8",
+				ui.row(hints),
+				ui.slot("chat.home", { w_full = true, items = "center", gap = "$space.3", pointer_events = "auto" }),
+			},
+		}
+	end
 	return ui.overlay {
 		ref = page,
 		opacity = function(): number
@@ -1548,6 +1845,9 @@ local function Composer(): Node
 				ui.show(function(): boolean
 					return not route.needs_project:get() and route.current:get().name ~= "plugin"
 				end, composer()),
+				ui.show(function(): boolean
+					return new_chat() and not route.needs_project:get() and route.current:get().name ~= "plugin"
+				end, around),
 			},
 		},
 		DropOverlay { shown = shared.carrying, id = "chat-drop" },

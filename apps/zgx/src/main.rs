@@ -16,6 +16,7 @@ mod dev;
 mod dictation;
 mod completion;
 mod desktop_blur;
+mod direct_instance;
 mod engine;
 mod engine_update;
 mod editor_menu;
@@ -52,6 +53,7 @@ mod tool_details;
 mod themes;
 mod transparency;
 mod visuals;
+mod worktrees;
 #[cfg(test)]
 mod audit_shots;
 #[cfg(test)]
@@ -140,7 +142,7 @@ use zgx_script::{ScriptHost, Shared, Value};
 
 /// Where `ui.persist` keeps its files: the Zeron app's (the beta, and the
 /// Linux fork's app), apart from development builds', which are staging's.
-const APP_ID: &str = if cfg!(feature = "beta") { "zeron" } else { "zeron-zgx" };
+const APP_ID: &str = if direct_instance::ENABLED { "zeron-zgx-direct" } else if cfg!(feature = "beta") { "zeron" } else { "zeron-zgx" };
 
 const ONBOARDING_SIZE: (f64, f64) = (680., 500.);
 
@@ -178,6 +180,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     relaunch::remember();
     if std::env::var_os("ZGX_CHECK").is_none() {
         unsafe { std::env::set_var("ZGX_CHECK", "0") };
+    }
+    if direct_instance::ENABLED {
+        match argv.get(1).map(String::as_str) {
+            None => return run_direct(false),
+            Some("--pair") => return run_direct(true),
+            Some("--version" | "-V") => {
+                println!("zeron {}", about::APP_VERSION);
+                return Ok(());
+            }
+            Some(_) => return Err("This portable Zeron build accepts --pair and --version.".into()),
+        }
     }
     #[cfg(target_os = "linux")]
     if std::env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none() {
@@ -297,7 +310,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if cfg!(feature = "beta") {
         application = application
-            .application_id("sh.zeron.app")?
+            // (Linux fork) One window per id on the session bus: a second install
+            // beside this one (its own profile and port) brings an id of its own.
+            .application_id(std::env::var("ZERON_APP_ID").ok().filter(|id| engine::manager::LINUX_FORK && !id.is_empty()).unwrap_or_else(|| "sh.zeron.app".into()))?
             .on_application_event(|event, _| {
                 if let zgx_desktop::ApplicationEvent::OpenUrls(urls) = event {
                     for url in urls {
@@ -358,6 +373,44 @@ fn resolve_main_entry(prepared: plugins::PreparedLive, ui: &std::path::Path) -> 
 /// install directories are cleaned up.
 const fn should_watch_script_files() -> bool {
     !cfg!(feature = "beta")
+}
+
+fn run_direct(force_pair: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let paired = !force_pair && direct_instance::paired();
+    let mut application = Application::new().application_id("sh.zeron.direct")?;
+    for font in fonts() {
+        application = application.font(font?);
+    }
+    if paired {
+        compile_ahead(&Screen::Main);
+        application.window(main_window()).run(|cx| open_main(cx, false))?;
+    } else {
+        application.window(onboarding_window()).run(|cx| open_pairing(cx, false))?;
+    }
+    relaunch::after_quit();
+    Ok(())
+}
+
+fn open_pairing(cx: &mut WindowContext, reconnect: bool) {
+    // Keep key entry in the dedicated host, outside the workbench.
+    let host = script_host(cx, "direct.luau");
+    host.shared("direct.address", direct_instance::address().as_str());
+    let (windows, window) = (cx.windows.clone(), cx.window.clone());
+    host.async_action("direct.pair", move |value| {
+        let (windows, window) = (windows.clone(), window.clone());
+        let key = match value { Value::Str(text) => text.to_string(), _ => String::new() };
+        async move {
+            direct_instance::pair(key).await?;
+            if reconnect {
+                engine::get().pairing.saved();
+            } else {
+                windows.open(main_window(), |cx| open_main(cx, false));
+            }
+            window.close();
+            Ok(Value::Nil)
+        }
+    });
+    serve(cx, host, "direct.luau", false);
 }
 
 fn dev_launch(args: &[String]) -> bool {
@@ -474,10 +527,10 @@ fn open(cx: &mut WindowContext, entry: &str, inspect: bool) {
     let host = script_host(cx, entry);
     plugins::dev_plugins(&host);
     let chrome = plugins::host_bar::dev_toasts(cx);
-    let floor = chrome.is_some().then(|| host.shared("toast_floor", 16.));
+    let corner = chrome.is_some().then(|| (host.shared("toast_floor", 16.), host.shared("toast_side", 16.)));
     serve_with(cx, host, entry, inspect, chrome, menu_bar::Role::Bar);
-    if let Some(floor) = floor {
-        plugins::host_bar::follow(floor);
+    if let Some((floor, side)) = corner {
+        plugins::host_bar::follow(floor, side);
     }
 }
 
@@ -492,6 +545,23 @@ fn open_main(cx: &mut WindowContext, inspect: bool) {
     zgx::profile::mark("templates laid");
     let host = script_host_at(cx, prepared.entry, "app.luau");
     host.shared("window", "main");
+    if direct_instance::ENABLED {
+        engine::get().pairing.bind(host.shared("direct.rejected", false));
+        host.shared("direct.address", direct_instance::address().as_str());
+        let windows = cx.windows.clone();
+        let pairing = RefCell::new(None::<WindowHandle>);
+        host.action("direct.pair_again", move |_| {
+            if !engine::get().pairing.waiting() {
+                return;
+            }
+            let mut slot = pairing.borrow_mut();
+            if let Some(window) = slot.as_ref().filter(|w| !w.is_closed()) {
+                window.request_focus();
+            } else {
+                *slot = Some(windows.open(onboarding_window(), |cx| open_pairing(cx, true)));
+            }
+        });
+    }
     let startup = engine::manager::LINUX_FORK.then(|| startup::Startup::new(cx, &host));
     // Plugins and your templates (src/plugins): the main window's alone.
     plugins::install(cx, &host, prepared.uses_live, startup.clone());
@@ -500,9 +570,9 @@ fn open_main(cx: &mut WindowContext, inspect: bool) {
     // The host's own toasts over it (a template in preview, a switch you
     // didn't make, signing keys, safe mode at launch).
     let chrome = plugins::host_bar::view(cx, host.shared("zeron.locale", "en").signal());
-    let floor = host.shared("toast_floor", 16.);
+    let (floor, side) = (host.shared("toast_floor", 16.), host.shared("toast_side", 16.));
     let view = serve_with_startup(cx, host, "app.luau", inspect, Some(chrome), menu_bar::Role::Bar, startup);
-    plugins::host_bar::follow(floor);
+    plugins::host_bar::follow(floor, side);
     plugins::set_view(view);
     heap::install(cx);
 }
@@ -696,7 +766,7 @@ fn script_host_at(cx: &mut WindowContext, path: PathBuf, entry: &str) -> ScriptH
     mermaid::install(&host);
     haptics::install(&host);
     heavier_text::install(cx, &host);
-    if entry != "intro.luau" {
+    if entry != "intro.luau" && entry != "direct.luau" {
         auth::install(cx, &host);
         agents::install(&host);
         mcp::install(&host);
@@ -723,6 +793,7 @@ fn script_host_at(cx: &mut WindowContext, path: PathBuf, entry: &str) -> ScriptH
         dictation::install(cx, &host);
         visuals::install(cx, &host);
         settings::install(cx, &host);
+        worktrees::install(&host);
         fonts::install(&host);
         about::install(cx, &host);
         links::install(&host);

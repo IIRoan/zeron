@@ -25,18 +25,17 @@ local function apart(app: any, a: string, b: string)
 	local bx, by, bw, bh = box(app, b)
 	local overlap = ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
 	expect(overlap).to_be(false)
-	expect(math.abs((ay + ah) - (by + bh)) < 2).to_be(true)
-	local gap = if ax < bx then bx - (ax + aw) else ax - (bx + bw)
-	expect(gap > 4 and gap < 16).to_be(true)
+	local gap = by - (ay + ah)
+	expect(gap >= 4 and gap <= 20).to_be(true)
 end
 
 local function jump(id: string): string
 	return `#lane-split-{id} >> role:button "Jump to latest"`
 end
 
-local WINDOW_PILL = `#shell-page >> role:toolbar "What's waiting"`
+local WINDOW_PILL = "#shell-page >> #composer-dock"
 local function pane_pill(id: string): string
-	return `#lane-composer-split-{id} >> role:toolbar "What's waiting"`
+	return `#lane-composer-split-{id} >> #composer-dock`
 end
 
 local function split(app: any, chats: { [string]: any }, ids: { string })
@@ -61,7 +60,7 @@ local function scroll_up(app: any, id: string)
 	app:frames(30)
 end
 
-test("the focused pane's Jump to latest stands beside the window composer's pill", function()
+test("the focused pane's Jump to latest stands above the window composer's strip", function()
 	local app = mount("shell_fixture.luau")
 	split(app, { a1 = long_chat("a1", true), a2 = long_chat("a2") }, { "a1", "a2" })
 	expect(app:has(WINDOW_PILL)).to_be(true)
@@ -71,7 +70,7 @@ test("the focused pane's Jump to latest stands beside the window composer's pill
 	expect(app:error()).to_be(nil)
 end)
 
-test("a pane that isn't focused: its Jump to latest beside its own composer's pill", function()
+test("a pane that isn't focused: its Jump to latest above its own composer's strip", function()
 	local app = mount("shell_fixture.luau")
 	split(app, { a1 = long_chat("a1"), a2 = long_chat("a2", true) }, { "a1", "a2" })
 	expect(app:has(pane_pill("a2"))).to_be(true)
@@ -108,7 +107,7 @@ test("three panes: only the one scrolled up offers the way back, the focus movin
 	expect(app:error()).to_be(nil)
 end)
 
-test("one pane: Jump to latest and the composer's pill stand side by side, as ever", function()
+test("one pane: Jump to latest stands above the composer's strip", function()
 	local app = mount("shell_fixture.luau")
 	app:resize(1800, 820)
 	app:frames(30)
@@ -129,7 +128,7 @@ test("one pane: Jump to latest and the composer's pill stand side by side, as ev
 	expect(app:error()).to_be(nil)
 end)
 
-test("a split begun with the chat page scrolled up: the pill isn't moved aside for a way back that's gone", function()
+test("a split begun with the chat page scrolled up: the strip stays put as the way back goes", function()
 	local app = mount("shell_fixture.luau")
 	app:resize(1800, 820)
 	app:frames(30)

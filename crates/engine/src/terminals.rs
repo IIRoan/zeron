@@ -30,6 +30,7 @@ use zeron_doc::TERMINAL_OUTPUT_BATCH_MS;
 use zeron_proto::{TerminalActivity, TerminalEvent, TerminalSession, TerminalStatus};
 
 mod cleanup;
+mod history;
 pub mod link;
 mod program_status;
 mod replies;
@@ -44,6 +45,7 @@ const EXITED_TTL: Duration = Duration::from_secs(30 * 60);
 const REAPER_INTERVAL: Duration = Duration::from_secs(60);
 
 struct LiveTerminal {
+    cwd: String,
     service: bool,
     #[cfg(unix)]
     service_session: Option<i32>,
@@ -240,6 +242,7 @@ impl LiveTerminal {
 }
 
 struct TerminalsInner {
+    history: Mutex<history::History>,
     sessions: Mutex<HashMap<String, Arc<Mutex<LiveTerminal>>>>,
     activity_tx: watch::Sender<Vec<(String, TerminalActivity)>>,
     opened_tx: watch::Sender<u64>,
@@ -247,6 +250,31 @@ struct TerminalsInner {
 }
 
 const REMEMBERED_TERMINAL_CHATS: usize = 4096;
+
+/// A process's command line, its program by name alone, cut to a tab's length.
+#[cfg(target_os = "linux")]
+fn command_line(pid: i32) -> Option<String> {
+    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let raw = String::from_utf8_lossy(&raw);
+    let mut words = raw.split('\0').filter(|w| !w.is_empty());
+    let program = words.next()?;
+    let mut line = program.rsplit('/').next().unwrap_or(program).to_string();
+    for word in words {
+        line.push(' ');
+        line.push_str(word);
+    }
+    let line: String = line
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(80)
+        .collect();
+    (!line.trim().is_empty()).then(|| line.trim().to_string())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn command_line(_pid: i32) -> Option<String> {
+    None
+}
 
 impl TerminalsInner {
     fn publish_activity(&self) {
@@ -397,9 +425,14 @@ pub(crate) fn is_powershell(shell: &str) -> bool {
 
 impl Terminals {
     pub fn new() -> Self {
+        Self::with_history(None)
+    }
+
+    pub(crate) fn with_history(root: Option<&std::path::Path>) -> Self {
         let (activity_tx, _) = watch::channel(Vec::new());
         let terminals = Self {
             inner: Arc::new(TerminalsInner {
+                history: Mutex::new(history::History::open(root)),
                 sessions: Mutex::new(HashMap::new()),
                 activity_tx,
                 opened_tx: watch::Sender::new(0),
@@ -695,6 +728,12 @@ impl Terminals {
                 .spawn_command(cmd)
                 .map_err(|e| EngineError::Other(format!("could not spawn {shell_name}: {e}")))?;
             drop(pair.slave);
+            if let Some(pid) = child.process_id() {
+                zeron_harness::process::groups::adopt(
+                    pid as i32,
+                    &zeron_proto::terminal_origin(&id),
+                );
+            }
             (pair.master, child)
         };
         let mut killer = child.clone_killer();
@@ -713,6 +752,7 @@ impl Terminals {
             .map_err(|e| EngineError::Other(format!("pty writer: {e}")))?;
 
         let session = Arc::new(Mutex::new(LiveTerminal {
+            cwd: cwd.into(),
             service,
             #[cfg(unix)]
             service_session: service.then(|| child.process_id().expect("service pid") as i32),
@@ -923,6 +963,37 @@ impl Terminals {
             .map_err(|e| EngineError::Other(format!("Terminal resize failed: {e}")))
     }
 
+    /// Take a read-only copy before close destroys the replay buffer. Ordinary
+    /// status polls never copy output or change the terminal's attachment.
+    pub(crate) fn output_tail(&self, terminal_id: &str) -> Result<(String, Option<i32>), EngineError> {
+        let session = self.session(terminal_id)?;
+        let live = lock(&session);
+        let mut chunks = Vec::new();
+        let mut code = None;
+        let mut size = 0;
+        for event in live.replay.iter().rev() {
+            match event {
+                TerminalEvent::Exit { exit_code, .. } => code = Some(*exit_code),
+                TerminalEvent::Data { data, .. } => {
+                    chunks.push(data.clone());
+                    size += data.len();
+                    if size >= 32 * 1024 {
+                        break;
+                    }
+                }
+            }
+        }
+        drop(live);
+        let mut bytes = Vec::with_capacity(size);
+        for data in chunks.into_iter().rev() {
+            let _ = BASE64.decode_vec(data, &mut bytes);
+        }
+        let mut text = zeron_proto::redact::redact_command_output(&String::from_utf8_lossy(&bytes));
+        text.retain(|c| !c.is_control() || matches!(c, '\n' | '\t'));
+        let start = text.ceil_char_boundary(text.len().saturating_sub(16 * 1024));
+        Ok((text.split_off(start), code))
+    }
+
     pub fn status(&self, terminal_id: &str) -> Result<TerminalStatus, EngineError> {
         let session = self.session(terminal_id)?;
         let live = lock(&session);
@@ -930,25 +1001,30 @@ impl Terminals {
             return Ok(TerminalStatus {
                 busy: false,
                 exited: true,
+                command: None,
             });
         }
         #[cfg(unix)]
-        let busy = match (
+        let leader = match (
             live.master.as_ref().and_then(|m| m.process_group_leader()),
             live.shell_pid,
         ) {
-            (Some(leader), Some(shell)) => leader > 0 && leader as u32 != shell,
-            _ => false,
+            (Some(leader), Some(shell)) if leader > 0 && leader as u32 != shell => Some(leader),
+            _ => None,
         };
         #[cfg(not(unix))]
-        let busy = false;
+        let leader: Option<i32> = None;
         Ok(TerminalStatus {
-            busy,
+            busy: leader.is_some(),
             exited: false,
+            command: leader.and_then(command_line),
         })
     }
 
     pub fn close(&self, terminal_id: &str) -> Result<(), EngineError> {
+        if lock(&self.inner.history).forget(terminal_id).is_err() {
+            tracing::warn!("Could not remove local terminal history");
+        }
         let session = lock(&self.inner.sessions)
             .remove(terminal_id)
             .ok_or_else(|| EngineError::Other("Terminal not found".into()))?;
@@ -998,6 +1074,7 @@ impl Terminals {
     }
 
     pub fn shutdown(&self) {
+        self.refresh_history();
         let sessions: Vec<_> = lock(&self.inner.sessions).drain().map(|(_, s)| s).collect();
         self.inner.publish_activity();
         for session in sessions {
@@ -1746,6 +1823,94 @@ mod initial_command_tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn output_tail_and_cwd_survive_shutdown_only_for_opted_in_terminals() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("subdir");
+        std::fs::create_dir(&folder).unwrap();
+        let file = root.path().join("terminal-history.json");
+        let terminals = Terminals::with_history(Some(root.path()));
+        let shell = || {
+            terminals
+                .open_with_shell(root.path().to_str().unwrap(), 80, 24, Some("/bin/sh"))
+                .unwrap()
+        };
+        let saved = shell().id;
+        let other = shell().id;
+        terminals.refresh_history();
+        assert!(!file.exists());
+        terminals.history(&saved, "keep").unwrap();
+        let mut events = terminals.subscribe(&saved, None).unwrap();
+        terminals
+            .write_bytes(&saved, b"cd subdir && printf 'GITHUB_TOKEN=gho_%s\\nrestored_%s\\n' x output\n")
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let mut raw = Vec::new();
+            while let Some(TerminalEvent::Data { data, .. }) = events.recv().await {
+                raw.extend(BASE64.decode(data).unwrap());
+                if String::from_utf8_lossy(&raw).contains("restored_output") {
+                    return;
+                }
+            }
+            panic!("test shell exited early");
+        }).await.unwrap();
+        terminals.shutdown();
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o077, 0);
+        let fresh = Terminals::with_history(Some(root.path()));
+        assert!(!fresh.any_open());
+        assert!(fresh.history(&other, "read").unwrap().is_null());
+        let record = fresh.history(&saved, "read").unwrap();
+        assert!(record["output"].as_str().unwrap().contains("restored_output"));
+        assert!(record["output"].as_str().unwrap().contains("GITHUB_TOKEN=[redacted]"));
+        assert!(!record.to_string().contains("gho_x"));
+        assert_eq!(record["cwd"], folder.to_str().unwrap());
+        fresh.history(&saved, "forget").unwrap();
+        assert!(!file.exists());
+        assert!(zeron_rpc::local_only(zeron_rpc::methods::TERMINAL_HISTORY));
+        assert!(!zeron_rpc::agent_allowed(zeron_rpc::methods::TERMINAL_HISTORY));
+    }
+
+    #[tokio::test]
+    async fn output_tail_history_drops_old_entries_and_never_resurrects_a_closed_tab() {
+        let root = tempfile::tempdir().unwrap();
+        let terminals = Terminals::with_history(Some(root.path()));
+        let mut ids = Vec::new();
+        for _ in 0..17 {
+            let session = terminals
+                .open_with_shell(root.path().to_str().unwrap(), 80, 24, Some("/bin/sh"))
+                .unwrap();
+            terminals.history(&session.id, "keep").unwrap();
+            ids.push(session.id);
+        }
+        terminals.close(&ids[16]).unwrap();
+        terminals.shutdown();
+        let fresh = Terminals::with_history(Some(root.path()));
+        assert!(fresh.history(&ids[0], "read").unwrap().is_null());
+        assert!(!fresh.history(&ids[1], "read").unwrap().is_null());
+        assert!(fresh.history(&ids[16], "read").unwrap().is_null());
+    }
+
+    #[tokio::test]
+    async fn output_tail_survives_close_as_bounded_plain_text_with_exit_code() {
+        let root = tempfile::tempdir().unwrap();
+        let terminals = Terminals::new();
+        let session = terminals
+            .open_with_shell(root.path().to_str().unwrap(), 80, 24, Some("/bin/sh"))
+            .unwrap();
+        let mut events = terminals.subscribe(&session.id, None).unwrap();
+        terminals.write_bytes(&session.id, b"printf '%20000s\\n' x; printf '\\033[32mfinished\\033[0m\\n'; exit 7\n").unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while events.recv().await.is_some() {}
+        }).await.unwrap();
+        let (output, code) = terminals.output_tail(&session.id).unwrap();
+        terminals.close(&session.id).unwrap();
+        assert_eq!(code, Some(7));
+        assert!(output.len() <= 16 * 1024);
+        assert!(output.contains("finished"));
+        assert!(!output.contains('\x1b'));
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn status_says_whether_a_program_is_running() {
@@ -1773,9 +1938,12 @@ mod initial_command_tests {
         assert!(wait_for(false).await, "an idle shell isn't busy");
         terminals.write(&session.id, "sleep 30\n").unwrap();
         assert!(wait_for(true).await, "a program in the foreground is");
+        #[cfg(target_os = "linux")]
+        assert_eq!(terminals.status(&session.id).unwrap().command.as_deref(), Some("sleep 30"));
         terminals.write(&session.id, "\u{3}").unwrap();
         assert!(wait_for(false).await, "and isn't once it's interrupted");
-        assert!(!terminals.status(&session.id).unwrap().exited);
+        let idle = terminals.status(&session.id).unwrap();
+        assert!(!idle.exited && idle.command.is_none());
         terminals.close(&session.id).unwrap();
         assert!(terminals.status(&session.id).is_err());
     }

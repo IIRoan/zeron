@@ -51,6 +51,13 @@ fn background_engine_serves_its_port_and_stops_on_request() {
             .call(zeron_rpc::methods::ENGINE_READY, serde_json::json!({}))
             .await
             .map_err(|err| format!("EngineReady: {err}"))?;
+        let idle = client
+            .call(zeron_rpc::methods::ENGINE_READY, serde_json::json!({"forLocalUpdate": true}))
+            .await
+            .map_err(|err| format!("update check: {err}"))?;
+        if idle["updateIdle"] != true {
+            return Err(format!("expected the unused engine to be idle: {idle}"));
+        }
         client
             .call(
                 zeron_rpc::methods::SET_VIEWPORT_FOCUS,

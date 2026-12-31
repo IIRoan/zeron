@@ -43,6 +43,20 @@ pub fn install(host: &ScriptHost) {
         Err("failed".into())
     });
 
+    host.async_action("chat.tool_diff", |arg| async move {
+        let field = |key: &str| arg.field(key).map(crate::auth::text).filter(|v| !v.is_empty());
+        let (Some(doc), Some(id)) = (field("chat"), field("id")) else { return Err("failed".into()) };
+        let mut params = json!({ "chatId": doc, "toolId": id });
+        if let Some(key) = field("execution_key") {
+            params["executionKey"] = Json::String(key);
+        }
+        if let Some(device) = crate::chat::host_of(&doc) {
+            params["targetDeviceId"] = Json::String(device);
+        }
+        let diff = engine::get().call("ReadToolDiff", params).await.map_err(|e| output_error(&e))?;
+        diff_value(&diff).ok_or_else(|| "unavailable".to_string())
+    });
+
     host.async_action("chat.tool_blob", |arg| async move {
         let blob = arg.field("ref").map(crate::auth::text).unwrap_or_default();
         if blob.is_empty() {
@@ -151,7 +165,12 @@ pub fn diff_value(diff: &Json) -> Option<Value> {
     }
     let more = lines.len().saturating_sub(DIFF_MAX_LINES);
     lines.truncate(DIFF_MAX_LINES);
-    let num = |n: Option<usize>| n.map_or(Value::Nil, |n| Value::Num(n as f64));
+    // A place in the file nobody knows: no numbers rather than wrong ones.
+    let placed = diff["startLine"].as_u64() != Some(0);
+    if !placed && lines.first().is_some_and(|line| line.kind == "hunk") {
+        lines.remove(0);
+    }
+    let num = |n: Option<usize>| n.filter(|_| placed).map_or(Value::Nil, |n| Value::Num(n as f64));
     Some(Value::record([
         ("kind", Value::from("diff")),
         ("path", Value::from(path)),
@@ -230,9 +249,7 @@ pub fn tool_fields(part: &Json) -> Vec<(&'static str, Value)> {
         if let Some(n) = part["outputLines"].as_u64() {
             fields.push(("output_lines", Value::Num(n as f64)));
         }
-        if let Some(doc) = text("chat") {
-            fields.push(("chat", Value::from(doc)));
-        }
+        fields.push(("chat", crate::chat::row_doc()));
     }
     if let Some(key) = text("executionKey") {
         fields.push(("execution_key", Value::from(key)));
@@ -414,6 +431,18 @@ mod tests {
         assert_eq!((del.old, del.text.as_str()), (Some(2501), "before"));
         let add = shifted.iter().find(|l| l.kind == "+").unwrap();
         assert_eq!((add.new, add.text.as_str()), (Some(2501), "after"));
+    }
+
+    #[test]
+    fn a_change_from_nobody_knows_where_has_no_line_numbers() {
+        let diff = diff_value(&json!({ "path": "a.rs", "oldText": "a\n", "newText": "b\n", "startLine": 0 })).unwrap();
+        let lines = diff.field("lines").unwrap().list().to_vec();
+        assert_eq!(lines.len(), 2, "and no place in the file either");
+        assert!(lines.iter().all(|l| matches!(l.field("old"), None | Some(Value::Nil)) && matches!(l.field("new"), None | Some(Value::Nil))));
+        let long = "x\n".repeat(DIFF_MAX_LINES + 50);
+        let diff = diff_value(&json!({ "path": "a.rs", "newText": long })).unwrap();
+        assert_eq!(diff.field("lines").unwrap().list().len(), DIFF_MAX_LINES);
+        assert_eq!(diff.field("more").and_then(Value::as_f64), Some(51.));
     }
 
     #[test]

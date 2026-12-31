@@ -13,6 +13,8 @@ export type Page = {
 	view: () -> Node,
 	before: string?,
 	group: string?,
+	-- Whether it shows at all (always, if not given).
+	when: (() -> boolean)?,
 	tile: { label: string, hue: string? }?,
 }
 
@@ -41,8 +43,9 @@ local function extra_pages(): { Page }
 end
 
 function M.page(id: string): Page?
-	if pages[id] then
-		return pages[id]
+	local page = pages[id]
+	if page then
+		return if page.when and not page.when() then nil else page
 	end
 	for _, page in extra_pages() do
 		if page.id == id then
@@ -73,6 +76,7 @@ function M.add(page: Page)
 end
 
 local TITLE_H = 38
+local NAV_W = 232
 local EXTRAS_BEFORE = "Zeron"
 
 M.add {
@@ -136,8 +140,12 @@ function M.title_of(id: string, fallback: string?): string
 	return title_of(id, if page then page.title else (fallback or id))
 end
 
-function M.View(props: { inset: boolean?, collapsed: State<boolean>? }?): Node
-	local inset = props ~= nil and props.inset == true
+-- `inset`: in the main window's page, as cards. `flush`: there too, as two
+-- columns of the sheet it stands on, a hairline between them.
+function M.View(props: { inset: boolean?, flush: boolean?, collapsed: State<boolean>? }?): Node
+	local flush = props ~= nil and props.flush == true
+	local inset = flush or (props ~= nil and props.inset == true)
+	local card = inset and not flush
 	local collapsed = if props then props.collapsed else nil
 	local list_open = ui.use_state(if collapsed and collapsed:peek() then 0 else 1)
 	if collapsed then
@@ -155,6 +163,9 @@ function M.View(props: { inset: boolean?, collapsed: State<boolean>? }?): Node
 		end)
 	end
 	local function list_w(): number
+		if flush then
+			return NAV_W
+		end
 		local fit: any = require("@app/screens/shell/fit")
 		local sidebar: any = require("@app/screens/shell/sidebar")
 		return math.clamp(sidebar.width:get(), fit.SIDEBAR_MIN, fit.SIDEBAR_MAX)
@@ -197,24 +208,24 @@ function M.View(props: { inset: boolean?, collapsed: State<boolean>? }?): Node
 		w_full = true,
 		h_full = true,
 		min_h = 0,
-		pl = if inset then ui.raw(1, "as far in as the sidebar") else nil,
+		pl = if card then ui.raw(1, "as far in as the sidebar") else nil,
 		ui.div {
 			id = "settings-nav",
 			hook = "settings.nav",
 			h_full = true,
 			shrink = 0,
 			relative = true,
-			rounded = if inset then "$zeron.inset.radius" else nil,
-			bg = if inset then "$zeron.inset.bg" else nil,
-			border = if inset then 1 else nil,
-			border_color = if inset then "$zeron.inset.edge" else nil,
+			rounded = if card then "$zeron.inset.radius" else nil,
+			bg = if card then "$zeron.inset.bg" else nil,
+			border = if card then 1 else nil,
+			border_color = if card then "$zeron.inset.edge" else nil,
 			overflow = if inset then "hidden" else nil,
 			w = if inset
 				then function(): number
 					return ui.raw(list_open:get() * list_w(), "the list's width, folding")
 				end
 				else nil,
-			mr = if inset
+			mr = if card
 				then function(): number
 					return ui.raw(list_open:get() * 4, "the window's gap between cards, closing with the list")
 				end
@@ -225,7 +236,7 @@ function M.View(props: { inset: boolean?, collapsed: State<boolean>? }?): Node
 				end
 				else nil,
 			ds.Settings.Nav {
-				card = inset,
+				card = card,
 				value = ui.computed(function(): string?
 					return route.current:get().page
 				end) :: any,
@@ -237,7 +248,8 @@ function M.View(props: { inset: boolean?, collapsed: State<boolean>? }?): Node
 						route.settings(id)
 					end
 				end,
-				width = require("@app/screens/shell/sidebar").width,
+				width = if flush then nil else require("@app/screens/shell/sidebar").width,
+				w = if flush then NAV_W else nil,
 				min_w = require("@app/screens/shell/fit").SIDEBAR_MIN,
 				max_w = require("@app/screens/shell/fit").SIDEBAR_MAX,
 				top = if inset then nil else TITLE_H,
@@ -267,7 +279,7 @@ function M.View(props: { inset: boolean?, collapsed: State<boolean>? }?): Node
 						end
 					end
 					for _, id in order:get() do
-						local page = pages[id]
+						local page = M.page(id)
 						if page then
 							if page.group == EXTRAS_BEFORE then
 								add_extras()
@@ -318,10 +330,10 @@ function M.View(props: { inset: boolean?, collapsed: State<boolean>? }?): Node
 					return (require("@app/screens/shell/view") :: any).expanded:get() == true
 				end
 				else nil,
-			rounded = if inset then "$zeron.inset.radius" else nil,
-			bg = if inset then "$zeron.inset.bg" else nil,
-			border = if inset then 1 else nil,
-			border_color = if inset then "$zeron.inset.edge" else nil,
+			rounded = if card then "$zeron.inset.radius" else nil,
+			bg = if card then "$zeron.inset.bg" else nil,
+			border = if card then 1 else nil,
+			border_color = if card then "$zeron.inset.edge" else nil,
 			overflow = if inset then "hidden" else nil,
 			if inset then nil else ui.div { id = "settings-drag", h = TITLE_H, w_full = true, shrink = 0, window_drag = true },
 			ui.scroll {
@@ -341,7 +353,7 @@ function M.View(props: { inset: boolean?, collapsed: State<boolean>? }?): Node
 					end,
 					w_full = true,
 					px = "$space.6",
-					pt = "$space.4",
+					pt = "$space.5",
 					pb = "$space.8",
 					items = "center",
 					ui.presence(function(): string

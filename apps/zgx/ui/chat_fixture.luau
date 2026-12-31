@@ -136,6 +136,28 @@ do
 		end,
 	}
 	ui.command {
+		id = "nested_team",
+		title = "Two leads with reviewers",
+		run = function()
+			local now = table.clone(sessions.now:peek() :: any)
+			now.children = {
+				s2 = {
+					{ id = "k1", parent = "s2", title = "Parser", device = "mac", status = "waiting", created = 10, child_kind = "subagent" },
+					{ id = "k2", parent = "s2", title = "Docs", device = "mac", status = "working", created = 20, child_kind = "subagent" },
+				},
+				k1 = {
+					{ id = "r1", parent = "k1", title = "Audit", device = "mac", status = "working", child_kind = "subagent" },
+					{ id = "r2", parent = "k1", title = "Fixtures", device = "mac", child_kind = "subagent" },
+				},
+				k2 = {
+					{ id = "r3", parent = "k2", title = "Proofread", device = "mac", status = "working", child_kind = "subagent" },
+					{ id = "side", parent = "k2", title = "Private chat", device = "mac", child_kind = "side" },
+				},
+			}
+			sessions.now:set(now)
+		end,
+	}
+	ui.command {
 		id = "delegated",
 		title = "s2 waits on children it delegated to, one asking for approval",
 		run = function()
@@ -187,6 +209,21 @@ do
 		}
 	end
 	ui.command {
+		id = "delegated_partial",
+		title = "Two of ten agents failed to start",
+		run = function()
+			local tasks: { any } = {}
+			for i = 1, 8 do
+				table.insert(tasks, { title = `Task {i}`, chat = if i == 1 then "k2" else `child-{i}` })
+			end
+			table.insert(tasks, { title = "Audit", failed = true, failure = "model" })
+			table.insert(tasks, { title = "Review", failed = true, failure = "delivery", chat = "k1" })
+			store.messages:push { id = "partial", role = "assistant", text = "", model = "Opus", blocks = {
+				{ id = "d:partial", kind = "delegated", what = "subagents", live = false, tasks = tasks },
+			} }
+		end,
+	}
+	ui.command {
 		id = "delegated_many",
 		title = "s2 delegated to a dozen, in every state",
 		run = function()
@@ -225,6 +262,28 @@ do
 			} }
 			store.messages:push { id = "many2", role = "wake", text = "", wake = { kind = "results", open = 8, tasks = results } }
 			store.messages:push { id = "many3", role = "assistant", text = "Four are back.", model = "Opus" }
+		end,
+	}
+	ui.command {
+		id = "own_subagents",
+		title = "The agent of s2 runs subagents of its own",
+		run = function()
+			local now = os.time()
+			local function one(id: string, title: string, state: string, more: { [string]: any }): any
+				local task: { [string]: any } = { id = id, title = title, state = state, chat = `s2--sub--{id}`, subagent = { ref = `s2--sub--{id}`, title = title, status = if state == "done" then "done" else "running" } }
+				for k, v in more do
+					task[k] = v
+				end
+				return task
+			end
+			store.messages:push { id = "own1", role = "assistant", text = "", streaming = true, model = "Opus", blocks = {
+				{ id = "g:s1", kind = "delegated", what = "subagents", live = false, tasks = {
+					one("s1", "Explore · upload callers", "done", { took = 48 }),
+					one("s2", "Write limiter tests", "working", { detail = "Editing upload.test.ts", since = now - 31 }),
+					one("s3", "Check Redis on staging", "approval", { detail = "Running redis-cli ping", since = now - 12 }),
+					one("s4", "Benchmark uploads", "stopped", { took = 9 }),
+				} },
+			} }
 		end,
 	}
 	ui.command {
@@ -332,6 +391,15 @@ ui.command {
 		NEVER_OPEN:set(true)
 	end,
 }
+ui.command {
+	id = "told_open",
+	title = "What a chat runs as is known before its transcript is here",
+	run = function()
+		for _, m in META do
+			m.agent = "claude"
+		end
+	end,
+}
 local pending_history: { any }? = nil
 ui.command {
 	id = "history",
@@ -341,6 +409,9 @@ ui.command {
 		pending_history = nil
 		if whole then
 			store.messages:set(whole)
+			if opened then
+				publish(opened, { history_pending = false })
+			end
 		end
 	end,
 }
@@ -356,6 +427,13 @@ stub.open = function(id: string?)
 	end
 	local function arrive()
 		local whole = TRANSCRIPTS[id] or {}
+		local switches: { any } = {}
+		for _, m in whole do
+			if m.role == "switch" then
+				table.insert(switches, m)
+			end
+		end
+		ui.shared("chat.switches", {} :: { any }):set(switches)
 		local tail = TAIL_FIRST:peek()
 		if tail > 0 and #whole > tail then
 			pending_history = whole
@@ -365,7 +443,7 @@ stub.open = function(id: string?)
 			store.messages:set(whole)
 		end
 		store.draft:set { id = "", text = "" }
-		publish(id)
+		publish(id, { history_pending = pending_history ~= nil })
 	end
 	if NEVER_OPEN:peek() then
 		ui.batch(function()
@@ -407,6 +485,20 @@ local function settled(value: any): any
 		end,
 	}
 end
+local hold_send = ui.state("hold_send", false)
+local queued_id = ui.state("fixture_queued_id", nil :: string?)
+local accept_send: (() -> ())? = nil
+ui.command { id = "accept_send", title = "The pending send went through", run = function()
+	local done = accept_send
+	accept_send = nil
+	if done then done() end
+end }
+local refuse_send: ((any) -> ())? = nil
+ui.command { id = "refuse_send", title = "The pending send didn't go", run = function()
+	local refuse = refuse_send
+	refuse_send = nil
+	if refuse then refuse({ message = "failed" }) end
+end }
 local SEND_FAILS = ui.state("fixture_send_fails", false)
 ui.command {
 	id = "send_fails",
@@ -430,10 +522,27 @@ end
 stub.warm_taken = function(id: string)
 	note(`warm_taken:{id}`)
 end
+local made_here: string? = nil
+ui.command { id = "go_made", title = "Open the chat made here", run = function()
+	route.open_session(made_here :: string)
+end }
+ui.command { id = "made_plans", title = "The chat made here plans from now on", run = function()
+	store.configure(made_here :: string, { plan = true })
+end }
+local CONFIG_LATE = ui.state("fixture_config_late", false)
+ui.command { id = "config_late", title = "A new chat is heard of before what it was sent with", run = function()
+	CONFIG_LATE:set(true)
+end }
 stub.send = function(req: any)
 	note(`send:{req.session or "new"}:{req.text}`)
 	if req.at or req.issued_at or req.sent_at or req.expires_at then
 		note(`stamped:{req.text}`)
+	end
+	if hold_send:peek() then
+		return { after = function(_: any, ok: any, bad: (any) -> ())
+			accept_send = ok
+			refuse_send = bad
+		end }
 	end
 	if SEND_FAILS:peek() then
 		SEND_FAILS:set(false)
@@ -464,10 +573,17 @@ stub.send = function(req: any)
 			publish(req.session, patch)
 		end
 	end
-	if req.fresh then
+	if req.fresh or req.worktree then
 		note(`run:{req.cwd or "-"}|{if req.worktree then "worktree" else "local"}|{req.branch or "-"}`)
 	end
+	if req.fresh and CONFIG_LATE:peek() then
+		publish(req.session, { model = "", access = "full" })
+		ui.after(1500, function()
+			publish(req.session, { model = req.model, effort = req.effort, access = req.access })
+		end)
+	end
 	if req.fresh then
+		made_here = req.session
 		local m = META[req.session]
 		local on_cloud = m ~= nil and type(m.device) == "string" and string.sub(m.device, 1, 6) == "cloud-"
 		TRANSCRIPTS[req.session] = {
@@ -477,7 +593,7 @@ stub.send = function(req: any)
 			store.messages:set(TRANSCRIPTS[req.session])
 		end
 	end
-	return settled(nil)
+	return settled(queued_id:peek())
 end
 stub.retry = function(id: string, message: string)
 	note(`retry:{id}:{message}`)
@@ -607,7 +723,21 @@ end
 stub.deny = function(id: string, request: string)
 	note(`deny:{id}:{request}`)
 end
-stub.answer = function() end
+local answer_failure = ui.state("fixture_answer_failure", "")
+local refuse_answer: (() -> ())? = nil
+ui.command { id = "refuse_answer", title = "The pending answer was refused", run = function()
+	local refuse = refuse_answer
+	refuse_answer = nil
+	if refuse then refuse() end
+end }
+stub.answer = function(id: string, request: string, answer: any, failed: (() -> ())?)
+	note(`answer:{id}:{request}:{table.concat(answer.values, ",")}|{answer.text}`)
+	if answer_failure:peek() == "later" then
+		refuse_answer = failed
+	elseif answer_failure:peek() == "now" and failed then
+		failed()
+	end
+end
 local STEER_FAILS = ui.state("fixture_steer_fails", false)
 stub.queue = function(id: string, op: any, failed: (() -> ())?)
 	if op.op ~= "send" then
@@ -642,6 +772,13 @@ local QUEUED_FILES = {
 	{ path = "/host/uploads/9e97a72f-shot.png", name = "shot.png", kind = "image", src = "/host/uploads/9e97a72f-shot.png", on_host = true },
 	{ path = "/host/uploads/ea958e1e-note.txt", name = "note.txt", kind = "file", on_host = true },
 }
+local hold_edit = ui.state("hold_edit", false)
+local edit_ready: (() -> ())? = nil
+ui.command { id = "edit_ready", title = "The requested edit opens", run = function()
+	local ready = edit_ready
+	edit_ready = nil
+	if ready then ready() end
+end }
 stub.queue_edit = function(id: string, item: string): any
 	note(`queue_edit:{id}:{item}`)
 	local s = table.clone(META[id] or {})
@@ -652,11 +789,24 @@ stub.queue_edit = function(id: string, item: string): any
 		end
 	end
 	publish(id, { queue = q })
+	if hold_edit:peek() then
+		return { after = function(_: any, done: (any) -> ())
+			edit_ready = function() done({ text = "Queued with files", attachments = QUEUED_FILES }) end
+		end }
+	end
 	if item == "q2" then
 		return settled({ text = "Queued with files", attachments = QUEUED_FILES })
 	end
 	return settled({ text = "Queued words" })
 end
+local edit_conflict = ui.state("fixture_edit_conflict", false)
+local hold_edit_upload = ui.state("fixture_hold_edit_upload", false)
+local refuse_upload: ((any) -> ())? = nil
+ui.command { id = "refuse_edit_upload", title = "The queued file was too large", run = function()
+	local refuse = refuse_upload
+	refuse_upload = nil
+	if refuse then refuse({ message = "edit_upload_too_large" }) end
+end }
 stub.queue_finish = function(id: string, item: string, action: string, text: string?, attachments: { any }?): any
 	local files = ""
 	if attachments then
@@ -667,7 +817,14 @@ stub.queue_finish = function(id: string, item: string, action: string, text: str
 		files = `:files={table.concat(names, ",")}`
 	end
 	note(`queue_finish:{id}:{item}:{action}:{text or ""}{files}`)
-	publish(id, { queue = { { id = item, text = if action == "commit" then text else "Queued words" } } })
+	if action == "commit" and hold_edit_upload:peek() then
+		return { after = function(_: any, _done: any, bad: (any) -> ()) refuse_upload = bad end }
+	end
+	if action == "commit" and edit_conflict:peek() then
+		publish(id, { queue = { { id = item, text = "Changed elsewhere" } } })
+		return { after = function(_: any, _done: any, bad: (any) -> ()) bad({ message = "conflict" }) end }
+	end
+	publish(id, { queue = if action == "discard" then {} else { { id = item, text = if action == "commit" then text else "Queued words" } } })
 	return settled(nil)
 end
 ui.command {
@@ -959,6 +1116,176 @@ ui.command {
 	end,
 }
 
+local LONG_COMMAND = `cd build && {string.rep("make check && ", 20)}rm -rf ~/work`
+for id, asked in {
+	ask_long_command = { request = "r1", command = LONG_COMMAND },
+	ask_tall_command = { request = "r1", command = string.rep("make check\n", 40) .. "rm -rf ~/work" },
+	ask_two_lines = { request = "r1", command = "make check\nrm -rf ~/work" },
+	ask_flagged = { request = "r1", command = "git push", detail = "Auto review flagged this: it force-pushes" },
+	ask_next = { request = "r2", command = "rm -rf ~/work" },
+} do
+	ui.command { id = id, title = `The agent asks ({id})`, run = function()
+		if opened then
+			publish(opened, { ask = { request = asked.request, kind = "approval", approval = { title = "Run this command?", command = asked.command, detail = asked.detail } } })
+		end
+	end }
+end
+ui.command { id = "send_with_mod_enter", title = "Messages are sent with a modifier and Enter", run = function()
+	require("@app/screens/settings/prefs").send_with:set("mod_enter")
+end }
+-- (The same file edited in two worktrees: the same words, by requests of the same name.)
+ui.command {
+	id = "ask_same_edit",
+	title = "The agent asks to edit a file of this chat's own checkout",
+	run = function()
+		if opened then
+			publish(opened, { ask = { request = "r1", kind = "approval", approval = { title = "Edit limits.ts?", detail = `~/worktrees/{opened}/limits.ts` } } })
+		end
+	end,
+}
+
+ui.command {
+	id = "ask_question_next",
+	title = "The same ask's second question",
+	run = function()
+		if opened then
+			publish(opened, { ask = { request = "q1", kind = "question", question = { header = "Question", text = "Who reviews it?", page = 2, pages = 3, options = { { value = "ada", label = "Ada" }, { value = "alan", label = "Alan" } } } } })
+		end
+	end,
+}
+local function live_steps(tools: { any })
+	local list = table.clone(store.messages:peek())
+	if list[#list] and list[#list].id == "live1" then
+		table.remove(list)
+	end
+	table.insert(list, { id = "live1", role = "assistant", text = "", streaming = true, blocks = { { id = "lg", kind = "tools", live = true, tools = tools } } })
+	store.messages:set(list)
+	if opened then
+		publish(opened, { running = true })
+	end
+end
+ui.command { id = "subagent_between", title = "A finished turn with a subagent between its steps", run = function()
+	local list = table.clone(store.messages:peek())
+	local function group(id: string, kind: string, verb: string, target: string): any
+		return { id = id, kind = "tools", tools = { { id = `{id}t`, kind = kind, verb = verb, target = target, open = false } } }
+	end
+	table.insert(list, { id = "sb1", role = "assistant", text = "Done.", worked = 51, blocks = {
+		group("sg1", "exec", "Ran", "bun test"),
+		group("sg2", "agent", "Ran a subagent", "Look at the tests"),
+		group("sg3", "read", "Read", "app.rs"),
+		{ id = "sp", kind = "text", text = "Done." },
+	} })
+	store.messages:set(list)
+end }
+ui.command { id = "parallel_steps", title = "Three subagents, one failed", run = function()
+	live_steps {
+		{ id = "p1", kind = "agent", verb = "Ran a subagent", target = "One", open = true },
+		{ id = "p2", kind = "agent", verb = "Ran a subagent", target = "Two", open = true },
+		{ id = "p3", kind = "agent", verb = "Ran a subagent", target = "Three", open = false, failed = true },
+	}
+end }
+local function a_command(open: boolean)
+	live_steps {
+		{ id = "cr", kind = "read", verb = "Read", target = "app.rs", open = false },
+		{ id = "cx", kind = "exec", verb = "Ran", target = "bun test", open = open },
+	}
+end
+ui.command { id = "command_waits", title = "Its command waits for approval", run = function()
+	a_command(true)
+	if opened then
+		publish(opened, { running = true, ask = { request = "rc", kind = "approval", tool = "cx", approval = { title = "Run this command?", command = "bun test" } } })
+	end
+end }
+ui.command { id = "command_runs", title = "Its command runs", run = function()
+	if opened then
+		META[opened].ask = nil
+	end
+	a_command(true)
+end }
+ui.command { id = "command_done", title = "Its command is done", run = function()
+	a_command(false)
+end }
+local THOUGHT = { id = "lt", kind = "thought", verb = "Thought process", call = "Which file holds the route, and what calls it.", prose = true, live = false }
+ui.command { id = "thought_alone", title = "It thinks first", run = function()
+	local t = table.clone(THOUGHT)
+	t.live = true
+	live_steps { t }
+end }
+ui.command { id = "thought_then_step", title = "Then it reads", run = function()
+	live_steps { THOUGHT, { id = "lr", kind = "read", verb = "Read", target = "app.rs", open = true } }
+end }
+ui.command { id = "changed_reply", title = "A turn that changed files ends", run = function()
+	store.messages:push { id = "cu", role = "user", text = "Do it", copy = "Do it" }
+	store.messages:push { id = "ca", role = "assistant", text = "Done", copy = "Done", changed = { files = 1, added = 2, removed = 1 }, blocks = { { id = "cp", kind = "text", text = "Done" } } }
+end }
+ui.command { id = "stopped_reply", title = "The person stopped it", run = function()
+	store.messages:push { id = "su", role = "user", text = "Do it", copy = "Do it" }
+	store.messages:push { id = "sa", role = "assistant", text = "Halfway", copy = "Halfway", stopped = true, blocks = { { id = "sp", kind = "text", text = "Halfway" } } }
+end }
+ui.command {
+	id = "ask_scoped",
+	title = "The agent asks, with a scope to allow always",
+	run = function()
+		if opened then
+			publish(opened, { ask = { request = "r1", kind = "approval", approval = { title = "Run this command?", command = "bun add zod", scope = "bun add" } } })
+		end
+	end,
+}
+ui.command {
+	id = "ask_long_change",
+	title = "The agent asks to make a long change",
+	run = function()
+		local lines = {}
+		for i = 1, 60 do
+			table.insert(lines, { kind = "+", new = i, text = `line {i}` })
+		end
+		store.messages:push {
+			id = "long1",
+			role = "assistant",
+			text = "",
+			streaming = true,
+			blocks = { { id = "lg", kind = "tools", live = true, tools = { { id = "le", kind = "edit", verb = "Edited", target = "long.ts", diff = { kind = "diff", path = "long.ts", added = 60, removed = 0, lines = lines } } } } },
+		}
+		if opened then
+			publish(opened, { running = true, ask = { request = "r1", kind = "approval", tool = "le", approval = { title = "Make this change?", detail = "Claude wants to modify long.ts. Allow it?" } } })
+		end
+	end,
+}
+ui.command {
+	id = "ask_plan_access",
+	title = "The agent proposes a plan in a chat with full access",
+	run = function()
+		if opened then
+			publish(opened, { access = "full", ask = { request = "r1", kind = "approval", approval = { title = "Allow this?", detail = "Claude wants to start.", plan = "1. Look\n2. Change it" } } })
+		end
+	end,
+}
+ui.command {
+	id = "ask_long_plan",
+	title = "The agent proposes a plan longer than is kept",
+	run = function()
+		if opened then
+			publish(opened, { ask = { request = "r1", kind = "approval", approval = { title = "Allow this?", detail = "Claude wants to start.", plan = string.rep("word ", 3277) .. "…" } } })
+		end
+	end,
+}
+ui.command {
+	id = "escape_anywhere",
+	title = "Esc nothing else took, as the window hears it",
+	run = function()
+		store.escape()
+	end,
+}
+ui.command {
+	id = "on_known_host",
+	title = "The chat runs on a device that answers for its worktrees",
+	run = function()
+		if opened then
+			publish(opened, { device = "here" })
+		end
+	end,
+}
+
 ui.command {
 	id = "reply_without_time",
 	title = "A reply with no time",
@@ -1040,6 +1367,7 @@ ui.command {
 		end
 	end,
 }
+local prior_answer = ui.state("fixture_prior_answer", "fix")
 stub.question_back = function(id: string, request: string): any
 	note(`question_back:{id}:{request}`)
 	if opened then
@@ -1060,7 +1388,7 @@ stub.question_back = function(id: string, request: string): any
 			},
 		})
 	end
-	return settled({ "fix" })
+	return settled({ prior_answer:peek() })
 end
 
 local ICONS = {
@@ -1078,7 +1406,7 @@ end }
 local function seed()
 	local chats: { any } = {}
 	for id, m in META do
-		table.insert(chats, { id = id, title = m.title or id, project = m.project, device = "mac", updated = 0, created = 0, agent = m.agent })
+		table.insert(chats, { id = id, title = m.title or id, project = m.project, device = "mac", updated = 0, created = 0, agent = m.agent, cwd = m.cwd, unplaced = m.unplaced })
 	end
 	table.sort(chats, function(a, b)
 		return (a.id :: string) < (b.id :: string)
@@ -1222,6 +1550,42 @@ sessions_stub.create = function(req: any)
 	end
 	return settled(id)
 end
+-- What the engine says of worktrees: a branch `taken` is checked out in render-loop, one `loose` nowhere.
+local WORKTREES_ANSWER = ui.state("fixture_worktrees_answer", false)
+do
+	local data = require("@app/screens/worktrees/data")
+	local real = data.host.call
+	data.host.call = function(name: string, arg: any): any
+		if not WORKTREES_ANSWER:peek() then
+			return real(name, arg)
+		end
+		local p, problem = arg.params, nil :: any
+		if p.op == "propose" then
+			if p.branch == "taken" then
+				problem = { kind = "exists", checkout = "/tmp/atlas-wt/render-loop" }
+			elseif p.branch == "loose" then
+				problem = { kind = "exists" }
+			elseif p.branch and string.find(p.branch, " ") then
+				problem = { kind = "invalid" }
+			end
+			return settled({ name = p.name or "keen-falcon", prefix = "zeron/", folder = `/trees/{p.name or "keen-falcon"}`, base = "main", taken = false, branchProblem = problem })
+		end
+		return settled(if arg.method == "ProjectWorktrees" then {} else { defaults = {}, settings = {}, worktrees = {} })
+	end
+end
+ui.command {
+	id = "worktree_not_made",
+	title = "The open chat's worktree couldn't be made: its message came back",
+	run = function()
+		if opened then
+			META[opened].cwd, META[opened].unplaced = nil, "The branch loose exists already."
+			TRANSCRIPTS[opened] = {}
+			store.messages:set({})
+			seed()
+			publish(opened, { queue = { { id = "q1", text = "Queued words" } } })
+		end
+	end,
+}
 sessions_stub.archive = function(id: string)
 	note(`archive:{id}`)
 end
@@ -1283,6 +1647,15 @@ local GROUPED = {
 			} },
 		},
 	},
+}
+ui.command {
+	id = "searchable_output",
+	title = "Add a compiler error to the folded test run",
+	run = function()
+		local tool = (GROUPED :: any)[2].blocks[2].tools[1]
+		tool.output = "Starting build\n\27[31merror: missing Widget\27[0m\nAnother widget"
+		tool.output_truncated = true
+	end,
 }
 META.s5 = { title = "Grouped tools", project = "atlas", model = "opus", effort = "high", access = "full", plan = false }
 TRANSCRIPTS.s5 = GROUPED
@@ -1526,6 +1899,7 @@ do
 			text = "First I'll look around the tests.\n\n" .. fix,
 			model = "Opus",
 			at = "Sep 8, 1:41 PM",
+			worked = 12,
 			copy = "First I'll look around the tests.\n\n" .. fix,
 			blocks = {
 				{ id = "p1", kind = "text", text = "First I'll look around the tests." },
@@ -1559,6 +1933,39 @@ do
 		{ id = "switch:9", role = "switch", text = "", from = "Devin", to = "Factory Droid", from_mark = "devin", to_mark = "acp.factory-droid" },
 		line("g2", "user", 2, "hello"),
 	}
+	TRANSCRIPTS.s10 = {
+		{ id = "du0", role = "user", text = "Limit the uploads", at = "Sep 8, 1:40 PM", copy = "Limit the uploads" },
+		{
+			id = "da0",
+			role = "assistant",
+			text = "Uploads are limited now.",
+			model = "Opus",
+			at = "Sep 8, 1:41 PM",
+			copy = "Uploads are limited now.",
+			worked = 72,
+			changed = { files = 2, added = 42, removed = 3 },
+			blocks = {
+				{ id = "g:r1", kind = "tools", tools = {
+					{ id = "r1", kind = "read", verb = "Read", target = "upload.ts", call = "src/routes/upload.ts" },
+					{ id = "r2", kind = "read", verb = "Read", target = "package.json", call = "package.json" },
+					{ id = "x1", kind = "exec", verb = "Ran", target = "rm -rf build", call = "rm -rf build", asked = "denied" },
+					{ id = "e1", kind = "edit", verb = "Edited", target = "upload.ts", added = 12, removed = 3, stats = { { path = "src/routes/upload.ts", added = 12, removed = 3 } } },
+					{ id = "e2", kind = "edit", verb = "Edited", target = "limit.ts", added = 30, removed = 0, stats = { { path = "src/limit.ts", added = 30, removed = 0 } } },
+				} },
+				{ id = "p", kind = "text", text = "Uploads are limited now." },
+			},
+		},
+		{ id = "du1", role = "user", text = "Now the avatars", at = "Sep 8, 1:42 PM", copy = "Now the avatars" },
+		{
+			id = "da1",
+			role = "assistant",
+			text = "",
+			model = "Opus",
+			at = "Sep 8, 1:43 PM",
+			blocks = { { id = "bad", kind = "error", text = "Claude usage limit reached, resets at 5:00 PM." } },
+		},
+	}
+	META.s10 = { title = "Limit the uploads", project = "atlas", model = "opus", effort = "high", access = "full", plan = false }
 	META.s9 = { title = "Moved to Factory Droid", project = "atlas", model = "droid", effort = "high", access = "full", plan = false, agent = "acp.factory-droid" }
 	seed()
 end
@@ -1582,6 +1989,18 @@ ui.command {
 	title = "Add two project files to the chat",
 	run = function()
 		require("@app/screens/chat/shared").add_to_chat({ "src/lib.rs", "docs/notes.md" }, "/tmp/atlas")
+	end,
+}
+local notes_missing = ui.state("fixture_notes_missing", false)
+local fixture_shared = chat.shared :: any
+fixture_shared.attachment_missing = function(path: string): boolean
+	return path == "/tmp/notes.txt" and notes_missing:get()
+end
+ui.command {
+	id = "draft_reference",
+	title = "Attach a local file",
+	run = function()
+		chat.shared.attach_files({ { name = "notes.txt", path = "/tmp/notes.txt" } })
 	end,
 }
 ui.command {
@@ -2094,7 +2513,7 @@ ui.command {
 		require("@app/screens/chat/shared").mention_chat("s1")
 	end,
 }
-for _, id in { "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9" } do
+for _, id in { "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10" } do
 	ui.command {
 		id = `go_{id}`,
 		title = `Open {id}`,
@@ -2125,6 +2544,22 @@ ui.command {
 	end,
 }
 
+ui.command {
+	id = "model_named_late",
+	title = "Another model, not listed yet",
+	run = function()
+		store.messages:push { id = "switch:early1", role = "switch", text = "", from = "claude-early-1", to = "claude-later-1", from_mark = "claude", to_mark = "claude" }
+		store.messages:push { id = "early1", role = "user", text = "Which model is this?" }
+		store.messages:push { id = "early2", role = "assistant", text = "The one you picked.", model = "claude-early-1", worked = 3 }
+		ui.after(300, function()
+			local c = table.clone(store.catalog:peek()) :: any
+			c.models = table.clone(c.models)
+			table.insert(c.models, { value = "claude-code/claude-early-1", label = "Early 1", harness = "claude-code" })
+			table.insert(c.models, { value = "claude-code/claude-later-1", label = "Later 1", harness = "claude-code" })
+			store.catalog:set(c)
+		end)
+	end,
+}
 ui.command {
 	id = "catalog_grows",
 	title = "Another agent arrives",

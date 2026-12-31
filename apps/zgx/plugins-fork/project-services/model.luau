@@ -8,6 +8,22 @@ return function(zeron: any)
     -- Where Project settings opens (a linked checkout's path) when Services
     -- asks from its own checkout; worktrees.luau takes it once.
     M.landing = ui.state("services.settings_checkout", "")
+    -- Services that followed the chat into its checkout, until it's dismissed.
+    function M.moved(context: any): any
+        return ui.state(`services.{context.scope.device}:{context.project}:{context.scope.cwd}.moved`, nil :: any)
+    end
+    -- Every checkout keeps a group of its own from now on.
+    function M.parallel(context: any, m: any)
+        local project=M.context(nil,context.project)
+        local function failed(e: any) m.began=os.time();m.quiet=nil;m.error:set(M.message(e)) end
+        zeron.workbench("GetWorktreeSettings",project,{}):after(function(snapshot: any)
+            local settings=table.clone(snapshot.defaults);settings.serviceMode="parallel"
+            -- (`changes` is what's saved; an engine without it reads `settings`.)
+            zeron.workbench("SaveWorktreeSettings",project,{settings=settings,changes={serviceMode="parallel"}}):after(function()
+                M.moved(context):set(nil);m.refresh()
+            end,failed)
+        end,failed)
+    end
     -- Both editors keep snapshots and in-flight saves immutable. Only copy
     -- the row being edited and, for readiness, its nested settings.
     function M.edit(items: {any}, id: string, field: string, value: any): {any}?
@@ -29,6 +45,82 @@ return function(zeron: any)
         return nil
     end
     M.message = Project.message
+    -- Keeps `terminal` the one the run of service `which()` has (started
+    -- again, it has another: followed), or `problem` why it isn't there.
+    function M.follow(m: any,which: () -> string,terminal: any,problem: any,watch: boolean?)
+        local read=""
+        ui.effect(function()
+            local id=which()
+            local run=m.run(id)
+            local key=if run and run.terminal then `{id}:{run.terminal.id}` else ""
+            if key==read then return end
+            read=key;terminal:set(nil);problem:set("")
+            if key~="" then
+                m.call("ProjectServiceTerminal",{serviceId=id,watch=watch}):after(function(value: any)
+                    if read==key then terminal:set(value) end
+                end,function(e: any) if read==key then problem:set(M.message(e)) end end)
+            end
+        end)
+    end
+    -- "2h 14m", "6m", "12s": how long since a moment in Unix seconds.
+    function M.age(since: number?): string
+        if not since then return "" end
+        local s=math.max(0,os.time()-since)
+        if s<60 then return `{s}s` end
+        local d,h,min=s//86400,(s%86400)//3600,(s%3600)//60
+        return if d>0 then `{d}d {h}h` elseif h>0 then `{h}h {min}m` else `{min}m`
+    end
+    function M.bytes(n: number?): string
+        if not n then return "–" end
+        return if n>=1e9 then string.format("%.1f GB",n/1e9) else `{math.floor(n/1e6+0.5)} MB`
+    end
+    -- Why a run failed: its exit status and its own last telling line, or
+    -- (an older engine) the engine's words. "" while it hasn't.
+    function M.reason(run: any?): string
+        if not run or not (run.status=="failed" or run.readiness=="notReady") then return "" end
+        local parts={}
+        if run.exitCode~=nil then table.insert(parts,`exited {run.exitCode}`) end
+        local why=string.gsub(run.cause or run.message or "","%s+"," ")
+        if why~="" then table.insert(parts,why) end
+        if run.cause and (run.restarts or 0)>0 then table.insert(parts,`restarted {run.restarts} times`) end
+        return if #parts>0 then table.concat(parts," · ") else M.label(run)
+    end
+    -- What was edited, over the list as it is saved now: a service added,
+    -- changed or removed elsewhere meanwhile stays so, in its place.
+    function M.merge(before: {any},draft: {any},now: {any}): {any}
+        local function by(list: {any}): {[string]: any}
+            local out={};for _,s in list do out[s.id]=s end;return out
+        end
+        local was,mine,out=by(before),by(draft),{}
+        local listed=by(now)
+        for _,s in now do
+            local own=mine[s.id]
+            if own==nil then
+                if was[s.id]==nil then table.insert(out,s) end
+            elseif was[s.id]~=nil and ui.json.encode(own)==ui.json.encode(was[s.id]) then table.insert(out,s)
+            else table.insert(out,own) end
+        end
+        for _,s in draft do
+            -- (Added here; or edited here and removed there, which would lose the edit.)
+            if not listed[s.id] and (was[s.id]==nil or ui.json.encode(s)~=ui.json.encode(was[s.id])) then table.insert(out,s) end
+        end
+        return out
+    end
+    -- The last `n` lines a terminal showed, as words: no colours or cursor
+    -- moves, and a line drawn over as it was left.
+    function M.last_lines(output: string, n: number): string
+        local text=string.gsub(output,"\27%][^\7\27]*[\7\27]\\?","")
+        text=string.gsub(text,"\27%[[%d;:?<>=]*[ -/]*[@-~]","")
+        text=string.gsub(text,"\27[^%[%]]","")
+        local lines={}
+        for line in string.gmatch(text .. "\n","([^\n]*)\n") do
+            line=string.gsub(line,"\r+$","")
+            line=string.gsub(string.match(line,"([^\r]*)$") or line,"[%z\1-\8\11-\31]","")
+            table.insert(lines,string.sub((string.gsub(line,"%s+$","")),1,500))
+        end
+        while #lines>0 and lines[#lines]=="" do table.remove(lines) end
+        return table.concat(lines,"\n",math.max(1,#lines-n+1))
+    end
     function M.context(session: string?, project: string?, checkout: string?): any?
         return Project.services(zeron, session, project, checkout)
     end
@@ -44,6 +136,7 @@ return function(zeron: any)
         if not scope then
             scope = {snapshot = ui.state(`services.{scope_key}.snapshot`, nil :: any),
                 activating = ui.state(`services.{scope_key}.activating`, false),
+                usage = ui.state(`services.{scope_key}.usage`, {} :: any), usage_at = -math.huge,
                 epoch = 0, operations = {}, poll_errors = {}}
             -- A checkout outlives the effect or pane that first opens it. Index the snapshot each caller reads.
             function scope.index(snapshot: any)
@@ -59,7 +152,7 @@ return function(zeron: any)
             end
             scopes[scope_key] = scope
         end
-        local m: any = { context = context, snapshot = scope.snapshot, activating = scope.activating,
+        local m: any = { context = context, snapshot = scope.snapshot, usage = scope.usage, activating = scope.activating,
             selected = ui.state(`services.{scope_key}.selected`, ""),
             pending = ui.state(`services.{scope_key}.pending`, {} :: {[string]: any}),
             error = ui.state(`services.{key}.error`, ""), editor = ui.state(`services.{key}.editor`, false),
@@ -74,6 +167,30 @@ return function(zeron: any)
             local scoped=table.clone(params or {})
             if context.checkoutPath then scoped.checkoutPath=context.checkoutPath end
             return zeron.workbench(method, context, scoped)
+        end
+        -- What each running service takes: one request for them all, five
+        -- seconds apart at least. Asked only by a pane that's in sight.
+        function m.measure()
+            if scope.unmeasured or scope.measuring or os.clock()-scope.usage_at<5 then return end
+            local up=false
+            for _,run in (m.snapshot:peek() or {}).runs or {} do up=up or M.active(run) end
+            if not up then return end
+            scope.measuring=true;scope.usage_at=os.clock()
+            m.call("ProjectServiceUsage"):after(function(usage: any)
+                scope.measuring=false
+                -- (Another device's: nothing to measure here.)
+                if type(usage)=="table" then m.usage:set(usage) else scope.unmeasured=true end
+            end,function() scope.measuring=false;scope.unmeasured=true end)
+        end
+        -- Running and failed, of all that are set up.
+        function m.counts(): (number,number,number)
+            local snapshot=m.snapshot:get()
+            local up,failed=0,0
+            for _,service in (snapshot and snapshot.config.services) or {} do
+                local run=scope.index(snapshot).runs[service.id]
+                if M.active(run) or M.known_up(run) then up+=1 elseif M.reason(run)~="" then failed+=1 end
+            end
+            return if snapshot then #snapshot.config.services else 0,up,failed
         end
         function m.busy(id: string?): boolean
             local pending = m.pending:get()

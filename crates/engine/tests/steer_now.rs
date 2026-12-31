@@ -1816,6 +1816,7 @@ async fn stop_turn_never_cancels_preserved_post_stop_turn_input_request() {
                     prefill: None,
                     multiline: false,
                     note: None,
+                    about: None,
                 }]);
                 q1_registered.notify_one();
 
@@ -1852,6 +1853,7 @@ async fn stop_turn_never_cancels_preserved_post_stop_turn_input_request() {
                     prefill: None,
                     multiline: false,
                     note: None,
+                    about: None,
                 }]);
                 let ans = q2_rx.await.unwrap_or_default();
                 *q2_answer.lock().unwrap() = Some(ans);

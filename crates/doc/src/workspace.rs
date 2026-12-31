@@ -657,6 +657,8 @@ pub(crate) struct RawChat {
     slept_at: Option<i64>,
     #[serde(default)]
     sleep_woke_at: Option<i64>,
+    #[serde(default)]
+    unplaced: Option<String>,
 }
 
 fn lenient_chat_config<'de, D>(deserializer: D) -> Result<Option<ChatConfig>, D::Error>
@@ -701,6 +703,7 @@ impl From<RawChat> for Chat {
                 at: dt(raw.slept_at.unwrap_or(until)),
                 woke_at: raw.sleep_woke_at.map(dt),
             }),
+            unplaced: raw.unplaced,
         }
     }
 }
@@ -845,6 +848,7 @@ mod tests {
             last_seen_at: None,
             room_gen: None,
             sleep: None,
+            unplaced: None,
         }
     }
 

@@ -4,7 +4,7 @@ local TAB = `{NAV} >> role:tab "Greeter"`
 
 local function open(): any
 	local app = mount("plugin_settings_fixture.luau")
-	app:resize(1200, 1000)
+	app:resize(1200, 1200)
 	app:frames(30)
 	app:command("settings_stub.sign_in")
 	app:command("shell.settings")
@@ -368,4 +368,33 @@ test("a plugin's page says Unverified at its top right when Zeron can't vouch fo
 	app:command("greeter_unverified")
 	app:frames(20)
 	expect(app:has(`{PAGE} >> "Unverified"`)).to_be(true)
+end)
+
+test("a plugin without settings has a page all the same: what it can do", function()
+	local app = open()
+	expect(app:has(`{NAV} >> role:tab "Plain"`)).to_be(false)
+	app:set_state("plugins", {
+		state = "ready",
+		dirs = { plugins = "/tmp/plugins", templates = "/tmp/templates" },
+		list = {
+			{ id = "plain", name = "Plain", version = "1.0.0", author = { kind = "you" }, status = "on", own = true, permissions = { "clipboard" }, allowed = { "clipboard" }, ask = {}, hash = "plain-1" },
+		},
+	})
+	app:frames(20)
+	app:click(`{NAV} >> role:tab "Plain"`)
+	app:frames(30)
+	expect(app:has(`{PAGE} >> role:heading "Plain"`)).to_be(true)
+	expect(app:has(`{PAGE} >> "What it can do"`)).to_be(true)
+end)
+
+test("Members is there once you're signed in", function()
+	local app = mount("plugin_settings_fixture.luau")
+	app:resize(1200, 1000)
+	app:frames(30)
+	app:command("shell.settings")
+	app:frames(20)
+	expect(app:has(`{NAV} >> role:tab "Members"`)).to_be(false)
+	app:command("settings_stub.sign_in")
+	app:frames(20)
+	expect(app:has(`{NAV} >> role:tab "Members"`)).to_be(true)
 end)

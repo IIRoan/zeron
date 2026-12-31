@@ -5,8 +5,9 @@ local FileViewer = require("@ds/file_viewer")
 local api = require("@app/screens/files/api")
 local prefs = require("@app/screens/settings/prefs")
 
-local function shown(e: api.Entry): boolean
-	return prefs.show_all_files:peek() or (string.sub(e.name, 1, 1) ~= "." and not e.ignored)
+-- (`all`: hidden and ignored ones too, by the tree's eye, which starts as Settings → Files has it.)
+local function shown(e: api.Entry, all: State<boolean>): boolean
+	return all:peek() or (string.sub(e.name, 1, 1) ~= "." and not e.ignored)
 end
 
 type Doc = FileViewer.Doc
@@ -31,6 +32,7 @@ export type Workspace = {
 	drafts: State<{ [string]: { text: string, base: string } }>,
 	places: State<{ [string]: { offset: number, anchor: number, focus: number } }>,
 	filter: State<string>,
+	all: State<boolean>,
 	problem: State<Problem?>,
 	confirm: State<{ string }?>,
 	can_move: boolean,
@@ -41,12 +43,15 @@ export type Workspace = {
 	meta: { [string]: Meta },
 	dirty: { [string]: boolean },
 	saving: { [string]: boolean },
+	next_save: { [string]: string },
 	creating: { [string]: boolean },
 	inflight: { [string]: boolean },
 	again: { [string]: boolean },
 	queued: { [string]: boolean },
 	flush_gen: number,
 	views: { [string]: View },
+	-- Where a file open went, by its new path (its edits go along).
+	moved: { [string]: string },
 	seen: number,
 	sequence: number?,
 	retry: (() -> ())?,
@@ -62,6 +67,9 @@ export type View = {
 	doc: State<Doc?>,
 	dirty: State<boolean>,
 	opening: number,
+	commands: { [string]: any },
+	-- Closed, its edits let go.
+	closed: boolean?,
 }
 
 local IMAGE = { png = true, jpg = true, jpeg = true, gif = true, webp = true }
@@ -125,6 +133,7 @@ type Slot = {
 	folds: State<{ string }>,
 	pane_room: State<number>,
 	drawer: State<boolean>,
+	all: State<boolean>,
 	filter: State<string>,
 	problem: State<Problem?>,
 	confirm: State<{ string }?>,
@@ -154,6 +163,7 @@ for i = 1, SLOTS do
 		pane_room = ui.state(`slot{i}.pane_room`, 0),
 		drawer = ui.state(`slot{i}.drawer`, false),
 		filter = ui.state(`slot{i}.filter`, ""),
+		all = ui.state(`slot{i}.all`, prefs.show_all_files:peek()),
 		problem = ui.state(`slot{i}.problem`, nil :: Problem?),
 		confirm = ui.state(`slot{i}.confirm`, nil :: { string }?),
 		here = ui.state(`slot{i}.here`, false),
@@ -163,6 +173,29 @@ for i = 1, SLOTS do
 	}
 end
 local assigned = ui.state("slots", {} :: { [string]: number })
+-- Edits outlive the app: quitting, or a crash, asks nothing and loses nothing.
+-- ponytail: kept whole in one file, so a draft over a megabyte lasts only while the app runs.
+local LASTING = 1024 * 1024
+local lasting = ui.persist("files_drafts", {} :: { [string]: { [string]: { text: string, base: string } } })
+ui.effect(function()
+	for key, i in assigned:get() do
+		local now, was = {}, lasting:peek()[key] or {}
+		local moved = false
+		for path, d in slots[i].drafts:get() do
+			if #d.text + #d.base <= LASTING then
+				now[path] = { text = d.text, base = d.base }
+				local w = was[path]
+				moved = moved or not w or w.text ~= d.text or w.base ~= d.base
+			end
+		end
+		for path in was do
+			moved = moved or now[path] == nil
+		end
+		if moved then
+			lasting:set_key(key, if next(now) ~= nil then now else nil)
+		end
+	end
+end)
 local last_used: { [number]: number } = {}
 local uses = 0
 
@@ -173,6 +206,7 @@ local function clear(slot: Slot)
 		slot.folds:set({})
 		slot.drawer:set(false)
 		slot.filter:set("")
+		slot.all:set(prefs.show_all_files:peek())
 		slot.problem:set(nil)
 		slot.confirm:set(nil)
 		slot.here:set(false)
@@ -230,6 +264,7 @@ local function slot_for(key: string): Slot
 			cache[old_key] = nil
 		end
 		clear(slots[i :: number])
+		slots[i :: number].drafts:set(lasting:peek()[key] or {})
 		assigned:set_key(key, i)
 	end
 	last_used[i :: number] = uses
@@ -255,6 +290,7 @@ function M.get(key: string, target: Target, name: string): Workspace
 		pane_room = slot.pane_room,
 		drawer = slot.drawer,
 		filter = slot.filter,
+		all = slot.all,
 		problem = slot.problem,
 		confirm = slot.confirm,
 		drafts = slot.drafts,
@@ -267,12 +303,14 @@ function M.get(key: string, target: Target, name: string): Workspace
 		meta = {},
 		dirty = {},
 		saving = {},
+		next_save = {},
 		creating = {},
 		inflight = {},
 		again = {},
 		queued = {},
 		flush_gen = 0,
 		views = {},
+		moved = {},
 		seen = 0,
 		sequence = nil,
 		retry = nil,
@@ -311,7 +349,7 @@ function M.get(key: string, target: Target, name: string): Workspace
 	for _, d in dirs do
 		local listed: { FileTree.Listed } = {}
 		for _, e in kept.listings[d] do
-			if shown(e) then
+			if shown(e, slot.all) then
 				table.insert(listed, { name = e.name, dir = e.dir, size = e.size, ignored = e.ignored })
 			end
 			made.info[e.path] = { rev = e.rev, kind = e.kind }
@@ -389,6 +427,7 @@ function M.view(w: Workspace, id: string): View
 		doc = slot.doc,
 		dirty = slot.dirty,
 		opening = 0,
+		commands = {},
 	}
 	if v then
 		v.w.views[id] = nil
@@ -406,6 +445,28 @@ function M.release(id: string)
 	end
 	view_assigned:set_key(id, nil)
 	view_used[id] = nil
+end
+
+-- A tab closed for good: its file's edits are let go with it.
+function M.close(id: string)
+	local v = view_cache[id]
+	if v then
+		v.closed = true
+		local path, shared = v.active:peek(), false
+		for _, o in v.w.views do
+			shared = shared or (o ~= v and o.active:peek() == path)
+		end
+		if path and not shared then
+			v.w.dirty[path] = nil
+			v.w.drafts:set_key(path, nil)
+		end
+	end
+	M.release(id)
+end
+
+function M.view_target(id: string): Target?
+	local v = view_cache[id]
+	return if v then v.w.target else nil
 end
 
 function M.view_file(id: string): (string?, boolean)
@@ -571,7 +632,7 @@ function M.load(w: Workspace, dir: string)
 		end
 		local entries: { FileTree.Listed } = {}
 		for _, e in listing.entries do
-			if shown(e) then
+			if shown(e, w.all) then
 				table.insert(entries, { name = e.name, dir = e.dir, size = e.size, ignored = e.ignored })
 			end
 			w.info[e.path] = { rev = e.rev, kind = e.kind }
@@ -705,7 +766,8 @@ function M.open(v: View, path: string?)
 	end
 	local id = w.model.by_path[path]
 	local size = if id then w.model.nodes[id].size else nil
-	v.doc:set({ path = path, state = "loading", size = size, absolute = absolute(w, path) })
+	v.doc:set({ path = path, state = "loading", size = size, absolute = absolute(w, path), was = w.moved[path] })
+	w.moved[path] = nil
 	if w.creating[path] then
 		return
 	end
@@ -719,6 +781,11 @@ function M.open(v: View, path: string?)
 		end
 		local m = string.lower(message(err))
 		local gone = string.find(m, "not found", 1, true) ~= nil or string.find(m, "no such", 1, true) ~= nil
+		if gone and (w.dirty[path] or w.drafts:peek()[path]) then
+			-- (Deleted under edits kept: they show, and Save makes it again.)
+			v.doc:set({ path = path, state = "ready", text = "", deleted = true, absolute = absolute(w, path) })
+			return
+		end
 		v.doc:set({
 			path = path,
 			state = if gone then "gone" else "error",
@@ -744,36 +811,93 @@ local function reread(v: View, path: string, conflict: boolean?)
 	end, function() end)
 end
 
-function M.save(v: View, path: string, text: string)
+-- A save outlives the dirty indicator and can outlive the editor itself.
+-- Retain only its destination until the write (or recreation) settles.
+M.pending_writes = ui.state("files_pending_writes", {} :: { [string]: any })
+
+function M.save(v: View, path: string, text: string, written_base: string?)
 	local w = v.w
+	-- A second Save needs the first write's hash. Keep the last requested
+	-- revision separate from any typing that follows it.
+	if w.saving[path] then
+		w.next_save[path] = text
+		return
+	end
+	local write_key = `{w.key}\n{path}`
+	local function begin_save()
+		w.saving[path] = true
+		M.pending_writes:set_key(write_key, { device = w.target.device, root = w.target.root, path = path, tab = v.id })
+	end
+	local function finish_save(): string?
+		M.pending_writes:set_key(write_key, nil)
+		local queued = w.next_save[path]
+		w.next_save[path], w.saving[path] = nil, nil
+		return if queued ~= text then queued else nil
+	end
 	local d0 = v.doc:peek()
-	if d0 and d0.path == path and d0.deleted then
+	-- If the write fails after switching files, recover against the original disk
+	-- text. A draft based on this pending save already contains any later typing.
+	local disk = ""
+	if written_base ~= nil then
+		disk = written_base
+	elseif d0 and d0.path == path then
+		disk = if d0.deleted then "" else d0.text or ""
+	else
+		local pending = w.drafts:peek()[path]
+		disk = if pending then pending.base else ""
+	end
+	local function not_landed()
+		local requested = finish_save() or text
+		local draft = w.drafts:peek()[path]
+		local latest = if draft and draft.base == requested then draft.text else requested
+		w.dirty[path] = true
+		if not v.closed and v.active:peek() == path then
+			v.dirty:set(true)
+		end
+		w.drafts:set_key(path, { text = latest, base = disk })
+	end
+	if written_base == nil and d0 and d0.path == path and d0.deleted then
+		begin_save()
 		api.create(w.target, path, false, w.checkout or ""):after(function(r: any)
 			if r.status ~= "applied" and r.reason ~= "destinationExists" then
+				not_landed()
 				w.problem:set(trouble("files.workspace.not_remade", path, r.message or ""))
 				return
 			end
 			api.read(w.target, path):after(function(f: api.File)
+				-- Someone else may have recreated the file, even between create and read.
+				-- Never use their hash as permission to overwrite it.
+				if r.status ~= "applied" or f.text ~= "" or f.readonly then
+					not_landed()
+					local current = v.doc:peek()
+					if current and current.path == path then
+						show(v, path, f, v.opening, true)
+					end
+					return
+				end
 				set_meta(w, path, { hash = f.hash, checkout = f.checkout, encoding = f.encoding, line_ending = f.line_ending })
 				local d = v.doc:peek()
 				if d and d.path == path then
 					local next_doc = table.clone(d)
 					next_doc.deleted = nil
 					next_doc.state = "ready"
-					next_doc.text = text
+					next_doc.text = f.text
 					v.doc:set(next_doc)
 				end
-				M.save(v, path, text)
+				M.save(v, path, finish_save() or text, "")
 			end, function(err: any)
+				not_landed()
 				w.problem:set(trouble("files.workspace.not_saved", path, err))
 			end)
 		end, function(err: any)
+			not_landed()
 			w.problem:set(trouble("files.workspace.not_remade", path, err))
 		end)
 		return
 	end
 	local meta = w.meta[path]
 	if not meta or not meta.hash then
+		not_landed()
 		w.problem:set(trouble("files.workspace.not_saved", path, { ours = "files.workspace.not_read_yet" }))
 		return
 	end
@@ -781,20 +905,31 @@ function M.save(v: View, path: string, text: string)
 		w.problem:set(trouble("files.workspace.cant_save_here", path, { ours = "files.workspace.read_only" }))
 		return
 	end
-	w.saving[path] = true
+	begin_save()
 	w.retry = nil
+	local hash, checkout = meta.hash :: string, meta.checkout or w.checkout or ""
 	api.write(w.target, {
 		path = path,
 		text = text,
-		hash = meta.hash :: string,
-		checkout = meta.checkout or w.checkout or "",
+		hash = hash,
+		checkout = checkout,
 		encoding = meta.encoding,
 		line_ending = meta.line_ending,
 	}):after(function(r: any)
-		w.saving[path] = nil
 		if r.status == "written" then
+			local queued = finish_save()
 			meta.hash = r.hash
 			set_meta(w, path, meta)
+			-- A background retry has no mounted viewer to retire its draft.
+			local draft = w.drafts:peek()[path]
+			local active = not v.closed and v.active:peek() == path
+			if not queued and draft and draft.text == text and not (active and v.commands.save_file) then
+				w.drafts:set_key(path, nil)
+				w.dirty[path] = nil
+				if active then
+					v.dirty:set(false)
+				end
+			end
 			for _, o in w.views do
 				local d = o.doc:peek()
 				if d and d.path == path and d.state == "ready" then
@@ -809,15 +944,38 @@ function M.save(v: View, path: string, text: string)
 			if p and p.retry then
 				w.problem:set(nil)
 			end
+			if queued then
+				M.save(v, path, queued, text)
+			end
 		elseif r.reason == "deleted" then
+			not_landed()
 			M.mark_deleted(v, path)
 		else
+			not_landed()
 			reread(v, path, true)
 		end
 	end, function(err: any)
-		w.saving[path] = nil
+		not_landed()
 		w.retry = function()
-			M.save(v, path, text)
+			-- A retry belongs to the revision that failed. A disk change, deletion
+			-- or discard since then requires a fresh decision in the editor.
+			local current, doc = w.meta[path], v.doc:peek()
+			if not current or current.hash ~= hash or (current.checkout or w.checkout or "") ~= checkout then
+				return
+			end
+			if not w.dirty[path] or (doc and doc.path == path and (doc.deleted or doc.conflict)) then
+				return
+			end
+			-- Go through the viewer so it saves the latest edits and updates
+			-- its clean state, just as a fresh Save would.
+			if doc and doc.path == path and v.commands.save_file then
+				v.commands.save_file()
+			else
+				local draft = w.drafts:peek()[path]
+				if draft and draft.base == disk then
+					M.save(v, path, draft.text)
+				end
+			end
 		end
 		w.problem:set(trouble("files.workspace.not_saved", path, err, true))
 	end)
@@ -863,7 +1021,25 @@ function M.apply(w: Workspace, frame: api.Frame, defer_flush: boolean?)
 				local d = v.doc:peek()
 				if d then
 					if c.kind == "renamed" and c.old_path and under(d.path, c.old_path) then
-						v.active:set(c.path .. string.sub(d.path, #c.old_path + 1))
+						local to = c.path .. string.sub(d.path, #c.old_path + 1)
+						local draft = w.drafts:peek()[d.path]
+						-- A rename can replace a second edited file. Leave its draft
+						-- in place and let the source recover as a deletion.
+						if w.dirty[to] or w.drafts:peek()[to] then
+							if draft or w.dirty[d.path] then
+								M.mark_deleted(v, d.path)
+							else
+								v.doc:set({ path = d.path, state = "gone", absolute = d.absolute })
+							end
+							continue
+						end
+						w.moved[to] = d.path
+						w.dirty[to], w.dirty[d.path] = w.dirty[d.path], nil
+						if draft then
+							w.drafts:set_key(to, draft)
+							w.drafts:set_key(d.path, nil)
+						end
+						v.active:set(to)
 					elseif c.kind == "removed" and under(d.path, c.path) then
 						if reread_seen and reread_seen[v] then
 							reread_seen[v][d.path] = nil
@@ -1133,24 +1309,41 @@ function M.forget()
 	view_cache = {}
 end
 
+local function relist(w: Workspace)
+	for d, entries in (w.kept:peek().listings or {}) :: { [string]: { any } } do
+		local listed: { FileTree.Listed } = {}
+		for _, e in entries do
+			if shown(e, w.all) then
+				table.insert(listed, { name = e.name, dir = e.dir, size = e.size, ignored = e.ignored })
+			end
+		end
+		FileTree.sync(w.model, if d == "." then "" else d, listed)
+	end
+	bump(w)
+end
+for i, slot in slots do
+	local was = slot.all:peek()
+	ui.effect(function()
+		local all = slot.all:get()
+		if all == was then
+			return
+		end
+		was = all
+		for key, n in assigned:peek() do
+			if n == i and cache[key] then
+				relist(cache[key])
+			end
+		end
+	end)
+end
 local showing_all = prefs.show_all_files:peek()
 ui.effect(function()
 	local all = prefs.show_all_files:get()
-	if all == showing_all then
-		return
-	end
-	showing_all = all
-	for _, w in cache do
-		for d, entries in (w.kept:peek().listings or {}) :: { [string]: { any } } do
-			local listed: { FileTree.Listed } = {}
-			for _, e in entries do
-				if shown(e) then
-					table.insert(listed, { name = e.name, dir = e.dir, size = e.size, ignored = e.ignored })
-				end
-			end
-			FileTree.sync(w.model, if d == "." then "" else d, listed)
+	if all ~= showing_all then
+		showing_all = all
+		for _, slot in slots do
+			slot.all:set(all)
 		end
-		bump(w)
 	end
 end)
 

@@ -11,7 +11,8 @@ local function iso(ago: number): string
 end
 W.iso = iso
 
--- A pull request as a search or a branch finds it.
+-- A pull request as a search or a branch finds it (`ci`: where its checks
+-- stand, or their whole rollup).
 function W.found(repo: string, number: number, title: string, more: any?): any
 	local pr: any = {
 		number = number, title = title, url = `https://github.com/{repo}/pull/{number}`, state = "OPEN", isDraft = false,
@@ -19,7 +20,7 @@ function W.found(repo: string, number: number, title: string, more: any?): any
 	}
 	for k, v in more or {} do
 		if k == "ci" then
-			pr.commits = { nodes = { { commit = { statusCheckRollup = { state = v } } } } }
+			pr.commits = { nodes = { { commit = { statusCheckRollup = if type(v) == "table" then v else { state = v } } } } }
 		else
 			pr[k] = v
 		end

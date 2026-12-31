@@ -202,6 +202,10 @@ pub mod methods {
     pub const PREPARE_WORKTREE: &str = "PrepareWorktree";
     pub const CANCEL_WORKTREE_SETUP: &str = "CancelWorktreeSetup";
     pub const GET_WORKTREE_SETUP_LOG: &str = "GetWorktreeSetupLog";
+    /// A project's checkouts: list, propose, size, restore, update, merge,
+    /// pull request (`zeron_proto::ProjectWorktreesOp`). The app's own; agents
+    /// use Git.
+    pub const PROJECT_WORKTREES: &str = "ProjectWorktrees";
     // A chat's background processes (`Session::background_tasks`) live in
     // its host's runtime: `{chatId, taskId}`, relay-forwardable.
     pub const STOP_BACKGROUND_TASK: &str = "StopBackgroundTask";
@@ -216,11 +220,15 @@ pub mod methods {
     pub const GET_ASYNC_DELEGATION: &str = "GetAsyncDelegation";
     pub const SET_ASYNC_DELEGATION: &str = "SetAsyncDelegation";
     pub const READ_TOOL_OUTPUT: &str = "ReadToolOutput";
+    /// `{chatId, toolId, executionKey?}`: an edit's change (`zeron_proto::ToolDiff`), from the
+    /// journal of the chat's device.
+    pub const READ_TOOL_DIFF: &str = "ReadToolDiff";
     pub const OPEN_TERMINAL: &str = "OpenTerminal";
     pub const SUBSCRIBE_TERMINAL: &str = "SubscribeTerminal";
     pub const WRITE_TERMINAL: &str = "WriteTerminal";
     pub const RESIZE_TERMINAL: &str = "ResizeTerminal";
     pub const CLOSE_TERMINAL: &str = "CloseTerminal";
+    pub const TERMINAL_HISTORY: &str = "TerminalHistory";
     pub const TERMINAL_STATUS: &str = "TerminalStatus";
     pub const RUN_COMMAND: &str = "RunCommand";
     pub const READ_COMMAND_OUTPUT: &str = "ReadCommandOutput";
@@ -382,6 +390,7 @@ pub fn local_only(method: &str) -> bool {
     matches!(
         method,
         methods::ACCESS_TOKEN
+            | methods::TERMINAL_HISTORY
             | methods::STEP_UP
             | methods::GET_BACKGROUND_SETTINGS
             | methods::SET_BACKGROUND_SETTINGS

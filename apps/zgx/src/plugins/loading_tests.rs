@@ -775,6 +775,65 @@ ui.filter { target = "#title", text = function(t) if n:get() > 0 then error("fil
 }
 
 #[test]
+fn retrying_a_failed_panel_recovers_once_or_withdraws_it_again() {
+    let root = dir("retry-panel-src");
+    let mut panel = plugin(&root, "panel", r##"
+        if ui.shared("offline", true):get() then error("offline") end
+        ui.contribute { target = "#title", after = ui.text { id = "panel", "Panel" } }
+    "##, &["ui.add"], &[], &[]);
+    panel.json["hash"] = json!("h1");
+    panel.json["builtin"] = json!(true);
+    let sibling = plugin(&root, "sibling", r##"
+        ui.contribute { target = "#title", after = ui.text { id = "sibling", "Still here" } }
+    "##, &["ui.add"], &[], &[]);
+    let mut live = Live::new("retry-panel", ZERON, &[], live::BUILTIN, vec![panel.clone(), sibling]);
+    assert!(live.app.find("panel").is_none());
+    assert_eq!(live.app.text("sibling"), "Still here");
+    live.app.click("more");
+    assert!(live.failed_plugins.retry_plugin(&panel, "stale").is_err());
+    live.failed_plugins.retry_plugin(&panel, "h1").unwrap();
+    assert!(live.failed_plugins.retry_plugin(&panel, "h1").is_err());
+    live.relay();
+    live.settle();
+    assert_eq!(live.notices, ["plugin panel", "plugin panel"]);
+    assert!(live.app.find("panel").is_none());
+    assert_eq!(live.app.text("sibling"), "Still here");
+    live.app.host.shared("offline", Value::Bool(true)).set(Value::Bool(false));
+    live.failed_plugins.retry_plugin(&panel, "h1").unwrap();
+    live.relay();
+    live.settle();
+    assert_eq!(live.app.text("panel"), "Panel");
+    assert_eq!(live.app.text("sibling"), "Still here");
+    assert_eq!(live.app.text("count"), "1");
+    assert_eq!(live.failed_plugins.why("panel"), None);
+}
+
+#[test]
+fn retry_requires_an_enabled_snapshot_and_disable_restores_the_switch() {
+    let root = dir("retry-disabled-src");
+    let mut item = plugin(&root, "panel", "", &["ui.add"], &[], &[]);
+    item.json["hash"] = json!("h1");
+    let mut failed = recovery::Failures::default();
+    failed.fail("panel", "h1", "offline");
+    for status in ["pending", "tampered", "broken", "off"] {
+        item.json["status"] = json!(status);
+        assert!(failed.retry_plugin(&item, "h1").is_err());
+        assert_eq!(failed.why("panel"), Some("offline"));
+    }
+    let partition = |item: &Item, failed: &mut recovery::Failures| {
+        super::partition_ready_plugins(std::slice::from_ref(item), failed, &Default::default(), 1, super::entry_is_file).0
+    };
+    assert!(partition(&item, &mut failed).is_empty());
+    assert_eq!(failed.why("panel"), None);
+    item.json["status"] = json!("on");
+    assert_eq!(partition(&item, &mut failed).len(), 1);
+    failed.fail("panel", "h1", "offline");
+    item.json["entry"] = json!("missing.luau");
+    assert!(failed.retry_plugin(&item, "h1").is_err());
+    assert_eq!(failed.why("panel"), Some("offline"));
+}
+
+#[test]
 fn a_plugin_aiming_at_an_element_the_template_dropped_is_told() {
     let root = dir("dropped-src");
     let snapshot = root.join("plugins/greet");

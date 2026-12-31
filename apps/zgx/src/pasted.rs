@@ -33,20 +33,7 @@ fn write_png(dir: &Path, w: u32, h: u32, pixels: &[u8]) -> Result<PathBuf, Strin
     if w == 0 || h == 0 || pixels.len() != w as usize * h as usize * 4 {
         return Err("The clipboard's picture is empty".into());
     }
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or_default();
-    let mut n = 0;
-    let path = loop {
-        let name = if n == 0 { format!("Pasted image {stamp}.png") } else { format!("Pasted image {stamp}-{n}.png") };
-        let path = dir.join(name);
-        if !path.exists() {
-            break path;
-        }
-        n += 1;
-    };
+    let path = place(dir)?;
     let file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
     let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), w, h);
     encoder.set_color(png::ColorType::Rgba);
@@ -55,6 +42,31 @@ fn write_png(dir: &Path, w: u32, h: u32, pixels: &[u8]) -> Result<PathBuf, Strin
     writer.write_image_data(pixels).map_err(|e| e.to_string())?;
     writer.finish().map_err(|e| e.to_string())?;
     Ok(path)
+}
+
+/// A PNG as it is, kept as a pasted one: a picture to attach to a message.
+pub(crate) fn write(png: &[u8]) -> Result<PathBuf, String> {
+    let path = place(&folder())?;
+    std::fs::write(&path, png).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// A file in `dir` that isn't there yet.
+fn place(dir: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or_default();
+    let mut n = 0;
+    loop {
+        let name = if n == 0 { format!("Pasted image {stamp}.png") } else { format!("Pasted image {stamp}-{n}.png") };
+        let path = dir.join(name);
+        if !path.exists() {
+            return Ok(path);
+        }
+        n += 1;
+    }
 }
 
 pub(crate) async fn off_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {

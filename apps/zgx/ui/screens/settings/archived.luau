@@ -8,6 +8,8 @@ local ContextMenu = require("@ds/context_menu")
 local locale = require("@ds/locale")
 local sessions = require("@account/sessions")
 local route = require("@app/screens/shell/route")
+local data = require("@app/screens/worktrees/data")
+local worktrees = require("@app/screens/worktrees/actions")
 
 local M = {}
 
@@ -119,6 +121,7 @@ local function title_of(c: sessions.Chat): string
 end
 local function ask_delete(id: string)
 	deleting:set(id)
+	worktrees.deleting({ id })
 	delete_open:set(true)
 end
 
@@ -143,8 +146,8 @@ local Row = ui.component(function(props: { now: State<any> }): Node
 		local p = project_of(pid)
 		if not p then
 			return ui.row {
-				w = 28,
-				h = 28,
+				w = 20,
+				h = 20,
 				shrink = 0,
 				items = "center",
 				justify = "center",
@@ -156,7 +159,7 @@ local Row = ui.component(function(props: { now: State<any> }): Node
 			}
 		end
 		local l = route.look(p.id) or { hue = route.hue(p.id) }
-		return Tile { label = p.name, hue = l.hue, src = l.src, emoji = l.emoji, size = 28, project = p.id }
+		return Tile { label = p.name, hue = l.hue, src = l.src, emoji = l.emoji, size = 20, project = p.id }
 	end)
 	local function lit(): boolean
 		return over:get()
@@ -243,8 +246,11 @@ local function group(g: Group, _i: number, now: State<any>): Node
 	local chats = ui.computed(function(): { sessions.Chat }
 		return (now:get() :: Group).chats
 	end)
-	local row_h = ui.computed(function(): number
-		return ds.Settings.truncated_row_h(28)
+	local tall = ui.computed(function(): number
+		return ds.Settings.truncated_row_h(true)
+	end)
+	local short = ui.computed(function(): number
+		return ds.Settings.truncated_row_h(false)
 	end)
 	return ds.Settings.Section {
 		title = ui.t(`settings.archived.group.{g.key}`),
@@ -254,8 +260,9 @@ local function group(g: Group, _i: number, now: State<any>): Node
 			key = function(x: sessions.Chat): string
 				return x.id
 			end,
-			height = function(_x: sessions.Chat): number
-				return row_h:get()
+			-- (Where it was is said under its title.)
+			height = function(x: sessions.Chat): number
+				return if M.where(x) == "" then short:get() else tall:get()
 			end,
 			text = function(x: sessions.Chat): string
 				return `{title_of(x)}\t{M.where(x)}`
@@ -272,6 +279,21 @@ function M.delete_all_body(count: number, on_cloud: number): string
 		what ..= locale.s("settings.archived.machines", { n = on_cloud })
 	end
 	return locale.s("settings.archived.delete_all_body", { what = what })
+end
+
+-- Whether deleting them all can take a worktree of this device along.
+local function in_worktrees(): boolean
+	local mine: { [string]: boolean } = {}
+	for _, id in delete_all_ids:get() do
+		mine[id] = true
+	end
+	for _, c in all() do
+		local at = if mine[c.id] and c.device == sessions.here:get() then data.checkout_of(c) else nil
+		if at and not at.main then
+			return true
+		end
+	end
+	return false
 end
 
 local function delete_all()
@@ -320,7 +342,7 @@ local function delete_all_button(): Node
 			return #all() > 0
 		end,
 		ui.div {
-			mx = ui.raw(-((ui.theme.get("zeron.space.snug") :: number?) or 10), "the ghost's own padding"),
+			mx = ui.raw(-((ui.theme.get("space.2") :: number?) or 8), "the ghost's own padding"),
 			ds.Button {
 				id = "archived-delete-all",
 				tone = "ghost",
@@ -441,7 +463,7 @@ function M.view(): Node
 					local id = deleting:peek()
 					deleting:set(nil)
 					if id then
-						sessions.delete(id)
+						sessions.delete(id, worktrees.delete_choice(id))
 					end
 				end,
 			},
@@ -454,6 +476,7 @@ function M.view(): Node
 				end
 				return ""
 			end),
+			worktrees.delete_notes(),
 		},
 		ds.Dialog {
 			open = delete_all_open,
@@ -478,6 +501,9 @@ function M.view(): Node
 				end
 				return M.delete_all_body(#ids, on_cloud)
 			end),
+			ui.show(in_worktrees, body(function(): string
+				return locale.s("settings.archived.delete_all_worktrees")
+			end)),
 		},
 	}
 end

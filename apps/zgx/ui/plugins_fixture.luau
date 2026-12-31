@@ -86,8 +86,42 @@ local stub = state :: any
 stub.review = function(id: string)
 	note(`review:{id}`)
 end
+local retry_fails = false
+ui.command {
+	id = "fail_panel",
+	title = "The bundled panel stopped working",
+	run = function()
+		local panel: any = find("focus")
+		panel.builtin = true
+		panel.description = "Adds the Focus panel."
+		panel.failed = "panel.luau:8: unavailable"
+		publish()
+	end,
+}
+ui.command {
+	id = "keep_failing",
+	title = "The panel cannot restart",
+	run = function()
+		retry_fails = true
+	end,
+}
+stub.retry = function(id: string, hash: string)
+	note(`retry:{id}:{hash}`)
+	return {
+		after = function(_self: any, ok: () -> (), err: (any) -> ())
+			if retry_fails then
+				err({ message = "The plugin changed." })
+				return
+			end
+			find(id).failed = nil
+			publish()
+			ok()
+		end,
+	}
+end
 stub.set_off = function(id: string, off: boolean)
 	note(`set_off:{id}:{tostring(off)}`)
+	find(id).failed = nil
 	find(id).status = if off then "off" else "on"
 	publish()
 end

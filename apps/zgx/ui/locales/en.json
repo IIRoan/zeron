@@ -38,12 +38,12 @@
       "working": "Working",
       "connecting": "Connecting",
       "waiting": "Waiting",
-      "input": "Input",
-      "input_long": "Awaiting Input",
+      "input": "Needs you",
+      "input_long": "Awaiting input",
       "approval": "Approval",
-      "approval_long": "Pending Approval",
+      "approval_long": "Pending approval",
       "plan": "Plan ready",
-      "plan_long": "Plan Ready",
+      "plan_long": "Plan ready",
       "done": "Done",
       "done_long": "Completed",
       "failed": "Failed",
@@ -74,19 +74,19 @@
       "name_taken_folder": "This folder already has a folder named \"{name}\"",
       "name_taken_file": "This folder already has a file named \"{name}\"",
       "into_itself": "A folder can't go inside itself",
-      "open_new_tab": "Open in New Tab",
+      "open_new_tab": "Open in new tab",
       "reveal": "Reveal in {platform, select, linux {File Manager} windows {Explorer} other {Finder}}",
-      "new_file": "New File…",
-      "new_folder": "New Folder…",
-      "add_to_chat": "Add to Chat",
-      "copy_path": "Copy Path",
-      "copy_paths": "Copy Paths",
-      "copy_relative_path": "Copy Relative Path",
-      "copy_relative_paths": "Copy Relative Paths",
+      "new_file": "New file…",
+      "new_folder": "New folder…",
+      "add_to_chat": "Add to chat",
+      "copy_path": "Copy path",
+      "copy_paths": "Copy paths",
+      "copy_relative_path": "Copy relative path",
+      "copy_relative_paths": "Copy relative paths",
       "copied": "{n, plural, one {Copied path} other {Copied # paths}}",
       "copied_relative": "{n, plural, one {Copied relative path} other {Copied # paths}}",
-      "expand_all_inside": "Expand All Inside",
-      "collapse_all_inside": "Collapse All Inside",
+      "expand_all_inside": "Expand all inside",
+      "collapse_all_inside": "Collapse all inside",
       "rename": "Rename…",
       "trash": "{n, plural, one {Move to Trash} other {Move # Items to Trash}}",
       "delete": "{n, plural, one {Delete} other {Delete # Items}}",
@@ -94,8 +94,8 @@
       "confirm_trash_many": "Trash {n} items?",
       "confirm_delete_one": "Delete \"{name}\" for good?",
       "confirm_delete_many": "Delete {n} items for good?",
-      "collapse_all_folders": "Collapse All Folders",
-      "show_ignored_files": "Show Ignored Files",
+      "collapse_all_folders": "Collapse all folders",
+      "show_ignored_files": "Show ignored files",
       "new_folder_name": "New folder's name",
       "new_file_name": "New file's name",
       "rename_named": "Rename {name}",
@@ -127,30 +127,8 @@
     "working": {
       "label": "Working",
       "sending": "Sending…",
-      "word": "{word}…",
-      "words": {
-        "zeroning": "Zeroning",
-        "thinking": "Thinking",
-        "pondering": "Pondering",
-        "scheming": "Scheming",
-        "brewing": "Brewing",
-        "weaving": "Weaving",
-        "tinkering": "Tinkering",
-        "musing": "Musing",
-        "composing": "Composing",
-        "sifting": "Sifting",
-        "untangling": "Untangling",
-        "distilling": "Distilling",
-        "sketching": "Sketching",
-        "plotting": "Plotting",
-        "riffing": "Riffing",
-        "combobulating": "Combobulating",
-        "percolating": "Percolating",
-        "marinating": "Marinating",
-        "noodling": "Noodling",
-        "puzzling": "Puzzling",
-        "conjuring": "Conjuring"
-      }
+      "waiting": "Waiting for you",
+      "stop": "to stop"
     },
     "badge": {
       "remove": "Remove {name}",
@@ -226,33 +204,33 @@
       "image_named": "Image {name}",
       "show_in_tree": "Show {name} in the tree",
       "unsaved": "Unsaved changes",
-      "zoom_in": "Zoom In",
-      "zoom_out": "Zoom Out",
+      "zoom_in": "Zoom in",
+      "zoom_out": "Zoom out",
       "fit_or_actual": "Fit or actual size",
       "fit_or_actual_tip": "Fit {fit} · Actual size {actual}",
       "preview_or_source": "Preview or Source",
       "show": "Show",
       "preview": "Preview",
       "source": "Source",
-      "go_to_line": "Go to Line…",
-      "wrap_lines": "Wrap Lines",
-      "fold_all": "Fold All",
-      "unfold_all": "Unfold All",
+      "go_to_line": "Go to line…",
+      "wrap_lines": "Wrap lines",
+      "fold_all": "Fold all",
+      "unfold_all": "Unfold all",
       "fit": "Fit",
-      "actual_size": "Actual Size",
-      "copy_path": "Copy Path",
+      "actual_size": "Actual size",
+      "copy_path": "Copy path",
       "reveal": "Reveal in {platform, select, linux {File Manager} windows {Explorer} other {Finder}}",
-      "open_in_editor": "Open in Editor",
+      "open_in_editor": "Open in editor",
       "find": "Find",
       "deleted_on_disk": "Deleted on disk",
       "changed_on_disk": "Changed on disk",
-      "keep_mine": "Keep Mine",
+      "keep_mine": "Keep mine",
       "choose": "Choose a file to see it here",
       "binary": {
         "title": "{name} isn't text",
         "body_size": "It's a {size} binary file, so there's nothing here to read.",
         "body": "It's a binary file, so there's nothing here to read.",
-        "open_default": "Open in Default App"
+        "open_default": "Open in default app"
       },
       "large": {
         "title": "{name} is too big to show here",
@@ -271,7 +249,11 @@
         "body": "There's nothing in it yet."
       },
       "lines": "{n, plural, one {# line} other {# lines}}",
-      "toggle_fit": "Double-click to toggle fit"
+      "toggle_fit": "Double-click to toggle fit",
+      "compare": "Compare",
+      "compare_title": "{name}: on disk and yours",
+      "compare_body": "Red lines are on disk, green ones are yours.",
+      "edits_kept": "Your edits are kept."
     },
     "dropdown": {
       "placeholder": "Choose…",
@@ -290,7 +272,8 @@
         "before": "Type ",
         "after": " to confirm.",
         "name": "Type {word} to confirm"
-      }
+      },
+      "close": "Close dialog"
     },
     "settings": {
       "nav": {
@@ -310,11 +293,6 @@
         "light": "Light",
         "dark": "Dark"
       },
-      "window": "Window",
-      "frosted": "Frosted",
-      "opaque": "Opaque",
-      "frosted_hint": "The desktop shows through, softly.",
-      "opaque_hint": "Solid surfaces throughout.",
       "accent": "Accent"
     },
     "look": {
@@ -381,8 +359,8 @@
       "taken": "Taken"
     },
     "files_pane": {
-      "toggle_tree": "Toggle File Tree",
-      "toggle_tree_tip": "Toggle File Tree  {keys}",
+      "toggle_tree": "Toggle file tree",
+      "toggle_tree_tip": "Toggle file tree  {keys}",
       "close_tree": "Close the file tree"
     },
     "code_editor": {
@@ -396,14 +374,14 @@
       "code": "Code",
       "no_results": "No results",
       "count_of": "{cur} of {total}",
-      "match_case": "Match Case",
-      "whole_word": "Whole Word",
-      "use_pattern": "Use Pattern",
-      "show_options": "Show Options",
-      "toggle_replace": "Toggle Replace",
+      "match_case": "Match case",
+      "whole_word": "Whole word",
+      "use_pattern": "Use pattern",
+      "show_options": "Show options",
+      "toggle_replace": "Toggle replace",
       "find": "Find",
-      "previous_match": "Previous Match",
-      "next_match": "Next Match",
+      "previous_match": "Previous match",
+      "next_match": "Next match",
       "close": "Close",
       "replace": "Replace",
       "replace_all": "All",
@@ -412,27 +390,27 @@
       "line_range": "1 to {n}",
       "caret": "Ln {line}, Col {column}",
       "caret_selected": "Ln {line}, Col {column} ({n} selected)",
-      "go_to_line": "Go to Line",
+      "go_to_line": "Go to line",
       "edited": "Edited",
       "tabs": "Tabs",
       "spaces": "Spaces: {n}",
       "wrap": "Wrap",
-      "no_wrap": "No Wrap",
-      "toggle_soft_wrap": "Toggle Soft Wrap",
+      "no_wrap": "No wrap",
+      "toggle_soft_wrap": "Toggle soft wrap",
       "cut": "Cut",
       "paste": "Paste",
-      "select_all": "Select All",
-      "add_comment": "Add a Comment",
-      "go_to_line_menu": "Go to Line…",
-      "toggle_comment": "Toggle Comment",
-      "move_line_up": "Move Line Up",
-      "move_line_down": "Move Line Down",
-      "duplicate_line": "Duplicate Line",
+      "select_all": "Select all",
+      "add_comment": "Add a comment",
+      "go_to_line_menu": "Go to line…",
+      "toggle_comment": "Toggle comment",
+      "move_line_up": "Move line up",
+      "move_line_down": "Move line down",
+      "duplicate_line": "Duplicate line",
       "fold": "Fold",
       "unfold": "Unfold",
-      "fold_all": "Fold All",
-      "unfold_all": "Unfold All",
-      "soft_wrap": "Soft Wrap"
+      "fold_all": "Fold all",
+      "unfold_all": "Unfold all",
+      "soft_wrap": "Soft wrap"
     },
     "sidebar": {
       "unknown_device": "Unknown device",
@@ -446,20 +424,20 @@
         "label": "Pull request {n}, {state, select, open {open} merged {merged} closed {closed} other {draft}}"
       },
       "subagents_running": "{n, plural, one {# subagent running} other {# subagents running}}",
-      "session_name": "Session name",
+      "session_name": "Chat name",
       "archive": "Archive",
       "unarchive": "Unarchive",
-      "session_actions": "Session actions",
+      "session_actions": "Chat actions",
       "projects": "Projects",
       "devices": "Devices",
-      "sessions": "Sessions",
+      "sessions": "Chats",
       "new_chat_in": "New chat in {name}",
       "new_chat_in_on": "New chat in {name} on {device}",
       "new_chat": "New chat",
       "search": "Search",
       "pinned": "Pinned",
       "drop_to_pin": "Drop here to pin",
-      "drop_sessions": "Drop sessions here",
+      "drop_sessions": "Drop chats here",
       "archived": "Archived",
       "section_options": "Section options",
       "rename": "Rename",
@@ -496,7 +474,7 @@
         "activity": "Activity",
         "activity_settings": "Activity settings…"
       },
-      "empty": "No sessions yet",
+      "empty": "No chats yet",
       "resize": "Resize sidebar",
       "show_less": "Show less",
       "empty_projects_word": "Empty",
@@ -504,7 +482,9 @@
       "activity": "Activity",
       "done": "Done",
       "working": "Working",
-      "asleep": "Asleep"
+      "asleep": "Asleep",
+      "needs_you": "Needs you",
+      "archive_working": "Stop it first: its agent is still working"
     },
     "git": {
       "pull_request": "Pull request",
@@ -573,8 +553,8 @@
       "fit_or_own": "Fit, or its own size",
       "fit_tip": "Fit  {fit}  ·  Actual size  {actual}",
       "copy_image": "Copy image",
-      "copy_image_menu": "Copy Image",
-      "copy_path": "Copy Path",
+      "copy_image_menu": "Copy image",
+      "copy_path": "Copy path",
       "show_in_finder": "Show in {platform, select, linux {File Manager} windows {Explorer} other {Finder}}",
       "not_shown_named": "{name} couldn't be shown",
       "not_shown": "The picture couldn't be shown",
@@ -670,7 +650,12 @@
         "capacity": "{n} token capacity",
         "waiting": "Waiting for context usage",
         "unreported": "Context usage not reported by this agent yet"
-      }
+      },
+      "deny_and_send": "Deny and send",
+      "queue_hint": "Queue, sends after this turn",
+      "after_answer": "Attach and dictate return after you answer",
+      "editing_queued": "Editing queued message {n}",
+      "save_queued": "Save"
     },
     "markdown": {
       "fit_content": "Fit content",
@@ -705,6 +690,8 @@
       "loading_full": "{what, select, diff {Loading full diff…} other {Loading full output…}}",
       "failed_full": "{what, select, diff {Couldn't load full diff — tap to retry} other {Couldn't load full output — tap to retry}}",
       "earlier_trimmed": "… earlier output trimmed",
+      "only_end": "… only the end is shown: {n} of {lines} lines, {size} in all",
+      "lines_of": "{n} of {lines} lines",
       "exit_code": "Exit code {code}",
       "loading_all_lines": "Loading all {n} lines…",
       "whole_offline": "The device that ran this command is offline. Try again when it's back.",
@@ -725,14 +712,15 @@
         "web": "{n, plural, one {searched the web} other {searched the web # times}}",
         "todo": "{n, plural, one {updated the plan} other {updated the plan # times}}",
         "agent": "{n, plural, one {ran a subagent} other {ran # subagents}}",
-        "workflow": "{n, plural, one {ran a workflow} other {ran # workflows}}"
+        "workflow": "{n, plural, one {ran a workflow} other {ran # workflows}}",
+        "used": "{n, plural, one {used 1 tool} other {used # tools}}"
       },
       "failed": "{n} failed",
       "show_fewer_lines": "Show fewer lines",
       "show_all_lines": "Show all {n} lines",
       "open_subagent": "Open subagent {title}",
       "subagent": "Subagent",
-      "worked_for": "Worked for {secs}s · {summary}",
+      "worked_for": "Worked for {time}",
       "review": {
         "reviewing": "Reviewing…",
         "approved": "Auto-approved",
@@ -743,13 +731,44 @@
         "denied_hint": "The agent's reviewer stopped this. It didn't run.",
         "timed-out_hint": "The agent's reviewer didn't decide in time, so this didn't run.",
         "risk": "Risk: {risk}"
-      }
+      },
+      "working": "Working",
+      "worked": "Worked",
+      "thinking": "Thinking",
+      "thought": "Thought",
+      "thought_for": "Thought for {time}",
+      "not_run": "not run",
+      "exit": "exit {code}",
+      "in_place": "in {place}",
+      "read_files": "{n, plural, one {Read 1 file} other {Read # files}}",
+      "going": {
+        "exec": "Running",
+        "used": "Using",
+        "read": "Reading",
+        "edit": "Editing",
+        "write": "Writing",
+        "search": "Searching",
+        "glob": "Listing",
+        "web": "Fetching",
+        "web_search": "Searching the web",
+        "todo": "Updating the plan",
+        "agent": "Running a subagent"
+      },
+      "asked": {
+        "allowed": "Allowed",
+        "approved": "Approved",
+        "denied": "Denied",
+        "answered": "Answered",
+        "skipped": "Skipped"
+      },
+      "proposed_plan": "Proposed a plan",
+      "asked_you": "Asked you"
     },
     "transcript": {
       "copy_message": "Copy message",
       "switched": "Switched from {from} to {to}",
       "message_from": "Message from",
-      "not_delivered": "Not delivered — send again",
+      "not_delivered": "Not delivered",
       "reply": "Reply",
       "you": "You",
       "agent": "Agent",
@@ -772,6 +791,15 @@
         "delegating": "{n, plural, one {Delegating to a subagent} other {Delegating to # subagents}}",
         "delegated": "{n, plural, one {Delegated to a subagent} other {Delegated to # subagents}}",
         "starting": "{n, plural, one {Starting a chat} other {Starting # chats}}",
+        "batch": "{started} started · {failed} failed",
+        "invalid_request": "Invalid request",
+        "target_failed": "Project or device unavailable",
+        "harness_failed": "Agent unavailable",
+        "model_failed": "Model unavailable",
+        "settings_failed": "Unsupported settings",
+        "creation_failed": "Chat setup failed",
+        "delivery_failed": "Prompt delivery failed",
+        "no_start": "Start not confirmed",
         "started": "{n, plural, one {Started a chat} other {Started # chats}}",
         "messaging": "{n, plural, one {Messaging a chat} other {Messaging # chats}}",
         "messaged": "{n, plural, one {Messaged a chat} other {Messaged # chats}}",
@@ -781,7 +809,10 @@
         "asks": "Has a question",
         "failed": "Failed",
         "untitled": "Subagent"
-      }
+      },
+      "send_again": "Send again",
+      "forked_here": "Forked here",
+      "forked_from": "Forked here from {title}"
     },
     "user_message": {
       "open_named": "Open {name}",
@@ -801,8 +832,8 @@
       "loading_named": "{name}, loading",
       "unavailable": "Image unavailable",
       "copy_image": "Copy image",
-      "copy_image_menu": "Copy Image",
-      "copy_path": "Copy Path",
+      "copy_image_menu": "Copy image",
+      "copy_path": "Copy path",
       "show_in_finder": "Show in {platform, select, linux {File Manager} windows {Explorer} other {Finder}}",
       "open": "Open",
       "actions": "Picture actions"
@@ -820,13 +851,13 @@
       "actions": "Comment actions"
     },
     "inline_block": {
-      "add_comment": "Add a Comment",
+      "add_comment": "Add a comment",
       "comment": "Comment",
       "placeholder": "Leave a comment"
     },
     "selection_menu": {
-      "look_up": "Look Up “{text}”",
-      "select_all": "Select All",
+      "look_up": "Look up “{text}”",
+      "select_all": "Select all",
       "selection": "Selection"
     },
     "composer_ask": {
@@ -834,7 +865,22 @@
       "approval": "Approval",
       "close": "Close without answering",
       "close_esc": "Close without answering · Esc",
-      "multi": "Select one or more options."
+      "multi": "Select one or more options.",
+      "plan_ready": "Plan ready",
+      "needs_you": "Needs you",
+      "approve": "Approve",
+      "approve_plan": "Approve plan",
+      "then": "then",
+      "then_access": "Access mode once the plan is approved",
+      "keep_planning": "Keep planning",
+      "always_allow": "Always allow {scope}",
+      "page": "{page} of {pages}",
+      "picked": "{n} picked",
+      "instead": "Or type what to do instead. Sending it denies this and passes your words on.",
+      "instead_plan": "Or type what to change. Sending it keeps planning and passes your words on.",
+      "own_words": "Or type your own answer in the composer.",
+      "own_words_multi": "Pick one or more, or type your own answer in the composer.",
+      "plan_cut": "This plan is longer than Zeron keeps, so its end isn’t shown here. Ask for the rest before you approve."
     },
     "composer_cargo": {
       "remove": "Remove {name}",
@@ -875,9 +921,9 @@
       "stop_named": "Stop {name}",
       "stop": "Stop",
       "all_done": "All done",
-      "dismiss_todos": "Dismiss todo list",
+      "dismiss_todos": "Dismiss the plan",
       "dismiss": "Dismiss",
-      "todo": "Todo",
+      "todo": "Plan",
       "nothing_running": "Nothing running",
       "more_running": "{n} more",
       "stop_all": "Stop all",
@@ -910,7 +956,7 @@
       "unstar": "Unstar",
       "fast_mode": "Fast mode",
       "default": "Default",
-      "reasoning": "REASONING",
+      "reasoning": "Reasoning",
       "account": "Account",
       "account_of": "{name} account",
       "no_account": "None",
@@ -926,7 +972,8 @@
       "not_found_hint": "Nothing in {where} matches “{q}”",
       "where_starred": "starred models",
       "where_models": "models",
-      "add_key": "Add {name} API key"
+      "add_key": "Add {name} API key",
+      "fast_hint": "faster output, more usage"
     },
     "effort_slider": {
       "reasoning": "Reasoning"
@@ -1030,12 +1077,13 @@
       "rename": "Rename",
       "rename_title": "Rename API key",
       "rename_hint": "Leave it blank for its default name.",
-      "key_name_optional": "Name (optional)"
+      "key_name_optional": "Name (optional)",
+      "credit": "Credit"
     },
     "command_palette": {
       "scope": {
         "all": "All",
-        "sessions": "Sessions",
+        "sessions": "Chats",
         "commands": "Commands",
         "files": "Files",
         "settings": "Settings"
@@ -1047,17 +1095,16 @@
       "back_from": "Back from {title}",
       "back_tip": "Back  ⌫",
       "search": "Search",
-      "placeholder": "Search sessions, commands and settings…",
+      "placeholder": "Search chats, files and commands…",
       "next_scope": "Next scope",
       "show_all_n": "Show all {n} {what}",
       "archived": "Archived",
       "empty": {
         "nothing_yet": "Nothing here yet",
-        "nothing_in_scope": "Nothing in this scope",
-        "elsewhere": "{n} elsewhere. Backspace to search everything.",
-        "no_matches": "No matches",
-        "nothing_in_page": "Nothing in {title} matches “{q}”. Backspace goes back.",
-        "nothing_matches": "Nothing matches “{q}”. Try a title, a project, a branch or a device."
+        "elsewhere": "{n} in other scopes. Backspace to search everything.",
+        "nothing_in_page": "Nothing in {title} matches “{q}”",
+        "nothing_matches": "Nothing matches “{q}”",
+        "try": "Try a title, a project, a branch or a device."
       },
       "verb": {
         "open": "Open",
@@ -1069,7 +1116,7 @@
       "clear": "Clear",
       "back": "Back",
       "close": "Close",
-      "navigate": "Navigate",
+      "navigate": "Move",
       "label": "Command palette"
     },
     "visual": {
@@ -1160,6 +1207,56 @@
       "done": "Done",
       "failed": "Failed",
       "stopped": "Stopped"
+    },
+    "turn": {
+      "files": "{n, plural, one {1 file edited} other {# files edited}}",
+      "changed": "{n, plural, one {1 file edited} other {# files edited}}, {added} added, {removed} removed",
+      "review": "Review changes",
+      "stopped": "Interrupted",
+      "again": "Retry",
+      "fork": "Fork from here",
+      "limit": "Usage limit reached",
+      "resets": "resets {at}",
+      "failed": "The agent stopped with an error",
+      "other_account": "Use another account",
+      "actions": "Message actions",
+      "continue": "Continue"
+    },
+    "tab_strip": {
+      "actions": "Tab actions",
+      "close": "Close tab",
+      "more": "{n} more",
+      "more_label": "All tabs",
+      "filter": "Filter tabs",
+      "none": "No tabs match",
+      "hidden": "Not shown",
+      "shown": "Shown",
+      "closed": "Recently closed",
+      "dot": {
+        "unsaved": "Unsaved changes",
+        "failed": "Failed",
+        "running": "Running",
+        "waiting": "Needs you"
+      }
+    },
+    "where": {
+      "another_name": "Another name",
+      "edit": "Edit",
+      "edit_setup": "Edit setup",
+      "existing": "Existing worktree",
+      "folder": "Folder",
+      "from": "From",
+      "from_branch": "from {branch}",
+      "main": "Main checkout",
+      "name": "Name",
+      "needs_git": "Worktrees need Git. The chat works in the project's folder.",
+      "new": "New worktree",
+      "new_hint": "an isolated copy",
+      "renamed": "Follows the chat's title unless you type one.",
+      "search": "Search worktrees…",
+      "setup": "Setup",
+      "new_named": "New worktree {name}",
+      "made_from": "{branch} from {base}"
     }
   },
   "settings": {
@@ -1221,7 +1318,7 @@
       "thread_naming": {
         "label": "Thread naming",
         "terms": "titles rename sessions model",
-        "session_agent": "Session agent",
+        "session_agent": "The chat's agent",
         "auto": "Each thread is named by its own agent.",
         "model": "A small model keeps titles fast and cheap."
       },
@@ -1310,11 +1407,6 @@
         "terms": "accent colour color links dots highlights colorful tint",
         "description": "Links, the working dot, find highlights, @files, list markers, quotes and inline code use your accent color."
       },
-      "glass": {
-        "label": "Frosted glass",
-        "terms": "glass translucent opaque transparency blur vibrancy material",
-        "description": "The desktop shows through the window. Off, it's solid."
-      },
       "font_default": "Default ({name})",
       "font_search": "Search fonts",
       "font_none": "No fonts match.",
@@ -1368,7 +1460,7 @@
         "none": "None",
         "none_description": "A new chat opens on the window itself.",
         "image_description": "A picture of your own.",
-        "choose_title": "Choose a Background Image",
+        "choose_title": "Choose a background image",
         "images": "Images",
         "unsupported": "That picture can't be shown. Choose a PNG or JPEG.",
         "couldnt_keep": "Zeron couldn't keep that picture. Try again.",
@@ -1378,7 +1470,7 @@
           "none": "No image chosen",
           "missing": "Image unavailable. Choose a replacement or remove it.",
           "adjust": "Adjust",
-          "choose": "Choose Image",
+          "choose": "Choose image",
           "replace": "Replace",
           "remove": "Remove"
         },
@@ -1438,7 +1530,7 @@
         "description": "None while Zeron is the app you're in."
       },
       "sounds": {
-        "label": "Session sounds",
+        "label": "Chat sounds",
         "terms": "audio chime mute"
       },
       "sound_done": {
@@ -1464,7 +1556,7 @@
     "files": {
       "title": "Files",
       "terms": "editor autosave wrap hidden",
-      "description": "How files are edited and listed in a session's files.",
+      "description": "How files are edited and listed in a chat's files.",
       "editor": "Editor",
       "tree": "Tree",
       "autosave": {
@@ -1543,12 +1635,12 @@
       "destination": {
         "label": "Destination",
         "terms": "session composer",
-        "last_description": "Use the open session, or return to the last session used for an Appshot.",
-        "new_description": "Stage captures in a new-session composer, keeping existing drafts intact.",
-        "automatic_description": "Use the open session, or the new-session composer when no session is open.",
+        "last_description": "Use the open chat, or return to the last chat used for an Appshot.",
+        "new_description": "Stage captures in a new chat's message box, keeping existing drafts intact.",
+        "automatic_description": "Use the open chat, or a new chat's message box when no chat is open.",
         "automatic": "Automatic",
-        "last": "Last session",
-        "new": "New session"
+        "last": "Last chat",
+        "new": "New chat"
       },
       "capture": {
         "label": "Window capture",
@@ -1736,9 +1828,9 @@
       "last_seen": "Last seen {ago}",
       "couldnt_rename": "Couldn't rename it",
       "try_later": "Try again in a moment.",
-      "description": "The computers your sessions sync across.",
+      "description": "The computers your chats sync across.",
       "empty_title": "No devices yet",
-      "empty_body": "Sign in to sync your sessions across your devices.",
+      "empty_body": "Sign in to sync your chats across your devices.",
       "this_device": "This device",
       "rename": "Rename",
       "remove_one": {
@@ -1750,7 +1842,7 @@
       "remove": "Remove…",
       "remove_online": "Online now. Quit Zeron on it first.",
       "remove_title": "Remove “{name}”?",
-      "remove_body": "It disappears from your devices everywhere. Its sessions and projects stay, so you can still read them, and nothing on the computer itself is deleted. If Zeron opens on it again, it comes back.",
+      "remove_body": "It disappears from your devices everywhere. Its chats and projects stay, so you can still read them, and nothing on the computer itself is deleted. If Zeron opens on it again, it comes back.",
       "remove_confirm": "Remove device",
       "couldnt_remove": "Couldn't remove it",
       "online_now": "It's online now. Quit Zeron on it, then try again.",
@@ -1758,7 +1850,7 @@
     },
     "projects": {
       "title": "Projects",
-      "description": "The folders your sessions work in, on each of your devices.",
+      "description": "The folders your chats work in, on each of your devices.",
       "terms": "projects folders repositories repos rename remove delete forget finder file manager explorer icon emoji color picture",
       "yours": {
         "label": "Your projects",
@@ -1777,8 +1869,8 @@
       "cloud": "Cloud",
       "device_gone": "A removed device",
       "its_device": "its device",
-      "sessions": "{n, plural, one {# session} other {# sessions}}",
-      "no_sessions": "No sessions",
+      "sessions": "{n, plural, one {# chat} other {# chats}}",
+      "no_sessions": "No chats",
       "more_for": "More for {name}",
       "name_of": "Name for {name}",
       "rename": "Rename",
@@ -1788,8 +1880,8 @@
       "show": "Show in {platform, select, linux {File Manager} windows {Explorer} other {Finder}}",
       "remove": "Remove…",
       "remove_title": "Remove “{name}”?",
-      "remove_sessions": "{n, plural, one {Its session is deleted for good, on every device.} other {Its # sessions are deleted for good, on every device.}}",
-      "remove_none": "It has no sessions.",
+      "remove_sessions": "{n, plural, one {Its chat is deleted for good, on every device.} other {Its # chats are deleted for good, on every device.}}",
+      "remove_none": "It has no chats.",
       "remove_running": "{n, plural, one {One of them is running now and is stopped first.} other {# of them are running now and are stopped first.}}",
       "remove_running_only": "It's running now and is stopped first.",
       "remove_keeps_folder": "The folder {path} stays on {device} with all its files. Zeron just forgets it.",
@@ -1799,7 +1891,7 @@
       "couldnt_rename": "Couldn't rename it",
       "couldnt_show": "Couldn't show the folder",
       "empty_title": "No projects yet",
-      "empty_body": "Add a folder on one of your devices to start sessions in it.",
+      "empty_body": "Add a folder on one of your devices to start chats in it.",
       "nothing_found": "No projects match",
       "nothing_found_body": "Try another name or folder.",
       "offline_title": "Can't show your projects"
@@ -1963,36 +2055,37 @@
     },
     "archived": {
       "title": "Archived",
-      "description": "{n, plural, one {# session, hidden from the sidebar until restored.} other {# sessions, hidden from the sidebar until restored.}}",
+      "description": "{n, plural, one {# chat, hidden from the sidebar until restored.} other {# chats, hidden from the sidebar until restored.}}",
       "description_none": "Hidden from the sidebar until restored.",
       "empty_title": "Nothing archived",
-      "empty_body": "Archive a session from its menu in the sidebar.",
-      "search": "Search archived sessions",
-      "none_match": "No archived sessions match “{q}”",
+      "empty_body": "Archive a chat from its menu in the sidebar.",
+      "search": "Search archived chats",
+      "none_match": "No archived chats match “{q}”",
       "group": {
         "today": "Today",
         "yesterday": "Yesterday",
         "week": "This week",
         "earlier": "Earlier"
       },
-      "untitled": "Untitled session",
+      "untitled": "Untitled chat",
       "restore": "Restore to sidebar",
       "delete_one": "Delete…",
       "delete_all": "Delete all",
-      "delete_all_title": "Delete all archived sessions?",
-      "sessions": "{n, plural, one {# archived session} other {# archived sessions}}",
+      "delete_all_title": "Delete all archived chats?",
+      "sessions": "{n, plural, one {# archived chat} other {# archived chats}}",
       "its_machine": " and its Cloud machine",
       "machines": "{n, plural, one {, and # Cloud machine,} other {, and # Cloud machines,}}",
       "delete_all_body": "{what} will be permanently deleted. This can’t be undone.",
-      "couldnt_delete": "{n, plural, one {Couldn’t delete # archived session. Try again.} other {Couldn’t delete # archived sessions. Try again.}}",
+      "delete_all_worktrees": "Worktrees Zeron made for them are removed too, with files Git ignores such as .env. Branches stay, and so does a worktree that has uncommitted changes or that another chat uses.",
+      "couldnt_delete": "{n, plural, one {Couldn’t delete # archived chat. Try again.} other {Couldn’t delete # archived chats. Try again.}}",
       "show_more": "Show more"
     },
     "shell": {
       "back": "Back to chats",
       "heading": "Settings",
       "group": {
-        "personal": "Personal",
-        "devices": "Devices",
+        "personal": "You",
+        "devices": "Agents and devices",
         "organization": "Organization",
         "workspace": "Workspace",
         "cloud": "Cloud",
@@ -2218,9 +2311,9 @@
         "label": "Signed in as",
         "terms": "email address mail account organization sync",
         "not_signed_in": "Not signed in",
-        "local": "Sessions stay on this computer.",
-        "org": "In {org}. Your sessions sync across your devices.",
-        "sync": "Your sessions sync across your devices."
+        "local": "Chats stay on this computer.",
+        "org": "In {org}. Your chats sync across your devices.",
+        "sync": "Your chats sync across your devices."
       },
       "card": {
         "label": "Member card",
@@ -2239,7 +2332,7 @@
         "busy": "Signing out…",
         "description": "This computer stops syncing until you sign in again.",
         "confirm_title": "Sign out of Zeron?",
-        "confirm_body": "Your sessions stay in your account. On this computer, setup opens again."
+        "confirm_body": "Your chats stay in your account. On this computer, setup opens again."
       },
       "delete": {
         "label": "Delete account",
@@ -2271,7 +2364,7 @@
         "name_description": "How your team sees you, beside every chat you share.",
         "card": "Your member card",
         "card_description": "Numbered by when you joined, with an address of your own.",
-        "sessions": "Your sessions, everywhere",
+        "sessions": "Your chats, everywhere",
         "sessions_description": "Pick up any chat on your phone or another computer.",
         "sign_in": "Sign in"
       },
@@ -2698,7 +2791,7 @@
         },
         "list_sep": ", ",
         "list_last": "{rest} and {last}",
-        "notice": "{by} is showing {list} sessions only",
+        "notice": "{by} is showing {list} chats only",
         "show_all": "Show all"
       },
       "project_filter": {
@@ -2712,7 +2805,6 @@
         "reconnecting": "Reconnecting…"
       },
       "update_notice": "The update notice",
-      "star": "Star on GitHub",
       "copied": "{what} copied",
       "menu": {
         "sections": "Sections",
@@ -2732,7 +2824,10 @@
         "delete": "Delete…",
         "rename": "Rename…",
         "remove": "Remove…",
-        "edit_project": "Edit project…"
+        "edit_project": "Edit project…",
+        "notify": "Notify me",
+        "notify_done": "When it's done",
+        "notify_needs": "When it needs me"
       },
       "project": {
         "rename_title": "Rename project",
@@ -2740,9 +2835,9 @@
         "remove_title": "Remove project?",
         "this_project": "this project",
         "its_device": "its device",
-        "removing_where": "Choose where to remove “{name}”. Its sessions there are permanently deleted. This can’t be undone.",
-        "checkout": "{n, plural, one {# session} other {# sessions}} · {path}",
-        "removing": "Removing “{name}” permanently deletes {n, plural, one {its # session} other {its # sessions}} on {device}. This can’t be undone.",
+        "removing_where": "Choose where to remove “{name}”. Its chats there are permanently deleted. This can’t be undone.",
+        "checkout": "{n, plural, one {# chat} other {# chats}} · {path}",
+        "removing": "Removing “{name}” permanently deletes {n, plural, one {its # chat} other {its # chats}} on {device}. This can’t be undone.",
         "couldnt_remove": "Couldn't remove the project",
         "edit": {
           "title": "Edit project",
@@ -2796,19 +2891,22 @@
         }
       },
       "session": {
-        "new_session": "New session",
+        "new_session": "New chat",
         "will_delete": "“{title}” will be permanently deleted. This can’t be undone.",
-        "will_delete_some": "{n, plural, one {# session} other {# sessions}} will be permanently deleted. This can’t be undone.",
+        "will_delete_some": "{n, plural, one {# chat} other {# chats}} will be permanently deleted. This can’t be undone.",
         "will_delete_with": "{will} {also}",
         "also_deletes_side": "{n, plural, one {This also deletes {of, plural, one {its} other {their}} side chat.} other {This also deletes {of, plural, one {its} other {their}} # side chats.}}",
         "also_deletes_subagents": "{n, plural, one {This also deletes {of, plural, one {its} other {their}} subagent.} other {This also deletes {of, plural, one {its} other {their}} # subagents.}}",
         "also_deletes_both": "This also deletes {of, plural, one {its} other {their}} {subagents, plural, one {# subagent} other {# subagents}} and {sides, plural, one {# side chat} other {# side chats}}.",
-        "delete_title": "Delete session?",
-        "delete_title_some": "{n, plural, one {Delete # session?} other {Delete # sessions?}}",
+        "delete_title": "Delete chat?",
+        "delete_title_some": "{n, plural, one {Delete # chat?} other {Delete # chats?}}",
         "couldnt_delete": "Couldn’t delete “{title}”",
-        "rename_title": "Rename session",
+        "rename_title": "Rename chat",
         "name": "Name",
-        "name_placeholder": "Session name"
+        "name_placeholder": "Chat name"
+      },
+      "card": {
+        "allow": "Allow"
       }
     },
     "boundary": {
@@ -2818,7 +2916,7 @@
       },
       "screen": {
         "update_notice": "The update notice",
-        "session_page": "The session page",
+        "session_page": "The chat page",
         "new_chat_page": "The new chat page",
         "composer": "The composer",
         "panel": "The panel",
@@ -2834,10 +2932,11 @@
       }
     },
     "title_bar": {
-      "hide_details": "Hide session details",
-      "show_details": "Show session details",
+      "hide_details": "Hide chat details",
+      "show_details": "Show chat details",
       "panel": "Panel",
-      "panel_tooltip": "Panel  {key}"
+      "panel_tooltip": "Panel  {key}",
+      "list": "Chat list"
     },
     "page": {
       "plugin": "Plugin",
@@ -2848,39 +2947,54 @@
       "title": {
         "shell_new_chat": "New chat",
         "shell_new_project": "New project",
-        "shell_archive": "Archive session",
-        "shell_pin": "Pin or unpin this session",
+        "shell_archive": "Archive chat",
+        "shell_pin": "Pin or unpin this chat",
         "shell_model_picker": "Choose model",
         "shell_toggle_sidebar": "Toggle sidebar",
         "shell_toggle_files": "Toggle panel",
         "shell_toggle_files_tab": "Toggle files",
         "shell_toggle_terminal": "Toggle terminal",
-        "panel_annotate": "Annotate Element",
-        "panel_new_browser_tab": "New Browser Tab",
-        "panel_focus_address": "Open Location",
-        "panel_reload_page": "Reload Page",
-        "shell_next_session": "Next session",
-        "shell_previous_session": "Previous session",
-        "session_n": "Session {i}",
+        "panel_annotate": "Annotate element",
+        "panel_new_browser_tab": "New browser tab",
+        "panel_focus_address": "Open location",
+        "panel_reload_page": "Reload page",
+        "shell_next_session": "Next tab",
+        "shell_previous_session": "Previous tab",
+        "session_n": "Tab {i}",
         "shell_palette": "Search",
-        "shell_check_updates": "Check for Updates…",
+        "shell_check_updates": "Check for updates…",
         "shell_settings": "Settings",
         "shell_find": "Find",
-        "shell_close": "Close",
+        "shell_close": "Close tab",
         "shell_reload": "Reload Zeron",
         "shell_reload_interface": "Reload interface",
         "shell_dictate": "Hold to dictate",
-        "shell_focus_composer": "Focus composer"
+        "shell_focus_composer": "Focus composer",
+        "shell_find_in_files": "Find in Files",
+        "shell_source_control": "Source control",
+        "shell_services": "Project services",
+        "last_tab": "Last tab",
+        "shell_new_tab": "New tab",
+        "shell_reopen_tab": "Reopen closed tab",
+        "shell_split_right": "Split right",
+        "shell_next_side": "Next side of a split",
+        "shell_previous_side": "Previous side of a split",
+        "shell_next_level": "Focus page, panel or dock",
+        "shell_previous_level": "Focus page, panel or dock, backwards",
+        "shell_next_chat": "Next chat in the list",
+        "shell_previous_chat": "Previous chat in the list",
+        "shell_maximise_panel": "Maximise or restore the panel"
       },
       "group": {
-        "sessions": "Sessions",
+        "sessions": "Chats",
         "panels": "Panels",
         "go": "Go",
-        "app": "App"
+        "app": "App",
+        "tabs": "Tabs"
       }
     },
     "palette": {
-      "sessions": "Sessions",
+      "sessions": "Chats",
       "open": "Open",
       "unarchive": "Unarchive",
       "new_chat_in": "New chat in…",
@@ -2902,23 +3016,25 @@
       "use": "Use",
       "recent_files": "Recent files",
       "files": "Files",
-      "in_files": "In Files",
+      "in_files": "In files",
       "new_chat": "New chat",
       "actions": "Actions",
       "new_project": "New project",
       "toggle_sidebar": "Toggle sidebar",
-      "archive_session": "Archive session",
+      "archive_session": "Archive chat",
       "settings": "Settings",
       "settings_page": "Settings: {title}",
       "go_to": "Go to",
       "frosted_glass": "Frosted glass",
-      "search": "Search sessions, commands and files…",
+      "search": "Search chats, files and commands…",
       "app": "App",
       "reload_zeron": "Reload Zeron",
       "reload_interface": "Reload interface",
       "commands": "Commands",
       "run": "Run",
-      "default_interface": "Use Zeron v3"
+      "default_interface": "Use Zeron v3",
+      "open_files": "Open files",
+      "commit": "Commit changes…"
     },
     "add_project": {
       "something_went_wrong": "Something went wrong",
@@ -3043,6 +3159,57 @@
       "waiting_on_chat": "Another chat",
       "stop_delegated": "Stop subagents",
       "stop_delegated_failed": "Couldn't stop the subagents"
+    },
+    "chat_notice": {
+      "done": "{title} finished",
+      "request": "{title} needs you",
+      "attention": "{title} failed"
+    },
+    "rail": {
+      "label": "Tools",
+      "explorer": "Explorer",
+      "find": "Find in Files",
+      "source_control": "Source control",
+      "review": "PR Review",
+      "browser": "Browser",
+      "services": "Project services",
+      "sandbox": "Sandbox",
+      "vm": "Windows VM",
+      "terminal": "Shell terminal",
+      "needs": {
+        "checkout": "open a chat to use its checkout",
+        "search": "open a chat to search its checkout",
+        "browse": "open a chat to browse beside it",
+        "sandbox": "open a chat to see its project's sandbox",
+        "vm": "open a chat to see its project's Windows machine"
+      }
+    },
+    "header": {
+      "more": "Chat actions",
+      "page_more": "Page actions",
+      "fork": "Fork chat"
+    },
+    "tabs": {
+      "label": "Open chats",
+      "keep": "Keep open",
+      "pin": "Pin tab",
+      "unpin": "Unpin tab",
+      "split_right": "Split right",
+      "show_in_list": "Show in chat list",
+      "new_chat": "New chat",
+      "split": "{n} chats side by side",
+      "pick": "Pick a chat to put on the right…"
+    },
+    "split": {
+      "grip": "Drag to move this side, or onto the tabs to give it its own",
+      "more": "Chat actions",
+      "close": "Close this side",
+      "drop": {
+        "left": "Split left · {title}",
+        "right": "Split right · {title}",
+        "top": "Split above · {title}",
+        "bottom": "Split below · {title}"
+      }
     }
   },
   "onboarding": {
@@ -3180,7 +3347,14 @@
     "home": {
       "title": "Add a project to get started",
       "body": "A project is a folder on one of your devices.",
-      "action": "Add a project"
+      "action": "Add a project",
+      "greeting": "What should we work on?",
+      "hint": {
+        "search": "Search and commands",
+        "mention": "Mention a file or chat",
+        "commands": "Commands and skills",
+        "newline": "New line"
+      }
     },
     "link_notice": {
       "offline_intent": "Offline — messages will send when you're back online.",
@@ -3198,14 +3372,22 @@
       "file_too_large": "That file is too large to upload (24 MB max).",
       "couldnt_fork": "Couldn't fork this chat",
       "forking": "Forking…",
-      "retry": "Retry"
+      "retry": "Retry",
+      "fork": "Fork",
+      "fork_title": "Fork · {title}",
+      "beside": "beside {title}",
+      "fork_of": "of {title} · its own chat",
+      "of": "of {title}",
+      "read_only": "Read only",
+      "ask_fork": "Ask the fork…"
     },
     "lanes": {
       "subagent": "Subagent",
       "need_conversation": "Start a conversation before creating a side chat.",
       "new_side_chat": "New side chat",
-      "side_chat": "Side chat",
-      "couldnt_create": "Couldn't create the side chat."
+      "couldnt_create": "Couldn't create the side chat.",
+      "fork": "Fork",
+      "read_only": "Subagents take no messages. Write in the main chat."
     },
     "zeron_commands": {
       "model": "Zeron: choose agent, model, and reasoning",
@@ -3218,12 +3400,17 @@
       "stop": "Zeron: stop the active run"
     },
     "find": {
+      "loading": "Searching history…",
       "no_results": "No results",
       "tally": "{at} of {n}",
+      "output": "Include tool output",
+      "partial": "Partial",
+      "partial_tip": "Only available output is searchable. Some results were trimmed or have not been loaded.",
+      "output_line": "Output line {n}",
       "toolbar": "Find in chat",
       "find": "Find",
-      "previous": "Previous Match",
-      "next": "Next Match"
+      "previous": "Previous match",
+      "next": "Next match"
     },
     "appshots": {
       "limit": "Remove an Appshot before adding another (96 MB staged Appshot limit).",
@@ -3274,6 +3461,20 @@
       "blocked": {
         "project_gone": "That project is no longer there. Pick another, or none.",
         "cloud_needs_project": "Cloud chats work in a project. Pick one Cloud can open."
+      },
+      "checkout": {
+        "changed": "{n} changed",
+        "chats": "{n, plural, one {# chat} other {# chats}}",
+        "clean": "clean",
+        "left_behind": "{n, plural, one {# uncommitted change in {name} isn't included.} other {# uncommitted changes in {name} aren't included.}}",
+        "no_setup": "nothing to set up",
+        "on_top": "{n, plural, one {It has # uncommitted change. This chat works on top of it.} other {It has # uncommitted changes. This chat works on top of them.}}",
+        "shared": "{n, plural, one {Another chat works here. Agents working at the same time can overwrite each other's edits.} other {# chats work here. Agents working at the same time can overwrite each other's edits.}}",
+        "taken": "That name is taken, or can't name a folder.",
+        "branch_invalid": "Git can't use that as a branch name.",
+        "branch_exists": "A branch with this name exists.",
+        "branch_out": "Checked out in {name} already.",
+        "branch_use": "Use {name}"
       }
     },
     "composer": {
@@ -3281,6 +3482,9 @@
       "placeholder": "Ask anything, @ to mention…",
       "comments": "{n, plural, one {# comment} other {# comments}}",
       "edit_conflict": "The queued message changed meanwhile: your edit wasn't saved",
+      "recovered_edit": "Check whether the original was sent. Dismiss to discard this recovered edit.",
+      "add_edit": "Add to draft",
+      "missing_attachment": "“{name}” is missing. Remove it or attach it again before sending.",
       "edit_not_saved": "Your edit wasn't saved",
       "didnt_send": "Your message didn't send",
       "file_too_large": "That file is too large to upload (24 MB max).",
@@ -3307,7 +3511,12 @@
         "appshot": "Appshot",
         "image": "Image",
         "file": "File"
-      }
+      },
+      "no_worktree": "The worktree wasn't made. {why} Choose where this chat works, then send again.",
+      "no_place": "This chat has no folder yet. Choose where it works, then send.",
+      "folder_gone": "{name} is gone from the disk. Choose another place for this chat.",
+      "folder_gone_from": "{name} is gone from the disk. Recreate it from {branch}, or choose another place.",
+      "setup_cancelled": "Setup of {name} was cancelled and your message wasn't sent. Send it to set up again."
     },
     "dictation": {
       "failed": "Dictation stopped",
@@ -3427,6 +3636,11 @@
       "other": "Something else",
       "failed": "Couldn't answer that subagent",
       "stop_failed": "Couldn't stop that subagent"
+    },
+    "turn": {
+      "new_side_chat": "New side chat",
+      "fork_whole": "Fork whole chat",
+      "continue_words": "Continue"
     }
   },
   "panel": {
@@ -3435,23 +3649,30 @@
       "browser": "Browser",
       "files": "Files",
       "terminal": "Terminal {n}",
-      "actions": "Tab actions",
-      "close": "Close Tab",
-      "close_tooltip": "Close Tab  {key}",
-      "close_others": "Close Other Tabs",
-      "close_left": "Close Tabs to the Left",
-      "close_right": "Close Tabs to the Right",
-      "unsaved": "Unsaved changes"
+      "close": "Close tab",
+      "close_others": "Close other tabs",
+      "close_left": "Close tabs to the left",
+      "close_right": "Close tabs to the right",
+      "reopen": "Reopen closed tab",
+      "rename": "Rename tab",
+      "name": "Name",
+      "to_dock": "Move to the dock",
+      "to_panel": "Move to the panel",
+      "restart": "Restart",
+      "rename_save": "Rename"
     },
     "strip": {
       "label": "Panel tabs",
-      "new_tab": "New Tab",
+      "new_tab": "New tab",
       "expand": "Expand panel",
-      "collapse": "Collapse panel"
+      "collapse": "Collapse panel",
+      "owner": "This panel is {title}’s",
+      "maximise": "Maximise panel",
+      "restore": "Restore panel"
     },
     "empty": {
       "browser": "Browser",
-      "files": "File viewer",
+      "files": "Files",
       "terminal": "Terminal",
       "title": "Open a tab",
       "side_chat": "Side chat",
@@ -3472,32 +3693,41 @@
         "body": "Save the file again once it's fixed, and it comes back here as it was."
       }
     },
-    "escape_hint": "Escape moves to the file's tab",
+    "escape_hint": "Escape goes back to the chat",
     "nothing": {
       "title": "Nothing open",
-      "body": "Open a session to use its panel."
+      "body": "Open a chat to use its panel."
     },
     "close_question": {
-      "title": "Close this tab?",
-      "running": "Something is still running in “{title}”. Closing the tab ends it.",
-      "unsaved": "“{title}” has unsaved changes. Closing the tab lets them go."
+      "title": "Close {title}?",
+      "running": "Something is still running in it. Closing the tab ends it.",
+      "unsaved": "It has unsaved changes. Closing the tab lets them go."
     },
     "terminal": {
-      "no_session": "This tab has no session to run in.",
-      "offline": "Zeron can't reach this session's device right now.",
+      "new_shell": "New shell",
+      "keep": "Save recent output and folder locally",
+      "forget": "Delete local terminal history",
+      "history_error": "Couldn’t update local terminal history",
+      "run_again": "Run again",
+      "ended": "Terminal ended",
+      "exit_code": "Exited with code {code}",
+      "interrupted_launch": "The interface reloaded while this action was starting. Check whether it’s running before trying again.",
+      "no_session": "This tab has no chat to run in.",
+      "offline": "Zeron can't reach this chat's device right now.",
       "update": "Update Zeron to use terminals here.",
       "failed": "The terminal didn't open",
-      "label": "Terminal"
+      "label": "Terminal",
+      "retry": "Try again"
     },
     "browser": {
       "command": {
-        "annotate": "Annotate Element",
-        "new_tab": "New Browser Tab",
-        "open_location": "Open Location",
-        "reload": "Reload Page",
-        "zoom_in": "Zoom In",
-        "zoom_out": "Zoom Out",
-        "zoom_reset": "Actual Size"
+        "annotate": "Annotate element",
+        "new_tab": "New browser tab",
+        "open_location": "Open location",
+        "reload": "Reload page",
+        "zoom_in": "Zoom in",
+        "zoom_out": "Zoom out",
+        "zoom_reset": "Actual size"
       },
       "bar": "Browser",
       "history": "History",
@@ -3508,14 +3738,14 @@
       "stop": "Stop",
       "annotate": "Annotate",
       "annotate_tooltip": "Annotate an element  {key}",
-      "open_in_browser": "Open in Browser",
+      "open_in_browser": "Open in browser",
       "find": {
         "no_results": "No results",
         "tally": "{current} of {count}",
         "label": "Find in page",
         "placeholder": "Find",
-        "previous": "Previous Match",
-        "next": "Next Match"
+        "previous": "Previous match",
+        "next": "Next match"
       },
       "start": {
         "open_preview": "Open {name} preview",
@@ -3541,8 +3771,8 @@
       "more": "More",
       "menu": {
         "zoom": "Zoom {level}",
-        "copy_link": "Copy Link",
-        "inspect": "Inspect Page",
+        "copy_link": "Copy link",
+        "inspect": "Inspect page",
         "history": "History…",
         "settings": "Browser Settings…"
       },
@@ -3574,7 +3804,42 @@
         "dismiss": "Dismiss {name}",
         "saving": "Saving…"
       },
-      "dismiss_error": "Dismiss"
+      "dismiss_error": "Dismiss",
+      "agent": {
+        "tabs": "Agent tabs",
+        "manual": "You control",
+        "loading": "Loading",
+        "active": "Active",
+        "idle": "Idle",
+        "allow": "Let this chat's agent use this tab",
+        "own": "The agent opened this tab. It has none of your logins, and closes with Zeron.",
+        "name": "The agent",
+        "using": "{name} is using this page",
+        "ago": "{n}s ago",
+        "take_over": "Take over",
+        "tab_limit": "This chat has {n} tabs under agent control. Close one and open the link again.",
+        "take_over_tip": "Turn agent control off for this tab. The turn goes on.",
+        "in_control": "You’re in control",
+        "allowed": "{name} can use this page",
+        "give_back": "Return to agent",
+        "give_back_tip": "Let this chat’s agent use this tab again.",
+        "session": "Agent tabs in this chat share logins until Zeron closes.",
+        "personal": "This tab uses your personal browser profile.",
+        "stop": "Stop turn",
+        "stop_tip": "Stop the agent's turn",
+        "did": {
+          "read": "Reading the page",
+          "navigate": "Opened the page",
+          "reload": "Reloaded the page",
+          "click": "Clicked",
+          "type": "Typed text",
+          "key": "Pressed a key",
+          "select": "Chose an option",
+          "scroll": "Scrolled the page",
+          "screenshot": "Took a screenshot",
+          "evaluate": "Ran a script"
+        }
+      }
     },
     "browser_api": {
       "empty": "Enter a website or localhost address.",
@@ -3585,7 +3850,7 @@
       "credentials": "Use an address without an embedded username or password."
     },
     "home": {
-      "label": "Session home",
+      "label": "Chat home",
       "open": "Open",
       "unknown_device": "Unknown device",
       "away": "Away: it can't be reached now",
@@ -3633,11 +3898,23 @@
         "icon_debug": "Debug"
       },
       "ports": "Ports",
-      "port_open_external": "Open in Default Browser",
+      "port_open_external": "Open in default browser",
       "port_copy": "Copy URL",
       "port_copied": "URL copied",
       "port_closed": "Closed",
-      "previews_unavailable": "Local previews aren't available right now"
+      "previews_unavailable": "Local previews aren't available right now",
+      "open_now": "Open"
+    },
+    "dock": {
+      "label": "Terminals",
+      "new": "New terminal",
+      "hide": "Hide terminals",
+      "maximise": "Maximise terminals",
+      "restore": "Restore terminals",
+      "empty": "No terminal open",
+      "resize": "Resize the dock",
+      "waiting": "Setting up the worktree",
+      "waiting_hint": "A terminal opens in it as soon as it's ready."
     }
   },
   "files": {
@@ -3650,11 +3927,13 @@
     "comment": {
       "placeholder": "Leave a comment",
       "submit": "Comment",
-      "you": "You"
+      "you": "You",
+      "goes_with": "Goes with your next message",
+      "line": "Line {n} · Goes with your next message"
     },
     "unreachable": {
       "title": "Can't reach these files",
-      "body": "The device this session runs on isn't answering."
+      "body": "The device this chat runs on isn't answering."
     },
     "unreadable": {
       "title": "These files couldn't be read",
@@ -3662,14 +3941,14 @@
     },
     "none": {
       "title": "No files here",
-      "body": "Open a session in a project to see its files."
+      "body": "Open a chat in a project to see its files."
     },
     "broken": {
       "title": "Files didn't load",
       "body": "Save the file again once it's fixed, and they come back here as they were."
     },
     "workspace": {
-      "offline": "Zeron can't reach this session's device right now.",
+      "offline": "Zeron can't reach this chat's device right now.",
       "unreadable_text": "It isn't text Zeron can read.",
       "not_remade": "{name} couldn't be made again",
       "not_saved": "{name} couldn't be saved",
@@ -3685,6 +3964,65 @@
       "not_deleted": "{name} couldn't be deleted",
       "not_revealed": "{name} couldn't be shown in {platform, select, linux {File Manager} windows {Explorer} other {Finder}}",
       "not_opened": "{name} couldn't be opened"
+    },
+    "root": {
+      "actions": "Folder actions",
+      "find": "Find in files",
+      "refresh": "Refresh files",
+      "copy_path": "Copy directory path",
+      "find_in_folder": "Find in folder…"
+    },
+    "search": {
+      "mode": "Files or search",
+      "files": "Files",
+      "title": "Search",
+      "query": "Search code",
+      "match_case": "Match case",
+      "whole_word": "Match whole word",
+      "regex": "Use regular expression",
+      "filters": "Search filters",
+      "collapse": "Collapse all results",
+      "expand": "Expand all results",
+      "refresh": "Refresh search",
+      "copy": "Copy results",
+      "clear": "Clear search",
+      "folder": "Folder",
+      "folder_hint": "Whole project",
+      "include": "Include",
+      "exclude": "Exclude",
+      "ignored": "Include ignored files",
+      "searching": "Searching…",
+      "indexing": "Indexing the project…",
+      "updating": "Updating…",
+      "previous": "Previous results",
+      "partial": "Partial results",
+      "found": "{n, plural, one {# matching line} other {# matching lines}} in {files, plural, one {# file} other {# files}}",
+      "limited": "Results stop here.",
+      "limited_body": "Narrow the search to see the rest.",
+      "closed": "Open a chat to search",
+      "closed_body": "Find in files searches the checkout of the chat you have open.",
+      "idle": "Search this project's code",
+      "idle_body": "Words, or a pattern with .* on.",
+      "none": "No results for “{q}”",
+      "none_in": "Searched {where}.",
+      "none_ignored": "Ignored files are left out.",
+      "replace": {
+        "toggle": "Replace",
+        "with": "Replace with",
+        "keep_case": "Keep case",
+        "all": "Replace all",
+        "delete_all": "Delete all",
+        "this": "Replace this",
+        "file": "Replace in file",
+        "skip": "Skip",
+        "undo": "Undo",
+        "done": "Replaced {n} in {files, plural, one {# file} other {# files}}",
+        "skipped": "Left alone (unsaved edits, changed since, or a match not seen whole): {files}",
+        "read_only": "Left alone, read-only: {files}",
+        "none": "Nothing was replaced",
+        "undone": "Replacement undone",
+        "not_undone": "Changed since, so not undone: {files}"
+      }
     }
   },
   "engine": {
@@ -3701,8 +4039,8 @@
     "quit": {
       "working": "{n, plural, one {# chat is still working.} other {# chats are still working.}}",
       "detail": "Keep running in the background until they finish, or stop them now?",
-      "keep": "Keep Running",
-      "stop": "Stop Them Now"
+      "keep": "Keep running",
+      "stop": "Stop them now"
     }
   },
   "account": {
@@ -3782,7 +4120,7 @@
           "title": "See your name, username and picture"
         },
         "sessions_read": {
-          "title": "See your sessions' titles and status"
+          "title": "See your chats' titles and status"
         },
         "messages_read": {
           "title": "Read messages in the open chat"
@@ -3955,7 +4293,7 @@
       "installed": "Installed",
       "yours": "Yours",
       "package_filter": "Zeron plugin",
-      "install_title": "Install Plugin",
+      "install_title": "Install plugin",
       "installed_toast": "Installed {name}",
       "installed_toast_version": "Installed {name} {version}",
       "updated_toast": "Updated {name}",
@@ -3965,6 +4303,11 @@
       "settings_of": "{name} settings",
       "review": "Review",
       "show_folder": "Show folder",
+      "retry": "Retry",
+      "disable": "Disable",
+      "copy_diagnostics": "Copy diagnostics",
+      "copied_diagnostics": "Diagnostics copied",
+      "couldnt_retry": "Couldn't retry {name}",
       "builtin": "{name} is part of Zeron",
       "remove_named": "Remove {name}",
       "update": "Update",
@@ -3984,7 +4327,7 @@
       "install_dialog_body": "Paste a link to a .zeron-plugin file, a GitHub release or a repository, or choose a file. Zeron checks who signed it, and you allow what it asks before it runs.",
       "install": "Install",
       "link": "Link",
-      "choose_file": "Choose File",
+      "choose_file": "Choose file",
       "offline_title": "Plugins aren't available right now",
       "offline_body": "The ones you've allowed come back when Zeron is running again.",
       "cant_reach": "Can't reach {device} right now. Try again once it's online.",
@@ -4069,14 +4412,15 @@
         "off": "Open new chats on what {name} draws. Appearance's wallpaper comes back when this is off.",
         "instead_of": "{other} is the wallpaper now. Turning this on uses {name} instead.",
         "terms": "wallpaper background new chat effect"
-      }
+      },
+      "can": "What it can do"
     },
     "init": {
       "waiting": "{name} is waiting for you to allow it",
       "review": "Review",
       "template_waiting_body": "A template from someone else.",
       "failed": "{name} stopped working",
-      "failed_body": "Zeron keeps working without it until it's updated or fixed.",
+      "failed_body": "Zeron is running without it. Retry or disable it in Settings → Plugins.",
       "show_folder": "Show folder",
       "template_failed": "Your template's {name} has an error",
       "template_failed_body": "That part shows the default interface until it's fixed and saved.",
@@ -4134,11 +4478,11 @@
         "no_description": "No description."
       },
       "package_filter": "Zeron template",
-      "export_title": "Export Template",
+      "export_title": "Export template",
       "couldnt_export": "Couldn't export {name}",
       "exported": "Exported {name}",
       "exported_body": "Signed as yours: whoever installs it sees it's from you.",
-      "import_title": "Import Template",
+      "import_title": "Import template",
       "couldnt_import": "Couldn't import the template",
       "installed_toast": "Installed {name}",
       "waiting": "{name} is waiting for you",
@@ -4165,12 +4509,12 @@
       "name": "Name",
       "name_placeholder": "My template",
       "install_more": "Install",
-      "install_title": "Install Template",
+      "install_title": "Install template",
       "install_dialog_title": "Install a template",
       "install_dialog_body": "Paste a link to a .zeron-template file, a GitHub release or a repository, or choose a file. Zeron checks who signed it, and you allow it before it's used.",
       "link": "Link",
       "install": "Install",
-      "choose_file": "Choose File",
+      "choose_file": "Choose file",
       "couldnt_install": "Couldn't install the template",
       "update": "Update",
       "updating": "Updating",
@@ -4241,7 +4585,7 @@
       "couldnt_use": "Couldn't use the theme",
       "use_light": "Use only for light",
       "use_dark": "Use only for dark",
-      "show_template": "Show in Templates",
+      "show_template": "Show in templates",
       "more_for": "More for {name}",
       "rename": "Rename",
       "remove": "Remove",
@@ -4254,7 +4598,7 @@
       "none_yours_body": "Import a VS Code colour theme: its .json file, or an extension's folder. You can drop one on this page too.",
       "none_templates": "No template brings a theme",
       "none_templates_body": "When a template has colours of its own, they show here, to use with any template.",
-      "choose_source": "Choose Theme",
+      "choose_source": "Choose theme",
       "vscode_theme": "VS Code theme",
       "drop": "Drop to import",
       "import_failed": "This theme couldn't be imported",
@@ -4262,5 +4606,216 @@
       "imported_toast": "{count, plural, one {Theme imported} other {# themes imported}}",
       "imported_body": "It's under Yours."
     }
+  },
+  "worktrees": {
+    "abort": "Abort the merge",
+    "aborted": "The merge in {name} was aborted",
+    "after_keep": "Keep everything",
+    "after_remove": "Archive its chats and remove the worktree",
+    "after_remove_hint": "The folder goes, with files Git ignores such as .env. Its branch goes too if Zeron made it: every commit is merged.",
+    "afterwards": "Afterwards",
+    "against": "{branch}: {ahead} ahead, {behind} behind {base}",
+    "agent_working": "An agent is working in this worktree. Wait for it to finish, or stop it.",
+    "all": "All worktrees",
+    "always": "Don't ask again for {project}",
+    "and_more": "{n, plural, one { and # more} other { and # more}}",
+    "archive_and_keep": "Archive",
+    "archive_and_remove": "Archive and remove",
+    "archive_title": "Archive “{title}”?",
+    "archived_removed": "Archived, and {name} removed",
+    "ask_agent": "Ask the agent",
+    "branch": "Branch",
+    "chats": "Chats",
+    "chats_here": "{n, plural, one {# chat} other {# chats}}",
+    "clean_body": "These have no open chats. Removing one deletes its folder, with files Git ignores such as an edited .env. Commits stay on their branch.",
+    "clean_dirty": "{n, plural, one {# uncommitted change. Not offered here.} other {# uncommitted changes. Not offered here.}}",
+    "clean_do": "{n, plural, one {Remove # worktree} other {Remove # worktrees}}",
+    "clean_frees": "Frees {size}",
+    "clean_idle": "Nothing uncommitted",
+    "clean_kept": "{n, plural, one {# worktree was kept} other {# worktrees were kept}}",
+    "clean_merged": "Merged into {base}",
+    "clean_missing": "Its folder is gone already. Takes it off the list.",
+    "clean_title": "Clean up worktrees",
+    "clean_unpushed": "{n, plural, one {# commit is only on {branch}, which stays} other {# commits are only on {branch}, which stays}}",
+    "clean_up": "Clean up ({n})",
+    "command_merge": "Merge this worktree…",
+    "command_pr": "Pull request from this worktree…",
+    "command_remove": "Remove this worktree…",
+    "command_show": "Worktrees",
+    "commit_first": "{n, plural, one {{name} has # uncommitted change. Commit or stash it first.} other {{name} has # uncommitted changes. Commit or stash them first.}}",
+    "conflict_body": "The merge stopped in {name}. {base} hasn't changed. Resolve these files there and commit, or let the agent do it.",
+    "conflict_later": "Not now",
+    "conflict_title": "{n, plural, one {# file conflicts} other {# files conflict}}",
+    "copy_path": "Copy path",
+    "couldnt_abort": "Couldn't abort the merge",
+    "couldnt_create": "Couldn't create the chat",
+    "couldnt_create_worktree": "Couldn't create the worktree",
+    "couldnt_forget": "Couldn't take it off the list",
+    "couldnt_move": "Couldn't move the chat",
+    "couldnt_recreate": "Couldn't recreate {name}",
+    "couldnt_remove": "Couldn't remove {name}",
+    "couldnt_save": "Couldn't save the setting",
+    "couldnt_skip": "Couldn't stop the setup",
+    "couldnt_update": "Couldn't update {name}",
+    "count": "{n, plural, one {{project} · # checkout} other {{project} · # checkouts}}",
+    "creating": "Creating a worktree…",
+    "delete_discard": "{n, plural, one {Discard # change and remove the worktree} other {Discard # changes and remove the worktree}}",
+    "delete_keeps": "{n, plural, one {{names} has # uncommitted change, so the worktree is kept} other {{names} has # uncommitted changes, so the worktree is kept}}",
+    "delete_removes": "{n, plural, one {The worktree {names} is removed with it, including files Git ignores such as .env. Its branch stays.} other {The worktrees {names} are removed too, including files Git ignores such as .env. Their branches stay.}}",
+    "discard": "{n, plural, one {Discard # uncommitted change} other {Discard # uncommitted changes}}",
+    "editor_busy": "Save or close {path} and wait for any writes to finish before removing this worktree.",
+    "edit_setup": "Edit setup…",
+    "folder": "Folder",
+    "forget": "Forget",
+    "full_log": "Full log",
+    "head_changes": "±",
+    "head_checkout": "Checkout · branch",
+    "head_size": "Size",
+    "head_sync": "Sync",
+    "head_used": "Used",
+    "ignored_too": "Files Git ignores, such as .env, are deleted with the folder.",
+    "in_conflict": "Resolve the conflicts in this worktree first.",
+    "keep": "Keep the worktree",
+    "keep_hint": "The cleanup command runs. Files and branch stay, so the chat can be restored here.",
+    "last_chat": "It's the last open chat in the worktree {name}. Services running there stop either way.",
+    "log_title": "Setup log",
+    "losing": "{n, plural, one {# uncommitted change is deleted with the folder} other {# uncommitted changes are deleted with the folder}}",
+    "merge_do": "Merge",
+    "merge_into": "Merge into {base}…",
+    "merge_push": "Push {base} afterwards",
+    "merge_step_forward": "Move {base} forward to it, with no extra merge commit.",
+    "merge_step_update": "Bring {name} up to date with {base}. Conflicts stop here, in the worktree.",
+    "merge_title": "Merge {name} into {base}?",
+    "merged": "{name} is merged into {base}",
+    "merged_pushed": "{name} is merged into {base} and pushed",
+    "more_of": "More for {name}",
+    "move_new": "A new worktree from this branch",
+    "move_note": "Uncommitted changes stay here",
+    "move_to": "Move this chat to…",
+    "move_working": "Wait for the agent to finish",
+    "moved": "This chat works in {name} now",
+    "moved_hint": "From its next message on. Files stayed where they are.",
+    "needs_worktree": "Open a chat that works in a worktree first",
+    "new": "New worktree",
+    "new_chat_here": "New chat here",
+    "no_git": "Worktrees need Git",
+    "no_git_body": "This project's folder isn't a Git repository.",
+    "no_open_chats": "No open chats",
+    "no_project": "No project open",
+    "not_in_base": "{n, plural, one {# commit isn't in {base} yet. It stays on {branch}.} other {# commits aren't in {base} yet. They stay on {branch}.}}",
+    "not_pushed": "It wasn't pushed: {why}",
+    "not_pushed_yet": "not pushed",
+    "not_sent_yet": "Waiting for {name}. Not sent yet.",
+    "nothing_new": "There's nothing here that {base} doesn't have.",
+    "now": "now",
+    "open": "Open",
+    "outdated": "The engine on this device needs a newer Zeron for this.",
+    "path_copied": "Path copied",
+    "pr_body": "{n, plural, one {Pushes {branch} and asks to merge its # commit into {base} of {repo}.} other {Pushes {branch} and asks to merge its # commits into {base} of {repo}.}}",
+    "pr_description": "Description",
+    "pr_do": "Push and open",
+    "pr_draft": "Open it as a draft",
+    "pr_name": "Title",
+    "pr_opened": "Pull request opened",
+    "pr_title": "Open a pull request",
+    "prepare": "Set up again",
+    "pull_request": "Pull request…",
+    "recreate": "Recreate",
+    "recreated": "{name} is back",
+    "recreating": "Recreating {name}…",
+    "refresh": "Refresh",
+    "remove": "Remove the worktree",
+    "remove_body": "Its services stop, the cleanup command runs, and {path} is deleted, with files Git ignores such as .env. The branch stays.",
+    "remove_chats": "{n, plural, one {Its chat is archived.} other {Its # chats are archived.}}",
+    "remove_do": "Remove worktree",
+    "remove_entry": "Remove worktree…",
+    "remove_hint": "The cleanup command runs and the folder is deleted, with files Git ignores such as .env. The branch and its commits stay.",
+    "remove_title": "Remove the worktree {name}?",
+    "removed": "{name} removed",
+    "resolve_prompt": "Merging {base} into this branch stopped on conflicts in:\n- {files}\n\nResolve them keeping both sides' intent, run the tests, and commit the merge.",
+    "retry": "Set up again",
+    "sent_when_done": "Your message is sent when this is done.",
+    "set_archive": "When a worktree's last chat is archived",
+    "set_ask": "Ask",
+    "set_folder": "Folder for new worktrees",
+    "set_folder_env": "Set by ZERON_WORKTREES_DIR",
+    "set_now": "Worktrees now",
+    "set_now_count": "{n, plural, one {# worktree} other {# worktrees}}{idle, plural, =0 {} other {, # without an open chat}}",
+    "set_prefix": "Branch prefix",
+    "set_require_setup": "Require successful worktree setup before starting an agent",
+    "setup_held": "Message held until you choose what to do.",
+    "setup_retry": "Retry",
+    "start_anyway": "Start anyway",
+    "set_rename": "Rename the branch from the chat's title",
+    "set_starts": "New chats start in",
+    "settings": "Worktree settings…",
+    "setup": "Setup",
+    "setup_failed": "Setup failed in {name}",
+    "setup_interrupted": "Interrupted",
+    "setup_notPrepared": "Not prepared",
+    "setup_preparing": "Setting up…",
+    "setup_ready": "Ready",
+    "setup_title_failed": "Setup failed in {name}",
+    "setup_title_interrupted": "Setup of {name} was stopped",
+    "setup_title_notPrepared": "{name} isn't set up",
+    "setup_title_preparing": "Setting up {name}",
+    "setup_title_ready": "{name} is ready",
+    "start_now": "Start the agent now",
+    "started_anyway": "The agent started without it.",
+    "step_copy": "Copy dependencies",
+    "step_created": "Created worktree",
+    "step_databases": "Shared databases",
+    "step_env": "Environment files",
+    "step_install": "Install dependencies",
+    "step_link": "Link dependencies",
+    "step_script": "Setup command",
+    "tab": "Worktrees",
+    "tag_conflict": "{n, plural, one {conflict in # file} other {conflicts in # files}}",
+    "tag_failed": "setup failed",
+    "tag_merged": "merged",
+    "tag_missing": "folder missing",
+    "tag_setup": "setting up",
+    "tag_stopped": "setup stopped",
+    "tag_unread": "unreadable",
+    "tag_unused": "unused {n}d",
+    "unread": "Couldn't read this worktree. Close this and try again.",
+    "unread_list": "Couldn't read the worktrees",
+    "untitled": "New chat",
+    "update_from": "Update from {base}",
+    "updated": "{name} is up to date with {base}",
+    "what_happens": "What happens to the worktree",
+    "shared_work": "Another agent is working in {name}. They can write over each other's changes.",
+    "archived_one": "Archived “{title}”",
+    "archived_some": "{n, plural, one {# chat} other {# chats}} archived",
+    "reopen_in_project": "Reopen chat in project",
+    "undo_archive": "Undo",
+    "services_running_in": "Services are running in {name}",
+    "services_failed_in": "A service failed in {name}",
+    "other_projects": "Other projects",
+    "in_use": "{n, plural, one {# checkout in use} other {# checkouts in use}}",
+    "known": "{n, plural, one {# checkout} other {# checkouts}}",
+    "archived_kept": "Archived, but {name} was kept",
+    "adrift": "{n, plural, one {This worktree isn't on a branch. Create one for its # commit first.} other {This worktree isn't on a branch. Create one for its # commits first.}}",
+    "delete_adrift": "{n, plural, one {{names} has commits but isn't on a branch, so the worktree is kept} other {{names} have commits but aren't on a branch, so the worktrees are kept}}",
+    "delete_kept": "{n, plural, one {The worktree {names} is kept} other {The worktrees {names} are kept}}",
+    "delete_away": "{n, plural, one {Its worktree {names} stays on {device}.} other {Their worktrees {names} stay on {device}.}}",
+    "abort_title": "Abort the merge in {name}?",
+    "abort_body": "{name} goes back to how it was before the merge. Conflicts already resolved there are lost.",
+    "stop_setup": "Stop",
+    "cancel_setup": "Cancel setup",
+    "row_setup": "Setting up",
+    "row_failed": "Setup failed",
+    "row_stopped": "Setup stopped",
+    "row_conflict": "Conflict",
+    "row_no_place": "No folder",
+    "commit_instead": "Commit first",
+    "commit": "Commit…",
+    "open_main": "Open main checkout",
+    "open_it": "Open it",
+    "merge_do_ask": "Merge…",
+    "side_chat_here": "Side chat here",
+    "terminal_here": "Terminal here",
+    "all_n": "All worktrees ({n})",
+    "against_base": "{ahead} ahead, {behind} behind {base}"
   }
 }

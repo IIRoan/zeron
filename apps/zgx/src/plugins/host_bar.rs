@@ -5,7 +5,7 @@ use zgx::compose::{View, button, column, component, modal, row, svg, switch, tex
 use zgx::cursor::Cursor;
 use zgx::scene::{BoxShadow, Color, NodeId, Scene, Transform};
 use zgx::semantics::{Live, Role};
-use zgx::style::Styled;
+use zgx::style::{Styled, Styles};
 use zgx::svg::SvgData;
 use zgx::text_layout::FontFamily;
 use zgx_desktop::WindowContext;
@@ -207,11 +207,12 @@ const LIGHT: Ink = Ink {
     pressed: Color(0, 0, 0, 0x12),
 };
 
-const WIDTH: f32 = 340.;
-const RADIUS: f32 = 12.;
+const WIDTH: f32 = 360.;
+const RADIUS: f32 = 10.;
 const BORDER: f32 = 1.;
 const INSET: f32 = 8.;
-const INNER: f32 = RADIUS - BORDER - INSET;
+// The medium corner every button has.
+const INNER: f32 = 6.;
 const OFF_CORNER: f32 = 16.;
 const GAP: f32 = 8.;
 const PILL_H: f32 = 28.;
@@ -351,7 +352,8 @@ fn toasts(runtime: &zgx::reactive::Runtime, locale: zgx::reactive::Signal<zgx_sc
     }
     let themes = zgx::theme::Themes::of(runtime);
     let shown = runtime.signal(true);
-    CORNER.with(|c| *c.borrow_mut() = Some(Corner { scene: None, node: None, floor: None, told: f32::NAN }));
+    let side = runtime.signal(None::<zgx_script::Shared>);
+    CORNER.with(|c| *c.borrow_mut() = Some(Corner { scene: None, node: None, floor: None, side: side.clone(), told: f32::NAN }));
     let (heard, folded) = (notices.clone(), minimised.clone());
     let stack = switch(
         move || {
@@ -422,7 +424,7 @@ fn toasts(runtime: &zgx::reactive::Runtime, locale: zgx::reactive::Signal<zgx_sc
                 column()
                     .id("host-toasts")
                     .absolute()
-                    .right(OFF_CORNER)
+                    .reactive_style(move || Styles::default().right(off_end(&side)))
                     .bottom(OFF_CORNER)
                     .items_end()
                     .pointer_events(false)
@@ -444,6 +446,7 @@ struct Corner {
     scene: Option<std::rc::Rc<RefCell<Scene>>>,
     node: Option<NodeId>,
     floor: Option<zgx_script::Shared>,
+    side: zgx::reactive::Signal<Option<zgx_script::Shared>>,
     told: f32,
 }
 
@@ -451,14 +454,27 @@ thread_local! {
     static CORNER: RefCell<Option<Corner>> = const { RefCell::new(None) };
 }
 
-pub fn follow(floor: zgx_script::Shared) {
-    CORNER.with(|c| {
-        if let Some(c) = c.borrow_mut().as_mut() {
+/// `floor`: how high the app's own toasts start, told by these. `side`: how
+/// far off the window's end both stand, told by the shell (past its list).
+pub fn follow(floor: zgx_script::Shared, side: zgx_script::Shared) {
+    let told = CORNER.with(|c| {
+        c.borrow_mut().as_mut().map(|c| {
             c.told = f32::NAN;
             c.floor = Some(floor);
-        }
+            c.side.clone()
+        })
     });
+    if let Some(told) = told {
+        told.mutate(|at| {
+            *at = Some(side);
+            true
+        });
+    }
     measure();
+}
+
+fn off_end(side: &zgx::reactive::Signal<Option<zgx_script::Shared>>) -> f32 {
+    side.get().and_then(|s| s.signal().get().as_f64()).map_or(OFF_CORNER, |at| at as f32)
 }
 
 fn measure() {
@@ -509,7 +525,7 @@ mod tests {
         );
         app.frames(30);
         assert_eq!(app.error(), None, "the scripts failed");
-        follow(app.host.shared("toast_floor", 16.));
+        follow(app.host.shared("toast_floor", 16.), app.host.shared("toast_side", 16.));
         app.frames(6);
         app
     }
@@ -618,7 +634,6 @@ mod tests {
         assert!(revert.x < keep.x && (revert.y - keep.y).abs() < 0.5, "Revert then Keep, side by side: {revert:?} {keep:?}");
         assert!((card.x + card.width - BORDER - INSET - (keep.x + keep.width)).abs() < 0.5, "{card:?} {keep:?}");
         assert!((card.y + card.height - BORDER - INSET - (keep.y + keep.height)).abs() < 0.5, "{card:?} {keep:?}");
-        assert_eq!(INNER, 3.);
         let corner = bounds(&mut app, "role:button \"Minimize\"");
         assert!((card.x + card.width - BORDER - INSET - (corner.x + corner.width)).abs() < 0.5, "{card:?} {corner:?}");
         assert!((corner.y - (card.y + BORDER + INSET)).abs() < 0.5, "as far from the top as the end: {card:?} {corner:?}");
@@ -746,6 +761,12 @@ mod tests {
             }
             assert!(!overlap(ds[0], ds[1]), "{w}: {ds:?}");
         }
+        // Past the chat list, as the shell tells it.
+        app.host.shared("toast_side", 16.).set(zgx_script::Value::from(266.));
+        app.frames(6);
+        let host = bounds(&mut app, "#host-toasts");
+        assert!((host.x + host.width - (900. - 266.)).abs() < 0.5, "{host:?}");
+        app.host.shared("toast_side", 16.).set(zgx_script::Value::from(16.));
         preview::set(None);
         NOTICES.with(|n| n.borrow().as_ref().map(|s| s.set(Vec::new())));
         app.frames(20);

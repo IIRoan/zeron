@@ -90,6 +90,7 @@ export type ComposerProps = Merge<Props, {
 	value: State<string>,
 	placeholder: string?,
 	submit: string?,
+	hint: (string | Message)?,
 	on_submit: ((text: string) -> ())?,
 	on_cancel: (() -> ())?,
 }>
@@ -106,6 +107,7 @@ function M.Composer(props: ComposerProps): Node
 			name = locale.t("ds.inline_block.comment"),
 			placeholder = props.placeholder or locale.t("ds.inline_block.placeholder"),
 			submit = props.submit,
+			hint = props.hint,
 			on_submit = props.on_submit,
 			on_cancel = props.on_cancel,
 		},

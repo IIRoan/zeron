@@ -638,6 +638,11 @@ impl SessionsEngine {
             .flatten()
             .map(|host| crate::delegation::current_turn(&host, chat_id));
         let held = delegations.waiting_on(chat_id).is_some();
+        // Before the watcher hears of the stop: it would read a held end as a finished turn.
+        // Once more after it, for a turn that ended in between.
+        if held {
+            lock(&self.inner.held_ends).remove(chat_id);
+        }
         let stopped = delegations.stop_parent(chat_id, turn.as_deref());
         if held {
             lock(&self.inner.held_ends).remove(chat_id);
@@ -1100,6 +1105,20 @@ impl SessionsEngine {
         })?
     }
 
+    pub async fn read_tool_diff(
+        &self,
+        doc_id: String,
+        tool_id: String,
+        execution_key: Option<String>,
+    ) -> Result<zeron_proto::ToolDiff, crate::tool_output::ToolOutputError> {
+        let journal = self.inner.journal.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::tool_output::read_diff(&journal, &doc_id, &tool_id, execution_key.as_deref())
+        })
+        .await
+        .unwrap_or(Err(crate::tool_output::ToolOutputError::NotAvailable))
+    }
+
     pub fn run_counts(&self) -> crate::runner::RunCounts {
         let (active, waiting) = {
             let statuses = lock(&self.inner.statuses);
@@ -1212,11 +1231,12 @@ impl SessionsEngine {
         &self,
         chat_id: &str,
         harness_id: HarnessId,
+        model: Option<&str>,
         doc: &ChatDocHandle,
         before_message_id: Option<&str>,
     ) {
         self.inner
-            .note_provider_switch(chat_id, harness_id, doc, before_message_id);
+            .note_provider_switch(chat_id, harness_id, model, doc, before_message_id);
     }
 
     pub fn live_run_update_pending(&self, chat_id: &str) -> bool {
@@ -1476,6 +1496,8 @@ impl SessionsEngine {
                 };
                 if let Ok(permit) = steer_tx.reserve().await {
                     let handle = self.doc_handle(chat_id)?;
+                    self.inner
+                        .note_provider_switch(chat_id, harness_id, request.model.as_deref(), &handle, Some(&user_id));
                     match self.inner.registry.while_update_clear(harness_id, || {
                         let mut st = lock(&turn_state);
                         let mut pending = lock(&ledger);
@@ -1574,7 +1596,7 @@ impl SessionsEngine {
         }
         if !idle {
             self.inner
-                .note_provider_switch(chat_id, harness_id, &handle, Some(&user_id));
+                .note_provider_switch(chat_id, harness_id, request.model.as_deref(), &handle, Some(&user_id));
             handle.write_user_message(&user_id, &request.prompt, now_ms())?;
         }
         let credential = self.inner.registry.run_credential(harness_id, Some(chat_id)).await;
@@ -3001,6 +3023,13 @@ impl Inner {
         seq
     }
 
+    fn has_open_question(&self, chat_id: &str) -> bool {
+        lock(&self.runs).get(chat_id).is_some_and(|run| {
+            let turn = lock(&run.turn_state).generation;
+            lock(&run.pending_inputs).values().any(|input| input.turn_gen <= turn)
+        })
+    }
+
     fn awaiting_input(&self, chat_id: &str) -> bool {
         lock(&self.statuses)
             .get(chat_id)
@@ -3542,7 +3571,11 @@ impl Inner {
         }
         match self.workspace().and_then(|ws| ws.chat(chat_id).ok().flatten()) {
             Some(chat) if chat.child_kind == Some(zeron_proto::ChildKind::Subagent) => {
-                zeron_mcp::Delegation::Child
+                if self.delegations.get().is_some_and(|tasks| tasks.is_lead(chat_id)) {
+                    zeron_mcp::Delegation::Lead
+                } else {
+                    zeron_mcp::Delegation::Child
+                }
             }
             Some(chat) if chat.parent_chat_id.is_some() => zeron_mcp::Delegation::Off,
             _ => zeron_mcp::Delegation::Parent,
@@ -4368,9 +4401,19 @@ impl Inner {
         &self,
         chat_id: &str,
         harness_id: HarnessId,
+        model: Option<&str>,
         doc: &ChatDocHandle,
         before_message_id: Option<&str>,
     ) {
+        if let Some(model) = model {
+            let known = self
+                .workspace()
+                .and_then(|ws| ws.chat_config(chat_id))
+                .and_then(|config| Some((config.harness, config.model?)));
+            if let Err(err) = doc.write_model_switch(harness_id, model, known, now_ms(), before_message_id) {
+                tracing::warn!(chat = %chat_id, error = %err, "model switch marker write failed");
+            }
+        }
         let entries = doc.doc().read_entries().unwrap_or_default();
         let owned = || self.owned_session(chat_id);
         let previous = match crate::doc_host::latest_switch(&entries) {
@@ -4469,11 +4512,7 @@ impl Inner {
                 }
                 entries.iter().rposition(|entry| {
                     entry.parts.iter().any(|part| {
-                        matches!(
-                            part,
-                            zeron_doc::MessagePart::Fork { .. }
-                                | zeron_doc::MessagePart::Switch { .. }
-                        )
+                        matches!(part, zeron_doc::MessagePart::Fork { .. }) || part.is_provider_switch()
                     })
                 })?
             }
@@ -4495,16 +4534,29 @@ impl Inner {
         prompt: &str,
         current: Option<&str>,
     ) -> Option<String> {
+        self.history_prompt(
+            doc,
+            harness_id,
+            prompt,
+            current,
+            "Your previous session could not be restored, so this turn is continuing in a fresh session. The earlier conversation is below as context; answer the final request as the direct continuation of that conversation. Tool calls listed below ran in the previous session — do not assume their state is still live.",
+        )
+    }
+
+    fn history_prompt(
+        &self,
+        doc: &SessionDoc,
+        harness_id: HarnessId,
+        prompt: &str,
+        current: Option<&str>,
+        intro: &str,
+    ) -> Option<String> {
         if native_command(prompt, harness_id) {
             return None;
         }
         let mut entries = doc.read_entries().unwrap_or_default();
         entries.retain(|entry| Some(entry.id.as_str()) != current);
-        format_history_prompt(
-            &entries,
-            prompt,
-            "Your previous session could not be restored, so this turn is continuing in a fresh session. The earlier conversation is below as context; answer the final request as the direct continuation of that conversation. Tool calls listed below ran in the previous session — do not assume their state is still live.",
-        )
+        format_history_prompt(&entries, prompt, intro)
     }
 }
 
@@ -5816,6 +5868,7 @@ fn render_parts_with_policy(
                 subagent_ref,
                 subagent_status,
                 subagent_tail,
+                subagent_run,
                 preview_paths,
                 exit_code,
                 output_truncated,
@@ -5850,6 +5903,7 @@ fn render_parts_with_policy(
                     subagent_ref: subagent_ref.clone(),
                     subagent_status: *subagent_status,
                     subagent_tail: subagent_tail.clone(),
+                    subagent_run: *subagent_run,
                     preview_paths: if suppress {
                         Vec::new()
                     } else {
@@ -6247,6 +6301,30 @@ async fn drive_run(
         resume_state
             .fork_history_sent
             .store(true, std::sync::atomic::Ordering::Release);
+    }
+    // Providers keep their sessions per folder, so a chat moved to another
+    // checkout starts a new one: the conversation goes along as words. Only
+    // the chat's own folder is a move: a chat that names none didn't go anywhere.
+    if !resume_state.idle
+        && request.resume.is_none()
+        && !carried_history
+        && inner
+            .workspace()
+            .and_then(|ws| ws.chat(&chat_id).ok()??.cwd)
+            .is_some_and(|own| !own.is_empty() && session_cwd_matches(&own, &request.cwd))
+        && inner
+            .owned_session(&chat_id)
+            .is_some_and(|known| !session_cwd_matches(&known.cwd, &request.cwd))
+        && let Some(prompt) = inner.history_prompt(
+            &doc,
+            harness_id,
+            &request.prompt,
+            Some(&resume_state.user_message_id),
+            "This conversation moved to another checkout of the project, the folder you are in now, so this turn is continuing in a fresh session. The earlier conversation is below as context; answer the final request as the direct continuation of that conversation. Tool calls listed below ran in the previous folder: files you changed there may not be changed here.",
+        )
+    {
+        request.prompt = prompt;
+        carried_history = true;
     }
     if !resume_state.idle && request.resume.is_some() && !carried_history {
         controls.turn.set_recovery_prompt(inner.recovery_history_prompt(
@@ -7351,10 +7429,13 @@ async fn drive_run(
                     }
                 }
                 zeron_doc::fold_event_into_parts(&mut folded, &event);
+                zeron_doc::note_subagent(&mut folded, &event, now_ms());
                 if !dirty {
                     dirty = true;
                     flush_at = next_commit(last_flush);
                 }
+            } else {
+                let _ = doc_ref.note_subagent(&event, now_ms());
             }
             if activity_only {
                 if !chip_streaming {
@@ -8178,7 +8259,8 @@ async fn drive_run(
             AgentEvent::InputRequested { .. } => {
                 inner.set_status(&chat_id, SessionStatus::AwaitingInput, false);
             }
-            AgentEvent::InputResolved { .. } => {
+            // Two questions can be open at once: it needs the person until the last is answered.
+            AgentEvent::InputResolved { .. } if !inner.has_open_question(&chat_id) => {
                 inner.set_status(&chat_id, SessionStatus::Working, false);
             }
             _ => {}
@@ -8614,6 +8696,10 @@ async fn drive_run(
 
     for parent_id in live_subagents.drain() {
         let _ = doc_ref.update_subagent_chip(&parent_id, None, Some("failed"), None);
+        // It ended with the run, not by an error of its own.
+        let stopped = AgentEvent::Done { status: DoneStatus::Interrupted, result: None, error: None, session_id: None };
+        let ended = AgentEvent::Subagent { parent_tool_use_id: parent_id, event: Box::new(stopped) };
+        let _ = doc_ref.note_subagent(&ended, now_ms());
     }
     // Revoke the run's CLI grant (and every derived child grant) BEFORE
     // draining final dispatches and revealing any withheld parent/subagent
@@ -11601,6 +11687,7 @@ mod tests {
                 subagent_ref: None,
                 subagent_status: None,
                 subagent_tail: None,
+                subagent_run: None,
                 preview_paths: Vec::new(),
                 exit_code: None,
                 output_truncated: false,
@@ -11675,6 +11762,7 @@ mod tests {
                 subagent_ref: None,
                 subagent_status: None,
                 subagent_tail: None,
+                subagent_run: None,
                 preview_paths: Vec::new(),
                 exit_code: None,
                 output_truncated: false,
@@ -11829,6 +11917,7 @@ mod tests {
                 subagent_ref: None,
                 subagent_status: None,
                 subagent_tail: None,
+                subagent_run: None,
                 preview_paths: Vec::new(),
                 exit_code: Some(0),
                 output_truncated: false,
@@ -12169,6 +12258,7 @@ mod tests {
                 subagent_ref: None,
                 subagent_status: None,
                 subagent_tail: None,
+                subagent_run: None,
                 preview_paths: Vec::new(),
                 exit_code: None,
                 output_truncated: false,

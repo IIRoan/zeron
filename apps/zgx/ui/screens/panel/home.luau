@@ -114,6 +114,8 @@ end
 export type Props = {
 	key: string,
 	session: string?,
+	-- The kinds of tab open beside it: "files", a plugin's kind.
+	open_now: (() -> { [string]: boolean })?,
 	open_kind: (kind: string) -> (),
 	open_plugin_tab: (session: string, tab: { [string]: any }) -> (),
 	open_action: (title: string, run: { [string]: any }) -> (),
@@ -450,6 +452,18 @@ local function actions(props: Props, sid: string): Node
 				truncate = true,
 				text_size = "$font.size.md",
 			},
+			ui.text {
+				function(): string
+					return a:get().command or ""
+				end,
+				literal = true,
+				min_w = 0,
+				max_w = 200,
+				truncate = true,
+				font = "$font.mono",
+				text_size = "$font.size.sm",
+				color = "$text.tertiary",
+			},
 			ds.IconButton {
 				class = "panel-home-edit-action",
 				icon = "settings-minimalistic",
@@ -552,7 +566,7 @@ local function actions(props: Props, sid: string): Node
 			class = "panel-home-icon-choice",
 			role = "radio",
 			label = locale.t(`panel.home.editor.icon_{n}`),
-			tooltip = locale.s(`panel.home.editor.icon_{n}`),
+			tooltip = Tooltip.of(locale.s(`panel.home.editor.icon_{n}`)),
 			checked = on,
 			w = 34,
 			h = 34,
@@ -1088,33 +1102,44 @@ type Choice = { id: string, icon: Icon.Name, label: string, key: string, run: ()
 M.Page = ui.component(function(props: Props): Node
 	local sid = props.session
 	local choices: { Choice } = {
-		{ id = "panel-open-browser", icon = "global", label = "panel.empty.browser", key = "B", run = function()
-			props.open_kind("browser")
-		end },
 		{ id = "panel-open-files", icon = "folder-with-files", label = "panel.empty.files", key = "F", run = function()
 			props.open_kind("files")
+		end },
+		{ id = "panel-open-browser", icon = "global", label = "panel.empty.browser", key = "B", run = function()
+			props.open_kind("browser")
 		end },
 		{ id = "panel-open-terminal", icon = "terminal", label = "panel.empty.terminal", key = "T", run = function()
 			props.open_kind("terminal")
 		end },
 	}
 	if props.key == "no-project" then
-		table.remove(choices, 2)
+		table.remove(choices, 1)
 	end
 	if sid and props.new_side_chat and props.fork then
 		local new_side, fork = props.new_side_chat, props.fork
-		table.insert(choices, { id = "panel-open-side-chat", icon = "side-chat", label = "panel.empty.side_chat", key = "S", run = function()
+		table.insert(choices, { id = "panel-open-side-chat", icon = "side-chat", label = "panel.empty.side_chat", key = "A", run = function()
 			new_side(sid)
 		end })
 		table.insert(choices, { id = "panel-open-fork", icon = "git-branch", label = "panel.empty.fork", key = "K", run = function()
 			fork(sid)
 		end })
 	end
+	local kinds = ui.computed(function(): { [string]: boolean }
+		return if props.open_now then props.open_now() else {}
+	end)
+	-- Zeron's own letters: a plugin's row that asks for one of them goes without.
+	local own: { [string]: string } = {}
+	for _, c in choices do
+		own[c.key] = c.id
+	end
+	local claims = ui.state(`panel_home_letters.{props.key}`, own)
+	claims:set(own)
 	local letters: { [string]: () -> () } = {}
-	local rows: { Node } = {}
+	-- What a chat starts comes last, after the plugins' own rows.
+	local rows: { Node }, chat_rows: { Node } = {}, {}
 	for _, c in choices do
 		letters[c.key] = c.run
-		table.insert(rows, PanelHome.Choice { id = c.id, icon = c.icon, label = locale.t(c.label), key = c.key, on_click = c.run })
+		table.insert(if c.key == "A" or c.key == "K" then chat_rows else rows, PanelHome.Choice { id = c.id, icon = c.icon, label = locale.t(c.label), key = c.key, kind = if c.key == "F" then "files" else nil, on_click = c.run })
 	end
 	local mine: Live = {
 		letters = letters,
@@ -1133,7 +1158,6 @@ M.Page = ui.component(function(props: Props): Node
 	local parts: { Node } = {}
 	if sid then
 		table.insert(parts, info(sid))
-		table.insert(parts, actions(props, sid))
 	end
 	table.insert(
 		parts,
@@ -1148,9 +1172,17 @@ M.Page = ui.component(function(props: Props): Node
 				gap = "$zeron.list.gap",
 				table.unpack(rows),
 			},
+			if #chat_rows > 0
+				then ui.column {
+					w_full = true,
+					gap = "$zeron.list.gap",
+					table.unpack(chat_rows),
+				}
+				else nil,
 		}
 	)
 	if sid then
+		table.insert(parts, actions(props, sid))
 		table.insert(parts, lanes(props, sid))
 	end
 
@@ -1173,7 +1205,7 @@ M.Page = ui.component(function(props: Props): Node
 		overscroll = "contain",
 		fade = { 24, 24 },
 		fade_overflow = true,
-		provide = { session = sid, panel_key = passed },
+		provide = { session = sid, panel_key = passed, panel_letters = claims, panel_kinds = kinds },
 		on_resize = function(size: { w: number, h: number })
 			if math.abs(room:peek() - size.h) >= 0.5 then
 				room:set(size.h)

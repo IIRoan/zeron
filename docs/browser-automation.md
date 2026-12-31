@@ -1,85 +1,113 @@
 # Browser automation
 
-The Linux desktop exposes its existing browser tabs to agents through `zeron mcp`.
-Open a browser tab in a chat, then enable its **bot** toolbar button. This grants
-that chat's agent control of that tab, including its logged-in website session.
-Turn the button off to stop accepting new automation commands. Consent is kept
-only for the lifetime of the tab. Other chats cannot list or control it.
-Popups from an enabled tab inherit its consent and open in the background in
-the same chat, so an agent can follow a link without moving your focus.
+Agents can use Zeron’s browser through MCP when the Linux desktop is open on
+the computer running the chat. The window can be covered or on another workspace.
 
-Ask the agent to inspect the page, fill a form, click through a flow, or check an
-assertion. It can use:
+## Starting a browser
+
+From a full-access chat outside a project sandbox, an agent can start a session
+by calling `browser_new_tab` with just a URL. For example, an agent testing a
+local app on port 3000 can run
+
+```sh
+zeron tool call browser_new_tab '{"url":"http://localhost:3000/"}'
+```
+
+The result contains a `browserId`. Pass it to `browser_wait` with the expected
+text or element, then use the returned element references to interact with the page.
+
+- **Agent tabs** have a bot icon. They open in the background and can reach
+  local services. Tabs opened this way in the same chat and window share cookies
+  and storage. They start separately from personal tabs and other chats. Zeron
+  omits them from personal history and restored tabs. Closing the app ends the
+  session. WebKit stores data on disk until a subsequent launch cleans up
+  profiles belonging to processes that have exited.
+- **Personal tabs** require permission. Turn on the bot button on a browser tab
+  in this chat to share its logged-in session. Passing that tab’s `browserId` to
+  `browser_new_tab` opens another tab in the shared session. A supervised agent
+  can use a tab explicitly shared this way.
+
+The agent can open up to eight controllable tabs in a chat. Popups inherit the
+source tab’s session and control setting. Use **Take over** or switch off the
+bot button to stop new commands on that tab. Closing it ends the grant. An
+agent can only list and control tabs belonging to its chat.
+
+## Tools
 
 | Tool | Purpose |
 | --- | --- |
 | `browser_list_tabs` | Discover this chat's tabs and whether control is enabled. |
-| `browser_new_tab` | Open a background tab, inheriting consent from an enabled source tab. |
+| `browser_new_tab` | Open a background tab: the agent's own, or in the session of an enabled source tab. |
 | `browser_navigate`, `browser_back`, `browser_forward`, `browser_reload` | Navigate without changing the user's focus. |
 | `browser_snapshot` | Read visible DOM roles, names, field values and element references. |
 | `browser_click` | Click with native pointer input after checking visibility and obstruction. |
 | `browser_fill`, `browser_type`, `browser_keypress`, `browser_select` | Edit fields, insert text, press keys, and select options. |
 | `browser_scroll` | Scroll by CSS pixels. |
-| `browser_wait` | Wait for text after navigation or an interaction. |
+| `browser_wait` | Wait for page text or an element by role, accessible name and enabled state. |
 | `browser_evaluate` | Run a synchronous JavaScript assertion and return JSON. |
 | `browser_screenshot` | Return the current viewport as an MCP PNG image. |
 | `browser_close_tab` | Close a tab. |
 
-After navigating, wait for the expected page text before interacting. References
-come from the latest snapshot of that document and expire on the next snapshot,
+Use `text` alone for a substring of the page title, element names or field
+values. For a search result, wait for a specific element. This call waits
+for a link even when the search field already contains Amsterdam.
+
+```sh
+zeron tool call browser_wait '{"browserId":"<id>","role":"link","name":"Amsterdam","enabled":true}'
+```
+
+Supply `role`, `name` or both. Each must match the same visible snapshot
+element exactly, including case. Optional `enabled` requires an interactive
+reference in the requested state. The wait returns the first matching
+snapshot within 30 seconds. A click still checks for obstructions.
+
+References come from the latest snapshot and expire on the next snapshot,
 navigation, element replacement, or a changed target. A stale reference returns
 an error, so the agent must inspect again. Password field values are excluded
 from snapshots; agent control still grants access to the page and its session.
 
-Snapshots describe the DOM rather than the operating system's accessibility
-tree. Open shadow roots are included; closed shadow roots and frame contents
-are not. To inspect a frame, open its URL in a separate tab. JavaScript results
-are limited to 1 MB, screenshots to 8 MB of PNG data, and page operations have a
-deadline. Timeouts do not prove a click or navigation had no effect: inspect the
-page before retrying. Mutating browser requests are never automatically replayed
-after a connection failure.
+Snapshots describe the DOM. They include open shadow roots and omit closed
+shadow roots and frame contents. To inspect a frame separately, open its URL
+in a tab. URLs are limited to 16,384 bytes and PNG screenshots to 8 MiB.
+A timeout can occur after an action took effect. Inspect the page before
+retrying a click or navigation.
 
 ## Implementation
 
-The engine brokers requests to a connected Linux desktop. It stores only tab
-inventories and pending request IDs. It does not start WebKit in the daemon.
-Each desktop publishes an ordered inventory; older updates cannot restore
-revoked consent. The desktop checks chat ownership and consent again before
-executing. Disconnecting removes its tabs and fails outstanding requests.
-The feature requires a daemon advertising `browser-control-v1`. Other desktop
-platforms continue to use their current browser and do not register automation
-hosts yet. Remote-device routing is not added by this feature.
+When opening an agent tab without a source, the engine prefers a Linux window
+where the chat already has agent tabs. Next it looks for a window with personal
+tabs for the chat. It chooses the most recently attached window to break ties
+or when the chat has no tabs.
+Without a connected window, opening a session returns `browser_no_host`.
+The engine does not launch a standalone browser or forward requests to a
+different computer.
 
-On Linux, frame output runs on a helper writer thread, with at most one queued
-or in-flight frame per page. Damage stays pending while that frame is sent.
-Input uses a bounded writer mailbox rather than blocking the GPUI thread on a
-pipe. Frame notifications are coalesced. Builds with WPE WebKit 2.54 or newer
-prefer its GPU compositor and map its DMA-BUF frames into the GPUI image bridge.
-Only the newest waiting frame is retained, hidden tabs stop copying, and idle
-pages stop polling. GPUI still receives copied pixels: this is GPU page rendering,
-with a CPU readback and texture upload, rather than zero-copy texture sharing.
-The WebKitGTK helper remains available for profiles that have not been migrated.
-See [Linux runtime, builds and storage compatibility](reference/linux-browser.md).
+Each window publishes a versioned inventory. Older updates cannot restore
+revoked consent. The desktop checks chat ownership and the control setting
+again before executing a request. Disconnecting removes the window’s tabs
+from the inventory and fails outstanding requests.
+
+The Linux app uses [WebKitGTK via ZGX](reference/linux-browser.md).
+`apps/zgx/src/browser_agents.rs` connects the engine to
+`ui/screens/panel/browser_agents.luau`. Background pages start with a
+1280 × 800 viewport until displayed. The engine advertises
+`browser-control-v1`.
 
 ## Validation
 
-Run focused Rust checks for `zeron-proto`, `zeron-engine`, `zeron-mcp`, and
-`zeron-ui`. The following probes use synthetic pages and temporary browser
-profiles. The GTK helper requires a working display; WPE runs headless with access
-to a DRM render node for hardware rendering:
+From the repository root, exercise the protocol, broker, MCP tools and
+desktop host with the focused tests below.
 
 ```sh
-env -u LD_LIBRARY_PATH python3 scripts/test-browser-automation.py --helper /path/to/zeron-webkit
-env -u LD_LIBRARY_PATH python3 scripts/test-browser-backpressure.py --helper /path/to/zeron-webkit
-env -u LD_LIBRARY_PATH python3 scripts/test-browser-storage.py --helper /path/to/zeron-webkit
-env -u LD_LIBRARY_PATH python3 scripts/test-browser-rendering.py --helper /path/to/zeron-webkit-wpe --require-gpu
+node --test apps/zgx/tests/browser_automation.test.mjs
+cargo test --locked -p zeron-proto -p zeron-mcp -p zeron-engine --lib browser
+cargo test --locked -p zeron-engine --test browser_automation --test sandbox
+(cd apps/zgx && cargo test --locked --features beta --bin zeron-zgx -- browser_agents)
+(cd apps/zgx && zgx test ui 'browser:')
 ```
 
-For storage migration and rollback coverage, pass the WPE helper as `--helper`
-and the GTK helper as `--alternate-helper` to the storage probe. Run a bundled
-helper through its private library namespace, as the desktop does; setting a
-global library path for the main application mixes system ABIs.
-
-The backpressure probe reports frame rate and input latency while its frame
-reader is paused. Compare before and after on the same display and workload;
-these measurements are not a general browser benchmark.
+For a desktop check, open a local test page in a new agent tab, set a test
+cookie through its form, then check a second tab and a popup. Both should
+see the cookie. A different chat should start with an empty session. Verify
+that a supervised chat cannot start a separate session and that revoking
+control prevents the next command.

@@ -138,6 +138,7 @@ pub fn run_engine_command(command: EngineCommand) -> anyhow::Result<()> {
                         viewer,
                         start_with,
                         auto_ports: !no_auto_ports,
+                        services: None,
                     })
                     .map_err(|error| anyhow::anyhow!("{error}"))?;
                     println!(

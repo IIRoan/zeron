@@ -219,7 +219,6 @@ return function(zeron: any, Repo: any, words: any)
 				zeron.t("scope.against"),
 				class = "git-against",
 				shrink = 0,
-				mb = "$zeron.space.hair",
 				text_size = "$font.size.sm",
 				color = "$text.secondary",
 			},

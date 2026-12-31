@@ -1,11 +1,11 @@
 use zgx_script::{ScriptHost, testing::TestApp};
 
-const SIDEBAR_MIN: f32 = 242.0;
+const SIDEBAR_MIN: f32 = 240.0;
 const RIGHT_PANE_MIN: f32 = 360.0;
 const FILES_PANEL_MIN: f32 = 0.0;
 const CHAT_PANEL_MIN: f32 = 300.0;
 const SIDEBAR_EDGE: f32 = 5.0;
-const SIDEBAR_DEFAULT: f32 = 272.;
+const SIDEBAR_DEFAULT: f32 = 288.;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct HorizontalPanelFit {
@@ -199,7 +199,7 @@ fn the_panels_strip_settles_where_a_fresh_one_stands() {
     app.click("#panel-open-files");
     app.frames(60);
     let fresh = strip_rest(&mut app);
-    assert_eq!(fresh.0, 1., "a fresh strip stands at the panel's start");
+    assert_eq!(fresh.0, 4., "a fresh strip stands at the panel's start");
     assert_eq!(fresh.2, fresh.3, "a fresh strip's first tab shows whole");
     let mut faults = Vec::new();
     let mut check = |app: &mut TestApp, what: &str| {
@@ -284,7 +284,7 @@ fn a_window_resize_keeps_the_chat_and_the_panel_at_half_each() {
         "#transcript",
     ];
     let fit = |w: f32| {
-        let f = horizontal_panel_fit(w, 256., (true, 1), (true, 3), (true, 0), false);
+        let f = horizontal_panel_fit(w, SIDEBAR_DEFAULT, (true, 1), (true, 3), (true, 0), false);
         (f.sidebar, f.right, f.files)
     };
     let mut faults = Vec::new();
@@ -299,7 +299,7 @@ fn a_window_resize_keeps_the_chat_and_the_panel_at_half_each() {
             for (frame, &w) in sweep.iter().enumerate() {
                 app.ui.scene.borrow_mut().resize(w, 800.);
                 app.frame();
-                let narrow = app.bounds("files-pane").width < 288. + 240.;
+                let narrow = app.bounds("files-pane").width < 248. + 240.;
                 let crossed = was_narrow.is_some_and(|n| n != narrow);
                 was_narrow = Some(narrow);
                 let xs: Vec<Option<f32>> = parts.iter().map(|p| x_of(&mut app, p).map(|(x, _)| x)).collect();

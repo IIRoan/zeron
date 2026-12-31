@@ -115,6 +115,8 @@ struct ReposInner {
     device_id: String,
     worktree_settings: crate::worktree_settings::WorktreeSettingsStore,
     worktrees: crate::worktree_location_settings::WorktreePreferences,
+    /// Whether a chat works, or worked, in this folder.
+    chat_folder: std::sync::OnceLock<Box<dyn Fn(&Path) -> bool + Send + Sync>>,
     http: reqwest::Client,
     github_avatars: std::sync::Mutex<HashMap<String, String>>,
     github_avatar_pages: std::sync::Mutex<HashSet<String>>,
@@ -171,6 +173,7 @@ impl Repos {
                     worktrees_root,
                     environment_override,
                 ),
+                chat_folder: std::sync::OnceLock::new(),
                 http: reqwest::Client::builder()
                     .timeout(GITHUB_AVATAR_TIMEOUT)
                     .user_agent("Comet-Git-History")
@@ -182,6 +185,12 @@ impl Repos {
                 workspace_search: WorkspaceSearch::new(),
             }),
         }
+    }
+
+    /// A folder a chat still points at doesn't lend its name to a new
+    /// worktree, even once it is gone: the old chat would be in the new one.
+    pub(crate) fn set_chat_folders(&self, is_one: impl Fn(&Path) -> bool + Send + Sync + 'static) {
+        let _ = self.inner.chat_folder.set(Box::new(is_one));
     }
 
     pub fn worktree_location_settings(&self) -> zeron_proto::WorktreeLocationSettingsStatus {
@@ -1256,11 +1265,13 @@ impl Repos {
         .await
     }
 
-    /// An unused worktree name and the managed folder it goes in.
-    async fn allocate_worktree(
+    /// An unused worktree name (`wanted`, while it is free) and the managed
+    /// folder it goes in.
+    pub(crate) async fn allocate_worktree(
         &self,
         repo_path: &Path,
         prefix: &str,
+        wanted: Option<&str>,
     ) -> Result<(PathBuf, String), EngineError> {
         let repo_name = repo_path
             .file_name()
@@ -1297,30 +1308,41 @@ impl Repos {
             .unwrap_or_default()
             .into_iter()
             .collect();
-        let mut name = None;
-        for attempt in 0..50u64 {
+        let free = |name: &str| {
+            let folder = base.join(name);
+            !folder.exists()
+                && !existing.contains(&format!("{prefix}{name}"))
+                && !self.inner.chat_folder.get().is_some_and(|is_one| is_one(&folder))
+        };
+        let mut name = wanted
+            .filter(|name| valid_worktree_name(name) && free(name))
+            .map(str::to_owned);
+        for attempt in 0..100u64 {
+            if name.is_some() {
+                break;
+            }
             let seed = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.subsec_nanos() as u64)
                 .unwrap_or(attempt)
                 .wrapping_add(attempt.wrapping_mul(0x9E37_79B9));
-            let candidate = format!(
+            let mut candidate = format!(
                 "{}-{}",
                 ADJECTIVES[(seed % ADJECTIVES.len() as u64) as usize],
                 NOUNS[((seed / 31) % NOUNS.len() as u64) as usize]
             );
-            if !base.join(&candidate).exists()
-                && !existing.contains(&format!("{prefix}{candidate}"))
-            {
+            // Most of the few hundred are in use.
+            if attempt >= 50 {
+                candidate = format!("{candidate}-{}", seed % 1000);
+            }
+            if free(&candidate) {
                 name = Some(candidate);
-                break;
             }
         }
         let name =
             name.ok_or_else(|| EngineError::Other("Could not allocate a worktree name".into()))?;
         #[cfg(windows)]
         validate_windows_worktree_path(&base.join(&name).to_string_lossy())?;
-        std::fs::create_dir_all(&base)?;
         Ok((base, name))
     }
 
@@ -1331,7 +1353,8 @@ impl Repos {
         repo_path: &Path,
         base: &str,
     ) -> Result<Worktree, EngineError> {
-        let (folder, name) = self.allocate_worktree(repo_path, "").await?;
+        let (folder, name) = self.allocate_worktree(repo_path, "", None).await?;
+        std::fs::create_dir_all(&folder)?;
         let path = folder.join(&name);
         self.git(
             &["worktree", "add", "--detach", &path.to_string_lossy(), base],
@@ -1353,21 +1376,69 @@ impl Repos {
         repo_path: &Path,
         branch: &str,
     ) -> Result<Worktree, EngineError> {
+        let worktree = self.create_worktree_as(repo_path, branch, None, None).await?;
+        let _ = self.prepare_created(repo_path, &worktree).await;
+        Ok(worktree)
+    }
+
+    /// Its environment. A failure is kept on the worktree's setup state and
+    /// never undoes the worktree.
+    pub(crate) async fn prepare_created(&self, repo_path: &Path, worktree: &Worktree) -> Result<(), EngineError> {
+        self
+            .inner
+            .worktree_settings
+            .prepare(repo_path, Path::new(&worktree.path), false)
+            .await
+            .inspect_err(|error| {
+                tracing::warn!(%error, worktree = %worktree.path, "worktree environment needs attention");
+            })
+    }
+
+    /// Creates it without preparing its environment. `name` is a wish: a
+    /// folder made since it was shown gets another. `own_branch` is not: the
+    /// person typed it, so a branch that can't be made is an error.
+    pub(crate) async fn create_worktree_as(
+        &self,
+        repo_path: &Path,
+        branch: &str,
+        name: Option<&str>,
+        own_branch: Option<&str>,
+    ) -> Result<Worktree, EngineError> {
         let settings = self.inner.worktree_settings.defaults(repo_path)?;
         let settings = crate::worktree_settings::normalize(settings)?;
         let prefix = settings.branch_prefix.clone();
-        let (base, name) = self.allocate_worktree(repo_path, &prefix).await?;
+        let (base, name) = self.allocate_worktree(repo_path, &prefix, name).await?;
+        std::fs::create_dir_all(&base).map_err(|e| {
+            EngineError::Other(format!("The worktrees folder {} couldn't be made: {e}", base.display()))
+        })?;
         let path = base.join(&name);
-        let branch_name = format!("{prefix}{name}");
+        let branch_name = match own_branch.map(str::trim).filter(|b| !b.is_empty()) {
+            Some(own) => {
+                if let Some(problem) = self.branch_problem(repo_path, own).await {
+                    use zeron_proto::WorktreeBranchProblem as Problem;
+                    return Err(EngineError::Other(match problem {
+                        Problem::Invalid => format!("“{own}” can't be a branch name."),
+                        Problem::Exists { checkout: None } => format!("The branch {own} exists already."),
+                        Problem::Exists { checkout: Some(path) } => {
+                            format!("The branch {own} is checked out in {path} already.")
+                        }
+                    }));
+                }
+                own.to_owned()
+            }
+            None => format!("{prefix}{name}"),
+        };
         if settings.create_command.trim().is_empty() {
             #[cfg(windows)]
-            self.add_worktree_in_two_steps(repo_path, &path, &branch_name, branch)
-                .await?;
+            let added = self.add_worktree_in_two_steps(repo_path, &path, &branch_name, branch)
+                .await;
             #[cfg(not(windows))]
-            self.git(
+            // (--no-track: made from origin/main, it would push to main.)
+            let added = self.git(
                 &[
                     "worktree",
                     "add",
+                    "--no-track",
                     "-b",
                     &branch_name,
                     &path.to_string_lossy(),
@@ -1375,7 +1446,15 @@ impl Repos {
                 ],
                 Some(repo_path),
             )
-            .await?;
+            .await;
+            if let Err(error) = added {
+                // Git takes back the folder it couldn't fill, not the branch,
+                // which would refuse the same name the next time.
+                if !path.exists() {
+                    self.drop_unused_branch(repo_path, &path, &branch_name, branch).await;
+                }
+                return Err(error);
+            }
         } else {
             let created = async {
                 self.inner
@@ -1404,18 +1483,17 @@ impl Repos {
                 return Err(error);
             }
         }
-        self.inner
-            .worktree_settings
-            .remember(repo_path, &path, &branch_name, &prefix)?;
-        if let Err(error) = self
+        let kept = self
             .inner
             .worktree_settings
-            .prepare(repo_path, &path, false)
-            .await
-        {
-            tracing::warn!(%error,worktree=%path.display(),"worktree environment needs attention");
-        }
-        let checkout = self.checkout_identity(&path).await?;
+            .remember(repo_path, &path, &branch_name, &prefix);
+        let checkout = match (kept, self.checkout_identity(&path).await) {
+            (Ok(()), Ok(checkout)) => checkout,
+            (Err(error), _) | (_, Err(error)) => {
+                self.rollback_created_worktree(repo_path, &path, &branch_name).await;
+                return Err(error);
+            }
+        };
         Ok(Worktree {
             repo_path: repo_path.to_string_lossy().to_string(),
             path: path.to_string_lossy().to_string(),
@@ -1423,6 +1501,40 @@ impl Repos {
             name,
             checkout_id: Some(checkout.id),
         })
+    }
+
+    /// Why a branch called `own` can't be made here, if it can't.
+    pub(crate) async fn branch_problem(
+        &self,
+        repo_path: &Path,
+        own: &str,
+    ) -> Option<zeron_proto::WorktreeBranchProblem> {
+        use zeron_proto::WorktreeBranchProblem as Problem;
+        if self.git(&["check-ref-format", "--branch", own], Some(repo_path)).await.is_err() {
+            return Some(Problem::Invalid);
+        }
+        if !self.branch_exists(repo_path, own).await {
+            return None;
+        }
+        let list = self
+            .git(&["worktree", "list", "--porcelain", "-z"], Some(repo_path))
+            .await
+            .unwrap_or_default();
+        Some(Problem::Exists { checkout: checked_out_at(&list, own) })
+    }
+
+    /// A branch made for a worktree that then failed: gone while it is still
+    /// just where it began. Anything committed to it since keeps it.
+    async fn drop_unused_branch(&self, repo_path: &Path, path: &Path, branch: &str, base: &str) {
+        if let Ok(start) = self
+            .git(&["rev-parse", "--verify", "--quiet", &format!("{base}^{{commit}}")], Some(repo_path))
+            .await
+        {
+            let _ = self.unregister_worktree(repo_path, path).await;
+            let _ = self
+                .git(&["update-ref", "-d", &format!("refs/heads/{branch}"), &start], Some(repo_path))
+                .await;
+        }
     }
 
     /// Undo a custom create command that failed or produced the wrong result.
@@ -1450,7 +1562,7 @@ impl Repos {
             }
             _ => {}
         }
-        let _ = self.git(&["worktree", "prune"], Some(repo_path)).await;
+        let _ = self.unregister_worktree(repo_path, path).await;
         if self.branch_exists(repo_path, branch_name).await {
             let _ = self
                 .git(&["branch", "-D", branch_name], Some(repo_path))
@@ -1482,6 +1594,7 @@ impl Repos {
                 "worktree",
                 "add",
                 "--no-checkout",
+                "--no-track",
                 "-b",
                 branch_name,
                 &git_path,
@@ -1548,7 +1661,7 @@ impl Repos {
         Ok(())
     }
 
-    async fn branch_exists(&self, path: &Path, branch: &str) -> bool {
+    pub(crate) async fn branch_exists(&self, path: &Path, branch: &str) -> bool {
         self.git(
             &[
                 "show-ref",
@@ -1583,6 +1696,9 @@ impl Repos {
             .map(|(_, prefix)| prefix.as_str())
             .unwrap_or("zeron/");
         if current != expected_branch || expected_branch != format!("{prefix}{folder}") {
+            return Ok(current);
+        }
+        if self.inner.worktree_settings.defaults(&repo)?.rename_from_title == Some(false) {
             return Ok(current);
         }
         let preferred = format!(
@@ -1635,16 +1751,21 @@ impl Repos {
         force: bool,
     ) -> Result<(), EngineError> {
         let root = std::fs::canonicalize(repo_path)?;
-        let target = worktree_path.canonicalize().unwrap_or_else(|_| worktree_path.into());
+        let target = crate::sandbox::resolve(worktree_path);
         let registry = self.git(&["worktree", "list", "--porcelain", "-z"], Some(&root)).await?;
         let paths: Vec<_> = registry.split('\0').filter_map(|field| {
-            field.strip_prefix("worktree ").map(|path| {
-                Path::new(path).canonicalize().unwrap_or_else(|_| path.into())
-            })
+            field.strip_prefix("worktree ").map(|path| crate::sandbox::resolve(Path::new(path)))
         }).collect();
         if target == root || paths.first() == Some(&target)
             || (worktree_path.exists() && !paths.contains(&target)) {
             return Err(EngineError::Other("Only a linked worktree of this project can be removed.".into()));
+        }
+        // It would go too, whatever is in it.
+        if let Some(inner) = paths.iter().find(|p| **p != target && p.starts_with(&target) && p.exists()) {
+            return Err(EngineError::Other(format!(
+                "Another checkout of this project is inside this worktree: {}. Move or remove that one first.",
+                inner.display()
+            )));
         }
         if !force && worktree_path.exists() {
             let status = self.git(
@@ -1655,7 +1776,194 @@ impl Repos {
                 return Err(EngineError::Other("This worktree has uncommitted changes. Commit or stash them, or select ‘Discard uncommitted changes’ before removing it.".into()));
             }
         }
+        // The branch keeps its commits. With none checked out only the folder
+        // holds them, and what a person agreed to discard is uncommitted
+        // changes: this is refused even when forced.
+        if worktree_path.exists()
+            && self.current_branch(worktree_path).await? == "HEAD"
+            && self.head_sha(worktree_path).await?.is_some()
+        {
+            let kept = self.git(
+                &["for-each-ref", "--count=1", "--contains", "HEAD", "refs/heads", "refs/remotes", "refs/tags"],
+                Some(worktree_path),
+            ).await?;
+            if kept.is_empty() {
+                return Err(EngineError::Other("This worktree has commits that aren't on any branch. Create a branch for them first.".into()));
+            }
+        }
+        self.check_submodules(&root, &target, force).await
+    }
+
+    /// Refuses while a submodule of this worktree has commits or a stash that
+    /// are nowhere else. Its Git folder is the worktree's own, so it goes with
+    /// it: forced or not, and also when the checkout is gone already. A check
+    /// that fails refuses too.
+    pub(crate) async fn check_submodules(
+        &self,
+        root: &Path,
+        worktree: &Path,
+        force: bool,
+    ) -> Result<(), EngineError> {
+        use crate::checkout_git::text;
+        let refuse = |message: String| Err(EngineError::Other(message));
+        let common = self
+            .git(
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                Some(root),
+            )
+            .await?;
+        let common = Path::new(&common);
+        let worktree = crate::sandbox::resolve(worktree);
+        let Some(entry) = worktree_entry(common, &worktree)? else {
+            if worktree.exists() {
+                return refuse(
+                    "This worktree's Git folder wasn't found, so its submodules can't be checked."
+                        .into(),
+                );
+            }
+            return Ok(());
+        };
+        let mut modules = Vec::new();
+        module_folders(&entry.join("modules"), "", &mut modules)?;
+        let sandboxed = crate::sandbox::for_path(root)?.is_some();
+        let mut checkouts = Vec::new();
+        if worktree.exists() {
+            checkouts.push((String::new(), worktree.clone()));
+        }
+        while let Some((parent, checkout)) = checkouts.pop() {
+            for path in crate::checkout_changes::submodules(&checkout).await?.0 {
+                let (name, module) = (format!("{parent}{path}"), checkout.join(path));
+                let git_dir = module.join(".git");
+                if !git_dir.exists() {
+                    continue; // not initialized
+                }
+                // Its Git folder is gone, as when its files were copied here:
+                // there is nothing but those, and they are to be discarded.
+                if force
+                    && std::fs::read_to_string(&git_dir).is_ok_and(|link| {
+                        link.strip_prefix("gitdir:")
+                            .is_some_and(|folder| !module.join(folder.trim()).exists())
+                    })
+                {
+                    continue;
+                }
+                if sandboxed {
+                    modules.push((name, git_dir));
+                    continue;
+                }
+                // The worktree's own status leaves out what a submodule's
+                // settings say to ignore.
+                if !force
+                    && !text(
+                        &module,
+                        &[
+                            "--no-optional-locks",
+                            "status",
+                            "--porcelain=v1",
+                            "--untracked-files=all",
+                            "--ignore-submodules=none",
+                        ],
+                    )
+                    .await?
+                    .is_empty()
+                {
+                    return refuse(format!(
+                        "The submodule {name} has uncommitted changes. Commit and push them, or select ‘Discard uncommitted changes’ before removing this worktree."
+                    ));
+                }
+                // One that was cloned in place has its Git folder in itself.
+                if git_dir.is_dir() {
+                    module_folders(&git_dir.join("modules"), &format!("{name}/"), &mut modules)?;
+                    modules.push((name.clone(), git_dir));
+                }
+                checkouts.push((format!("{name}/"), module));
+            }
+        }
+        // Its config is the agents' to write: no Git runs in it for this.
+        if sandboxed && let Some((name, _)) = modules.first() {
+            return refuse(format!(
+                "This project is sandboxed, so Zeron doesn't look into its submodule {name} and can't tell whether it has commits that are nowhere else. Push those, then remove the worktree yourself with git worktree remove --force."
+            ));
+        }
+        for (name, git_dir) in modules {
+            let log = std::fs::read_to_string(git_dir.join("logs/HEAD")).unwrap_or_default();
+            let mut args = vec![
+                "--git-dir=.",
+                "--work-tree=.",
+                "rev-list",
+                "--max-count=100",
+                "--exclude=refs/zeron/*",
+                "--all",
+                "--not",
+                "--remotes",
+            ];
+            // (With checkouts of its own, a commit could come from one of those.)
+            if !git_dir.join("worktrees").exists() {
+                args.extend(commits_from_elsewhere(&log));
+            }
+            let only_here = match text(&git_dir, &args).await {
+                Ok(commits) => commits,
+                Err(error) => {
+                    return refuse(format!(
+                        "Couldn't check whether the submodule {name} has commits that are nowhere else, so this worktree stays: {error}"
+                    ));
+                }
+            };
+            let only_here: Vec<&str> = only_here.lines().collect();
+            if only_here.is_empty() {
+                continue;
+            }
+            // Not lost while the project folder's copy of it has them all.
+            if only_here.len() < 100
+                && let Ok(copy) = git_dir.strip_prefix(&entry)
+            {
+                let mut args = vec!["--git-dir=.", "--work-tree=.", "rev-list", "--max-count=1"];
+                args.extend(&only_here);
+                args.extend(["--not", "--all"]);
+                if text(&common.join(copy), &args)
+                    .await
+                    .is_ok_and(|missing| missing.is_empty())
+                {
+                    continue;
+                }
+            }
+            let how = if worktree.exists() {
+                "Push its commits to a branch, and apply or drop its stash, before removing this worktree.".into()
+            } else {
+                format!(
+                    "The worktree's folder is gone, but they are still in {0}. Push them first: git --git-dir=\"{0}\" --work-tree=. push origin HEAD:refs/heads/<name>",
+                    git_dir.display()
+                )
+            };
+            return refuse(format!(
+                "The submodule {name} has commits or a stash that are nowhere else. {how}"
+            ));
+        }
         Ok(())
+    }
+
+    /// Takes a worktree whose folder is gone off Git's list. `git worktree
+    /// prune` would do that to every worktree whose folder isn't there, one on
+    /// an unplugged drive too.
+    pub(crate) async fn unregister_worktree(
+        &self,
+        repo_path: &Path,
+        path: &Path,
+    ) -> Result<(), EngineError> {
+        let path = crate::sandbox::resolve(path);
+        let listed = self.worktree_paths(repo_path).await?;
+        let Some(listed) = listed.iter().find(|p| crate::sandbox::resolve(p) == path) else {
+            return Ok(());
+        };
+        if listed.exists() {
+            return Err(EngineError::Other("The worktree is still registered with Git. The remove command must remove its Git worktree entry too.".into()));
+        }
+        self.git(
+            &["worktree", "remove", "--", &listed.to_string_lossy()],
+            Some(repo_path),
+        )
+        .await
+        .map(drop)
     }
 
     /// Settings removal preserves the branch unless explicitly requested otherwise.
@@ -1666,6 +1974,19 @@ impl Repos {
         force: bool,
         delete_branch: bool,
     ) -> Result<(), EngineError> {
+        self.remove_worktree_with_branch(repo_path, worktree_path, force, delete_branch)
+            .await
+            .map(drop)
+    }
+
+    /// The branch at removal time, which may differ from the last UI snapshot.
+    pub(crate) async fn remove_worktree_with_branch(
+        &self,
+        repo_path: &Path,
+        worktree_path: &Path,
+        force: bool,
+        delete_branch: bool,
+    ) -> Result<String, EngineError> {
         struct Removal(crate::worktree_settings::WorktreeSettingsStore, PathBuf);
         impl Drop for Removal {
             fn drop(&mut self) {
@@ -1735,9 +2056,7 @@ impl Repos {
                 // Git requires --force for initialized submodules even when
                 // clean. Recheck after cleanup before granting that exception;
                 // it must never discard edits created since the preflight.
-                if !force {
-                    self.validate_worktree_removal(repo_path, worktree_path, false).await?;
-                }
+                self.validate_worktree_removal(repo_path, worktree_path, force).await?;
                 let initialized_submodules = if force {
                     false
                 } else {
@@ -1751,17 +2070,7 @@ impl Repos {
                 self.git(&args, Some(repo_path)).await?;
             }
         }
-        let _ = self.git(&["worktree", "prune"], Some(repo_path)).await;
-        let registered = self
-            .git(&["worktree", "list", "--porcelain", "-z"], Some(repo_path))
-            .await?;
-        if registered
-            .split('\0')
-            .filter_map(|f| f.strip_prefix("worktree "))
-            .any(|p| Path::new(p) == registered_path)
-        {
-            return Err(EngineError::Other("The worktree is still registered with Git. The remove command must remove its Git worktree entry too.".into()));
-        }
+        self.unregister_worktree(repo_path, &registered_path).await?;
         let legacy_owned = ownership.is_none()
             && legacy_root
             && branch.starts_with("zeron/");
@@ -1770,12 +2079,15 @@ impl Repos {
             .is_some_and(|(owned, _)| owned == &branch)
             || legacy_owned)
         {
-            let _ = self.git(&["branch", "-D", &branch], Some(repo_path)).await;
+            // Unforced, only a branch whose commits are somewhere else goes:
+            // -d checks its upstream and the project folder's branch.
+            let delete = if force || self.in_base(repo_path, &branch).await { "-D" } else { "-d" };
+            let _ = self.git(&["branch", delete, "--", &branch], Some(repo_path)).await;
         }
         self.inner
             .worktree_settings
             .forget(repo_path, worktree_path)?;
-        Ok(())
+        Ok(branch)
     }
 
     pub fn worktree_settings(&self) -> crate::worktree_settings::WorktreeSettingsStore {
@@ -1932,6 +2244,101 @@ impl Repos {
             )),
         }
     }
+}
+
+/// Where `branch` is checked out, by `git worktree list --porcelain -z`.
+pub(crate) fn checked_out_at(list: &str, branch: &str) -> Option<String> {
+    let on = format!("branch refs/heads/{branch}");
+    let entry = list.rsplit("\0\0").find(|entry| entry.split('\0').any(|field| field == on))?;
+    entry.strip_prefix("worktree ")?.split('\0').next().map(str::to_owned)
+}
+
+/// One plain folder name, which is also the end of a branch name.
+pub(crate) fn valid_worktree_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && !name.ends_with(".lock")
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// Git's own folder for a linked worktree, `.git/worktrees/<id>`. It stays
+/// when the checkout's folder is gone.
+fn worktree_entry(common: &Path, worktree: &Path) -> std::io::Result<Option<PathBuf>> {
+    let entries = match std::fs::read_dir(common.join("worktrees")) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        entries => entries?,
+    };
+    for entry in entries {
+        let entry = entry?.path();
+        let Ok(marker) = std::fs::read(entry.join("gitdir")) else {
+            continue;
+        };
+        // (Relative to the entry with `worktree.useRelativePaths`.)
+        let marker = entry.join(String::from_utf8_lossy(&marker).trim());
+        if marker
+            .parent()
+            .is_some_and(|checkout| crate::sandbox::resolve(checkout) == worktree)
+        {
+            return Ok(Some(entry));
+        }
+    }
+    Ok(None)
+}
+
+/// The commits a submodule was given, by the log of its HEAD: it was cloned at
+/// them, or they were checked out by their id, as `git submodule update` does,
+/// and no command here ever made them. The branch they were on may be gone
+/// since, merged and deleted. A log that lost its beginning says nothing.
+fn commits_from_elsewhere(log: &str) -> Vec<&str> {
+    let mut commits = std::collections::BTreeMap::new();
+    if log.starts_with(&"0".repeat(40)) {
+        for line in log.lines() {
+            let (ids, done) = line.split_once('\t').unwrap_or((line, ""));
+            let Some(commit) = ids.split(' ').nth(1) else {
+                return Vec::new();
+            };
+            let given = done.starts_with("clone: from ")
+                || done.starts_with("checkout: moving from ")
+                    && done.ends_with(&format!(" to {commit}"));
+            *commits.entry(commit).or_insert(true) &= given;
+        }
+    }
+    commits.retain(|_, given| *given);
+    commits.into_keys().collect()
+}
+
+/// The Git folders of the submodules under `modules`, with their names. A
+/// name can have slashes, and a submodule its own `modules`.
+fn module_folders(
+    modules: &Path,
+    parent: &str,
+    found: &mut Vec<(String, PathBuf)>,
+) -> std::io::Result<()> {
+    let entries = match std::fs::read_dir(modules) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let (name, folder) = (
+            format!("{parent}{}", entry.file_name().to_string_lossy()),
+            entry.path(),
+        );
+        let inside = format!("{name}/");
+        if folder.join("HEAD").exists() {
+            module_folders(&folder.join("modules"), &inside, found)?;
+            found.push((name, folder));
+        } else {
+            module_folders(&folder, &inside, found)?;
+        }
+    }
+    Ok(())
 }
 
 async fn disposable_worker<T: Send + 'static>(
@@ -2784,6 +3191,26 @@ mod tests {
             Repos::with_worktrees_root(&tmp.path().join("data2"), "test", code.join("wt"));
         let worktree = sibling.create_worktree(&repo, "main").await.unwrap();
         assert!(Path::new(&worktree.path).starts_with(code.join("wt").join("comet")));
+    }
+
+    #[tokio::test]
+    async fn a_new_worktree_takes_the_name_and_branch_that_were_shown() {
+        let (tmp, repos, repo) = two_step_fixture(0).await;
+        let create = async |name: &str, branch: Option<&str>| {
+            repos.create_worktree_as(&repo, "main", Some(name), branch).await
+        };
+        let made = create("quiet-harbour", Some("fix/tides")).await.unwrap();
+        assert_eq!((&*made.name, &*made.branch), ("quiet-harbour", "fix/tides"));
+        assert!(create("another-one", Some("fix/tides")).await.is_err(), "a typed branch is never swapped");
+        assert!(create("another-one", Some("not a branch")).await.is_err());
+        for refused in ["quiet-harbour", "../outside", ".git", "-rf"] {
+            let made = create(refused, None).await.unwrap();
+            assert_ne!(made.name, refused);
+            assert!(Path::new(&made.path).starts_with(tmp.path().join("worktrees")));
+        }
+        // A typed branch keeps its name when the chat is titled.
+        let path = Path::new(&made.path);
+        assert_eq!(repos.rename_worktree_branch(path, "fix/tides", "Tide tables").await.unwrap(), "fix/tides");
     }
 
     async fn two_step_fixture(hook_exit: u8) -> (tempfile::TempDir, Repos, PathBuf) {

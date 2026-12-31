@@ -24,7 +24,7 @@ return ui.component(function(props: { [any]: any }): Node
 	for k, v in props do
 		if BOX[k] then
 			box[k] = v
-		elseif k ~= "fade" and k ~= "roll" and k ~= "children" and k ~= "truncate" then
+		elseif k ~= "fade" and k ~= "fits" and k ~= "roll" and k ~= "children" and k ~= "truncate" then
 			style[k] = v
 		end
 	end
@@ -42,6 +42,13 @@ return ui.component(function(props: { [any]: any }): Node
 	style.wrap = nil
 	if style.literal == nil then
 		style.literal = true
+	end
+	-- (`fits`: a table given the question whether all of it is in sight.)
+	if props.fits then
+		props.fits.now = function(): boolean
+			local wide, room = text:peek(), clip:peek()
+			return wide ~= nil and room ~= nil and (room.width or 0) > 0 and (wide.width or 0) <= (room.width or 0) + 0.5
+		end
 	end
 	local inner = if props.roll then RollText(style) else ui.text(style)
 	box.ref = clip

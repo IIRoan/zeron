@@ -2355,6 +2355,9 @@ impl PoolInner {
         {
             cmd.current_dir(cwd);
         }
+        // With the agent it serves, as if that had started it.
+        let origin = scope.chat_id.as_deref().map(zeron_proto::chat_origin);
+        zeron_harness::process::groups::enter(&mut cmd, origin.as_deref());
 
         #[cfg(target_os = "linux")]
         {
@@ -4761,6 +4764,61 @@ done
             2,
             "different chats must get isolated stdio children"
         );
+
+        pool.shutdown();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn pool_stdio_server_starts_in_the_group_of_its_chat() {
+        const OWN_PROCESS: &str = "ZERON_TEST_MCP_GROUP";
+        if std::env::var_os(OWN_PROCESS).is_none() {
+            // A process sets its groups up once, so this test needs one of its own.
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "mcp_servers::pool::tests::pool_stdio_server_starts_in_the_group_of_its_chat",
+                    "--nocapture",
+                ])
+                .env(OWN_PROCESS, "1")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && said.contains("1 passed"),
+                "{said}{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let groups = tempfile::tempdir().unwrap();
+        let agent = groups.path().join("agents/chat-chat-a");
+        std::fs::create_dir_all(&agent).unwrap();
+        std::fs::create_dir(groups.path().join("work")).unwrap();
+        std::fs::write(agent.join("cgroup.procs"), "").unwrap();
+        assert!(zeron_harness::process::groups::stand_in(groups.path()));
+
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = test_manager(dir.path());
+        mgr.upsert_server(UpsertMcpServerRequest {
+            id: Some("local-tool".into()),
+            name: "Local Tool".into(),
+            transport: McpTransport::Stdio,
+            command: Some("/bin/true".into()),
+            auth_kind: McpAuthKind::None,
+            local_only: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+        // It ends at once, so listing fails; what counts is where it started.
+        let pool = mgr.pool();
+        let _ = pool
+            .list_tools(&chat_scope("chat-a"), Some("local-tool".into()), None, false)
+            .await;
+        let entered = std::fs::read_to_string(agent.join("cgroup.procs")).unwrap();
+        assert_eq!(entered, "0", "the server stayed in the engine's group");
 
         pool.shutdown();
     }

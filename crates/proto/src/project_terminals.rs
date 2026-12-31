@@ -99,11 +99,12 @@ fn default_service_directory() -> String {
     ".".into()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProjectTerminalStatus {
     Running,
     Restarting,
+    #[default]
     Stopped,
     Exited,
     Failed,
@@ -119,7 +120,7 @@ pub enum ServiceReadinessState {
     NotReady,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectTerminalRun {
     pub service_id: String,
@@ -131,6 +132,15 @@ pub struct ProjectTerminalRun {
     /// Databases only; cleared whenever the process stops or restarts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub readiness: Option<ServiceReadinessState>,
+    /// When it came to this status, in Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
+    /// Why it failed, in its own words: the last telling line it printed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<String>,
+    /// The web servers it runs, by port. Filled into replies, never kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

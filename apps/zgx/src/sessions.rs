@@ -549,6 +549,8 @@ fn top_row(
         ("device", Value::from(c["deviceId"].as_str().unwrap_or_default())),
         ("branch", opt(c["branch"].as_str())),
         ("cwd", opt(c["cwd"].as_str())),
+        // Why it has no folder ("" until its worktree is made). Nil: it has one.
+        ("unplaced", c["unplaced"].as_str().filter(|_| c["cwd"].is_null()).map_or(Value::Nil, Value::from)),
         ("source_branch", opt(c["sourceContext"]["branch"].as_str())),
         ("status", with.status.map_or(Value::Nil, Value::from)),
         ("updated", Value::from(updated as f64)),
@@ -586,7 +588,9 @@ fn delete_action(host: &ScriptHost, a: Rc<Sessions>) {
     let s = a.clone();
     host.async_action("sessions.delete", move |id| {
         let a = a.clone();
-        let params = json!({ "op": "deleteChat", "chatId": text(&id) });
+        // (An id, or `{ id, worktree }`: what becomes of its worktree.)
+        let part = |key: &str| id.field(key).map(text).filter(|v| !v.is_empty());
+        let params = json!({ "op": "deleteChat", "chatId": part("id").unwrap_or_else(|| text(&id)), "worktree": part("worktree") });
         { let allowed = crate::plugins::preview::refuse("sessions.delete"); async move {
             allowed?;
             a.mutate(params).await.map_err(String::from)
@@ -1261,6 +1265,12 @@ impl Sessions {
         if let Some(config) = config {
             params["config"] = config;
         }
+        // (Its first message makes its worktree. Until then it is nowhere,
+        // least of all in the project's own folder.)
+        if args.field("worktree").is_some_and(Value::truthy) {
+            params["worktree"] = Json::Bool(true);
+            params["unplaced"] = Json::from("");
+        }
         let device = field("device")
             .or_else(|| params["deviceId"].as_str().map(str::to_owned))
             .or_else(|| self.here.borrow().clone());
@@ -1283,7 +1293,7 @@ impl Sessions {
 
     async fn create_on_cloud(&self, args: Value) -> Result<Value, String> {
         let field = |key: &str| args.field(key).map(text).filter(|s| !s.is_empty());
-        let project = field("project").ok_or("Cloud sessions run in a project.")?;
+        let project = field("project").ok_or("Cloud chats run in a project.")?;
         let id = field("id").filter(|id| plain_id(id)).unwrap_or_else(new_id);
         let mut params = json!({ "op": "createChat", "chatId": id, "spaceId": project, "cloud": true });
         if let Some(branch) = field("branch") {
@@ -1317,7 +1327,10 @@ impl Sessions {
         let field = |key: &str| args.field(key).map(text).filter(|s| !s.is_empty());
         let source = field("source").ok_or("Start a conversation before creating a side chat.")?;
         let id = field("id").filter(|id| plain_id(id)).unwrap_or_else(new_id);
-        let params = fork_params(&self.chats.borrow(), &id, &source, field("parent").as_deref());
+        let mut params = fork_params(&self.chats.borrow(), &id, &source, field("parent").as_deref());
+        if let Some(through) = field("through") {
+            params["throughMessageId"] = Json::from(through);
+        }
         engine::get().call("ForkSideChat", params).await?;
         Ok(Value::from(id.as_str()))
     }

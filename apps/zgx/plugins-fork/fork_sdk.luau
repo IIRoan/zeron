@@ -15,6 +15,10 @@
 --   Services, project sandbox,
 --   project Windows VM       commands("sh"),  sessions.read, files.read
 --
+-- A tab's badge, without opening anything as what it says changes: zeron.badge(session, kind, { count = 4 }). A count, or
+-- one status dot (`{ dot = "failed" | "running" | "waiting" }`); nil takes it away. Zeron draws it, on the tabs of that
+-- kind in that chat's panel.
+--
 -- zeron.ports.parse(text) and zeron.ports.format(list) read and write port
 -- lists as the engine does (zeron_proto::sandbox): numbers or `a-b` ranges,
 -- separated by commas, spaces or new lines. zeron.words(text) splits such a
@@ -93,6 +97,15 @@ return function(zeron: any, id: string): any
 			scope = context.scope or ui.null,
 			params = params or {},
 		})
+	end
+	local said: { [string]: string } = {}
+	function zeron.badge(session: string, kind: string, badge: { count: number?, dot: string? }?)
+		local now = if badge then `{badge.count or ""}/{badge.dot or ""}` else ""
+		local at = `{session}/{kind}`
+		if (said[at] or "") ~= now then
+			said[at] = now
+			ui.invoke(`plugin.{id}.open_tab`, { session = session, kind = kind, title = kind, data = { badge_only = true, badge = badge or false } })
+		end
 	end
 	zeron.ports = { parse = parse, format = format }
 	zeron.words = words

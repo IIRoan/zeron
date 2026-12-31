@@ -3,6 +3,23 @@ use serde::{Deserialize, Serialize};
 
 use crate::HarnessId;
 
+/// Opt in on the root chat only. Both levels spend the same budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeamBudget {
+    pub max_agents: u16,
+    pub runtime_secs: u32,
+}
+
+impl TeamBudget {
+    pub fn validate(self) -> Result<(), &'static str> {
+        if !(2..=16).contains(&self.max_agents) || !(1..=3600).contains(&self.runtime_secs) {
+            return Err("A team needs max_agents of 2–16 and runtime_secs of 1–3600");
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DelegationMode {
@@ -182,8 +199,24 @@ pub fn quoted_result(text: &str) -> String {
         .replace("<result", "<\\result")
 }
 
+/// Only the failed step belongs on a transcript badge. RPC diagnostics can
+/// contain paths, arguments or other private details.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StartFailure {
+    #[default]
+    Request,
+    Target,
+    Harness,
+    Model,
+    Settings,
+    Creation,
+    Delivery,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delegating {
+    pub failure: Option<StartFailure>,
     pub title: Option<String>,
     pub harness: Option<String>,
     pub chat: Option<String>,
@@ -1432,6 +1465,7 @@ pub fn delegating(call: &crate::ToolCall) -> Option<(DelegatingKind, Vec<Delegat
     let started = requests
         .into_iter()
         .map(|args| Delegating {
+            failure: args.get("startFailure").and_then(|v| serde_json::from_value(v.clone()).ok()),
             title: text(args, "title").or_else(|| {
                 let prompt = text(args, "prompt")?;
                 let line: String = prompt.lines().next().unwrap_or_default().chars().take(60).collect();
@@ -1449,13 +1483,18 @@ pub fn badge(call: &crate::ToolCall) -> Option<serde_json::Value> {
     delegating(call)?;
     let (tool, input) = zeron_tool(call)?;
     let keep = |args: &serde_json::Value| {
-        let kept: serde_json::Map<String, serde_json::Value> = KEPT
+        let mut kept: serde_json::Map<String, serde_json::Value> = KEPT
             .iter()
             .filter_map(|key| {
                 let value: String = args.get(key)?.as_str()?.trim().chars().take(120).collect();
                 (!value.is_empty()).then(|| ((*key).to_owned(), serde_json::Value::from(value)))
             })
             .collect();
+        if let Some(reason) = args.get("startFailure")
+            && serde_json::from_value::<StartFailure>(reason.clone()).is_ok()
+        {
+            kept.insert("startFailure".into(), reason.clone());
+        }
         serde_json::Value::Object(kept)
     };
     let input = input.as_deref()?;

@@ -38,18 +38,20 @@ M.KEEP_BYTES = 32 * 1024
 M.KEEP_LINES = 400
 local LINE_CHARS = 2000
 local TAB = 8
-local OUT_LINE = 19
+local OUT_LINE = 20
 local MAX_VISIBLE_LINES = 14
-local MAX_OUTPUT_HEIGHT = MAX_VISIBLE_LINES * OUT_LINE + 20
+local MAX_OUTPUT_HEIGHT = MAX_VISIBLE_LINES * OUT_LINE + 16
+local DIFF_LINES = 16
 local MAX_DIFF_HEIGHT = 340
-local FOOTER_HEIGHT = 26
+local FOOTER_HEIGHT = 28
 local HIGHLIGHT_MAX_BYTES = 16384
 local HIGHLIGHT_MAX_LINES = 200
-local LINE = 21
-local NUM, SIGN = 34, 16
+local LINE = 20
+local NUM, SIGN = 36, 16
 
 local BLOBS = ui.state("tool_blobs", {} :: { [string]: Blob })
 local WHOLE_OUTPUTS = ui.state("tool_whole_outputs", {} :: { [string]: Blob })
+local CHANGES = ui.state("tool_changes", {} :: { [string]: Blob })
 local MAX_CACHED_BLOBS = 128
 local asked = 0
 
@@ -59,6 +61,10 @@ end
 
 M.fetch_output = function(chat: string, id: string, execution_key: string?): any
 	return ui.call("chat.tool_output", { chat = chat, id = id, execution_key = execution_key })
+end
+
+M.fetch_change = function(chat: string, id: string, execution_key: string?): any
+	return ui.call("chat.tool_diff", { chat = chat, id = id, execution_key = execution_key })
 end
 
 local function put(store: State<{ [string]: Blob }>, key: string, blob: Blob)
@@ -191,6 +197,39 @@ local function request_whole(chat: string, id: string, execution_key: string?)
 	end, false)
 end
 
+-- An edit, by its chat and call: `waiting` for a yes, or made.
+export type Change = { chat: string, id: string, execution_key: string?, waiting: boolean? }
+
+-- An edit's own lines, asked of the device that ran it as soon as something shows them. Nil until
+-- they are here, and where they aren't kept.
+function M.change_of(want: () -> Change?): (() -> Diff?, () -> boolean)
+	local tried: string? = nil
+	local function key_of(c: Change): string
+		return `{if c.waiting then "waiting" else "made"}:{whole_key_parts(c.chat, c.id, c.execution_key)}`
+	end
+	ui.effect(function()
+		local c = want()
+		local key = if c then key_of(c) else nil
+		if c and key and tried ~= key then
+			tried = key
+			request_in(CHANGES, key, function(): any
+				return M.fetch_change(c.chat, c.id, c.execution_key)
+			end, false)
+		end
+	end)
+	local function blob(): Blob?
+		local c = want()
+		return if c then CHANGES:get()[key_of(c)] else nil
+	end
+	return function(): Diff?
+		local b = blob()
+		return if b and b.state == "ready" and type(b.value) == "table" and b.value.kind == "diff" then b.value else nil
+	end, function(): boolean
+		local b = blob()
+		return b ~= nil and b.state == "loading"
+	end
+end
+
 local function kb(bytes: number): string
 	return if bytes < 1024 then `{bytes} B` else `{math.ceil(bytes / 1024)} KB`
 end
@@ -238,6 +277,29 @@ local function strip_escapes(s: string): string
 	s = string.gsub(s, "\27[\64-\95]", "")
 	s = string.gsub(s, "\27", "")
 	return s
+end
+
+-- What a line shows once its carriage returns have run (a progress bar's last).
+local function overwritten(line: string): string
+	if string.find(line, "\r", 1, true) then
+		local parts = string.split(line, "\r")
+		for i = #parts, 1, -1 do
+			if parts[i] ~= "" then
+				return parts[i]
+			end
+		end
+		return ""
+	end
+	return line
+end
+
+-- All of a command's output as a terminal ends up showing it, uncoloured.
+function M.plain(text: string): string
+	local lines = string.split(strip_escapes(text), "\n")
+	for i, line in lines do
+		lines[i] = overwritten(line)
+	end
+	return table.concat(lines, "\n")
 end
 
 local function width(s: string): number
@@ -313,17 +375,7 @@ function M.clean(text: string): Clean
 	kept = strip_escapes(kept)
 	local lines: { string } = {}
 	for _, raw in string.split(kept, "\n") do
-		local l = raw
-		if string.find(l, "\r", 1, true) then
-			local parts = string.split(l, "\r")
-			l = ""
-			for i = #parts, 1, -1 do
-				if parts[i] ~= "" then
-					l = parts[i]
-					break
-				end
-			end
-		end
+		local l = overwritten(raw)
 		l = (string.gsub(l, "[\0-\8\11\12\14-\31\127]", ""))
 		table.insert(lines, cut(expand_tabs(l)))
 	end
@@ -407,6 +459,7 @@ local function highlighted_node(
 		color: string?,
 		line_height: any?,
 		shrink: number?,
+		wrap: boolean?,
 	}
 ): Node
 	local base_color = opts.color or "$zeron.title"
@@ -421,6 +474,10 @@ local function highlighted_node(
 			line_height = opts.line_height,
 			color = base_color,
 			literal = true,
+			wrap = opts.wrap,
+			grow = if opts.wrap then 1 else nil,
+			basis = if opts.wrap then 0 else nil,
+			min_w = if opts.wrap then 0 else nil,
 		}
 		for i, line in Syntax.lines(text, lang) do
 			if i > 1 then
@@ -443,6 +500,10 @@ local function highlighted_node(
 		text_size = "$font.size.sm",
 		line_height = opts.line_height,
 		color = base_color,
+		wrap = opts.wrap,
+		grow = if opts.wrap then 1 else nil,
+		basis = if opts.wrap then 0 else nil,
+		min_w = if opts.wrap then 0 else nil,
 	}
 end
 
@@ -453,12 +514,18 @@ local WHY = {
 	running = "ds.tool_detail.whole_running",
 }
 
-local function divider(): Node
+-- What a card holds: the command, its output, the diff.
+local function well(inside: Node): Node
 	return ui.div {
+		class = "tool-well",
 		w_full = true,
-		h = 1,
-		bg = "$border.subtle",
-		shrink = 0,
+		mt = "$space.1",
+		overflow = "hidden",
+		rounded = "$radius.md",
+		border = 1,
+		border_color = "$border",
+		bg = "$surface.sunken",
+		inside,
 	}
 end
 
@@ -585,7 +652,8 @@ local function call_needs_block(t: Tool, embedded: boolean): boolean
 		if t.prose then
 			return call ~= t.target or #call > 56
 		end
-		return string.find(call, "\n", 1, true) ~= nil
+		-- The expanded activity header already shows the entire shell command.
+		return false
 	end
 	return call ~= t.target or #call > 56
 end
@@ -772,6 +840,14 @@ local function output_view(source: () -> Source, tool: () -> Tool, affordance: (
 	local function has_footer(): boolean
 		return code() ~= nil or loading() or trouble() ~= nil or has_affordance() or #cleaned:get().lines >= 2
 	end
+	-- Its end only, of how much there was.
+	local function cut_of(): (number?, number?)
+		local t = tool()
+		if t.output_truncated and t.output_lines and t.output_bytes and (cleaned:get().earlier or source().earlier == true) then
+			return t.output_lines, t.output_bytes
+		end
+		return nil, nil
+	end
 	local function show_line_count(): boolean
 		return code() == nil and not loading() and trouble() == nil and not has_affordance() and #cleaned:get().lines >= 2
 	end
@@ -781,13 +857,16 @@ local function output_view(source: () -> Source, tool: () -> Tool, affordance: (
 	local function body_column(): Node
 		return ui.column {
 			w_full = true,
-			py = "$zeron.space.snug",
+			py = "$space.2",
 			gap = "$space.1",
 			ui.show(function(): boolean
 				return cleaned:get().earlier or source().earlier == true
 			end, function(): Node
 				return mono_note(function(): string
-					return locale.s("ds.tool_detail.earlier_trimmed")
+					local lines, bytes = cut_of()
+					return if lines and bytes
+						then locale.s("ds.tool_detail.only_end", { n = #cleaned:get().lines, lines = lines, size = kb(bytes) })
+						else locale.s("ds.tool_detail.earlier_trimmed")
 				end, "$text.tertiary")
 			end),
 			ui.show(
@@ -840,27 +919,31 @@ local function output_view(source: () -> Source, tool: () -> Tool, affordance: (
 	return ui.column {
 		w_full = true,
 		class = "tool-output",
-		ui.show(
-			function(): boolean
-				return #cleaned:get().lines > MAX_VISIBLE_LINES
-			end,
-			function(): Node
-				return ui.scroll {
-					w_full = true,
-					h = ui.raw(MAX_OUTPUT_HEIGHT, "bounded scrollable terminal output well"),
-					fade = { 14, 14 },
-					fade_overflow = true,
-					body_column(),
-				}
-			end,
-			body_column
-		),
+		ui.show(function(): boolean
+			return #cleaned:get().lines > 0 or more() > 0
+		end, function(): Node
+			return well(ui.show(
+				function(): boolean
+					return #cleaned:get().lines > MAX_VISIBLE_LINES
+				end,
+				function(): Node
+					return ui.scroll {
+						w_full = true,
+						h = ui.raw(MAX_OUTPUT_HEIGHT, "14 lines, then it scrolls"),
+						fade = { 14, 14 },
+						fade_overflow = true,
+						body_column(),
+					}
+				end,
+				body_column
+			))
+		end),
 		ui.show(
 			has_footer,
 			function(): Node
 				return ui.column {
 					w_full = true,
-					divider(),
+					pt = "$space.1",
 					ui.row {
 						w_full = true,
 						h = FOOTER_HEIGHT,
@@ -936,7 +1019,9 @@ local function output_view(source: () -> Source, tool: () -> Tool, affordance: (
 							function(): Node
 								return ui.text {
 									function(): string
-										return locale.s("ds.file_viewer.lines", { n = #cleaned:get().lines })
+										local lines = cut_of()
+										local n = #cleaned:get().lines
+										return if lines then locale.s("ds.tool_detail.lines_of", { n = n, lines = lines }) else locale.s("ds.file_viewer.lines", { n = n })
 									end,
 									ml = "$zeron.space.tight",
 									text_size = "$font.size.xs",
@@ -996,8 +1081,26 @@ local function more_line(n: number?): Node?
 	}
 end
 
-local function diff_line(l: Line): Node
-	local body = if type(l.text) == "string" then l.text else ""
+local function code_of(l: Line): string
+	return (string.gsub(if type(l.text) == "string" then l.text else "", "\t", "    "))
+end
+
+-- The colours of a diff's code, line by line; none for one too long to read at once.
+local function colours_of(path: string?, lines: { Line }): { any }?
+	local lang = if type(path) == "string" then Syntax.language(path) else ""
+	if #lines > HIGHLIGHT_MAX_LINES or Syntax.highlighter(lang) == nil then
+		return nil
+	end
+	local code: { string } = {}
+	for i, l in lines do
+		code[i] = if l.kind == "hunk" then "" else code_of(l)
+	end
+	local text = table.concat(code, "\n")
+	return if #text <= HIGHLIGHT_MAX_BYTES then Syntax.lines(text, lang) else nil
+end
+
+local function diff_line(l: Line, runs: { any }?): Node
+	local body = code_of(l)
 	if l.kind == "hunk" then
 		return ui.text {
 			body,
@@ -1023,6 +1126,16 @@ local function diff_line(l: Line): Node
 			tabular = true,
 		}
 	end
+	local code: any = { literal = true, shrink = 0, pr = "$space.3", font = "$font.mono", text_size = "$font.size.sm", color = "$text.primary" }
+	if runs and #runs > 0 then
+		for _, run in runs do
+			table.insert(code, ui.span { run.text, color = run.color, literal = true })
+		end
+		code = ui.rich(code)
+	else
+		code[1] = body
+		code = ui.text(code)
+	end
 	return ui.row {
 		w_full = true,
 		h = LINE,
@@ -1031,28 +1144,46 @@ local function diff_line(l: Line): Node
 		num(l.old),
 		num(l.new),
 		ui.text { l.kind or " ", w = SIGN, shrink = 0, align = "center", font = "$font.mono", text_size = "$font.size.sm", color = ink },
-		ui.text {
-			(string.gsub(body, "\t", "    ")),
-			literal = true,
-			shrink = 0,
-			pr = "$space.3",
-			font = "$font.mono",
-			text_size = "$font.size.sm",
-			color = "$text.primary",
-		},
+		code,
 	}
 end
 
-local function diff_view(d: Diff, hide_header: boolean): Node
-	local rows: { Node } = {}
+-- `flat`: in a frame that scrolls it already.
+local DiffView = ui.component(function(props: { diff: Diff, hide_header: boolean, flat: boolean? }): Node
+	local d = props.diff
+	local lines: { Line } = {}
 	if type(d.lines) == "table" then
 		for _, l in d.lines do
 			if type(l) == "table" then
-				table.insert(rows, diff_line(l))
+				table.insert(lines, l)
 			end
 		end
 	end
-	local has_head = not hide_header and type(d.path) == "string" and d.path ~= ""
+	local full = ui.use_state(#lines <= DIFF_LINES + 2)
+	local shown = ui.computed(function(): { { i: number, line: Line } }
+		local out = {}
+		for i = 1, if full:get() then #lines else DIFF_LINES do
+			table.insert(out, { i = i, line = lines[i] })
+		end
+		return out
+	end)
+	local colours = colours_of(d.path, lines)
+	local body = ui.scroll_x {
+		w_full = true,
+		fade_x = { 0, 32 },
+		fade_overflow = true,
+		ui.column {
+			min_w = "100%",
+			ui.each(shown, function(it: { i: number, line: Line }): Node
+				return diff_line(it.line, if colours then colours[it.i] else nil)
+			end, {
+				key = function(it: { i: number, line: Line }): number
+					return it.i
+				end,
+			}),
+		},
+	}
+	local has_head = not props.hide_header and type(d.path) == "string" and d.path ~= ""
 	return ui.column {
 		w_full = true,
 		class = "tool-diff",
@@ -1060,57 +1191,81 @@ local function diff_view(d: Diff, hide_header: boolean): Node
 			then locale.t("ds.tool_detail.diff_of", { path = d.path })
 			else locale.t("ds.tool_detail.diff_of_file"),
 		if has_head
-			then ui.column {
+			then ui.row {
 				w_full = true,
-				ui.row {
-					w_full = true,
-					h = 30,
-					px = "$space.3",
-					gap = "$space.2",
-					items = "center",
-					selectable = false,
-					ui.text {
-						d.path :: string,
-						literal = true,
-						truncate = true,
-						grow = 1,
-						min_w = 0,
-						font = "$font.mono",
-						text_size = "$font.size.xs",
-						color = "$text.secondary",
-					},
-					if type(d.added) == "number" and d.added > 0
-						then ui.text { `+{d.added}`, shrink = 0, tabular = true, font = "$font.mono", text_size = "$font.size.xs", color = "$zeron.diff.added" }
-						else nil,
-					if type(d.removed) == "number" and d.removed > 0
-						then ui.text { `−{d.removed}`, shrink = 0, tabular = true, font = "$font.mono", text_size = "$font.size.xs", color = "$zeron.diff.removed" }
-						else nil,
+				h = 28,
+				px = "$space.2",
+				gap = "$space.2",
+				items = "center",
+				selectable = false,
+				ui.text {
+					d.path :: string,
+					literal = true,
+					truncate = true,
+					grow = 1,
+					min_w = 0,
+					font = "$font.mono",
+					text_size = "$font.size.sm",
+					color = "$text.secondary",
 				},
-				divider(),
+				if type(d.added) == "number" and d.added > 0
+					then ui.text { `+{d.added}`, shrink = 0, tabular = true, font = "$font.mono", text_size = "$font.size.sm", color = "$zeron.diff.added" }
+					else nil,
+				if type(d.removed) == "number" and d.removed > 0
+					then ui.text { `−{d.removed}`, shrink = 0, tabular = true, font = "$font.mono", text_size = "$font.size.sm", color = "$zeron.diff.removed" }
+					else nil,
 			}
 			else nil,
-		if #rows > 16
-			then ui.scroll {
+		if props.flat
+			then body
+			else well(ui.scroll { class = "tool-diff-scroll", w_full = true, max_h = ui.raw(MAX_DIFF_HEIGHT, "then it scrolls"), body }),
+		ui.show(function(): boolean
+			return not full:get()
+		end, function(): Node
+			return ui.row {
 				w_full = true,
-				h = ui.raw(MAX_DIFF_HEIGHT, "bounded scrollable diff well"),
-				fade = { 14, 14 },
-				fade_overflow = true,
-				ui.scroll_x {
-					w_full = true,
-					fade_x = { 16, 32 },
-					fade_overflow = true,
-					ui.column { w_full = true, py = "$space.2", table.unpack(rows) },
+				h = FOOTER_HEIGHT,
+				mt = "$space.1",
+				px = "$space.2",
+				gap = "$space.2",
+				items = "center",
+				selectable = false,
+				ui.text {
+					locale.t("ds.tool_detail.more_lines", { n = #lines - DIFF_LINES + (d.more or 0) }),
+					grow = 1,
+					text_size = "$font.size.sm",
+					color = "$text.tertiary",
+				},
+				ui.button {
+					class = "tool-diff-all",
+					h = 24,
+					px = "$zeron.space.tight",
+					rounded = "$radius.sm",
+					bg = "#00000000",
+					color = "$text.secondary",
+					hover = { bg = "$hover", color = "$text.primary" },
+					active = { bg = "$pressed" },
+					focus = control.ring,
+					cursor = "pointer",
+					text_size = "$font.size.sm",
+					weight = "$font.weight.medium",
+					label = locale.t("ds.tool_detail.show_full", { what = "diff" }),
+					on_click = function()
+						full:set(true)
+					end,
+					ui.text { locale.t("ds.tool_detail.show_full", { what = "diff" }) },
 				},
 			}
-			else ui.scroll_x {
-				w_full = true,
-				fade_x = { 16, 32 },
-				fade_overflow = true,
-				ui.column { w_full = true, py = "$space.2", table.unpack(rows) },
-			},
-		more_line(d.more),
+		end, function(): Node
+			return more_line(d.more) or ui.div {}
+		end),
 	}
+end)
+
+local function diff_view(d: Diff, hide_header: boolean, flat: boolean?): Node
+	return DiffView { diff = d, hide_header = hide_header, flat = flat }
 end
+M.diff_view = diff_view
 
 local function stats_view(stats: { Stat }, affordance: () -> (string?, string?)): Node
 	local rows: { Node } = {}
@@ -1132,12 +1287,7 @@ local function stats_view(stats: { Stat }, affordance: () -> (string?, string?))
 	return ui.column {
 		w_full = true,
 		class = "tool-stats",
-		ui.column {
-			w_full = true,
-			px = "$space.3",
-			py = "$space.2",
-			table.unpack(rows),
-		},
+		well(ui.column { w_full = true, px = "$space.3", py = "$space.1", table.unpack(rows) }),
 		ui.show(
 			function(): boolean
 				local r = affordance()
@@ -1146,7 +1296,6 @@ local function stats_view(stats: { Stat }, affordance: () -> (string?, string?))
 			function(): Node
 				return ui.column {
 					w_full = true,
-					divider(),
 					ui.row {
 						w_full = true,
 						h = FOOTER_HEIGHT,
@@ -1173,8 +1322,20 @@ M.ToolDetail = ui.component(function(props: { tool: () -> Tool, embedded: boolea
 	local function now(): Tool
 		return props.tool()
 	end
+	-- What an edit changed isn't in its chat's document: the row brings only its line counts.
+	local change, change_coming = M.change_of(function(): Change?
+		local t = now()
+		if (t.kind ~= "edit" and t.kind ~= "write") or type(t.diff) == "table" or type(t.chat) ~= "string" or t.chat == "" then
+			return nil
+		end
+		return { chat = t.chat, id = t.id, execution_key = t.execution_key }
+	end)
 	local diff_shown = ui.computed(function(): any
 		local t = now()
+		local made = change()
+		if made then
+			return { key = "change", value = made }
+		end
 		local blobs = BLOBS:get()
 		local dr = t.diff_ref
 		if dr then
@@ -1259,18 +1420,14 @@ M.ToolDetail = ui.component(function(props: { tool: () -> Tool, embedded: boolea
 				else locale.s("ds.tool_detail.show_full", { what = what })
 	end
 	local function diff_affordance(): (string?, string?)
+		if change_coming() or change() then
+			return nil, nil
+		end
 		return ref_affordance(now().diff_ref, "diff", nil)
 	end
 	local function output_affordance(): (string?, string?)
 		local t = now()
 		return ref_affordance(t.output_ref, "output", t.output_bytes)
-	end
-	local function combined_affordance(): (string?, string?)
-		local dr, dl = diff_affordance()
-		if dr then
-			return dr, dl
-		end
-		return output_affordance()
 	end
 	local function has_call_block(): boolean
 		return call_needs_block(now(), embedded)
@@ -1281,26 +1438,14 @@ M.ToolDetail = ui.component(function(props: { tool: () -> Tool, embedded: boolea
 	local function has_output_section(): boolean
 		return output_shown:get().key ~= "none"
 	end
-	local function has_body(): boolean
-		if has_diff_section() or has_output_section() then
-			return true
-		end
-		local r = combined_affordance()
-		return r ~= nil
-	end
 	local container_props: { [any]: any } = {
 		w_full = true,
 		min_w = 0,
 		class = "tool-detail",
-		ui.show(function(): boolean
-			return embedded and (has_call_block() or has_body())
-		end, divider),
 		ui.show(has_call_block, function(): Node
-			return call_header(now, embedded)
+			local header = call_header(now, embedded)
+			return if embedded then well(header) else header
 		end),
-		ui.show(function(): boolean
-			return has_call_block() and has_body()
-		end, divider),
 		ui.presence(function(): string
 			return diff_shown:get().key
 		end, function(key: string): Node
@@ -1343,7 +1488,6 @@ M.ToolDetail = ui.component(function(props: { tool: () -> Tool, embedded: boolea
 						function(): Node
 							return ui.column {
 								w_full = true,
-								divider(),
 								ui.row {
 									w_full = true,
 									h = FOOTER_HEIGHT,
@@ -1359,9 +1503,6 @@ M.ToolDetail = ui.component(function(props: { tool: () -> Tool, embedded: boolea
 			end
 			return view
 		end),
-		ui.show(function(): boolean
-			return has_diff_section() and has_output_section()
-		end, divider),
 		ui.presence(function(): string
 			return output_shown:get().key
 		end, function(key: string): Node
@@ -1424,10 +1565,11 @@ M.ToolDetail = ui.component(function(props: { tool: () -> Tool, embedded: boolea
 		end),
 	}
 	if not embedded then
-		container_props.rounded = "$radius.lg"
-		container_props.bg = "$zeron.prose.code.bg"
+		container_props.rounded = "$radius.xl"
+		container_props.p = ui.raw(3, "four from the outer edge, its hairline counted")
+		container_props.bg = "$surface.raised"
 		container_props.border = 1
-		container_props.border_color = "$zeron.prose.code.edge"
+		container_props.border_color = "$border"
 		container_props.overflow = "hidden"
 	end
 	return ui.column(container_props)
@@ -1444,6 +1586,7 @@ end
 
 function M.forget()
 	BLOBS:set({})
+	CHANGES:set({})
 	WHOLE_OUTPUTS:set({})
 end
 

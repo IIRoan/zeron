@@ -7,8 +7,13 @@
 local ds = require("@ds")
 local sessions = require("@account/sessions")
 local panels = require("@app/screens/panel/state")
+local lanes = require("@app/screens/chat/lanes")
+local store = require("@app/screens/chat/store")
+local Ask = require("@ds/composer_ask")
 
 local W = 320
+-- What of a command shows, in lines and their height.
+local LINES, LINE = 3, 14
 -- Milliseconds: the first reading's window, later ones', and the rest between.
 local FIRST, WINDOW, REST = 250, 500, 500
 local GROUPS, SHARED, TOP = 6, 4, 4
@@ -162,7 +167,12 @@ type Props = {
 	here: () -> boolean,
 	waiting: (() -> string?)?,
 	branch: (() -> string?)?,
+	-- What the agent stopped for: its chat is read while the card shows.
+	needs: (() -> boolean)?,
+	open: (() -> ())?,
 }
+
+local SLOT = "hover-card"
 
 return function(props: Props): Node
 	local usage = ui.use_state(nil :: Usage?)
@@ -206,6 +216,53 @@ return function(props: Props): Node
 			cancel()
 		end
 	end)
+
+	local ask = ui.computed(function(): any
+		local s = lanes.view(SLOT).session:get()
+		return if props.needs and props.needs() and s and s.id == props.id then s.ask else nil
+	end)
+	ui.effect(function()
+		if props.needs and props.needs() then
+			lanes.watch(SLOT, props.id, true)
+			ui.on_cleanup(function()
+				lanes.watch(SLOT, nil)
+			end)
+		end
+	end)
+	-- Its command, wrapped: whether all of it shows in the lines there are.
+	local room, words = ui.ref(), ui.ref()
+	local function whole(): boolean
+		local tall, box = words.height or 0, room.height or 0
+		return tall > 0 and box > 0 and tall <= box + 0.5
+	end
+	-- (A plan, a question, a command cut short or with a remark on it is read in the chat: only Open.)
+	local function plain(): boolean
+		local a = ask:get()
+		local p = if a and a.kind == "approval" then a.approval else nil
+		return p ~= nil and p.plan == nil and (p.command == nil or p.detail == nil) and Ask.plain(p.command or p.detail or "") and whole()
+	end
+	-- (Another one in its place isn't what a press already on its way was for.)
+	local request = ui.computed(function(): string?
+		local a = ask:get()
+		return if a then a.request else nil
+	end)
+	local quiet_from = 0
+	ui.effect(function()
+		quiet_from = if request:get() then ui.now() + Ask.ENTER_SETTLES else 0
+	end)
+	local function asked(): string
+		local a = ask:get()
+		if not a then
+			return ""
+		elseif a.kind == "question" then
+			return if a.question then a.question.text or "" else ""
+		end
+		return if a.approval then a.approval.title or "" else ""
+	end
+	local function command(): string
+		local a = ask:get()
+		return if a and a.approval then a.approval.command or a.approval.detail or "" else ""
+	end
 
 	local function now(): Usage
 		return usage:get() or NONE
@@ -258,7 +315,6 @@ return function(props: Props): Node
 		w = W,
 		p = "$space.3",
 		gap = "$space.2",
-		pointer_events = "none",
 		text(props.title, "$font.size.md", "$text.primary", { w_full = true, wrap = true, lines = 2, weight = "$font.weight.medium", tabular = false }),
 		ui.show(function(): boolean
 			return waiting() ~= ""
@@ -266,6 +322,46 @@ return function(props: Props): Node
 		ui.show(function(): boolean
 			return location() ~= ""
 		end, text(location, "$font.size.xs", "$text.secondary", { w_full = true, truncate = true, tabular = false })),
+		ui.show(function(): boolean
+			return asked() ~= ""
+		end, ui.column {
+			class = "chat-card-ask",
+			w_full = true,
+			gap = "$space.1",
+			px = "$space.2",
+			py = "$zeron.space.tight",
+			rounded = "$radius.md",
+			bg = "$zeron.ask.wash",
+			text(asked, "$font.size.sm", "$text.primary", { w_full = true, wrap = true, lines = 3, tabular = false }),
+			ui.show(function(): boolean
+				return command() ~= ""
+			end, ui.div {
+				ref = room,
+				w_full = true,
+				max_h = LINES * LINE,
+				overflow = "hidden",
+				fade = function()
+					return { 0, if whole() then 0 else LINE }
+				end,
+				text(command, "$font.size.xs", "$text.secondary", { ref = words, w_full = true, wrap = true, line_height = LINE, font = "$font.mono", tabular = false }),
+			}),
+		}),
+		ui.row {
+			w_full = true,
+			gap = "$space.2",
+			justify = "end",
+			ds.Button { ui.t("common.open"), tone = "secondary", size = "sm", on_click = props.open },
+			ui.show(plain, ds.Button {
+				ui.t("shell.sidebar.card.allow"),
+				size = "sm",
+				on_click = function()
+					local a = ask:peek()
+					if a and ui.now() >= quiet_from then
+						store.approve(props.id, a.request, "once")
+					end
+				end,
+			}),
+		},
 		ui.show(function(): boolean
 			return note() ~= ""
 		end, text(note, "$font.size.xs", "$text.secondary", { w_full = true, wrap = true })),

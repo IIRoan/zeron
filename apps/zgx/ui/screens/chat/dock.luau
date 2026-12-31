@@ -4,32 +4,42 @@ local prefs = require("@app/screens/settings/prefs")
 
 local M = {}
 
-M.GAP = 8
-M.FOOTER = 32
-M.REST = 81
+M.GAP = 12
+M.FOOTER = 28
+M.REST = 100
 M.TITLE_H = 38
 M.LIFT = 48
 function M.hero_offset(): number
 	return M.TITLE_H / 2 - M.LIFT
 end
-M.SIDES = ui.raw(32, "the composer's room from the page's edges")
+M.SIDE = 24
+M.SIDES = ui.raw(M.SIDE, "the composer's room from the page's edges")
 
 function M.head(): number
 	return (ui.theme.get("zeron.files.head") :: number?) or 40
 end
 
-function M.page_pad(): any
+-- `foot`: the line under the composer's box, as tall as it is now (FOOTER unless it's told).
+function M.page_pad(foot: (() -> number)?): any
+	if foot then
+		return function(): any
+			return ui.raw(foot() + M.GAP, "the docked composer's footer line and its gap to the foot")
+		end
+	end
 	return ui.raw(M.FOOTER + M.GAP, "the docked composer's footer line and its gap to the foot")
 end
 
-function M.room(height: () -> number, target: (() -> number)?): { foot: () -> number, foot_target: (() -> number)? }
+function M.room(height: () -> number, target: (() -> number)?, foot: (() -> number)?): { foot: () -> number, foot_target: (() -> number)? }
+	local function line(): number
+		return if foot then foot() else M.FOOTER
+	end
 	return {
 		foot = function(): number
-			return height() - M.FOOTER
+			return height() - line()
 		end,
 		foot_target = if target
 			then function(): number
-				return target() - M.FOOTER
+				return target() - line()
 			end
 			else nil,
 	}

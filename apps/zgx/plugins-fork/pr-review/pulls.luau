@@ -58,6 +58,12 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
 }]]
 local FILE_PAGES = 30
 
+-- Where checks stand and how many there are, by how each stands. (One is
+-- asked for as GitHub counts a list only by a page of it.)
+local ROLLUP = [[commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 1) {
+  totalCount checkRunCountsByState { state count } statusContextCountsByState { state count }
+} } } } }]]
+
 -- A repository's pull requests, as a search finds them.
 local LIST = [[
 query($q: String!, $after: String, $first: Int = 30) {
@@ -67,7 +73,8 @@ query($q: String!, $after: String, $first: Int = 30) {
     nodes { ... on PullRequest {
       number title url state isDraft updatedAt reviewDecision mergeable additions deletions
       repository { nameWithOwner } author { login avatarUrl(size: 96) }
-      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+      ]] .. ROLLUP .. [[
+
     } }
   }
 }]]
@@ -183,12 +190,34 @@ local function shape(pr: any, viewer: string?, repository: any?): any
 	}
 end
 
+-- How many checks there are, how many passed (one skipped is in nobody's
+-- way) and how many failed (as the viewer has it); nil where GitHub gave no
+-- counts.
+local COUNTED: { [string]: string } = { SUCCESS = "passed", NEUTRAL = "passed", SKIPPED = "passed", FAILURE = "failed", ERROR = "failed", TIMED_OUT = "failed", ACTION_REQUIRED = "failed" }
+local function counts(of: any): { total: number?, passed: number?, failed: number? }
+	if type(of) ~= "table" or type(of.totalCount) ~= "number" then
+		return {}
+	end
+	local out: { [string]: number } = { total = of.totalCount, passed = 0, failed = 0 }
+	for _, list in { of.checkRunCountsByState, of.statusContextCountsByState } do
+		for _, c in if type(list) == "table" then list else {} do
+			local as = COUNTED[c.state or ""]
+			if as then
+				out[as] += c.count or 0
+			end
+		end
+	end
+	return out :: any
+end
+
 -- A search's pull request as a row of the board.
 local function item(pr: any): any
-	local state = nil
+	local rollup: any = nil
 	for _, n in nodes(pr.commits) do
-		state = n.commit and n.commit.statusCheckRollup and n.commit.statusCheckRollup.state
+		rollup = n.commit and n.commit.statusCheckRollup
 	end
+	local ci: any = counts(rollup and rollup.contexts)
+	ci.state = ci_of(rollup and rollup.state)
 	local review = string.upper(pr.reviewDecision or "")
 	return {
 		number = pr.number,
@@ -201,7 +230,7 @@ local function item(pr: any): any
 		updatedAt = pr.updatedAt,
 		reviewDecision = if review == "APPROVED" then "approved" elseif review == "CHANGES_REQUESTED" then "changesRequested" else "unknown",
 		mergeability = if pr.mergeable == "CONFLICTING" then "conflicting" else "mergeable",
-		ci = { state = ci_of(state) },
+		ci = ci,
 		additions = pr.additions,
 		deletions = pr.deletions,
 	}
@@ -282,6 +311,7 @@ return function(zeron: any, auth: any)
 	local M = {}
 	M.task = gh.task
 	M.parse = parse
+	M.encoded = encoded
 
 	local function failed(why: string): Gh.Task
 		return gh.task(function(_resolve, reject)
@@ -437,7 +467,7 @@ return function(zeron: any, auth: any)
 					return
 				end
 				gh.graphql(
-					"query($owner: String!, $name: String!, $branch: String!) { repository(owner: $owner, name: $name) { pullRequests(headRefName: $branch, first: 5, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { number title url state isDraft updatedAt reviewDecision repository { nameWithOwner } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } } }",
+					"query($owner: String!, $name: String!, $branch: String!) { repository(owner: $owner, name: $name) { pullRequests(headRefName: $branch, first: 5, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { number title url state isDraft updatedAt reviewDecision repository { nameWithOwner } author { login avatarUrl(size: 96) } " .. ROLLUP .. " } } } }",
 					{ owner = owner, name = name, branch = branch }
 				):after(function(data: any)
 					local list = nodes(data.repository and data.repository.pullRequests)

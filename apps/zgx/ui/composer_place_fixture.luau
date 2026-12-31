@@ -17,6 +17,8 @@ local picture = ui.state("test_place_picture", "plate-1-night")
 local usage = ui.state("test_place_usage", { tokens = 408389, window = 1000000 } :: Composer.Usage?)
 local reach_default = ui.state("test_place_reach_default", "devices" :: string?)
 local fixed = ui.state("test_place_fixed", nil :: Composer.Fixed?)
+local setup = ui.state("test_place_setup", nil :: string?)
+local edited = ui.state("test_place_edited", 0)
 local reach_picked = ui.state("test_place_reach_picked", nil :: string?)
 
 ui.effect(function()
@@ -141,6 +143,20 @@ return ui.column {
 			checkout = ui.state("test_place_checkout", "worktree" :: string?),
 			branch = ui.state("test_place_branch", "zeron/create-readme-update-for-onboarding" :: string?),
 			branches = BRANCHES,
+			-- (Its line shows once an engine named one: with the name comes its folder.)
+			work = {
+				name = ui.state("test_place_name", ""),
+				folder = function(): string?
+					local name = ui.state("test_place_name", ""):get()
+					return if name ~= "" then `…/zeron/{name}` else nil
+				end,
+				setup = function(): string?
+					return setup:get()
+				end,
+				on_setup = function()
+					edited:set(edited:peek() + 1)
+				end,
+			},
 			reach = ui.state("test_place_reach", nil :: string?),
 			reach_default = function(): string?
 				return reach_default:get()

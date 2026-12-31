@@ -70,6 +70,8 @@ test("a subagent opens as a tab to read, with no composer", function()
 	expect(app:tree()).to_contain("This is chat-1--sub--1")
 	expect(app:has(".subagent-tab")).to_be(true)
 	expect(app:has(".subagent-tab >> role:textbox")).to_be(false)
+	expect(app:has('.subagent-tab >> ~"Subagents take no messages"')).to_be(true)
+	expect(app:error()).to_be(nil)
 end)
 
 test("New side chat opens at once and is made by its first message, not before", function()
@@ -212,7 +214,7 @@ test("a message that didn't go says so above the side chat's composer, never ove
 	app:frames(30)
 	app:type('.side-chat-tab >> role:textbox', "lost words")
 	app:key("Enter")
-	local alerts = '.side-chat-tab >> role:button "Open Alerts"'
+	local alerts = '.side-chat-tab >> role:status >> "Your message didn\'t send"'
 	local shown = false
 	for _ = 1, 180 do
 		app:frames(1)
@@ -225,9 +227,7 @@ test("a message that didn't go says so above the side chat's composer, never ove
 		end
 	end
 	expect(shown).to_be(true)
-	app:click(alerts)
 	app:frames(30)
-	expect(app:has('.side-chat-tab >> "Your message didn\'t send"')).to_be(true)
 	expect(calls(app)).never.to_contain("toast:")
 	local said = y_of(app, '.side-chat-tab >> "Your message didn\'t send"') :: number
 	local box = y_of(app, '.side-chat-tab >> role:textbox') :: number
@@ -256,7 +256,7 @@ test("a new side chat's footer is the chat page's: access, where it works, the m
 		return tonumber((app:tree(target):match(" (%-?%d+),%-?%d+ %d+x%d+"))) or -1
 	end
 	local a, b, m = x('.side-chat-tab >> role:button "Access"'), x('.side-chat-tab >> role:button "Branch"'), x('.side-chat-tab >> role:button "Model"')
-	expect(a < b and b < m).to_be(true)
+	expect(b < a and a < m).to_be(true)
 	app:type('.side-chat-tab >> role:textbox', "hi")
 	app:key("Enter")
 	app:frames(30)
@@ -300,7 +300,8 @@ test("a side chat can explicitly leave its parent's worktree for the main checko
 		end
 	end
 	expect(chat).never.to_be("")
-	app:set_state(`chat_lane_branch_{chat}`, "main")
+	-- (The checkout is what's picked; its branch comes with it.)
+	app:set_state(`chat_lane_checkout_{chat}`, "local")
 	app:frames(20)
 	app:type('.side-chat-tab >> role:textbox', "use main instead")
 	app:key("Enter")
@@ -399,4 +400,25 @@ test("a new side chat's tab, not made yet, has only the tab's own menu", functio
 	app:set_state("test_menu_of", made)
 	app:command("tab_menu")
 	expect(tostring(app:state("test_menu_labels"))).to_be("")
+end)
+
+test("a tab's bar says what it is and whose: side chat, fork or subagent", function()
+	local app = open()
+	app:click('#session-lanes >> role:button "Open side chat Looking at the tests"')
+	app:frames(30)
+	expect(app:has('.lane-bar >> "Side chat"')).to_be(true)
+	expect(app:has('.lane-bar >> "beside Parent"')).to_be(true)
+	expect(app:has('.lane-bar >> "Read only"')).to_be(false)
+	app:click('#session-lanes >> role:button "Fork chat"')
+	app:frames(30)
+	expect(app:has('.lane-bar >> "Fork"')).to_be(true)
+	expect(app:has('.lane-bar >> "of Parent · its own chat"')).to_be(true)
+	expect(app:tree()).to_contain("Fork · Parent")
+	expect(app:tree()).to_contain("Ask the fork…")
+	app:click('#session-lanes >> role:button "Open subagent scan the repo"')
+	app:frames(30)
+	expect(app:has('.lane-bar >> "Subagent"')).to_be(true)
+	expect(app:has('.lane-bar >> "of Parent"')).to_be(true)
+	expect(app:has('.lane-bar >> "Read only"')).to_be(true)
+	expect(app:error()).to_be(nil)
 end)

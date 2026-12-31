@@ -5,12 +5,19 @@ local sessions = require("@account/sessions")
 
 local motion = require("@ds/motion")
 
+local list_of = require("@app/screens/shell/tab_list")
+local tab_model = require("@ds/tab_model")
+
+local leaf, leaves, without, insert = list_of.leaf, list_of.leaves, list_of.without, list_of.insert
+local key_of, holds, tab_with_key, keyed, taken_out = list_of.key_of, list_of.holds, list_of.with_key, list_of.keyed, list_of.taken_out
+
 local M = {}
 
 M.MAX = 6
-M.GAP = (ui.theme.get("zeron.inset.gap") :: number?) or 4
+-- (The hairline between two sides.)
+M.GAP = 1
 
-export type Node = { kind: string, id: string?, children: { Node }?, shares: { number }?, key: string? }
+export type Node = list_of.Node
 export type Edge = { p: number, q: number }
 export type Box = { left: Edge, right: Edge, top: Edge, bottom: Edge }
 
@@ -29,101 +36,10 @@ end
 local old_order = ui.persist("shell_session_tabs", {} :: { string })
 
 M.dragging = ui.shared("split.dragging", false)
+-- The palette is open to pick the chat a split takes at its right.
+M.picking = ui.state("split.picking", false)
 
 M.grouped = ui.shared("split.grouped", {} :: { string })
-
-local function leaf(id: string): Node
-	return { kind = "leaf", id = id }
-end
-
-local function leaves(node: Node?, out: { string }?): { string }
-	local list = out or {}
-	if not node then
-		return list
-	end
-	if node.kind == "leaf" then
-		table.insert(list, node.id :: string)
-	else
-		for _, c in node.children or {} do
-			leaves(c, list)
-		end
-	end
-	return list
-end
-
-local function normalize(node: Node?): Node?
-	if not node then
-		return nil
-	end
-	if node.kind == "leaf" then
-		return node
-	end
-	local kids: { Node } = {}
-	for _, c in node.children or {} do
-		local n = normalize(c)
-		if n then
-			if n.kind == node.kind then
-				for _, g in n.children or {} do
-					table.insert(kids, g)
-				end
-			else
-				table.insert(kids, n)
-			end
-		end
-	end
-	if #kids == 0 then
-		return nil
-	elseif #kids == 1 then
-		return kids[1]
-	end
-	local shares = node.shares
-	return { kind = node.kind, children = kids, shares = if shares and #shares == #kids then shares else nil }
-end
-
-local function without(node: Node?, id: string): Node?
-	if not node then
-		return nil
-	end
-	if node.kind == "leaf" then
-		return if node.id == id then nil else node
-	end
-	local kids: { Node } = {}
-	for _, c in node.children or {} do
-		local n = without(c, id)
-		if n then
-			table.insert(kids, n)
-		end
-	end
-	return normalize({ kind = node.kind, children = kids, shares = node.shares })
-end
-
-local function insert(node: Node, target: string, id: string, side: string): Node?
-	local want = if side == "left" or side == "right" then "row" else "col"
-	local before = side == "left" or side == "top"
-	local function walk(n: Node): Node
-		if n.kind == "leaf" then
-			if n.id == target then
-				return { kind = want, children = if before then { leaf(id), n } else { n, leaf(id) } }
-			end
-			return n
-		end
-		if n.kind == want then
-			for i, c in n.children or {} do
-				if c.kind == "leaf" and c.id == target then
-					local kids = table.clone(n.children :: { Node })
-					table.insert(kids, if before then i else i + 1, leaf(id))
-					return { kind = n.kind, children = kids }
-				end
-			end
-		end
-		local kids: { Node } = {}
-		for _, c in n.children or {} do
-			table.insert(kids, walk(c))
-		end
-		return { kind = n.kind, children = kids, shares = n.shares }
-	end
-	return normalize(walk(node))
-end
 
 local function same(a: any, b: any): boolean
 	if type(a) ~= "table" or type(b) ~= "table" then
@@ -263,7 +179,7 @@ local function across_of(node: Node?): number
 	return if node.kind == "row" then most * #(node.children or {}) else most
 end
 
-M.tree = { leaf = leaf, leaves = leaves, normalize = normalize, without = without, insert = insert, frames = frames_of, steady = steady }
+M.tree = { leaf = leaf, leaves = leaves, normalize = list_of.normalize, without = without, insert = insert, frames = frames_of, steady = steady }
 
 local known = steady(function(): { [string]: boolean }?
 	local now = sessions.now:get()
@@ -279,38 +195,6 @@ local known = steady(function(): { [string]: boolean }?
 	end
 	return out
 end)
-
-local function key_of(t: Node): string
-	return t.key or leaves(t)[1] or ""
-end
-
-local function holds(t: Node, id: string): boolean
-	return table.find(leaves(t), id) ~= nil
-end
-
-local function tab_with_key(list: { Node }, key: string?): Node?
-	for _, t in list do
-		if key_of(t) == key then
-			return t
-		end
-	end
-	return nil
-end
-
-local function fresh_key(first: string, list: { Node }): string
-	local key, n = first, 1
-	while tab_with_key(list, key) do
-		n += 1
-		key = `{first}~{n}`
-	end
-	return key
-end
-
-local function keyed(tree: Node, key: string): Node
-	local out = table.clone(tree)
-	out.key = key
-	return out
-end
 
 M.focused = ui.computed(function(): string?
 	local c = route.chat:get()
@@ -329,22 +213,6 @@ M.current = steady(function(): Node?
 	end
 	return nil
 end)
-
-local function taken_out(list: { Node }, id: string, except: string?): { Node }
-	local out: { Node } = {}
-	for _, t in list do
-		local key = key_of(t)
-		if key == except or not holds(t, id) then
-			table.insert(out, t)
-		else
-			local rest = without(t, id)
-			if rest then
-				table.insert(out, keyed(rest, key))
-			end
-		end
-	end
-	return out
-end
 
 ui.effect(function()
 	local old = old_order:get()
@@ -403,61 +271,167 @@ ui.effect(function()
 		trees:set(out)
 	end
 end)
+-- (A list with nothing to change comes back as it was.)
+local function put(list: { Node }, out: { Node })
+	if out ~= list then
+		trees:set(out)
+	end
+end
 ui.effect(function()
 	local id = M.focused:get()
-	if not id then
+	if id then
+		local list = trees:peek()
+		put(list, list_of.opened(list, id))
+	end
+end)
+-- (A new chat has the preview's place.)
+ui.effect(function()
+	if route.chat:get().name ~= "home" then
 		return
 	end
 	local list = trees:peek()
-	local t = M.current:peek()
-	if not t then
-		local tab = leaf(id)
-		tab.key = fresh_key(id, list)
-		local more: { Node } = {}
-		local placed = false
-		for _, other in list do
-			if #leaves(other) >= 2 then
-				table.insert(more, other)
-			elseif not placed then
-				table.insert(more, tab)
-				placed = true
-			end
+	local out: { Node } = {}
+	for _, t in list do
+		if not list_of.is_preview(t) then
+			table.insert(out, t)
 		end
-		if not placed then
-			table.insert(more, tab)
-		end
-		trees:set(more)
+	end
+	if #out ~= #list then
+		trees:set(out)
 	end
 end)
 ui.effect(function()
 	local list = trees:get()
-	local focused = M.focused:peek()
-	local keep: Node? = nil
-	local alone = 0
-	for _, t in list do
-		if #leaves(t) == 1 then
-			alone += 1
-			if not (keep and focused and holds(keep, focused)) then
-				keep = t
+	put(list, list_of.one_preview(list, M.focused:peek()))
+end)
+
+-- Tabs outlive the window, not their chats: an archived chat's goes at once, and one no longer listed once it has been missing a while
+-- (a list still arriving isn't a chat deleted). The chat in front stays while it is.
+local MISSING_MS = 10000
+local placement = steady(function(): { [string]: string }?
+	local now = sessions.now:get()
+	-- (None at all is more likely a list on its way than every chat deleted.)
+	if now.state ~= "ready" or #now.chats == 0 then
+		return nil
+	end
+	local out: { [string]: string } = {}
+	for _, c in now.archived or {} do
+		out[c.id] = "archived"
+	end
+	for _, list in now.children or {} do
+		for _, c in list do
+			out[c.id] = "here"
+		end
+	end
+	for _, c in now.chats do
+		out[c.id] = "here"
+	end
+	return out
+end)
+local missing: { [string]: number } = {}
+local look_again = ui.state("split.look_again", 0)
+local waiting = false
+-- What else is kept by chat, cleared with them: each is given what says a chat is gone.
+M.sweeps = {} :: { [string]: (gone: (id: string) -> boolean) -> () }
+local function clear(kept: any): (gone: (id: string) -> boolean) -> ()
+	return function(gone: (id: string) -> boolean)
+		for id in kept:peek() do
+			if gone(id) then
+				kept:set_key(id, nil)
 			end
 		end
 	end
-	if alone <= 1 then
+end
+M.clear = clear
+ui.effect(function()
+	look_again:get()
+	local where, focused = placement:get(), M.focused:get()
+	if not where then
 		return
 	end
-	local out: { Node } = {}
-	for _, t in list do
-		if #leaves(t) >= 2 or t == keep then
-			table.insert(out, t)
+	local list = trees:get()
+	local again = false
+	local function gone(id: string): boolean
+		if id == focused or where[id] == "here" then
+			missing[id] = nil
+			return false
+		elseif where[id] == "archived" then
+			return true
+		end
+		local since = missing[id] or ui.now()
+		missing[id] = since
+		if ui.now() - since >= MISSING_MS then
+			return true
+		end
+		again = true
+		return false
+	end
+	put(list, list_of.pruned(list, gone))
+	for _, sweep in M.sweeps do
+		sweep(gone)
+	end
+	if again and not waiting then
+		waiting = true
+		ui.after(MISSING_MS + 100, function()
+			waiting = false
+			look_again:set(look_again:peek() + 1)
+		end)
+	end
+end)
+
+-- One pin for the chat list and the tabs: a tab is pinned while its chats are. One pinned here or there gets a tab; those the list came
+-- with only have one if they had.
+local pins = steady(function(): { ready: boolean, list: { string } }
+	local now = sessions.now:get()
+	return { ready = now.places_ready == true, list = table.clone(if now.places then now.places.pinned else {}) }
+end)
+local function is_pinned(id: string): boolean
+	return table.find(pins:get().list, id) ~= nil
+end
+local seen_pins = pins:peek()
+ui.effect(function()
+	local now, was = pins:get(), seen_pins
+	seen_pins = now
+	local list = trees:peek()
+	local out = list
+	for _, id in now.list do
+		if not table.find(was.list, id) then
+			local t = list_of.with_chat(out, id)
+			if t then
+				out = list_of.kept(out, key_of(t))
+			elseif was.ready then
+				out = list_of.opened(out, id, true)
+			end
 		end
 	end
-	trees:set(out)
+	put(list, out)
+end)
+function M.pinned(key: string): boolean
+	local t = tab_with_key(trees:get(), key)
+	return t ~= nil and list_of.is_pinned(t, is_pinned)
+end
+function M.preview(key: string): boolean
+	local t = tab_with_key(trees:get(), key)
+	return t ~= nil and list_of.is_preview(t) and not is_pinned(t.id :: string)
+end
+function M.keep(key: string)
+	local list = trees:peek()
+	put(list, list_of.kept(list, key))
+end
+-- A message sent in the preview keeps it (screens/chat/store's `sent`).
+local sent = ui.shared("chat.sent", "")
+ui.effect(function()
+	local id = string.match(sent:get(), "^[^#]*") or ""
+	local t = list_of.with_chat(trees:peek(), id)
+	if t then
+		M.keep(key_of(t))
+	end
 end)
 
 M.tabs = steady(function(): { string }
 	local out: { string } = {}
 	local seen: { [string]: boolean } = {}
-	for _, t in trees:get() do
+	for _, t in list_of.ordered(trees:get(), is_pinned) do
 		local k = key_of(t)
 		if k ~= "" and not seen[k] then
 			seen[k] = true
@@ -477,33 +451,57 @@ function M.current_key(): string?
 	return if t then key_of(t) else nil
 end
 
-function M.close_tabs(keys: { string })
-	local list: { Node } = {}
-	for _, t in trees:peek() do
-		if not table.find(keys, key_of(t)) then
-			table.insert(list, t)
-		end
+-- Closed tabs and split sides, the newest last, for the session.
+M.closed = ui.state("split.closed", {} :: { list_of.Closed })
+local CLOSED_MAX = 20
+local function remember(gone: { list_of.Closed })
+	local stack = M.closed:peek()
+	for _, c in gone do
+		stack = tab_model.push(stack, c, CLOSED_MAX)
 	end
+	M.closed:set(stack)
+end
+
+function M.close_tabs(keys: { string }, focus: (key: string) -> string)
+	local list, gone = list_of.closed(trees:peek(), keys, focus)
+	remember(gone)
 	trees:set(list)
 end
 
-function M.move_tab(key: string, onto: string)
-	local list = table.clone(trees:peek())
-	local from, to
-	for i, t in list do
-		local k = key_of(t)
-		if k == key then
-			from = i
-		elseif k == onto then
-			to = i
-		end
+-- Opens what was closed again: the nth from the newest.
+function M.reopen(n: number?): boolean
+	local stack = table.clone(M.closed:peek())
+	local was = table.remove(stack, #stack + 1 - (n or 1))
+	if not was then
+		return false
 	end
-	if not from or not to then
-		return
+	M.closed:set(stack)
+	local there = known:peek()
+	local list, show = list_of.reopened(trees:peek(), was, function(id: string): boolean
+		return there == nil or there[id] == true
+	end)
+	if not show then
+		return M.reopen(n)
 	end
-	local moved = table.remove(list, from)
-	table.insert(list, to, moved :: Node)
-	trees:set(list)
+	ui.batch(function()
+		trees:set(list)
+		route.open_session(show)
+	end)
+	return true
+end
+
+function M.move_tab(key: string, after: string?, before: string?)
+	local list = list_of.kept(list_of.ordered(trees:peek(), is_pinned), key)
+	local by: { [string]: Node }, keys: { string } = {}, {}
+	for _, t in list do
+		by[key_of(t)] = t
+		table.insert(keys, key_of(t))
+	end
+	local out: { Node } = {}
+	for _, k in tab_model.moved(keys, key, after, before) do
+		table.insert(out, by[k])
+	end
+	trees:set(out)
 end
 
 M.shown = steady(function(): Node?
@@ -854,6 +852,13 @@ function M.close(id: string)
 	local current = M.current:peek()
 	local key = if current then key_of(current) else ""
 	local rest = without(shown, id)
+	local place = 1
+	for i, t in trees:peek() do
+		if key_of(t) == key then
+			place = i
+		end
+	end
+	remember({ { tree = shown, at = place, key = key, focus = id, side = id } })
 	local list: { Node } = {}
 	for _, t in trees:peek() do
 		if key_of(t) ~= key then
@@ -872,6 +877,38 @@ function M.close(id: string)
 end
 
 function M.focus(id: string)
+	route.open_session(id)
+end
+
+-- The side `by` places along from the focused one.
+function M.step_side(by: number): boolean
+	local id = tab_model.step(M.members:peek(), M.focused:peek(), by)
+	if not id then
+		return false
+	end
+	M.focus(id)
+	return true
+end
+
+function M.title(id: string): string
+	local now = sessions.now:get()
+	for _, c in now.chats do
+		if c.id == id then
+			return c.title
+		end
+	end
+	return ""
+end
+
+-- A chat dropped on the tabs themselves: a tab of its own, out of its split.
+function M.own_tab(id: string)
+	local list = trees:peek()
+	local there = list_of.with_chat(list, id)
+	if there and there.kind == "leaf" then
+		M.keep(key_of(there))
+	else
+		trees:set(list_of.opened(taken_out(list, id, nil), id, true))
+	end
 	route.open_session(id)
 end
 

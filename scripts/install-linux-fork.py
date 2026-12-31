@@ -2,7 +2,8 @@
 """Package and install the Linux fork's Zeron. Check-only without --prepare
 (build the release folder only) or --apply (install it).
 
-Build these from this commit first:
+For a clean, committed change confined to apps/zgx/ui, --reuse-installed
+selects and verifies the installed binaries. Otherwise build from this commit:
   apps/zgx:  cargo build --release --features beta          (the app)
   root:      ZERON_LINUX_FORK_BUNDLE=1 cargo build --release -p zeron --bin zeron-engine
              cargo build --release -p zeron-rpc --bin zeron-remote
@@ -15,8 +16,14 @@ headless` for zeron-host.service, `zeron mcp`).
 
 It goes into ~/.local/share/zeron-linux-fork/releases/, `current` switches
 to it, ~/.local/bin/zeron becomes scripts/launch-zeron.py, and the desktop
-entry is Zeron's. Running processes are left alone: restart zeron-host.service
-(the engine), zeron-remote.service and the window to run the new release.
+entry is Zeron's. zeron-host.service gets the drop-in the engine needs to put
+agents ahead of their builds and to protect memory (scripts/linux-safeguards).
+With --apply --when-idle, run this installer outside Zeron. Save drafts
+and close all windows. A supporting host waits for work to finish, then
+the installer restarts the services and reopens a window if one was open.
+For the first upgrade from a host without this capability, use the normal
+manual restart. Without --when-idle restart zeron-host.service (the engine),
+zeron-remote.service and the window, together, to run the new release.
 From Zeron Beta: its window state (~/.local/share/zeron-beta) is copied to
 the app's (~/.local/share/zeron) where that has none, and its launcher and
 desktop entry go (kept in the backup).
@@ -112,30 +119,79 @@ def verify_release(root, version, binaries):
     subprocess.run([str(root / 'zeron'), '--verify-package'], env=clean_env(), check=True)
 
 
+def engine_groups(backup):
+    """What the engine's resource groups need of zeron-host.service, read as it next starts. False: systemd didn't reload."""
+    target = HOME / '.config/systemd/user/zeron-host.service.d/groups.conf'      # (linux-safeguards/install-user.py writes the same one)
+    if target.is_file():
+        shutil.copy2(target, backup / 'zeron-host-groups.conf')
+    else:
+        (backup / 'zeron-host-groups.absent').touch()
+    atomic(target, (ROOT / 'scripts/linux-safeguards/zeron-host-groups.conf').read_bytes(), 0o644)
+    try:
+        return subprocess.run(['systemctl', '--user', 'daemon-reload'], check=False).returncode == 0
+    except FileNotFoundError:
+        return False
+
+
+def installed_binaries(root, current, head):
+    """Reuse only a known, clean package whose non-UI inputs are unchanged."""
+    current = current.resolve(strict=True)
+    metadata = json.loads((current / 'build.json').read_text())
+    if metadata.get('source_files') != {} or (current / 'source-changes.patch').stat().st_size:
+        raise SystemExit('Installed release has uncommitted inputs. Rebuild first.')
+    revision = metadata.get('binary_revision', metadata['source_revision'])
+    if not re.fullmatch('[0-9a-f]{40}', revision):
+        raise SystemExit('Missing full binary revision. Rebuild first.')
+    if subprocess.check_output(['git', 'status', '--porcelain', '-z'], cwd=root):
+        raise SystemExit('Commit all changes before reusing a build.')
+    changed = subprocess.check_output(
+        ['git', 'diff', '--name-only', '--no-renames', '-z', revision, head, '--'], cwd=root)
+    if any(not name.startswith(b'apps/zgx/ui/') for name in changed.split(b'\0') if name):
+        raise SystemExit('Changes outside apps/zgx/ui require a full build.')
+    names = ('zeron', 'zeron-engine', 'zeron-remote', 'zeron-sandbox')
+    if set(metadata['binaries']) != set(names):
+        raise SystemExit('Incomplete installed binary inventory.')
+    verify_release(current, metadata['version'], metadata['binaries'])
+    return revision, tuple(current / name for name in names)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--app', type=Path, required=True, help='apps/zgx release build (zeron-zgx)')
-    parser.add_argument('--native-source', type=Path, required=True)
-    parser.add_argument('--engine', type=Path, required=True, help='zeron-engine built from this commit')
-    parser.add_argument('--remote', type=Path, required=True, help='zeron-remote built from this commit')
-    parser.add_argument('--sandbox-helper', type=Path, required=True, help='zeron-sandbox from scripts/build-sandbox-helper.sh')
+    parser.add_argument('--app', type=Path, help='apps/zgx release build (zeron-zgx)')
+    parser.add_argument('--native-source', type=Path)
+    parser.add_argument('--engine', type=Path, help='zeron-engine built from this commit')
+    parser.add_argument('--remote', type=Path, help='zeron-remote built from this commit')
+    parser.add_argument('--sandbox-helper', type=Path, help='zeron-sandbox from scripts/build-sandbox-helper.sh')
+    parser.add_argument('--reuse-installed', action='store_true', help='reuse all verified binaries for UI-only changes')
     parser.add_argument('--label', default='fork', help='a word in the release folder name')
     parser.add_argument('--prepare', action='store_true', help='only build the release folder (to try it first)')
     parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--when-idle', action='store_true', help='wait for idle and restart after --apply')
     args = parser.parse_args()
+    if args.when_idle and (not args.apply or args.prepare):
+        parser.error('--when-idle requires --apply without --prepare')
     if os.uname().sysname != 'Linux':
         raise SystemExit('This installer is for Linux.')
-    app, engine, remote, helper = (p.resolve(strict=True) for p in (args.app, args.engine, args.remote, args.sandbox_helper))
+    head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    paths = (args.app, args.engine, args.remote, args.sandbox_helper)
+    if args.reuse_installed:
+        if any(paths) or args.native_source:
+            parser.error('--reuse-installed cannot be combined with build inputs')
+        revision, (app, engine, remote, helper) = installed_binaries(ROOT, BASE / 'current', head)
+    else:
+        if not all(paths) or not args.native_source:
+            parser.error('supply --app, --engine, --remote, --sandbox-helper and --native-source, or --reuse-installed')
+        revision = head
+        app, engine, remote, helper = (p.resolve(strict=True) for p in paths)
+        native = json.loads(args.native_source.read_text())
+        actual = {str(p.relative_to(ROOT)): sha(p) for p in (ROOT / 'apps/zgx/src').rglob('*.rs')}
+        if native != actual:
+            raise SystemExit('The app\'s source changed since the supplied build manifest. Rebuild first.')
     if not re.search(r'static(-pie|ally) linked', subprocess.check_output(['file', str(helper)], text=True)):
         raise SystemExit(f'{helper} is not the static sandbox helper.')
-    native = json.loads(args.native_source.read_text())
-    actual = {str(p.relative_to(ROOT)): sha(p) for p in (ROOT / 'apps/zgx/src').rglob('*.rs')}
-    if native != actual:
-        raise SystemExit('The app\'s source changed since the supplied build manifest. Rebuild first.')
-    head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     build_id = subprocess.check_output([str(engine), '--build-id'], env=clean_env(), text=True).strip()
-    if not build_id.startswith(head[:12]):
-        raise SystemExit(f'The engine was built from {build_id}, not this checkout ({head[:12]}). Rebuild it.')
+    if not build_id.startswith(revision[:12]):
+        raise SystemExit(f'The engine was built from {build_id}, expected {revision[:12]}. Rebuild it.')
     version = subprocess.check_output([str(app), '--version'], env=clean_env(), text=True).strip()
     if not re.fullmatch(r'zeron \d+\.\d+\.\d+', version):
         raise SystemExit(f'Expected the app\'s release version (zeron X.Y.Z): {version}')
@@ -157,7 +213,7 @@ def main():
     plan = {'app': 'Zeron', 'version': version, 'release': str(release), 'previous': str(previous),
             'profile': str(HOME / '.zeron'), 'port': 27654, 'engine': 'zeron-host.service',
             'plugins': PLUGINS, 'stock_plugins_off': ['git', 'github'], 'automatic_updates': False,
-            'binaries': binaries, 'engine_build_id': build_id, 'source_revision': head,
+            'binaries': binaries, 'engine_build_id': build_id, 'source_revision': head, 'binary_revision': revision,
             'source_fingerprint': fingerprint, 'applied': args.apply}
     print(json.dumps(plan, indent=2))
     if not args.apply and not args.prepare:
@@ -185,8 +241,10 @@ def main():
                     shutil.copy2(previous / name, temporary / name)
             (temporary / 'source-changes.patch').write_bytes(subprocess.check_output(['git', 'diff', '--binary', 'HEAD'], cwd=ROOT))
             (temporary / 'source-files.json').write_text(json.dumps(sources, indent=2) + '\n')
-            (temporary / 'rollback.txt').write_text(f'Previous release: {previous}\n'
-                                                    'Point `current` back at it, then restart zeron-host.service.\n')
+            (temporary / 'rollback.txt').write_text('The installer backup records the previous release in previous-current.txt.\n'
+                                                    'Check python3 scripts/rollback-linux-fork.py BACKUP first. Add --apply to switch.\n'
+                                                    'If the host failed to start, use --apply --offline.\n'
+                                                    'Use the backup path printed when installing this release.\n')
             metadata = dict(plan, built_at=datetime.now(timezone.utc).isoformat(), source_files=sources,
                             carried_from_previous=[n for n in CARRIED if (temporary / n).exists()],
                             native_features=['beta'], restart_required=['zeron-host.service', 'zeron-remote.service', 'the window'])
@@ -207,6 +265,10 @@ def main():
         print(f'Prepared {release}; nothing else changed. Install it with --apply.')
         return
 
+    if args.when_idle:
+        import linux_update
+        reopen = linux_update.queue(HOME, BASE / 'current', previous, release / 'zeron-engine', clean_env())
+
     # What changes outside the release, kept first.
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     backup = BASE / 'backups' / f'{stamp}-{args.label}'
@@ -218,6 +280,8 @@ def main():
         if path.is_file():
             shutil.copy2(path, backup / path.name)
     (backup / 'previous-current.txt').write_text(f'{previous}\n')
+    # A prepared release can be applied later over a different predecessor.
+    (backup / 'installed-current.txt').write_text(f'{release.resolve(strict=True)}\n')
     if vm_launcher.is_symlink():
         (backup / 'previous-winvm-target.txt').write_text(os.readlink(vm_launcher) + '\n')
 
@@ -240,6 +304,10 @@ def main():
             copied.append(name)
 
     current = BASE / 'current'
+    if args.when_idle:
+        if current.resolve(strict=True) != previous or linux_update.windows(HOME) or not linux_update.engine_idle(
+                release / 'zeron-engine', clean_env()):
+            raise SystemExit('Work resumed while preparing to switch. The release pointer is unchanged.')
     following = BASE / '.current-next'
     if following.is_symlink():
         following.unlink()
@@ -276,9 +344,21 @@ MimeType=x-scheme-handler/zeron;
         path.unlink(missing_ok=True)
     subprocess.run(['update-desktop-database', str(entries)], check=False,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    reloaded = engine_groups(backup)
     print(json.dumps({'installed': str(release), 'previous': str(previous), 'backup': str(backup),
                       'window_state_copied': copied}, indent=2))
-    print('Installed Zeron. Restart zeron-host.service and zeron-remote.service, then open Zeron.')
+    if args.when_idle:
+        try:
+            linux_update.restart(HOME, release, reopen, clean_env())
+        except (OSError, subprocess.SubprocessError, KeyboardInterrupt):
+            print(f'Check recovery with python3 scripts/rollback-linux-fork.py "{backup}". '
+                  'Use --apply --offline only if the host is stopped.')
+            raise
+        print('Installed Zeron and reconnected to the engine.')
+        return
+    print('Installed Zeron. Restart the app and the engine together (this stops running agents):\n'
+          f'  zeron --stop; {"" if reloaded else "systemctl --user daemon-reload; "}systemctl --user restart zeron-host.service zeron-remote.service\n'
+          'then open Zeron. Memory protection for agents and their builds only works in an engine started after this.')
 
 
 if __name__ == '__main__':
