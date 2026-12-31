@@ -333,17 +333,21 @@ impl EngineRpc {
                         command["prompt"] = json!(attributed(&target_id, prompt));
                     }
                     "respondInput" => {
-                        let approves = command["answers"].as_array().into_iter().flatten().any(|answer| {
-                            answer["labels"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .any(|l| l.as_str().is_some_and(|l| l.trim().eq_ignore_ascii_case("yes")))
-                        });
+                        let mut labels = command["answers"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .flat_map(|answer| answer["labels"].as_array().into_iter().flatten());
+                        let approves = labels.clone().any(|l| l.as_str().is_some_and(|l| l.trim().eq_ignore_ascii_case("yes")));
                         if approves && !full {
                             return Err(refused(
                                 "This chat isn't in full access, so it can't approve what another chat asks: tell the person, who answers it in that chat",
                             ));
+                        }
+                        // Claude reads the plan's access choice across all answers. Even a
+                        // full-access agent may only approve with the existing permissions.
+                        if approves && labels.any(|l| serde_json::from_value::<AccessMode>(l.clone()).is_ok()) {
+                            return Err(refused("Only the person can change access when approving a plan. Answer Yes alone to keep the current access."));
                         }
                     }
                     _ => {}
@@ -714,6 +718,24 @@ mod tests {
         with_caller(agent("bold"), async { rpc.agent_gate(methods::QUEUE_COMMAND, answer("yes")) })
             .await
             .unwrap();
+        core.sessions.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn only_the_person_can_change_access_with_a_plan_approval() {
+        let (_temp, core) = core().await;
+        chat(&core, "bold", "Bold", "workspace-write", "full-access").await;
+        chat(&core, "child", "Child", "workspace-write", "supervised").await;
+        let rpc = core.rpc_service();
+        for answers in [
+            json!([{"questionId":"q", "labels":["Yes", "full-access"]}]),
+            json!([{"questionId":"other", "labels":["auto-accept-edits"]}, {"questionId":"q", "labels":["yes"]}]),
+        ] {
+            let params = json!({"chatId":"child", "command":{"kind":"respondInput", "requestId":"r", "answers":answers}});
+            let result = with_caller(agent("bold"), async { rpc.agent_gate(methods::QUEUE_COMMAND, params.clone()) }).await;
+            assert!(result.unwrap_err().to_string().contains("Only the person"));
+            assert_eq!(rpc.agent_gate(methods::QUEUE_COMMAND, params.clone()).unwrap(), params);
+        }
         core.sessions.shutdown().await;
     }
 

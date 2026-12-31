@@ -94,7 +94,18 @@ async fn play(
             note: None,
             about: None,
         };
+        let approval = (prompt == "ask with approval").then(|| {
+            (controls.request_input)(vec![UserInputQuestion {
+                header: "Approve command".into(),
+                question: "Allow the command?".into(),
+                options: vec!["Yes".into(), "No".into()],
+                ..question.clone()
+            }])
+        });
         let answers = (controls.request_input)(vec![question]).await.unwrap_or_default();
+        if let Some(approval) = approval {
+            let _ = approval.await;
+        }
         reply = format!(
             "answered {}",
             answers.first().and_then(|a| a.labels.first()).cloned().unwrap_or_default()
@@ -517,6 +528,38 @@ async fn nested_team_shares_slots_and_stops_every_branch_from_a_waiting_parent()
     );
     assert!(rig.team_member("a", "late", Value::Null).await.is_err());
     assert!(rig.wakes().is_empty());
+    rig.core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nested_team_only_the_immediate_parent_can_send_the_pending_correction() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::new(dir.path(), false);
+    rig.parent_working().await;
+    rig.team_member("parent", "lead", json!({"max_agents": 2, "runtime_secs": 120}))
+        .await
+        .unwrap();
+    let original = rig.team_member("lead", "review", Value::Null).await.unwrap();
+    rig.until("reviewer started", |r| r.status_of("review") == Some(SessionStatus::Working)).await;
+    let agent = |id: &str| zeron_rpc::memory_client(zeron_rpc::agent_service(rig.core.rpc_service(), id.into()));
+    let lead = agent("lead");
+    let correction = lead.call(methods::REGISTER_DELEGATED_TASK, json!({
+        "chatId": "lead", "childChatId": "review", "messageId": "correct", "deferSupersede": true
+    })).await.unwrap();
+    let steer = |message: &str| json!({
+        "chatId": "review", "command": {"kind": "steer", "prompt": "change", "messageId": message}
+    });
+    assert!(agent("parent").call(methods::QUEUE_COMMAND, steer("correct")).await.is_err());
+    assert!(lead.call(methods::QUEUE_COMMAND, steer("other")).await.is_err());
+    assert!(lead.call(methods::QUEUE_MESSAGE, json!({"chatId": "review", "text": "later"})).await.is_err());
+    lead.call(methods::QUEUE_COMMAND, steer("correct")).await.unwrap();
+    let tasks = rig.core.sessions.delegations();
+    assert_eq!(tasks.of_parent("lead")[0].task_id, original);
+    let confirm = json!({"chatId": "lead", "taskId": correction["taskId"], "action": "confirm"});
+    assert_eq!(lead.call(methods::UPDATE_DELEGATED_TASK, confirm).await.unwrap()["ok"], true);
+    let after = tasks.of_parent("lead");
+    assert_eq!(after[0].delivery_state, DeliveryState::Disposed);
+    assert_eq!(after[1].message_id, "correct");
     rig.core.shutdown().await;
 }
 
@@ -1051,6 +1094,34 @@ async fn a_childs_question_wakes_the_parent() {
     rig.finished().await;
     assert_eq!(rig.wakes().len(), 2);
     assert!(rig.wakes()[1].1.contains("answered next"));
+    rig.core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn answering_an_overlapping_question_never_wakes_the_parent_with_an_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = Rig::new(dir.path(), false);
+    rig.child("a", HarnessId::Opencode, &rig.core.device_id);
+    rig.parent_working().await;
+    rig.delegate("a", HarnessId::Opencode, "ask with approval", "always").await;
+    let tasks = rig.core.sessions.delegations();
+    rig.until("ordinary question scheduled", |_| tasks.of_parent("parent")[0].input.is_some()).await;
+    let request = tasks.of_parent("parent")[0].input.as_ref().unwrap().request_id.clone();
+    assert!(rig.core.sessions.respond_input("a", &request, vec![]).unwrap());
+    rig.until("ordinary question resolved", |r| {
+        r.entries("a").iter().flat_map(|e| &e.parts).any(|p| {
+            matches!(p, MessagePart::Input { request_id, resolved: true, .. } if request_id == &request)
+        })
+    }).await;
+    rig.parent_parked().await;
+    rig.until("stale question cleared", |r| tasks.of_parent("parent")[0].input.is_none() || !r.wakes().is_empty()).await;
+    assert_eq!(rig.status_of("a"), Some(SessionStatus::AwaitingInput));
+    assert!(tasks.of_parent("parent")[0].input.is_none());
+    assert!(rig.wakes().is_empty());
+    answer(&rig, "a", "No").await;
+    rig.finished().await;
+    assert_eq!(rig.wakes().len(), 1);
+    assert_eq!(rig.wakes()[0].0.kind, WakeKind::Results);
     rig.core.shutdown().await;
 }
 

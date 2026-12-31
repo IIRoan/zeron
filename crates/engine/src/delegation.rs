@@ -227,7 +227,8 @@ impl Delegations {
             if team.members.get(target).is_none_or(|p| p != origin)
                 || team.deadline <= Utc::now()
                 || (origin != root && !state.open(root, origin))
-                || !state.tasks.iter().any(|t| {
+                // A correction is authorized before it replaces the supervised task.
+                || !state.tasks.iter().chain(&state.corrections).any(|t| {
                     t.parent_chat_id == origin
                         && t.child_chat_id == target
                         && t.is_open()
@@ -458,15 +459,20 @@ impl Delegations {
     }
 
     pub fn cancel(&self, parent: &str, task_id: &str) -> Option<DelegatedTask> {
-        self.owned(parent, task_id)?;
-        self.update_task(task_id, |task| {
+        self.update(|state| {
+            let task = state.tasks.iter_mut().find(|t| t.parent_chat_id == parent && t.task_id == task_id)?;
+            if task.holds_parent() {
+                // Cancelling the active task also revokes its pending replacement.
+                state.corrections.retain(|t| t.parent_chat_id != parent || t.child_chat_id != task.child_chat_id);
+            }
+            task.updated_at = Utc::now();
             let before = task.clone();
             if !task.status.is_settled() {
                 task.status = DelegatedStatus::Cancelled;
                 task.settled_at = Some(Utc::now());
             }
             task.delivery_state = DeliveryState::Acknowledged;
-            before
+            Some(before)
         })
     }
 
@@ -928,12 +934,16 @@ impl Supervisor {
     }
 
     fn note_question(&self, task: &DelegatedTask) -> bool {
-        let Some((request_id, questions)) = open_question(&self.doc_host, &task.child_chat_id) else {
-            return false;
+        let open = open_question(&self.doc_host, &task.child_chat_id);
+        let observed = open.is_some();
+        let Some((request_id, _)) = open.filter(|(_, questions)| !zeron_proto::is_approval(questions)) else {
+            // Answering one question can leave the child awaiting an approval.
+            if task.input.is_some() {
+                lock(&self.tasks.inner.asked).remove(&task.task_id);
+                self.tasks.update_task(&task.task_id, |task| task.input = None);
+            }
+            return observed;
         };
-        if zeron_proto::is_approval(&questions) {
-            return true;
-        }
         if task.input.as_ref().is_some_and(|input| input.request_id == request_id) {
             return true;
         }
@@ -1011,8 +1021,8 @@ impl Supervisor {
             .iter()
             .filter(|t| t.is_open() && t.input.as_ref().is_some_and(|i| i.message_id.is_none()))
             .filter(|t| match asked.get(&t.task_id) {
-                Some(at) if at.elapsed() < timing.question_grace => {
-                    let left = timing.question_grace - at.elapsed();
+                Some(at) if now.duration_since(*at) < timing.question_grace => {
+                    let left = timing.question_grace - now.duration_since(*at);
                     due = Some(due.map_or(left, |d| d.min(left)));
                     false
                 }
@@ -1022,12 +1032,17 @@ impl Supervisor {
             .collect();
         if !questions.is_empty() {
             self.deliver(parent, WakeKind::Question, questions, held);
-            return None;
+            // A request may have changed between observing the row and reading its transcript.
+            return Some(QUESTION_RETRY);
         }
         due
     }
 
-    fn deliver(&self, parent: &str, kind: WakeKind, tasks: Vec<DelegatedTask>, held: Vec<DelegatedTask>) {
+    fn deliver(&self, parent: &str, kind: WakeKind, mut tasks: Vec<DelegatedTask>, held: Vec<DelegatedTask>) {
+        let questions = (kind == WakeKind::Question).then(|| questions_body(&self.doc_host, &mut tasks));
+        if tasks.is_empty() {
+            return;
+        }
         lock(&self.tasks.inner.waking).insert(parent.to_owned());
         let message_id = tasks.iter().find_map(|task| task.delivery_message_id.clone())
             .unwrap_or_else(|| format!("delegated-{}", uuid::Uuid::new_v4()));
@@ -1041,10 +1056,7 @@ impl Supervisor {
             tasks: tasks.iter().map(wake_item).collect(),
             open: open.len(),
         };
-        let body = match kind {
-            WakeKind::Results => results_body(&tasks, &open),
-            WakeKind::Question => questions_body(&self.doc_host, &tasks),
-        };
+        let body = questions.unwrap_or_else(|| results_body(&tasks, &open));
         let text = delegation::wake_message(&notice, &body);
         // Save the whole batch together so a restart never sees a partial claim.
         let claimed = self.tasks.update(|state| {
@@ -1183,15 +1195,21 @@ fn results_body(tasks: &[DelegatedTask], open: &[&DelegatedTask]) -> String {
     body
 }
 
-fn questions_body(doc_host: &DocHost, tasks: &[DelegatedTask]) -> String {
+fn questions_body(doc_host: &DocHost, tasks: &mut Vec<DelegatedTask>) -> String {
     let mut body = "A chat you delegated to asks something before it can go on. This is Zeron, not the person. \
                     Answer with respond_to_input if you can from what you know; if only the person can, ask them \
                     in your reply and end your turn (they may answer it in that chat themselves).\n"
         .to_owned();
-    for task in tasks {
+    // Keep the notice and the claimed inputs in sync with what we actually quote.
+    tasks.retain(|task| {
         let Some((request_id, questions)) = open_question(doc_host, &task.child_chat_id) else {
-            continue;
+            return false;
         };
+        if task.input.as_ref().is_none_or(|input| input.request_id != request_id)
+            || zeron_proto::is_approval(&questions)
+        {
+            return false;
+        }
         body.push_str(&format!(
             "\n<result task=\"{}\" chat=\"{}\" request=\"{request_id}\" title=\"{}\">\n",
             task.task_id,
@@ -1209,7 +1227,8 @@ fn questions_body(doc_host: &DocHost, tasks: &[DelegatedTask]) -> String {
             body.push('\n');
         }
         body.push_str("</result>\n");
-    }
+        true
+    });
     body
 }
 
@@ -1269,7 +1288,7 @@ fn read_reply(doc_host: &DocHost, task: &DelegatedTask) -> Reply {
 
 fn open_question(doc_host: &DocHost, chat: &str) -> Option<(String, Vec<zeron_proto::UserInputQuestion>)> {
     let entries = doc_host.open(chat).ok()?.doc().read_entries_shared().ok()?;
-    entries.iter().rev().flat_map(|e| e.parts.iter().rev()).find_map(|part| match part {
+    let mut open = entries.iter().rev().flat_map(|e| e.parts.iter().rev()).filter_map(|part| match part {
         MessagePart::Input {
             request_id,
             questions,
@@ -1277,7 +1296,13 @@ fn open_question(doc_host: &DocHost, chat: &str) -> Option<(String, Vec<zeron_pr
             ..
         } => Some((request_id.clone(), questions.clone())),
         _ => None,
-    })
+    });
+    // A newer approval must not mask a question the parent can still answer.
+    let newest = open.next()?;
+    if zeron_proto::is_approval(&newest.1) {
+        return Some(open.find(|(_, questions)| !zeron_proto::is_approval(questions)).unwrap_or(newest));
+    }
+    Some(newest)
 }
 
 pub(crate) fn current_turn(doc_host: &DocHost, chat: &str) -> String {
@@ -1370,6 +1395,21 @@ mod tests {
         store.stop_parent("parent", Some("t3"));
         assert!(!store.confirm("parent", &last.task_id));
         assert!(store.waiting_on("parent").is_none());
+    }
+
+    #[test]
+    fn cancelling_a_team_task_revokes_its_pending_correction() {
+        let (_dir, store) = store();
+        let budget = TeamBudget { max_agents: 2, runtime_secs: 60 };
+        store.reserve("parent", "t1", "parent", "lead", Some(budget)).unwrap();
+        let original = store.register(new_task("lead", "t1")).unwrap();
+        let mut next = new_task("lead", "t1");
+        next.message_id = "correction".into();
+        let pending = store.register_before_send(next, true).unwrap();
+        assert!(store.check_send("parent", "lead", Some("correction")).is_ok());
+        store.cancel("parent", &original.task_id).unwrap();
+        assert!(store.check_send("parent", "lead", Some("correction")).is_err());
+        assert!(!store.confirm("parent", &pending.task_id));
     }
 
     #[test]
