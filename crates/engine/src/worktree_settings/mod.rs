@@ -514,6 +514,12 @@ impl WorktreeSettingsStore {
             .clone()
     }
 
+    // Workflows have private terminals. Keep counting them until their
+    // guards finish, including while a cancelled command is being reaped.
+    pub(crate) fn has_running_workflows(&self) -> bool {
+        !self.inner.cancellation.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    }
+
     pub fn shutdown(&self) {
         self.inner
             .stopping

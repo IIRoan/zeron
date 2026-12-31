@@ -3,10 +3,13 @@
 
 Use the installer's backup directory. Run outside Zeron with --apply
 to wait for idle, switch versions, restart services, and verify processes.
-Requires a running engine supporting the idle probe. Save drafts before
-closing windows. Without --apply, only the package and paths are checked.
+Save drafts before closing windows. If the engine failed to start, use
+--apply --offline with all windows closed. It checks the unit and profile
+lock before switching, then starts the restored host. Without --apply,
+only the package and paths are checked.
 """
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -52,16 +55,18 @@ def await_version(check, name):
         time.sleep(0.5)
 
 
-def restart(release, gateway):
+def restart(release, gateway, *, offline=False):
     linux_update.control('daemon-reload')
-    linux_update.control('restart', HOST)
+    if offline:
+        linux_update.control('reset-failed', HOST)
+    linux_update.control('start' if offline else 'restart', HOST)
     await_version(lambda: matches(service_pid(HOST), release / 'zeron-engine'), HOST)
     if gateway:
         linux_update.control('restart', REMOTE)
         await_version(lambda: matches(service_pid(REMOTE), release / 'zeron-remote'), REMOTE)
 
 
-def rollback(home, backup, apply=False):
+def rollback(home, backup, apply=False, offline=False):
     base = (home / '.local/share/zeron-linux-fork').resolve(strict=True)
     current = base / 'current'
     original = current.resolve(strict=True)
@@ -71,8 +76,13 @@ def rollback(home, backup, apply=False):
     previous = Path((backup / 'previous-current.txt').read_text().strip()).resolve(strict=True)
     if previous.parent != base / 'releases' or original.parent != previous.parent or previous == original:
         raise SystemExit('Expected two distinct installed releases.')
-    built = json.loads((original / 'build.json').read_text())
-    if built.get('previous') != str(previous):
+    installed = backup / 'installed-current.txt'
+    if installed.is_file():
+        matches_install = installed.read_text().strip() == str(original)
+    else:
+        # Backups made before the installer recorded both ends of a switch.
+        matches_install = json.loads((original / 'build.json').read_text()).get('previous') == str(previous)
+    if not matches_install:
         raise SystemExit('This backup does not match the current release.')
     metadata = json.loads((previous / 'build.json').read_text())
     if set(metadata['binaries']) != {'zeron', 'zeron-engine', 'zeron-remote', 'zeron-sandbox'}:
@@ -84,29 +94,48 @@ def rollback(home, backup, apply=False):
     groups = home / '.config/systemd/user/zeron-host.service.d/groups.conf'
     if (backup / 'zeron-host-groups.conf').is_file():
         files[groups] = (backup / 'zeron-host-groups.conf', 0o644)
-    if any(not src.is_file() or src.is_symlink() for src, _ in files.values()):
+    elif (backup / 'zeron-host-groups.absent').is_file():
+        files[groups] = (None, 0)
+    if any(not src.is_file() or src.is_symlink() for src, _ in files.values() if src is not None):
         raise SystemExit('Missing installer backup files.')
     print(f'Checked {previous.name} for rollback from {original.name}.')
     if not apply:
         return
-    reopen = linux_update.queue(home, current, original, original / 'zeron-engine', installer['clean_env']())
+    engine, env = original / 'zeron-engine', installer['clean_env']()
+    reopen = not offline and linux_update.queue(home, current, original, engine, env)
     gateway = bool(service_pid(REMOTE))
-    saved = {path: (path.read_bytes(), path.stat().st_mode & 0o777) for path in files}
-    if current.resolve(strict=True) != original or linux_update.windows(home):
-        raise SystemExit('Installation or desktop changed. Rollback cancelled.')
+    saved = {path: (path.read_bytes(), path.stat().st_mode & 0o777) if path.exists() else (None, 0)
+             for path in files}
     # The VM launcher remains pinned, as in the installer. No profile is restored.
-    try:
-        for path, (src, mode) in files.items():
-            atomic(path, src.read_bytes(), mode)
-        replace_link(current, previous)
-        restart(previous, gateway)
-    except (Exception, KeyboardInterrupt):
-        print('Rollback failed. Restoring the original release.')
-        replace_link(current, original)
-        for path, (data, mode) in saved.items():
-            atomic(path, data, mode)
-        restart(original, gateway)
-        raise
+    with linux_update.offline_host(home) if offline else nullcontext():
+        if current.resolve(strict=True) != original or linux_update.windows(home):
+            raise SystemExit('Installation or desktop changed. Rollback cancelled.')
+        if not offline and not linux_update.engine_idle(engine, env):
+            raise SystemExit('Work resumed. Rollback cancelled.')
+        try:
+            for path, (src, mode) in files.items():
+                if src is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    atomic(path, src.read_bytes(), mode)
+            replace_link(current, previous)
+            if not offline:
+                restart(previous, gateway)
+        except (Exception, KeyboardInterrupt):
+            print('Rollback failed. Restoring the original release.')
+            replace_link(current, original)
+            for path, (data, mode) in saved.items():
+                if data is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    atomic(path, data, mode)
+            if not offline:
+                restart(original, gateway)
+            raise
+    if offline:
+        # Release the profile lock before starting. Never restart a host
+        # that may have come up while recovering a failed installation.
+        restart(previous, gateway, offline=True)
     if reopen:
         subprocess.run(['systemd-run', '--user', '--quiet', '--collect', str(launcher)], check=True)
         await_version(lambda: any(matches(pid, previous / 'zeron') for pid in linux_update.windows(home)), 'window')
@@ -117,5 +146,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('backup', type=Path)
     parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--offline', action='store_true', help='recover a stopped or failed host')
     args = parser.parse_args()
-    rollback(Path.home(), args.backup, args.apply)
+    if args.offline and not args.apply:
+        parser.error('--offline requires --apply')
+    rollback(Path.home(), args.backup, args.apply, args.offline)

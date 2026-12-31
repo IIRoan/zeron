@@ -3620,6 +3620,7 @@ impl RpcService for EngineRpc {
                     && self.sessions.background_count() == 0
                     && !self.terminals.any_open()
                     && self.commands.running() == 0
+                    && !self.repos.worktree_settings().has_running_workflows()
                     && !self.doc_host.has_waiting_commands();
                 RpcReply::value(&serde_json::json!({ "ready": true, "updateIdle": idle }))
             }

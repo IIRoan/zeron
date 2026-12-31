@@ -124,6 +124,8 @@ def engine_groups(backup):
     target = HOME / '.config/systemd/user/zeron-host.service.d/groups.conf'      # (linux-safeguards/install-user.py writes the same one)
     if target.is_file():
         shutil.copy2(target, backup / 'zeron-host-groups.conf')
+    else:
+        (backup / 'zeron-host-groups.absent').touch()
     atomic(target, (ROOT / 'scripts/linux-safeguards/zeron-host-groups.conf').read_bytes(), 0o644)
     try:
         return subprocess.run(['systemctl', '--user', 'daemon-reload'], check=False).returncode == 0
@@ -239,8 +241,9 @@ def main():
                     shutil.copy2(previous / name, temporary / name)
             (temporary / 'source-changes.patch').write_bytes(subprocess.check_output(['git', 'diff', '--binary', 'HEAD'], cwd=ROOT))
             (temporary / 'source-files.json').write_text(json.dumps(sources, indent=2) + '\n')
-            (temporary / 'rollback.txt').write_text(f'Previous release: {previous}\n'
-                                                    'Check scripts/rollback-linux-fork.py BACKUP first. Add --apply to switch.\n'
+            (temporary / 'rollback.txt').write_text('The installer backup records the previous release in previous-current.txt.\n'
+                                                    'Check python3 scripts/rollback-linux-fork.py BACKUP first. Add --apply to switch.\n'
+                                                    'If the host failed to start, use --apply --offline.\n'
                                                     'Use the backup path printed when installing this release.\n')
             metadata = dict(plan, built_at=datetime.now(timezone.utc).isoformat(), source_files=sources,
                             carried_from_previous=[n for n in CARRIED if (temporary / n).exists()],
@@ -277,6 +280,8 @@ def main():
         if path.is_file():
             shutil.copy2(path, backup / path.name)
     (backup / 'previous-current.txt').write_text(f'{previous}\n')
+    # A prepared release can be applied later over a different predecessor.
+    (backup / 'installed-current.txt').write_text(f'{release.resolve(strict=True)}\n')
     if vm_launcher.is_symlink():
         (backup / 'previous-winvm-target.txt').write_text(os.readlink(vm_launcher) + '\n')
 
@@ -343,7 +348,12 @@ MimeType=x-scheme-handler/zeron;
     print(json.dumps({'installed': str(release), 'previous': str(previous), 'backup': str(backup),
                       'window_state_copied': copied}, indent=2))
     if args.when_idle:
-        linux_update.restart(HOME, release, reopen, clean_env())
+        try:
+            linux_update.restart(HOME, release, reopen, clean_env())
+        except (OSError, subprocess.SubprocessError, KeyboardInterrupt):
+            print(f'Check recovery with python3 scripts/rollback-linux-fork.py "{backup}". '
+                  'Use --apply --offline only if the host is stopped.')
+            raise
         print('Installed Zeron and reconnected to the engine.')
         return
     print('Installed Zeron. Restart the app and the engine together (this stops running agents):\n'

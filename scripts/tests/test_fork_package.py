@@ -72,6 +72,7 @@ class ForkPackage(unittest.TestCase):
             drop_in = home / '.config/systemd/user/zeron-host.service.d/groups.conf'
             for label, before in (('first', None), ('again', '[Service]\n# the person changed it\n')):
                 if before:
+                    install('--prepare', '--label', 'prepared')
                     drop_in.write_text(before)
                 said = install('--apply', '--label', label)
                 self.assertEqual(drop_in.read_bytes(), (ROOT / 'scripts/linux-safeguards/zeron-host-groups.conf').read_bytes())
@@ -79,6 +80,16 @@ class ForkPackage(unittest.TestCase):
             self.assertIn(before, [p.read_text() for p in home.glob('.local/share/zeron-linux-fork/backups/*/zeron-host-groups.conf')])
             # Nothing is restarted by itself.
             self.assertEqual((root / 'systemctl').read_text(), '--user daemon-reload\n' * 2)
+
+            # A release prepared on 'first' must roll back to 'again' when applied now.
+            base = home / '.local/share/zeron-linux-fork'
+            previous = (base / 'current').resolve()
+            install('--apply', '--label', 'prepared')
+            backup, = (base / 'backups').glob('*-prepared')
+            self.assertEqual((backup / 'previous-current.txt').read_text().strip(), str(previous))
+            self.assertEqual((backup / 'installed-current.txt').read_text().strip(), str((base / 'current').resolve()))
+            subprocess.run([sys.executable, ROOT / 'scripts/rollback-linux-fork.py', backup],
+                           env=dict(os.environ, HOME=str(home)), check=True)
 
 
 if __name__ == '__main__':

@@ -1,4 +1,6 @@
 """Coordinate an explicitly requested Linux fork update outside the running app."""
+from contextlib import contextmanager
+import fcntl
 import json
 import subprocess
 import time
@@ -39,10 +41,28 @@ def control(*args):
     subprocess.run(['systemctl', '--user', *args], check=True, timeout=90)
 
 
+@contextmanager
+def offline_host(home):
+    """Hold the engine's InstanceLock through the release switch. Never stop a running host."""
+    with (home / '.zeron/engine.lock').open('a+b') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit('The engine profile is in use. Offline rollback cancelled.') from None
+        reply = subprocess.check_output(
+            ['systemctl', '--user', 'show', '-p', 'LoadState,ActiveState,MainPID', 'zeron-host.service'],
+            text=True, timeout=10)
+        state = dict(line.split('=', 1) for line in reply.splitlines())
+        if (state.get('LoadState') != 'loaded' or state.get('ActiveState') not in ('inactive', 'failed')
+                or state.get('MainPID') != '0'):
+            raise SystemExit('Could not confirm a stopped host. Offline rollback cancelled.')
+        yield
+
+
 def queue(home, current, previous, engine, env):
     if not previous or not current.is_symlink():
         raise SystemExit('Idle updates require a running Linux fork installation.')
-    print('Waiting for closed windows and idle agents, background jobs and terminals. '
+    print('Waiting for closed windows and idle agents, background jobs, worktree workflows and terminals. '
           'Save your work and close Zeron. Ctrl+C cancels.', flush=True)
     reopened = False
 
